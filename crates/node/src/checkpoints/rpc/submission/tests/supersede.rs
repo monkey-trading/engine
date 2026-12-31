@@ -133,6 +133,43 @@ async fn a_link_signed_again_or_over_a_later_link_takes_a_refused_ones_nonce() {
     assert_eq!(sent.last().unwrap()["nonce"].as_str(), Some("0x7"), "the link over the later link takes the nonce");
 }
 
+/// A link superseded for its past epoch after a send whose answer was lost hands its nonce to the link signed again.
+/// Another relayer posts that link, and the first send then lands and consumes the nonce, reverting. The checkpoint
+/// over the link takes the next nonce.
+#[tokio::test]
+async fn a_superseded_send_that_lands_after_its_link_was_posted_moves_the_next_checkpoint_on() {
+    let dir = scratch_dir("submission-signed-again-resurfaced");
+    fs::create_dir_all(&dir).unwrap();
+    let server = Server::start(&dir).await;
+    let chain = rpc(&server.url, &dir).with_max_interval(Some(MAX_INTERVAL));
+    let fresh = CHAIN_TIME * 1000;
+    let first = signed(MAX_INTERVAL - 1, CheckpointParent::default(), fresh, 1);
+    server.state.lock().unwrap().lose_response = true;
+    assert!(chain.post(&first).await.is_err(), "the send's answer is lost");
+    {
+        // The vault moved to a new epoch of the same key, and the send was dropped.
+        let mut state = server.state.lock().unwrap();
+        let signer = state.signer;
+        state.epoch_signers.insert(2, signer);
+        (state.epoch, state.known, state.pending_nonce) = (2, false, 7);
+    }
+    assert!(chain.post(&first).await.unwrap_err().is::<Superseded>(), "its epoch is past");
+    let again = signed(MAX_INTERVAL - 1, CheckpointParent::default(), fresh, 2);
+    chain.post(&again).await.unwrap();
+    assert_eq!(read_record(&dir)["superseded_calls"].as_array().map(Vec::len), Some(1), "it keeps the sent call");
+    {
+        // Another relayer posted the link signed again, and then the first send landed, reverting.
+        let mut state = server.state.lock().unwrap();
+        (state.latest, state.finalized) = (Some(again.clone()), Some(again.clone()));
+        state.accepted.insert(again.seq, (again.clone(), 2));
+        (state.consumer, state.latest_nonce, state.pending_nonce) = (Some(state.sent[0].clone()), 8, 8);
+    }
+    let parent = CheckpointParent { has_checkpoint: true, seq: again.seq, root: again.root.parse().unwrap() };
+    chain.post(&signed(2 * MAX_INTERVAL - 1, parent, fresh, 2)).await.unwrap();
+    let sent = server.state.lock().unwrap().sent.clone();
+    assert_eq!(sent.last().unwrap()["nonce"].as_str(), Some("0x8"), "the checkpoint over the link takes the next");
+}
+
 /// A retried post that finds its reservation already marked superseded makes the mark durable before it releases the
 /// work: a reservation that cannot be synced is an error, not `Superseded`, and nothing is released until it can.
 #[tokio::test]

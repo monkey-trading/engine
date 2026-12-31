@@ -65,8 +65,9 @@ pub(crate) fn at_seq(dir: &Path, seq: u64) -> anyhow::Result<Vec<Signed>> {
             Err(e) => return Err(e).with_context(|| format!("reading the copy at seq {seq}")),
         }
     }
-    // A rebuilt link at `seq` stands in the log after the commands since its seq, beside an entry there or not: an
-    // outgoing key's entry and the link a promoted key rebuilt there are of two epochs.
+    // A rebuilt link at `seq` stands in the log after the commands since its seq, beside an entry there or not. An
+    // outgoing key's entry and a link a promoted key rebuilt at the same seq are of two epochs. A link signed again in
+    // a later epoch stands beside the earlier one.
     if passed {
         found.extend(links_at(&files[last..], seq)?);
     }

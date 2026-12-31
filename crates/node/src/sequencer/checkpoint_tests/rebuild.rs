@@ -231,6 +231,48 @@ fn a_rebuild_reads_on_to_the_logs_end() {
     assert_eq!(links[0].end, Some(end), "the last command read, with the sequencer's prefix there");
 }
 
+/// A rebuild's replay applies only the links of its signers, the keys whose checkpoints the log holds. Another key's
+/// link at a boundary, signing a prefix the log never held, is passed over: the rebuild takes the links the gate logged
+/// there before, while it applies the node's own links.
+#[test]
+fn a_rebuild_passes_over_a_link_another_key_signed() {
+    let mut node = capped(Node::new("interval-links-foreign"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let logged = rebuilt(&mut node);
+    // Another key's link at the first boundary, over the same parent, signing a prefix the log never held.
+    let other = crate::tee::EnclaveKey::generate();
+    let mut work = logged[0].clone();
+    let (seq, parent) = (work.checkpoint.seq, work.checkpoint.parent.unwrap());
+    let v3 = crate::log::CheckpointV3 { prefix: B256::repeat_byte(9), ..work.checkpoint.v3.unwrap() };
+    let root: B256 = work.checkpoint.root.parse().unwrap();
+    let domain = crate::log::CheckpointDomain { chain_id: node.seq.chain_id, vault: node.seq.vault };
+    let (signature, pq_signature) = other.sign_checkpoint_v3(domain, seq, &root.0, parent, &v3).unwrap().fields();
+    work.checkpoint = crate::log::Checkpoint {
+        signature,
+        pq_signature,
+        signer: other.address_hex(),
+        v3: Some(v3),
+        ..work.checkpoint
+    };
+    node.seq.record(LogEntry::Link(crate::log::LinkEntry::sign(work, &other).unwrap())).unwrap();
+    node.seq.flush().unwrap();
+
+    let anchor =
+        CheckpointParent { has_checkpoint: true, seq: node.anchor.seq, root: node.anchor.root.parse().unwrap() };
+    let (through, prefix) = (node.seq.last_seq().unwrap(), B256::from(node.seq.command_prefix));
+    let mut rebuild = rebuild_over(&node, anchor, (through, prefix));
+    let own = node.seq.key.pair();
+    rebuild.signers = BTreeMap::from([(own.address, own)]);
+    let links = rebuild.run().expect("the other key's link is passed over");
+    let taken: Vec<_> = links.iter().map(|rebuilt| &rebuilt.link.work.checkpoint).collect();
+    assert_eq!(taken.len(), logged.len(), "a link at each boundary");
+    for (taken, logged) in taken.into_iter().zip(&logged) {
+        let logged = &logged.checkpoint;
+        assert_eq!((taken.seq, &taken.root, taken.parent), (logged.seq, &logged.root, logged.parent));
+        assert_eq!(taken.v3.unwrap().prefix, logged.v3.unwrap().prefix, "the prefix the log held");
+    }
+}
+
 /// A link the worker superseded for its past signer epoch and the gate rebuilt at the same seq and root in a later
 /// epoch is not dead, nor is the link signed over it. One signed again in the dead link's own epoch is, and so is a
 /// later epoch's checkpoint over a dead one that was never signed again, or over one that died again since.

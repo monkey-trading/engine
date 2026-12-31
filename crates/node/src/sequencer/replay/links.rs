@@ -80,8 +80,9 @@ pub(super) struct Taking {
     through: Option<B256>,
     /// The last command the replay applied.
     last: Option<LastRead>,
-    /// The keys whose links the replay applies. A rebuild's replay pins no signer, and a link another key signed could
-    /// otherwise put its prefix where a link the replay takes stands (`apply_link`).
+    /// The keys whose links the replay applies. A rebuild's replay pins no signer. A link another key signed may name a
+    /// prefix the replay cannot check. Applied, it would keep that prefix at the seq where the replay takes a link of
+    /// its own, and the points of the next link it takes would start from it (`apply_link`).
     signers: std::collections::BTreeSet<AccountId>,
 }
 

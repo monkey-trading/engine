@@ -346,11 +346,12 @@ impl Prover {
     /// What the copy holds at `seq`, read from its segments once the copy has reached it, and kept once the copy has
     /// read past it, when a checkpoint entry at the seq can no longer arrive; nothing before; none while it cannot be
     /// read. A rebuilt link at the seq arrives later, after the commands since its seq, beside an entry there or not.
-    /// Once the replica has read one, a read kept from before it is read again.
+    /// A rebuild in a later signer epoch can log another link at the same seq. A read kept from before the replica's
+    /// newest link at the seq is read again.
     fn copy_at(&mut self, dir: &std::path::Path, follower: &Follower, seq: u64) -> Option<Vec<Signed>> {
-        let linked = follower.replica().rebuilt_link(seq).is_some();
+        let linked = follower.replica().rebuilt_link(seq).cloned();
         if let Some((held, read_linked)) = self.copy.get(&seq) {
-            if *read_linked || !linked {
+            if *read_linked == linked {
                 return Some(held.clone());
             }
             self.copy.remove(&seq);

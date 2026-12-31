@@ -440,15 +440,16 @@ fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Resu
         Ok(())
     })?;
     // A link covers exactly the store's cap. A checkpoint past it over the same parent, as an older release signed
-    // before the links were rebuilt, stands on no chain the store takes (`history::past_cap`). Of a link and the same
-    // link signed again in a later epoch, the later stands (`history::last_at_each`).
+    // before the links were rebuilt, stands on no chain the store takes (`history::past_cap`). A link signed again in a
+    // later epoch replaces its earlier copy, and the checkpoints signed over that copy fall with it
+    // (`history::without_replaced`).
     use crate::checkpoints::history::past_cap;
     let cap = held
         .iter()
         .find(|(_, link)| *link)
         .and_then(|(link, _)| link.parent.and_then(|parent| parent.interval_to(link.seq)));
     let held = held.into_iter().map(|(checkpoint, _)| checkpoint);
-    let held = crate::checkpoints::history::last_at_each(held.filter(|cp| !past_cap(cp, cap)).collect());
+    let held = crate::checkpoints::history::without_replaced(held.filter(|cp| !past_cap(cp, cap)).collect());
     let mut chain: Option<crate::checkpoints::history::SignedChain> = None;
     let mut anchor_signer = None;
     for checkpoint in &held {

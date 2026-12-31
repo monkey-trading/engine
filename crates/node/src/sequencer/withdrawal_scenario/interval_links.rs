@@ -1,9 +1,9 @@
 //! A checkpoint chain that lacks an interval's link, end to end. The node runs on a vault whose checkpoint store's cap
-//! is a couple of hundred commands. Its relayer cannot pay while a withdrawal is approved, so nothing it signs posts. The node then
-//! stops between the command that closes an interval and the checkpoint entry there. The restart withholds every
-//! checkpoint, as its wait for its first reconciliation does, until its log is past the interval's end, so the next
-//! passes the cap. The node rebuilds the link from its log, logs it and posts it, the withdrawal pays, and the log
-//! replays.
+//! is a couple of hundred commands. Its relayer cannot pay while a withdrawal is approved, so nothing it signs posts.
+//! The node then stops between the command that closes an interval and the checkpoint entry there. The restart
+//! withholds every checkpoint, as its wait for its first reconciliation does, until its log is past the interval's end,
+//! so the next passes the cap. The node rebuilds the link from its log, logs it and posts it, the withdrawal pays, and
+//! the log replays.
 
 use std::time::Duration;
 

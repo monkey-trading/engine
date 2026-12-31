@@ -252,13 +252,12 @@ impl Sequencer {
     }
 
     /// Attempts a checkpoint, held back if `paced` and it closes no interval. Each attempt first hands
-    /// the worker what waits in the gate while its queue has room. A held attempt still runs the gate's
-    /// withholding checks, so their alerts and the handover's `signing` view stay current; one that
-    /// withholds the checkpoint closing an interval leaves the next over the same parent past the
-    /// store's cap (`interval`), until the gate rebuilds the missing links (`rebuild`). A fallback link and the checkpoint after a move onto another
-    /// parent are not held either (`chains`). While a detected log rollback freezes sequencing, every
-    /// checkpoint path — scheduled, approval-driven, required — is a logged no-op: what a checkpoint
-    /// would attest must not stand as healthy history.
+    /// the worker what waits in the gate while its queue has room. A held attempt still runs the gate's withholding
+    /// checks, so their alerts and the handover's `signing` view stay current; one that withholds the checkpoint
+    /// closing an interval leaves the next over the same parent past the store's cap (`interval`), until the gate
+    /// rebuilds the missing links (`rebuild`). A fallback link and the checkpoint after a move onto another parent are
+    /// not held either (`chains`). While a detected log rollback freezes sequencing, every checkpoint path — scheduled,
+    /// approval-driven, required — is a logged no-op: what a checkpoint would attest must not stand as healthy history.
     /// Error cases:
     /// - as `paced_checkpoint`
     fn attempt_checkpoint(&mut self, paced: bool) -> anyhow::Result<()> {

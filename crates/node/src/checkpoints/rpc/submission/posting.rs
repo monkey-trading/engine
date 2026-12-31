@@ -105,7 +105,10 @@ impl CheckpointRpc {
                     Some(previous.checkpoint.clone())
                 } else {
                     ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
-                    self.verify_consumer(&previous, &previous.checkpoint).await?;
+                    // Another relayer may have posted the reserved checkpoint before a call it superseded landed.
+                    if self.consumed_by_superseded(&previous).await?.is_none() {
+                        self.verify_consumer(&previous, &previous.checkpoint).await?;
+                    }
                     None
                 };
                 self.reserve_after_progress(cp, latest_nonce, reused_through).await?

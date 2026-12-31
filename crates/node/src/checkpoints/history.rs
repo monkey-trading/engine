@@ -195,16 +195,32 @@ pub(crate) fn past_cap(checkpoint: &Checkpoint, max: Option<u64>) -> bool {
     max.zip(interval).is_some_and(|(max, interval)| interval > max)
 }
 
-/// `checkpoints` in log order with only the last at each seq and root. A link the gate rebuilt in a later signer epoch
-/// has the seq and root of the one superseded for its past epoch, and the vault takes the later one. The two stand for
-/// one history, and a chain that took both would refuse the second as out of order.
-pub(crate) fn last_at_each(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> {
+/// Returns `checkpoints` in log order without each link that a later copy replaced, or any checkpoint signed over a
+/// replaced copy before the later copy was written. A link the gate rebuilt in a later signer epoch has the seq and
+/// root of the one superseded for its past epoch, and the vault takes only the later one. The vault refused the
+/// earlier copy, so it refused every checkpoint signed over that copy too. A chain that took them would refuse the
+/// later copy as out of order. A chain that took only the checkpoints over the earlier copy would find no parent for
+/// them.
+pub(crate) fn without_replaced(checkpoints: Vec<Checkpoint>) -> Vec<Checkpoint> {
+    let key = |seq: u64, root: &str| (seq, root.to_lowercase());
     let mut last = std::collections::BTreeMap::new();
     for (index, checkpoint) in checkpoints.iter().enumerate() {
-        last.insert((checkpoint.seq, checkpoint.root.to_lowercase()), index);
+        last.insert(key(checkpoint.seq, &checkpoint.root), index);
     }
-    let kept: BTreeSet<usize> = last.into_values().collect();
-    checkpoints.into_iter().enumerate().filter(|(index, _)| kept.contains(index)).map(|(_, cp)| cp).collect()
+    // Whether the copy of each link written most recently so far stands.
+    let mut stands = std::collections::BTreeMap::new();
+    let mut kept = Vec::with_capacity(checkpoints.len());
+    for (index, checkpoint) in checkpoints.into_iter().enumerate() {
+        let own = key(checkpoint.seq, &checkpoint.root);
+        let parent = checkpoint.parent.map(|parent| key(parent.seq, &parent.root.to_string()));
+        let over_replaced = parent.is_some_and(|parent| stands.get(&parent) == Some(&false));
+        let live = !over_replaced && last.get(&own) == Some(&index);
+        stands.insert(own, live);
+        if live {
+            kept.push(checkpoint);
+        }
+    }
+    kept
 }
 
 /// A signed-parent chain walked in log order from a start: each checkpoint extends the tip, or names an earlier link
@@ -326,19 +342,68 @@ mod tests {
         assert_eq!(chain.tip(), link(30));
     }
 
-    /// Links signed again in a later epoch at the seqs and roots of the ones superseded stand for one history: the
-    /// chain takes the last at each, and refuses the two together.
+    /// `checkpoint` signed under `epoch`.
+    fn under(checkpoint: Checkpoint, epoch: u64) -> Checkpoint {
+        let v3 = crate::log::CheckpointV3 {
+            prefix: B256::ZERO,
+            stamp: 0,
+            inputs: B256::ZERO,
+            epoch,
+            assignment: Default::default(),
+            seal_link: B256::ZERO,
+            points: B256::ZERO,
+        };
+        Checkpoint { v3: Some(v3), ..checkpoint }
+    }
+
+    /// Links signed again in a later epoch replace the copies the vault refused, with the checkpoints signed over those
+    /// copies before them. The chain takes what is left, and the later epoch's copies stand.
     #[test]
-    fn the_last_link_at_each_seq_and_root_stands() {
-        let (first, second) = (checkpoint(20, 10, 7), checkpoint(30, 20, 7));
-        let logged = vec![first.clone(), second.clone(), first, second];
+    fn a_link_signed_again_replaces_its_earlier_copy_and_the_checkpoints_over_it() {
+        let (first, second, over) = (checkpoint(20, 10, 7), checkpoint(30, 20, 7), checkpoint(35, 30, 7));
+        // The vault took the first link, and the second and the checkpoint over it were signed again past it.
+        let logged = vec![
+            under(first.clone(), 1),
+            under(second.clone(), 1),
+            under(over.clone(), 1),
+            under(second.clone(), 2),
+            under(checkpoint(40, 30, 7), 2),
+        ];
         let mut chain = SignedChain::new(link(10));
         assert!(logged.iter().try_for_each(|checkpoint| chain.take(checkpoint)).is_err(), "both epochs' links");
+        let kept = without_replaced(logged);
+        assert_eq!(
+            kept.iter().map(|cp| (cp.seq, cp.v3.unwrap().epoch)).collect::<Vec<_>>(),
+            [(20, 1), (30, 2), (40, 2)]
+        );
         let mut chain = SignedChain::new(link(10));
-        for checkpoint in &last_at_each(logged) {
-            chain.take(checkpoint).unwrap();
-        }
-        assert_eq!(chain.tip(), link(30));
+        kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
+        assert_eq!(chain.tip(), link(40));
+
+        // Neither link was taken: both and the checkpoint over the second were signed again.
+        let logged = vec![
+            under(first.clone(), 1),
+            under(second.clone(), 1),
+            under(over.clone(), 1),
+            under(first, 2),
+            under(second, 2),
+            under(over, 2),
+        ];
+        let kept = without_replaced(logged);
+        assert_eq!(
+            kept.iter().map(|cp| (cp.seq, cp.v3.unwrap().epoch)).collect::<Vec<_>>(),
+            [(20, 2), (30, 2), (35, 2)]
+        );
+        let mut chain = SignedChain::new(link(10));
+        kept.iter().for_each(|checkpoint| chain.take(checkpoint).unwrap());
+        assert_eq!(chain.tip(), link(35));
+    }
+
+    /// A log with no link signed again keeps every checkpoint, a fallback chain beside the main one included.
+    #[test]
+    fn a_log_with_no_link_signed_again_keeps_every_checkpoint() {
+        let logged = vec![checkpoint(20, 10, 7), checkpoint(25, 20, 7), checkpoint(30, 20, 7), checkpoint(40, 30, 7)];
+        assert_eq!(without_replaced(logged.clone()), logged);
     }
 
     /// A main chain and the fallback chain beside it, signed in turn while a main link is not final, each extends its

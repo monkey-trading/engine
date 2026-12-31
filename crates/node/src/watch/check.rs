@@ -79,9 +79,9 @@ struct HeadWait {
     /// The first head named after that. The operator named it after it logged the link.
     target: Option<u64>,
     /// When the grace started, and the copy's tip then. The grace runs from when the copy passed `first`. Until then,
-    /// it starts over whenever the copy's tip moves, as the copy is catching up toward the link. With no head known yet,
-    /// as at a watcher's start before the stream's first heartbeat, the first head named sets both `first` and
-    /// `target`, as the operator named it after the posting was first judged.
+    /// it starts over whenever the copy's tip moves, since the copy is still catching up toward the link. A watcher can
+    /// judge a posting before the stream's first heartbeat names a head. The first head named then sets both `first`
+    /// and `target`. The operator named that head after the posting was first judged.
     since: Instant,
     tip: Option<u64>,
     /// Whether the copy has passed `first`.
