@@ -57,8 +57,9 @@ test networks, and no contract is deployed on a main network.
 
 ## Where to read next
 
-- [Launch values](/how-it-works/launch-values/) lists the markets, margin, spreads, fees and tiers
-  that apply at launch.
+- [Quick start](/introduction/quick-start/) takes you from a wallet to a first trade.
+- [How it works](/how-it-works/trades-and-pricing/) explains prices, orders, costs, margin and
+  deposits, and lists the launch values.
 - [How it is built](/how-it-is-built/architecture/) is the section on the design of the trading
   server.
 - The [API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md) lists every

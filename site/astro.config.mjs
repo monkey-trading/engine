@@ -13,11 +13,22 @@ export default defineConfig({
           label: 'Introduction',
           items: [
             'introduction/what-it-is',
+            'introduction/quick-start',
+            'introduction/faq',
           ],
         },
         {
           label: 'How it works',
           items: [
+            'how-it-works/trades-and-pricing',
+            'how-it-works/spreads-and-fees',
+            'how-it-works/financing-and-volume-tiers',
+            'how-it-works/margin-and-close-outs',
+            'how-it-works/products',
+            'how-it-works/deposits-and-withdrawals',
+            'how-it-works/session-keys',
+            'how-it-works/monkey-and-staking',
+            'how-it-works/senior-notes',
             'how-it-works/launch-values',
           ],
         },
