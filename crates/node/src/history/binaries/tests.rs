@@ -2,12 +2,15 @@ use std::sync::Arc;
 
 use engine_core::binary::BinaryExpiry;
 use engine_core::command::{Command, Sequenced};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
+use tracing::subscriber::set_default;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::{Registry, fmt};
 
 use super::*;
 use crate::history::derived::{DerivedRows, Deriver};
 use crate::log::{CommandEntry, LogEntry, Manifest, SegmentedLog};
-use crate::test_support::scratch_dir;
+use crate::test_support::{Alert, Written, capture_alerts_and_resolutions, keep_callsites_interested, scratch_dir};
 
 const WEEK: Millis = 7 * 24 * 3_600_000;
 const KEY: [u8; 32] = [7; 32];
@@ -176,6 +179,103 @@ fn the_live_strikes_of_a_state_are_taken_once_and_kept_authenticated() {
     drop(terms);
     let again = BinaryTerms::open(&dir, WEEK, &KEY);
     assert_eq!(again.get(8), Some(seeded), "kept across a restart, its tag verified");
+}
+
+#[test]
+fn a_byte_that_is_not_text_drops_its_line_and_the_file_is_rewritten() {
+    keep_callsites_interested();
+    let dir = scratch_dir("binary-terms-bytes");
+    let terms = BinaryTerms::open(&dir, WEEK, &KEY);
+    terms.fold(1, &[listed(7, 100)]);
+    terms.fold(2, &[listed(8, 100)]);
+    drop(terms);
+    // The host puts a byte that is not UTF-8 at the start of the third line, which holds strike 8's listing.
+    let mut bytes = std::fs::read(dir.join(FILE)).unwrap();
+    let third = bytes.iter().enumerate().filter(|(_, byte)| **byte == b'\n').nth(1).unwrap().0 + 1;
+    bytes.insert(third, 0xFF);
+    std::fs::write(dir.join(FILE), bytes).unwrap();
+
+    let (reopened, warned) = opened(&dir);
+    assert!(warned.contains("line 3 of") && !warned.contains("binary_terms_unwritten"), "{warned}");
+    assert!(reopened.get(7).is_some() && reopened.get(8).is_none(), "the lines before it are kept");
+    assert_eq!(reopened.through(), Some(1));
+    reopened.fold(2, &[listed(8, 100)]);
+    drop(reopened);
+    assert!(std::fs::read_to_string(dir.join(FILE)).is_ok(), "the file was rewritten as text");
+    let again = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(again.get(7).is_some() && again.get(8).is_some(), "a line appended after the rewrite verifies");
+    assert_eq!(again.through(), Some(2));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_rewritten_empty() {
+    let dir = scratch_dir("binary-terms-unreadable");
+    std::fs::create_dir_all(&dir).unwrap();
+    // A link to itself cannot be read, and the rewrite's rename replaces the link.
+    std::os::unix::fs::symlink(dir.join(FILE), dir.join(FILE)).unwrap();
+    let (guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let empty = BinaryTerms::open(&dir, WEEK, &KEY);
+    drop(guard);
+    assert_eq!(names(&mut alerts, "alert"), ["binary_terms_unwritten"]);
+    assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"], "the rewrite succeeded");
+    assert_eq!((empty.through(), empty.get(7)), (None, None));
+    let rewritten = std::fs::symlink_metadata(dir.join(FILE)).unwrap();
+    assert!(rewritten.is_file() && rewritten.len() == 0, "the file was rewritten empty");
+    empty.fold(1, &[listed(7, 100)]);
+    drop(empty);
+    let again = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert!(again.get(7).is_some(), "a line appended after the rewrite verifies");
+}
+
+#[test]
+fn a_file_that_cannot_be_written_raises_a_warning_until_a_write_succeeds() {
+    let dir = scratch_dir("binary-terms-unwritable");
+    let terms = BinaryTerms::open(&dir, WEEK, &KEY);
+    // The file cannot be opened while strike 7 is listed, and can be again by the time strike 8 is.
+    std::fs::create_dir_all(dir.join(FILE)).unwrap();
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    terms.fold(1, &[listed(7, 100)]);
+    let raised = names(&mut alerts, "alert");
+    assert!(!raised.is_empty() && raised.iter().all(|name| name == "binary_terms_unwritten"), "{raised:?}");
+    assert!(names(&mut resolved, "alert_resolved").is_empty());
+    std::fs::remove_dir(dir.join(FILE)).unwrap();
+    terms.fold(2, &[listed(8, 100)]);
+    assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"]);
+    terms.fold(3, &[listed(9, 100)]);
+    assert!(names(&mut resolved, "alert_resolved").is_empty(), "resolved once");
+}
+
+#[test]
+fn a_rewrite_that_fails_raises_a_warning_until_a_write_succeeds() {
+    let dir = scratch_dir("binary-terms-rewrite-fails");
+    let terms = BinaryTerms::open(&dir, WEEK, &KEY);
+    terms.fold(1, &[listed(7, 100)]);
+    drop(terms);
+    let mut text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    text.push_str("{not json\n");
+    std::fs::write(dir.join(FILE), text).unwrap();
+    // The rewrite writes a temporary file beside the file first, and a directory in its place stops it.
+    let temp = dir.join(FILE).with_extension("jsonl.new");
+    std::fs::create_dir(&temp).unwrap();
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let terms = BinaryTerms::open(&dir, WEEK, &KEY);
+    assert_eq!(names(&mut alerts, "alert"), ["binary_terms_unwritten"]);
+    assert!(names(&mut resolved, "alert_resolved").is_empty());
+    std::fs::remove_dir(&temp).unwrap();
+    terms.fold(2, &[listed(8, 100)]);
+    assert_eq!(names(&mut resolved, "alert_resolved"), ["binary_terms_unwritten"]);
+}
+
+/// Takes every line `lines` has received and returns the value each carries under `key`.
+fn names(lines: &mut mpsc::UnboundedReceiver<Alert>, key: &str) -> Vec<String> {
+    std::iter::from_fn(|| lines.try_recv().ok()).filter_map(|line| line.get(key).cloned()).collect()
+}
+
+/// Opens the store in `dir` and returns it with what its opening logged.
+fn opened(dir: &Path) -> (BinaryTerms, String) {
+    let written = Written::default();
+    let _logs = set_default(Registry::default().with(fmt::layer().with_writer(written.clone()).with_ansi(false)));
+    (BinaryTerms::open(dir, WEEK, &KEY), written.text())
 }
 
 fn expiry() -> BinaryExpiry {

@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -27,7 +27,7 @@ use engine_core::event::Event;
 use engine_core::types::{MarketId, Millis};
 use engine_core::{Engine, Fixed};
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::log::Offset;
 
@@ -83,6 +83,9 @@ struct Inner {
     file: Option<File>,
     /// The tag of the last line the file holds, which the next line binds.
     last: [u8; TAG],
+    /// Whether Warning `binary_terms_unwritten` is open. It opens when the file cannot be read or written. It
+    /// resolves at the next write to the file that succeeds.
+    unwritten: bool,
 }
 
 /// Every live or settled strike's question the history can still name a row of.
@@ -95,14 +98,17 @@ pub struct BinaryTerms {
 
 impl BinaryTerms {
     /// The store in `history_dir`, read from its file under `marks_key`, the enclave's key for the marks cache: the
-    /// first line whose tag fails, and every line after it, is dropped and the file rewritten without them. The
-    /// terms of a strike that expired more than `retention_ms` and a listing's lead before the newest are forgotten.
+    /// first line whose tag fails, and every line after it, is dropped and the file rewritten without them. When the
+    /// file cannot be read, the store raises Warning `binary_terms_unwritten` and rewrites the file empty. The terms of
+    /// a strike that expired more than `retention_ms` and a listing's lead before the newest are forgotten.
     pub fn open(history_dir: &Path, retention_ms: Millis, marks_key: &[u8; 32]) -> Self {
         let path = history_dir.join(FILE);
         let mac = file_mac(marks_key);
         let mut inner = Inner { last: genesis(&mac), ..Inner::default() };
-        let mut dropped = false;
-        if let Ok(text) = fs::read_to_string(&path) {
+        let text = read_text(&path);
+        let mut dropped = text.is_none();
+        inner.unwritten = text.is_none();
+        if let Some(text) = text {
             for (n, text) in text.lines().enumerate() {
                 match verified(&mac, &inner.last, text) {
                     Some((tag, Line::Listed(question))) => {
@@ -218,8 +224,12 @@ impl BinaryTerms {
         inner.last = last;
         inner.marked = inner.through;
         let temp = self.path.with_extension("jsonl.new");
-        if let Err(e) = fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.path)) {
-            warn!("{} cannot be rewritten: {e}", self.path.display());
+        match fs::write(&temp, text).and_then(|()| fs::rename(&temp, &self.path)) {
+            Ok(()) => resolve_unwritten(&mut inner),
+            Err(e) => {
+                warn!(alert = "binary_terms_unwritten", "{} cannot be rewritten: {e}", self.path.display());
+                inner.unwritten = true;
+            }
         }
         inner.file = None;
     }
@@ -233,19 +243,52 @@ impl BinaryTerms {
             }
             match OpenOptions::new().create(true).append(true).open(&self.path) {
                 Ok(file) => inner.file = Some(file),
-                Err(e) => return warn!("{} cannot be opened: {e}", self.path.display()),
+                Err(e) => {
+                    inner.unwritten = true;
+                    return warn!(alert = "binary_terms_unwritten", "{} cannot be opened: {e}", self.path.display());
+                }
             }
         }
         let (text, tag) = tagged(&self.mac, &inner.last, entry);
         if let Some(file) = inner.file.as_mut() {
             match file.write_all(text.as_bytes()) {
-                Ok(()) => inner.last = tag,
+                Ok(()) => {
+                    inner.last = tag;
+                    resolve_unwritten(inner);
+                }
                 Err(e) => {
-                    warn!("{} cannot be written: {e}", self.path.display());
+                    warn!(alert = "binary_terms_unwritten", "{} cannot be written: {e}", self.path.display());
                     inner.file = None;
+                    inner.unwritten = true;
                 }
             }
         }
+    }
+}
+
+/// Reads the text of the file at `path`. Returns an empty string when there is no file. For a file that exists but
+/// cannot be read, raises Warning `binary_terms_unwritten` and returns `None`. Each sequence of bytes that is not
+/// UTF-8 becomes a replacement character. That changes the text of its line, so the line fails its tag.
+fn read_text(path: &Path) -> Option<String> {
+    match fs::read(path) {
+        Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(String::new()),
+        Err(e) => {
+            warn!(
+                alert = "binary_terms_unwritten",
+                "{} cannot be read, so it is rewritten and its lines are read from the log: {e}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+/// Resolves Warning `binary_terms_unwritten` if the warning is open. Each caller calls it after a write to the file
+/// succeeds.
+fn resolve_unwritten(inner: &mut Inner) {
+    if std::mem::take(&mut inner.unwritten) {
+        info!(alert_resolved = "binary_terms_unwritten", "the binary questions file is written again");
     }
 }
 
