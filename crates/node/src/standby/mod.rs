@@ -431,7 +431,10 @@ async fn finalize(
 fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
     let mut chain: Option<crate::checkpoints::history::SignedChain> = None;
     SegmentedLog::open_from(dir, crate::log::Offset::start_of(takeover.seq), |entry| {
-        if let LogEntry::Checkpoint(checkpoint) = &entry {
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the copy holds after the commands since it.
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = &entry
+        {
             let root = checkpoint.root.to_lowercase();
             // The signer as replay reads it: a copy may spell an address in either case.
             let by_takeover_signer = checkpoint.signer.parse::<AccountId>().ok() == Some(takeover.signer);

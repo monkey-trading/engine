@@ -61,12 +61,15 @@ pub(super) struct Checks {
     grace: Duration,
     /// When each posting first found the copy short of its commands at its present tip.
     waiting: BTreeMap<Judged, (Instant, Option<u64>)>,
+    /// The head the operator named when each checkpoint a copy had passed with no root there was first judged: a
+    /// rebuilt link stands in the log after the commands since its seq, and the operator logged it before posting it.
+    passed: BTreeMap<Judged, u64>,
 }
 
 impl Checks {
     /// Checks that page a missing range after `grace`.
     pub(super) fn new(grace: Duration) -> Self {
-        Self { grace, waiting: BTreeMap::new() }
+        Self { grace, waiting: BTreeMap::new(), passed: BTreeMap::new() }
     }
 
     /// Judges `what` against `held`, at `now`.
@@ -81,7 +84,14 @@ impl Checks {
                 if found == wanted { Verdict::Matches } else { Verdict::Differs { held: Some(found) } }
             }
             Shown::Gone => {
+                if let Judged::Checkpoint(..) = what {
+                    let head = *self.passed.entry(what).or_insert_with(|| held.operator_head().unwrap_or(0));
+                    if held.last_seq().is_some_and(|tip| tip < head) {
+                        return Verdict::Waiting;
+                    }
+                }
                 self.waiting.remove(&what);
+                self.passed.remove(&what);
                 match what {
                     Judged::Checkpoint(..) => Verdict::Differs { held: None },
                     Judged::Head(..) => Verdict::Unretained,
@@ -108,5 +118,6 @@ impl Checks {
     /// Drops every wait that `keep` does not name.
     pub(super) fn retain(&mut self, keep: impl Fn(&Judged) -> bool) {
         self.waiting.retain(|what, _| keep(what));
+        self.passed.retain(|what, _| keep(what));
     }
 }

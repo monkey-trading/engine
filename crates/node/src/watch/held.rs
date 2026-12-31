@@ -20,10 +20,6 @@ impl Held for Follower {
         if let Some(root) = self.replica().root_at(seq) {
             return Shown::Is(root);
         }
-        // A rebuilt link stands for its seq with its own root, which `fields` reports as unchecked.
-        if let Some(root) = self.replica().rebuilt_link(seq).and_then(|link| link.root.parse().ok()) {
-            return Shown::Is(root);
-        }
         if self.last_seq().is_some_and(|tip| tip > seq) {
             return Shown::Gone;
         }

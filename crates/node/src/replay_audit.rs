@@ -18,6 +18,7 @@ use crate::sequencer::replay::Audited;
 use crate::sequencer::replay::ranges::{Trust, replay_ranges};
 use crate::sequencer::{Identities, Replayed};
 
+pub mod links;
 mod pq;
 use pq::{PqReport, Snapshots};
 pub(crate) mod stored;
@@ -287,7 +288,9 @@ fn checkpoint_candidates(
             epochs.insert(auth.signer_epoch);
             named.insert((auth.checkpoint_seq, auth.checkpoint_root));
         }
-        if let LogEntry::Checkpoint(checkpoint) = entry
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the log holds after the commands since it.
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = entry
             && checkpoint.parent.is_some()
             && parent.has_checkpoint
             && checkpoint.seq <= parent.seq
@@ -309,6 +312,7 @@ fn checkpoint_candidates(
         let jobs = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
         let keep = |entry| match entry {
             LogEntry::Checkpoint(checkpoint)
+            | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. })
                 if checkpoint.parent.is_some() && parent.has_checkpoint && checkpoint.seq <= parent.seq =>
             {
                 Some(Ok(checkpoint))

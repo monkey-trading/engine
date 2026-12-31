@@ -231,7 +231,7 @@ impl LiveReplay {
             // A rebuilt link is outstanding work as a checkpoint entry is, at its own seq's stamp, and what a posting at
             // its seq is compared with; the replay checked its signature above.
             LogEntry::Link(link) => {
-                let work = &link.0;
+                let work = &link.work;
                 if let Some(v3) = &work.checkpoint.v3 {
                     let stamp = Millis::try_from(v3.stamp).unwrap_or(Millis::MAX);
                     self.checkpoints.entry(work.checkpoint.seq).or_insert((work.clone(), stamp));

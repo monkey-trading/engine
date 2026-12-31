@@ -48,7 +48,7 @@ impl Replay {
 
     /// Whether the vault's history names `signer` in an epoch before the trusted signer's: a key the
     /// vault moved past, whose checkpoints it no longer takes.
-    fn superseded(&self, signer: AccountId) -> bool {
+    pub(super) fn superseded(&self, signer: AccountId) -> bool {
         let last_epoch =
             |key: AccountId| self.signer_epochs.iter().filter(|(_, named)| **named == key).map(|(e, _)| *e).max();
         match (last_epoch(signer), self.trusted_signer.and_then(last_epoch)) {

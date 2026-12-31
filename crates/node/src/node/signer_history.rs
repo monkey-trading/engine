@@ -44,7 +44,9 @@ pub(super) async fn load(setup: Option<&Setup>, dir: &Path, start: Option<Start>
                 earlier.insert(auth.checkpoint_seq);
             }
         }
-        if let LogEntry::Checkpoint(checkpoint) = entry
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the log holds after the commands since it.
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = entry
             && setup.parent.has_checkpoint
             && checkpoint.seq <= setup.parent.seq
             && checkpoint.parent.is_some()

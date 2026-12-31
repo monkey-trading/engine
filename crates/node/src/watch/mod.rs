@@ -51,6 +51,7 @@ mod held;
 pub(crate) mod inputs;
 mod judge;
 mod lines;
+mod links;
 mod prove;
 mod reads;
 mod short;
@@ -219,6 +220,8 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
+    /// The roots the copy replays to at rebuilt links' seqs that postings name (`links`).
+    link_roots: links::LinkRoots,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -395,6 +398,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             unreadable: None,
             head_checked: None,
             head_unread: None,
+            link_roots: Default::default(),
             stored: BTreeMap::new(),
             stored_final: BTreeMap::new(),
             reread: VecDeque::new(),

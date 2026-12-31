@@ -142,3 +142,22 @@ fn an_empty_copy_names_the_range_from_the_first_command() {
     let verdict = checks.judge(Judged::Head(4, hash(1)), &mut copy, Instant::now());
     assert_eq!(verdict, Verdict::Missing { from: 0, to: 4 });
 }
+
+/// A posting at a seq the copy has passed with no root there waits while the copy is short of the head the operator
+/// named when the posting was first judged, as a rebuilt link stands after the commands since its seq; once the copy
+/// reaches that head with still no root there, the posting differs.
+#[test]
+fn a_passed_seq_waits_for_the_operators_head_before_it_differs() {
+    let mut copy = Copy { tip: Some(10), operator_head: Some(20), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let now = Instant::now();
+    let posted = Judged::Checkpoint(5, hash(1));
+    assert_eq!(checks.judge(posted, &mut copy, now), Verdict::Waiting, "the copy may still read a link there");
+    copy.operator_head = Some(40);
+    copy.tip = Some(20);
+    assert_eq!(
+        checks.judge(posted, &mut copy, now),
+        Verdict::Differs { held: None },
+        "the copy reached the head the operator named when the posting was first judged"
+    );
+}

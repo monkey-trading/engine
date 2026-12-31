@@ -43,6 +43,7 @@ pub(super) enum Open {
     Fields(Judged, &'static str),
     /// A posted checkpoint whose entry a gap the copy took from chain lacks, and the gap's first and last seq.
     Unauthenticated(Judged, u64, u64),
+    /// A posted checkpoint the log holds as a rebuilt link, whose root the copy could not replay to.
     Rebuilt(Judged),
     /// The replay refused the operator's log.
     Refused,
@@ -58,8 +59,8 @@ enum Fields {
     /// The copy's gap from the first to the last seq lacks the entry: what the replica holds matches, and the fields
     /// only an entry stands for are unchecked.
     Unauthenticated(u64, u64),
-    /// The log holds the checkpoint as a rebuilt link, logged after its seq: every field matches the link, and its
-    /// root and inputs digest are the link's own, which the copy could not check at a seq it had passed.
+    /// The log holds the checkpoint as a rebuilt link, logged after its seq: every field matches the link, and the
+    /// copy could not replay to its seq, so its root and its other fields are the link's own, unchecked.
     Rebuilt,
 }
 
@@ -192,9 +193,23 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 let (seq, root) = *posting;
                 let what = Judged::Checkpoint(seq, root);
-                let verdict = self.checks.judge(what, follower, now);
-                let compared = matches!(verdict, Verdict::Matches)
-                    .then(|| fields(self.stored.get(posting), follower.replica(), (seq, observed.epoch)));
+                // A rebuilt link's root is the one the copy replays to at its seq (`links`).
+                let verdict = match self.link_roots.verdict(seq, root, follower) {
+                    Some(verdict) => verdict,
+                    None => self.checks.judge(what, follower, now),
+                };
+                let stored = self.stored.get(posting);
+                let compared = matches!(verdict, Verdict::Matches).then(|| {
+                    let fields = fields(stored, follower.replica(), (seq, observed.epoch));
+                    // A link whose root and prefix the replay reaches matches, as an entry does.
+                    let reached = self.link_roots.reached_prefix(seq);
+                    match fields {
+                        Fields::Rebuilt if reached.is_some() && reached == stored.map(|s| B256::from(s.prefix.0)) => {
+                            Fields::Match
+                        }
+                        fields => fields,
+                    }
+                });
                 match (verdict, compared) {
                     (Verdict::Matches, Some(Fields::Unread)) => {}
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {
@@ -212,7 +227,8 @@ impl<C: WatchChain> Watcher<'_, C> {
                         warn!(
                             alert = "watch_checkpoint_unauthenticated", seq, posted_root = %root,
                             "the log holds the checkpoint at seq {seq} as a rebuilt link, logged after the copy had \
-                             passed its seq: its fields match the link, and its root and inputs digest are unchecked"
+                             passed its seq: its fields match the link, and the copy could not replay to its seq to \
+                             check its root"
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         if !self.reread.contains(posting) {
@@ -349,6 +365,7 @@ impl<C: WatchChain> Watcher<'_, C> {
             Judged::Checkpoint(seq, root) => postings.contains(&(*seq, *root)),
             Judged::Head(seq, link) => observed.head == Some((*seq, *link)),
         });
+        self.link_roots.retain(|seq| postings.iter().any(|posting| posting.0 == seq));
         self.resolve(open);
         self.settle(observed)
     }

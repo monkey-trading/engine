@@ -339,7 +339,7 @@ impl Replay {
             // its writer's, under a key no other node holds.
             LogEntry::Mac(_) => {}
             LogEntry::Checkpoint(cp) => self.apply_checkpoint(cp)?,
-            LogEntry::Link(link) => self.apply_link(&link.0)?,
+            LogEntry::Link(link) => self.apply_link(link)?,
         }
         Ok(())
     }

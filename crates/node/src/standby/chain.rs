@@ -312,11 +312,12 @@ impl Chain {
             // A rebuilt link is a checkpoint at an earlier seq, whose signature admits its signer as a checkpoint's does,
             // and chains nothing.
             LogEntry::Link(link) => {
-                if link.0.checkpoint.seq > offset.seq {
-                    return Err(not_next(format!("it is a link for seq {}", link.0.checkpoint.seq)));
+                if link.work.checkpoint.seq > offset.seq {
+                    return Err(not_next(format!("it is a link for seq {}", link.work.checkpoint.seq)));
                 }
-                let signer =
-                    admit_checkpoint(&link.0.checkpoint, &self.domain).map_err(|why| not_next(format!("{why:#}")))?;
+                link.verify().map_err(|why| not_next(format!("{why:#}")))?;
+                let signer = admit_checkpoint(&link.work.checkpoint, &self.domain)
+                    .map_err(|why| not_next(format!("{why:#}")))?;
                 self.signers.insert(signer);
                 Ok(Step::Extends(self.link))
             }
@@ -382,7 +383,7 @@ pub(crate) fn spelt(entry: &LogEntry) -> LogEntry {
             }
         }
         LogEntry::Checkpoint(checkpoint)
-        | LogEntry::Link(crate::log::LinkEntry(crate::checkpoints::Work { checkpoint, .. })) => {
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) => {
             checkpoint.signature = respelt(&checkpoint.signature);
             checkpoint.signer = respelt(&checkpoint.signer);
             checkpoint.domain = None;

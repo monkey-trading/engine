@@ -40,7 +40,7 @@ pub(super) struct InputsHeld {
 }
 
 /// Why the inputs hold a checkpoint of `engine`'s state, as the module states, if they do.
-pub(super) fn input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
+pub(in crate::sequencer) fn input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
     if engine.protocol_version() < ProtocolVersion::V121 {
         return None;
     }

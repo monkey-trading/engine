@@ -51,6 +51,8 @@ pub(crate) use seals_ahead::SealsAhead;
 pub use seals_ahead::{ReplayWorkers, SealChecks};
 mod segments;
 pub(crate) use segments::{list_segments, segment_name, segment_seq};
+mod link;
+pub use link::LinkEntry;
 mod local;
 pub(crate) use local::{NotLocal, Pairing, ensure_local};
 mod malformed;
@@ -100,11 +102,6 @@ pub enum LogEntry {
     /// (`sequencer::checkpoints::rebuild`): the signed checkpoint and the custody work at its seq.
     Link(LinkEntry),
 }
-
-/// A rebuilt interval link as the log holds it: the signed checkpoint and the custody work at its seq.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct LinkEntry(pub(crate) crate::checkpoints::Work);
 
 /// A sequenced command and the events applying it produced.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

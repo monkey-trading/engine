@@ -148,7 +148,7 @@ fn rebuilt(node: &mut Node) -> Vec<Work> {
 /// The seqs of the links the node's log holds, in log order.
 fn logged_links(node: &Node) -> Vec<u64> {
     let links = log_entries(&node.dir).into_iter().filter_map(|entry| match entry {
-        LogEntry::Link(link) => Some(link.0.checkpoint.seq),
+        LogEntry::Link(link) => Some(link.work.checkpoint.seq),
         _ => None,
     });
     links.collect()

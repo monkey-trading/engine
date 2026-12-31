@@ -100,6 +100,23 @@ fn the_interval_and_a_ranges_entries_read_from_a_log_on_disk() {
     assert_eq!(prefix, log.prefix(2499), "the range's entries extend the prefix to its end");
 }
 
+/// A rebuilt link, which the log holds after the commands since its seq, gives its interval from a walk that stops right
+/// after its command, with the points it signs.
+#[test]
+fn a_rebuilt_links_interval_is_read_from_the_log() {
+    let dir = scratch_dir("availability-range-link");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2500, 0);
+    log.link(2199, Some(1199));
+    let manifest = log.write(&dir);
+    let found = interval(&dir, &manifest, 2199).unwrap().expect("the link's interval");
+    assert_eq!(seqs(&found.points), [1199, 2199]);
+    assert_eq!(found.v3.prefix, log.prefix(2199));
+    assert!(interval(&dir, &manifest, 2000).unwrap().is_none(), "no checkpoint and no link there");
+}
+
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault
 /// never took included, as the sequencer places them.
 #[test]

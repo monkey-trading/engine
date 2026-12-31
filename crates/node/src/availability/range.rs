@@ -247,7 +247,7 @@ fn checkpoint_at(
             LogEntry::Checkpoint(checkpoint) if offset.seq == seq && checkpoint.seq == seq => {
                 return Ok(fields(checkpoint, false));
             }
-            LogEntry::Link(link) if link.0.checkpoint.seq == seq => return Ok(fields(link.0.checkpoint, true)),
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq => return Ok(fields(link.work.checkpoint, true)),
             _ => {}
         }
     }

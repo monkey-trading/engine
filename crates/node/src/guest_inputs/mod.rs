@@ -150,7 +150,11 @@ fn disputed(logged: &[(Option<u64>, u64, Bound)]) -> BTreeMap<u64, (Option<u64>,
 fn checkpoints(path: &Path) -> anyhow::Result<BTreeMap<u64, (Option<u64>, Bound)>> {
     let (mut logged, mut previous) = (Vec::new(), None);
     visit(path, |entry| {
-        if let LogEntry::Checkpoint(checkpoint) = entry {
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the log holds after the commands since it.
+        let link = matches!(entry, LogEntry::Link(_));
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = entry
+        {
             let (chain_id, vault) =
                 checkpoint.domain.map_or((0, Address::ZERO), |domain| (domain.chain_id, Address::from(domain.vault.0)));
             let release = checkpoint.v3.map(|v3| v3.assignment.release).unwrap_or_default();
@@ -159,7 +163,9 @@ fn checkpoints(path: &Path) -> anyhow::Result<BTreeMap<u64, (Option<u64>, Bound)
                 None => previous,
             };
             logged.push((after, checkpoint.seq, (chain_id, vault, release)));
-            previous = Some(checkpoint.seq);
+            if !link {
+                previous = Some(checkpoint.seq);
+            }
         }
         Ok(())
     })?;

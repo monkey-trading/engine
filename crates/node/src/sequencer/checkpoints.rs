@@ -502,6 +502,7 @@ mod handover;
 pub(crate) use handover::HandoverGate;
 mod hold_back;
 mod inputs;
+pub(in crate::sequencer) use inputs::input_hold;
 mod interval;
 pub(super) mod publish;
 pub(in crate::sequencer) mod rebuild;

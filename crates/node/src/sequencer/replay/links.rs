@@ -14,9 +14,11 @@ use engine_core::types::AccountId;
 
 use crate::checkpoints::Work;
 use crate::log::{Assignment, CheckpointParent, CheckpointV3};
+use crate::sequencer::InputHold;
 use crate::sequencer::replay::Replay;
 
-/// The links a replay takes: one every `max` commands after `anchor`, the last link of the chain, through `through`.
+/// The links a replay takes: one every `max` commands after `anchor`, the main chain's last checkpoint, through
+/// `through`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LinkPlan {
     pub anchor: CheckpointParent,
@@ -24,18 +26,19 @@ pub(crate) struct LinkPlan {
     pub through: u64,
     /// The signer epoch the links sign: the epoch of the key that signs them now, as the store refuses a past one.
     pub epoch: u64,
-    /// The release and generation of the keys in use, and of the sealed keys, for each link's assignment
-    /// (`Assignment::of`).
-    pub keys: Option<(B256, u64)>,
-    pub sealed: Option<(B256, u64)>,
+    /// The assignment the links sign: the one the engine names when they are signed, under the keys that sign them,
+    /// so a fault in a link names the member that holds those keys.
+    pub assignment: Assignment,
 }
 
 impl LinkPlan {
-    /// The seqs of the links the plan takes, oldest first: each is `max` commands after the one before it, the first
-    /// after the anchor, and none past `through`.
+    /// The seqs of the links the plan takes, oldest first: each covers `max` commands after the one before it, the
+    /// first after the anchor, and none is past `through`. With no anchor, the first covers the log's first `max`
+    /// commands, as the store counts them (`CheckpointParent::interval_to`).
     pub(crate) fn boundaries(&self) -> impl Iterator<Item = u64> + '_ {
         let max = self.max.max(1);
-        (1..).map(move |n| self.anchor.seq + n * max).take_while(move |seq| *seq <= self.through)
+        let first = if self.anchor.has_checkpoint { self.anchor.seq + max } else { max - 1 };
+        (0..).map(move |n| first + n * max).take_while(move |seq| *seq <= self.through)
     }
 }
 
@@ -54,6 +57,9 @@ pub(crate) struct TakenLink {
 #[derive(Debug)]
 pub(super) struct Taking {
     plan: LinkPlan,
+    /// What holds a checkpoint near the input proof's allowed lag, which a link is held to as the gate holds a
+    /// checkpoint (`checkpoints::inputs`).
+    inputs: InputHold,
     parent: CheckpointParent,
     next: Option<u64>,
     anchored: bool,
@@ -64,12 +70,12 @@ pub(super) struct Taking {
 
 impl Taking {
     /// A replay's start on `plan`, from a replay that has applied `applied` commands.
-    pub(super) fn new(plan: LinkPlan, applied: u64) -> Self {
+    pub(super) fn new(plan: LinkPlan, inputs: InputHold, applied: u64) -> Self {
         let next = plan.boundaries().next();
         // A replay that starts right after the anchor, from a snapshot at it, took the anchor's state from the
-        // snapshot, whose root its start checked.
-        let anchored = applied == plan.anchor.seq + 1;
-        Self { plan, parent: plan.anchor, next, anchored, taken: Vec::new(), through: None }
+        // snapshot, whose root its start checked; with no anchor, the log's start is it.
+        let anchored = !plan.anchor.has_checkpoint || applied == plan.anchor.seq + 1;
+        Self { plan, inputs, parent: plan.anchor, next, anchored, taken: Vec::new(), through: None }
     }
 
     /// Whether every link of the plan is taken.
@@ -84,10 +90,11 @@ impl Taking {
 }
 
 impl Replay {
-    /// Has this replay take the links of `plan` as it applies the commands at their boundaries (`links`).
-    pub(in crate::sequencer) fn taking_links(&mut self, plan: LinkPlan) {
-        let taking = Taking::new(plan, self.commands);
-        if taking.anchored {
+    /// Has this replay take the links of `plan` as it applies the commands at their boundaries (`links`), each held to
+    /// `inputs` as the gate holds a checkpoint.
+    pub(in crate::sequencer) fn taking_links(&mut self, plan: LinkPlan, inputs: InputHold) {
+        let taking = Taking::new(plan, inputs, self.commands);
+        if taking.anchored && plan.anchor.has_checkpoint {
             self.points.keep(plan.anchor.seq, B256::from(self.command_prefix));
         }
         self.taking = Some(taking);
@@ -114,19 +121,21 @@ impl Replay {
     }
 
     /// Takes what the plan needs after the command at `seq`: at the anchor, its prefix, once the state's root is the
-    /// anchor's; at a boundary, a link over the last link or the anchor.
+    /// anchor's; at a boundary, a link over the last link or the anchor, which the gate would sign there: its custody
+    /// prefix can be captured, and no input counter it holds could be proven stale (`checkpoints::inputs`).
     /// Error cases:
     /// - the replay does not reach the anchor's root, or passes a boundary before the anchor
-    /// - the points since the link's parent cannot be computed
+    /// - the state at a boundary is one the gate withholds a checkpoint of, or its points cannot be computed
     pub(super) fn take_link(&mut self, seq: u64) -> anyhow::Result<()> {
         let Some(mut taking) = self.taking.take() else { return Ok(()) };
         let prefix = B256::from(self.command_prefix);
         let plan = taking.plan;
         // A tree on the replay's root thread comes back to the engine before a root is read from it.
-        if seq == plan.anchor.seq || taking.next == Some(seq) {
+        let at_anchor = plan.anchor.has_checkpoint && seq == plan.anchor.seq;
+        if at_anchor || taking.next == Some(seq) {
             self.roots.take_back(&mut self.engine)?;
         }
-        if seq == plan.anchor.seq {
+        if at_anchor {
             let root = B256::from(self.engine.state_root());
             ensure!(
                 root == plan.anchor.root,
@@ -138,6 +147,13 @@ impl Replay {
         }
         if taking.next == Some(seq) {
             ensure!(taking.anchored, "the replay passed the link at seq {seq} before the anchor");
+            ensure!(
+                Work::can_capture(self.accounting, &self.engine),
+                "the link at seq {seq} would sign a custody prefix that awaits a canonical scan or a finalised frontier"
+            );
+            if let Some(why) = crate::sequencer::checkpoints::input_hold(&self.engine, &taking.inputs) {
+                bail!("the link at seq {seq} would sign input counters a proof could strike: {why}");
+            }
             let root = self.engine.state_root();
             let points = self.points.root(taking.parent, seq, prefix, |at| self.prefix_ring.prefix_at(at))?;
             self.points.keep(seq, prefix);
@@ -146,7 +162,7 @@ impl Replay {
                 stamp: u64::try_from(self.engine.now()).unwrap_or_default(),
                 inputs: self.engine.inputs_digest(),
                 epoch: plan.epoch,
-                assignment: Assignment::of(&self.engine, plan.keys, plan.sealed),
+                assignment: plan.assignment,
                 seal_link: self.tip_link,
                 points,
             };
@@ -178,15 +194,18 @@ impl Replay {
 
 impl Replay {
     /// Applies a rebuilt interval link, which the log holds after the commands since its seq
-    /// (`checkpoints::rebuild`). Its signature and signer are checked as a checkpoint's. So is its prefix, while the
+    /// (`checkpoints::rebuild`). Its signer's signature over its custody work is checked (`LinkEntry::verify`), its
+    /// checkpoint's signature and signer as a checkpoint's are, and a superseded key's link the vault never accepted is
+    /// passed over as such a checkpoint is. So is its prefix, while the
     /// replay still holds the prefix at its seq, and its root when its seq is the last command's. The replay keeps
     /// its prefix, as the points of the checkpoint after it start there; a link is no point, so no counter starts
     /// again. A recovery takes it as outstanding work when it extends the anchor or an outstanding checkpoint.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
     /// - its signature, domain or signer fails its check, or its prefix or root differs from the replay's
-    pub(super) fn apply_link(&mut self, work: &Work) -> anyhow::Result<()> {
-        let cp = &work.checkpoint;
+    pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
+        link.verify()?;
+        let (work, cp) = (&link.work, &link.work.checkpoint);
         let (Some(parent), Some(v3)) = (cp.parent, cp.v3.as_ref()) else {
             bail!("the interval link at seq {} is no v3 checkpoint", cp.seq)
         };
@@ -205,9 +224,13 @@ impl Replay {
                 cp.seq
             );
         }
+        // A link a key the vault moved past signed and the vault never accepted is passed over, as such a checkpoint
+        // is (`superseded_checkpoint`): it can never be posted, and nothing is signed over it.
+        let mut superseded = false;
         if self.trusted_signer.is_some_and(|trusted| trusted != signer) {
             match self.authorities.get(&cp.seq) {
                 Some(authority) => authority.verify(cp)?,
+                None if self.superseded(signer) => superseded = true,
                 None => bail!("interval link signer differs from trusted recovery authority"),
             }
         }
@@ -228,7 +251,7 @@ impl Replay {
         }
         self.points.keep(cp.seq, v3.prefix);
         // A recovery takes the link as it takes a checkpoint entry over the anchor or an outstanding checkpoint.
-        if let Some(origin) = self.recovery_origin
+        if let Some(origin) = self.recovery_origin.filter(|_| !superseded)
             && (!origin.has_checkpoint || cp.seq > origin.seq)
         {
             let extends = parent == origin

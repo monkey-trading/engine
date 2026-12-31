@@ -146,7 +146,7 @@ fn signed_by(entry: &LogEntry, domain: CheckpointDomain, signers: &BTreeSet<Acco
     match entry {
         LogEntry::Command(_) => Ok(()),
         LogEntry::Checkpoint(checkpoint)
-        | LogEntry::Link(crate::log::LinkEntry(crate::checkpoints::Work { checkpoint, .. })) => {
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) => {
             crate::checkpoints::signature::verify_domain(checkpoint, domain)?;
             let signer: AccountId = checkpoint.signer.parse().context("the checkpoint's signer")?;
             anyhow::ensure!(

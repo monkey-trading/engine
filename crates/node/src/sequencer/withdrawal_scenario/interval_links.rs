@@ -30,7 +30,15 @@ const CAP: u64 = 8;
 pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
     let (tolerance, window, cap, young, holds, _) =
         crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
-    let mut node = Node::start_with("interval-links", (tolerance, window, cap, young, holds, CAP), |_| Ok(())).await?;
+    // With daily snapshots, as a release runs, so the rebuild starts from the day's first checkpoint's snapshot.
+    let snapshots = |cfg: &mut Value| {
+        let dir = cfg["node"]["log_dir"].as_str().map(std::path::Path::new).and_then(std::path::Path::parent);
+        let dir = dir.context("the node's dir")?.join("daily-snapshots");
+        cfg["daily_snapshots"] = json!({ "dir": dir.to_string_lossy() });
+        Ok(())
+    };
+    let terms = (tolerance, window, cap, young, holds, CAP);
+    let mut node = Node::start_with("interval-links", terms, snapshots).await?;
     let trader = User::new(1)?;
     node.chain.deposit(trader.address(), 100, false).await?;
     node.client.declare(&trader).await?;
@@ -81,7 +89,7 @@ pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
     .await
     .context("the restarted node sequenced nothing past the interval's end")??;
     std::fs::remove_file(&withhold)?;
-    let linked = |entry: &LogEntry| matches!(entry, LogEntry::Link(link) if link.0.checkpoint.seq == boundary);
+    let linked = |entry: &LogEntry| matches!(entry, LogEntry::Link(link) if link.work.checkpoint.seq == boundary);
     timeout(LOADED_WAIT, async {
         while !entries(&log)?.iter().any(linked) {
             sleep(Duration::from_millis(100)).await;
@@ -98,6 +106,10 @@ pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
     );
     let text = std::fs::read_to_string(node.dir.join("node.log"))?;
     ensure!(text.contains("interval_links_rebuilding"), "the node paged no interval_links_rebuilding");
+    ensure!(
+        text.contains("rebuild goes on from the daily snapshot"),
+        "the rebuild did not start from a daily snapshot"
+    );
     println!(
         "PASS: after a restart past the cap, the node rebuilt the link at seq {boundary}, logged it, and it posts"
     );
@@ -107,7 +119,19 @@ pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
     let payout = stream.payout(trader.account, 10).await?;
     pay(&node, &payout).await?;
     replay(&node)?;
+    // As `engine replay` checks a published log's links: the root and prefix its commands give at the link's seq.
+    ensure!(
+        crate::replay_audit::links::check(&log)? == 1,
+        "the log holds one rebuilt link, checked against its commands"
+    );
     node.stop().await?;
     println!("PASS: the withdrawal approved before the stop pays, and the log with its link replays");
+
+    // The vault has finalized the checkpoint over the link: a start's signed chain from the vault's anchor runs
+    // through the link, which the log holds after the commands since its seq.
+    node.restart().await?;
+    node.client.wait_balance(&trader, "90").await?;
+    node.stop().await?;
+    println!("PASS: a restart over a finalized link starts");
     Ok(())
 }

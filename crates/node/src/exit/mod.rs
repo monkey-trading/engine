@@ -156,46 +156,85 @@ pub(crate) fn engine_at_checkpoint(path: &Path, seq: u64) -> anyhow::Result<Engi
     engine_and_checkpoint(path, seq).map(|(engine, _)| engine)
 }
 
-/// `engine_at_checkpoint`, with the checkpoint entry.
+/// `engine_at_checkpoint`, with the checkpoint: its entry at `seq`, or else a rebuilt link at `seq`, which the log
+/// holds after the commands since it (`LogEntry::Link`), its root reproduced once the commands through `seq` apply.
 /// Error cases:
 /// - see `engine_at_checkpoint`
 pub(crate) fn engine_and_checkpoint(path: &Path, seq: u64) -> anyhow::Result<(Engine, Checkpoint)> {
     let found = fs::metadata(path).with_context(|| format!("no readable log at {}", path.display()))?;
+    if let Some(reached) = engine_through(path, found.is_dir(), seq, None)? {
+        return Ok(reached);
+    }
+    let link = link_at(path, found.is_dir(), seq)?
+        .with_context(|| format!("{} holds no checkpoint at seq {seq}", path.display()))?;
+    engine_through(path, found.is_dir(), seq, Some(link))?
+        .with_context(|| format!("{} ends before seq {seq}", path.display()))
+}
+
+/// The engine through the checkpoint at `seq` in the log at `path`, a directory when `dir`, with that checkpoint: its
+/// entry, or `link`, the rebuilt link at `seq`, whose root the state after the command at `seq` must have. `None` when
+/// the log holds neither.
+/// Error cases:
+/// - the log cannot be read, a command fails to apply, or the commands do not reproduce the checkpoint's root
+fn engine_through(
+    path: &Path,
+    dir: bool,
+    seq: u64,
+    link: Option<Checkpoint>,
+) -> anyhow::Result<Option<(Engine, Checkpoint)>> {
     let mut engine = Engine::new();
     let mut reached = None;
     let mut visit = |entry: LogEntry| {
-        match entry {
+        let checkpoint = match entry {
             LogEntry::Command(command) => {
                 let at = command.sequenced.seq;
                 engine.apply(&command.sequenced).with_context(|| format!("command at seq {at} does not apply"))?;
-            }
-            LogEntry::Checkpoint(cp) if cp.seq == seq => {
-                ensure!(engine.last_seq() == Some(seq), "checkpoint for seq {seq} found after {:?}", engine.last_seq());
-                let root = format!("0x{}", hex::encode(engine.state_root()));
-                if root != cp.root {
-                    bail!("the log's root at seq {seq} is {}, its commands give {root}", cp.root);
+                match &link {
+                    Some(link) if at == seq => link.clone(),
+                    _ => return Ok(()),
                 }
-                reached = Some(cp);
-                // The suffix past the requested checkpoint cannot change its root; stop before a
-                // torn write there blocks proofs the complete prefix supports.
-                return Err(log::Stop.into());
             }
-            _ => {}
+            LogEntry::Checkpoint(cp) if cp.seq == seq && link.is_none() => cp,
+            _ => return Ok(()),
+        };
+        ensure!(engine.last_seq() == Some(seq), "checkpoint for seq {seq} found after {:?}", engine.last_seq());
+        let root = format!("0x{}", hex::encode(engine.state_root()));
+        if root != checkpoint.root {
+            bail!("the log's root at seq {seq} is {}, its commands give {root}", checkpoint.root);
         }
-        Ok(())
+        reached = Some(checkpoint);
+        // The suffix past the requested checkpoint cannot change its root; stop before a torn write there blocks
+        // proofs the complete prefix supports.
+        Err(log::Stop.into())
     };
+    read(path, dir, &mut visit)?;
+    Ok(reached.map(|checkpoint| (engine, checkpoint)))
+}
+
+/// The rebuilt link at `seq` the log at `path` holds, a directory when `dir`, if any.
+/// Error cases:
+/// - the log cannot be read
+fn link_at(path: &Path, dir: bool, seq: u64) -> anyhow::Result<Option<Checkpoint>> {
+    let mut found = None;
+    read(path, dir, &mut |entry: LogEntry| match entry {
+        LogEntry::Link(link) if link.work.checkpoint.seq == seq => {
+            found = Some(link.work.checkpoint);
+            Err(log::Stop.into())
+        }
+        _ => Ok(()),
+    })?;
+    Ok(found)
+}
+
+/// Reads the log at `path`, a directory when `dir`, into `visit`, which may stop it early (`log::Stop`).
+/// Error cases:
+/// - the log cannot be read or fails its manifest check, or `visit` fails
+fn read(path: &Path, dir: bool, visit: &mut dyn FnMut(LogEntry) -> anyhow::Result<()>) -> anyhow::Result<()> {
     let stopped = |error: &anyhow::Error| error.chain().any(|cause| cause.is::<log::Stop>());
-    match if found.is_dir() {
-        SegmentedLog::open(path, &mut visit).map(|_| ())
-    } else {
-        log::read_file(path, &mut visit)
-    } {
-        Ok(()) => {}
-        Err(error) if stopped(&error) => {}
-        Err(error) => return Err(error),
+    match if dir { SegmentedLog::open(path, visit).map(|_| ()) } else { log::read_file(path, visit) } {
+        Err(error) if !stopped(&error) => Err(error),
+        _ => Ok(()),
     }
-    let checkpoint = reached.with_context(|| format!("{} holds no checkpoint at seq {seq}", path.display()))?;
-    Ok((engine, checkpoint))
 }
 
 /// The calls that exit `account`: start the exit, register its equity, approvals, queued requests
