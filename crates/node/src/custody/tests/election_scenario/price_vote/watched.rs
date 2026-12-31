@@ -1,4 +1,5 @@
-//! The dev scenario of the watcher's quote check with the price vote, which `scripts/dev-watch-quotes.sh` runs.
+//! This module holds the dev scenario of the watcher's quote check with the price vote, which
+//! `scripts/dev-watch-quotes.sh` runs.
 //!
 //! The scenario runs on the price vote scenario's stage. That stage is an Anvil chain whose vault names a `PriceVote`
 //! over a bond escrow, with three stakers at 50:30:20 that each run the voter that `engine vote` runs. A dev node posts

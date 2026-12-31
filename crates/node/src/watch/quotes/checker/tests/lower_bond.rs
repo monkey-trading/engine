@@ -1,6 +1,6 @@
-//! Tests of a price bond below the one that the watcher read. The vote rejects a challenge only when the bond is above
-//! the challenge's `maxBond`. A lower bond therefore lets the challenge go out unchanged, and lets a stored challenge
-//! go out again.
+//! These tests cover a price bond below the one that the watcher read. The vote rejects a challenge only when the bond
+//! is above the challenge's `maxBond`. A lower bond therefore lets the challenge go out unchanged, and lets a stored
+//! challenge go out again.
 
 use super::*;
 use crate::watch::quotes::nonces::{Kind, RESEND_MS};

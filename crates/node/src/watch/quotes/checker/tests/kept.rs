@@ -1,4 +1,4 @@
-//! Tests of the challenger's stored transactions. They check:
+//! These tests cover the challenger's stored transactions. They check:
 //!
 //! - that a transaction that cannot be saved stops the poll before it is sent;
 //! - that a transaction that holds the others back is replaced by a transfer of nothing once its challenge does not

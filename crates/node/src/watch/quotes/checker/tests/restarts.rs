@@ -1,5 +1,5 @@
-//! Tests of what the check stores and reads back across a restart, and of what waits for its window. They also check
-//! how many suspects and unrecorded sources the check stores, and the vote that it reads.
+//! These tests cover what the check stores and reads back across a restart, and what waits for its window. They also
+//! check how many suspects and unrecorded sources the check stores, and the vote that it reads.
 
 use engine_core::price::SourceQuote;
 

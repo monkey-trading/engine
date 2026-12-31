@@ -1,4 +1,4 @@
-//! The scenario's stand-ins for Kraken.
+//! This module serves the scenario's stand-ins for Kraken.
 //!
 //! Loopback stand-ins serve Kraken's book stream, one for the node and one for the watcher. Another serves Kraken's
 //! published trades. All of them draw from one true price of each market at each time. The node's stream carries the

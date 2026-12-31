@@ -1,5 +1,5 @@
-//! Tests of the `[quotes]` section. They check the section's checks at load, and that the challenger's account stays
-//! apart from the other senders' accounts.
+//! These tests cover the `[quotes]` section. They check the section's checks at load, and that the challenger's account
+//! stays apart from the other senders' accounts.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

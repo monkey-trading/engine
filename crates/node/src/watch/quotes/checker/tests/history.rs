@@ -1,5 +1,5 @@
-//! Tests that the published histories are read in turn, one read per venue at a time, on tasks of their own. They
-//! check:
+//! These tests cover the reads of the published histories, which run in turn, one read per venue at a time, on tasks
+//! of their own. They check:
 //!
 //! - that reads that keep failing ahead of a suspect still leave it its turn;
 //! - that a quote far outside the record is read ahead of a flood of quotes near its edge, and takes the place of one

@@ -1,4 +1,4 @@
-//! Tests of the quote check against a fake `PriceVote` and checkpoint store. They check:
+//! These tests run the quote check against a fake `PriceVote` and checkpoint store. They check:
 //!
 //! - each suspect's course through a covering checkpoint that is missing, past its window, already challenged or open;
 //! - that only the checkpoints that the judge agreed, at their root and prefix, cover a suspect, while any checkpoint
@@ -6,7 +6,9 @@
 //! - that the bond is approved before a challenge, and that a refusal is warned of and resolved;
 //! - that a challenge is sent only while the latest block holds its rule set and checkpoint, and is counted once it
 //!   went out;
-//! - that the vote's refusal of a challenge naming a rule set or bond that is not current is judged again, not paged;
+//! - that after a refusal for a new rule set, the quote is judged again, and the refusal is not paged;
+//! - that after a refusal for a bond above the one read, the higher bond is approved and the quote is challenged
+//!   again, and the refusal is not paged;
 //! - one challenge a poll, and one challenge a checkpoint at a time;
 //! - that a challenge that disappears is made again, and one whose vote ended is let go;
 //! - that a new rule set judges a suspect again, and that a poll that cannot read the rule set checks nothing;

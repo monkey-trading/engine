@@ -1,7 +1,7 @@
-//! Tests of the log lines that an operator reads to pick a quote to challenge by hand. Each line carries a `rules`
-//! field. The field is the version of the rule set that judged the quote, which a challenge of the quote must name. A
-//! quote that another rule set judges false again logs its false line again, under the new version. The lines for a
-//! challenge that is not sent, or that reverts, say what the next poll does.
+//! These tests cover the log lines that an operator reads to pick a quote to challenge by hand. Each line carries a
+//! `rules` field. The field is the version of the rule set that judged the quote, which a challenge of the quote must
+//! name. A quote that another rule set judges false again logs its false line again, under the new version. The lines
+//! for a challenge that is not sent, or that reverts, say what the next poll does.
 
 use super::*;
 use crate::log::LogEntry;

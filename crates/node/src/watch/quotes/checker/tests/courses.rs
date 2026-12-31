@@ -1,5 +1,5 @@
-//! Tests of a suspect's course. They check the course by where the suspect's covering checkpoint stands, and by what
-//! the rule set and the copy say before the suspect is challenged.
+//! These tests check a suspect's course, by where the suspect's covering checkpoint stands, and by what the rule set
+//! and the copy say before the suspect is challenged.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;

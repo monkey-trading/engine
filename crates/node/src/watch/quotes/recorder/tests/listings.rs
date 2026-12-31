@@ -1,4 +1,4 @@
-//! Tests that the private engine's listings follow the trading server's.
+//! These tests check that the private engine's listings follow the trading server's.
 //!
 //! Each of these events has every market listed afresh from its newest spec:
 //!

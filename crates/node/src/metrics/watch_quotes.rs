@@ -1,4 +1,5 @@
-//! The log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`), labelled by market.
+//! This module defines the log watcher's metrics for its check of the trading server's venue quotes (`watch::quotes`),
+//! labelled by market.
 
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;

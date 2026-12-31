@@ -1,4 +1,4 @@
-//! Tests of the alerts, which are raised at every poll while their cause stands. They check:
+//! These tests cover the alerts, which are raised at every poll while their cause stands. They check:
 //!
 //! - that the alerts are raised by market and source, and raised again after a restart;
 //! - that a page that the copy does not bear out is let go without a challenger;

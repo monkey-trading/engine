@@ -1,5 +1,5 @@
-//! What the scenario builds around the watcher. That is the venue connections that the node and the watcher open, the
-//! watcher's config, and the copy that its base check follows.
+//! This module builds the parts of the scenario around the watcher. They are the venue connections that the node and
+//! the watcher open, the watcher's config, and the copy that its base check follows.
 
 use std::path::Path;
 use std::sync::Arc;

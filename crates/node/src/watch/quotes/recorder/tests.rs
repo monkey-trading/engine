@@ -1,5 +1,5 @@
-//! Tests of the recorder against a loopback venue. They check the mids that it records and when, the series that it
-//! declares, and the connections that it leaves unopened. They also check the listings that its engine accepts. The
+//! These tests run the recorder against a loopback venue. They check the mids that it records and when, the series that
+//! it declares, and the connections that it leaves unopened. They also check the listings that its engine accepts. The
 //! tests of a rejected relisting and of a rolled-off front are in `listings`.
 
 use std::path::Path;

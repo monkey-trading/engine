@@ -1,4 +1,4 @@
-//! Tests of the challenges. They check:
+//! These tests cover the challenges. They check:
 //!
 //! - that the bond is approved first;
 //! - that a refusal is warned of and resolved;

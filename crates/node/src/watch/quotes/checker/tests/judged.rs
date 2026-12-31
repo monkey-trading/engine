@@ -1,4 +1,4 @@
-//! Tests of the checkpoints in which a suspect is covered and challenged. They check:
+//! These tests cover the checkpoints in which a suspect is covered and challenged. They check:
 //!
 //! - that only the checkpoints that the judge agreed, at the root and prefix that the store holds, cover a suspect;
 //! - that such a checkpoint is stored across a restart, from the poll at which the judge agrees it;

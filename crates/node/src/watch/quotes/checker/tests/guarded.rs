@@ -1,4 +1,4 @@
-//! Tests of the vote's guard on a challenge.
+//! These tests cover the vote's guard on a challenge.
 //!
 //! Each challenge names the rule set that judged its quote. It also names the price bond, read and approved, as the
 //! most that it pays. The vote rejects the challenge once another rule set is current (`RulesChanged`), or once the

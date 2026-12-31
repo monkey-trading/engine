@@ -1,4 +1,4 @@
-//! Tests of what the judge tells the quote check. They check:
+//! These tests cover what the judge tells the quote check. They check:
 //!
 //! - each posting that matches the copy, at the prefix that the store holds for it, in a block final or not;
 //! - each posting that does not match, and each that the judge cannot judge yet, with the last finding standing;

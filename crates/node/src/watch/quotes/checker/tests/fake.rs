@@ -1,4 +1,5 @@
-//! The fake `PriceVote`, bond escrow, USDC and vault checkpoint store that the quote check's tests run against.
+//! This module provides the fake `PriceVote`, bond escrow, USDC and vault checkpoint store that the quote check's
+//! tests run against.
 
 use alloy::consensus::{Transaction, TxEnvelope};
 use alloy::eips::Decodable2718;
