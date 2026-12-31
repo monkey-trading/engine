@@ -19,9 +19,9 @@
 //!
 //! Games replay on blocking threads, and a game waits for the replay another game runs to the same claims or command.
 //! The store is therefore shared behind locks, not owned by one task. At most `replays_at_once` replays run at once,
-//! each holding an engine. Many games at once therefore take a bounded share of the server's cores and memory. A game
-//! also holds up to two engines while it computes the claims inside its command, the one its replay returns and a copy
-//! of it, which the security model states.
+//! each holding an engine. The follower's pass and the claims a game computes inside an opening or an answer take a
+//! place among them too. A game also holds up to two engines while it computes an opening's claims, the one its replay
+//! returns and a copy of it, which the security model states.
 //!
 //! The states come from the host's files: the log and the daily snapshots. Each round's check that the copy stands at
 //! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
@@ -51,17 +51,18 @@ const CLAIM_SETS: usize = 256;
 /// The most commands whose replay is ordered: 256, far more than the 16 games that play at once narrow to. The lowest
 /// goes first.
 const ORDERED_COMMANDS: usize = 256;
-/// The most replays that run at once on a server with many cores: four, one for each game of a challenge.
+/// The most replays that run at once on a server with many cores: four.
 const MOST_REPLAYS: usize = 4;
 /// The cores a server keeps for its sequencer, its stats worker and its root worker: two.
 const CORES_KEPT: usize = 2;
 
 /// Returns how many replays may run at once on a server with `cores` cores: the cores less `CORES_KEPT`, and at most
-/// `MOST_REPLAYS`, but at least one. Each replay holds an engine and a core. The follower's pass and the claims a game
-/// computes inside its command count too.
+/// `MOST_REPLAYS`, but at least one. Each replay holds an engine and a core. The follower's pass, and the claims a game
+/// computes inside an opening and an answer, count too. A place is never held while a command's lock is taken.
 pub(crate) fn replays_at_once(cores: usize) -> usize {
     cores.saturating_sub(CORES_KEPT).clamp(1, MOST_REPLAYS)
 }
+
 /// How often a follower passes over its log. A pass reads the log's last segment again. A few seconds behind the log is
 /// far less than a checkpoint interval.
 pub(crate) const FOLLOW_EVERY: Duration = Duration::from_secs(5);

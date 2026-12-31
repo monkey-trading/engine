@@ -13,11 +13,11 @@
 //! `replay_states_log_changed` once for each, and follows on past it, storing no state there.
 //!
 //! The base is the host's file too. On the trading server it is a daily snapshot; on the watcher it is a state the
-//! follower stored before. A base is taken as the one that is false when the log does not reach it, when the log's next
-//! command does not apply to it, or, on a follower that checks roots, when its replay misses the root of the first
-//! checkpoint entry past it. The
-//! follower refuses it, so games refuse it too, and starts again from an older base. A false base pages nothing, as
-//! the daily snapshots include those of a history the log was cut back from, which miss honestly.
+//! follower stored before. A base is false when the log's next command does not apply to it, or, on a follower that
+//! checks roots, when its replay misses the root of the first checkpoint entry past it. The follower refuses it, so
+//! games refuse it too, and starts again from an older base. A false base pages nothing, as the daily snapshots include
+//! those of a history the log was cut back from, which miss honestly. A base that the log does not reach is not false:
+//! the follower starts again from an older base for that start, and refuses nothing.
 //!
 //! A log cut back under the follower pages nothing, as the node cuts its own log too: a member cuts a failed
 //! operator's provisional tail, and a promotion cuts its copy.
@@ -71,9 +71,12 @@ enum Passed {
     Replaced,
     /// The root at a checkpoint entry is not the entry's.
     WrongRoot(u64),
-    /// The base, at the position named, does not reach the root of the first checkpoint entry past it, the log's next
-    /// command does not apply to it, or the log does not reach it.
+    /// The base, at the position named, does not reach the root of the first checkpoint entry past it, or the log's next
+    /// command does not apply to it.
     WrongBase(u64),
+    /// The log does not reach the base at the position named, as a copy still being taken, or one cut back below a daily
+    /// snapshot. The base is not false, so nothing refuses it.
+    Unreached(u64),
     /// What owns the follower stopped.
     Stopped,
 }
@@ -139,8 +142,8 @@ impl Follower {
     ///
     /// The store forgets its states when the log no longer holds the last command applied as it was. It also forgets
     /// them when the follower checks roots and a root is not its entry's. Either way the pass starts again from the
-    /// follower's base, and that pass follows on past every false root. A base that the log does not reach, that misses
-    /// the first checkpoint past it, or whose next command does not apply, gives way to an older one.
+    /// follower's base, and that pass follows on past every false root. A base that the log does not reach, that
+    /// misses the first checkpoint past it, or whose next command does not apply, gives way to an older one.
     /// Error cases:
     /// - the log cannot be read or a line does not parse, as while its last line is still being written
     /// - a command is missing, or a state does not encode
@@ -154,6 +157,13 @@ impl Follower {
                 Passed::Followed | Passed::Stopped => return Ok(self.applied()),
                 // Each false base found takes an older one, down to the log's first command, so this ends. A false base
                 // pages nothing: the snapshots include those of a history the log was cut back from, which miss honestly.
+                // A log that does not reach a base is no proof against it, so the base is skipped for this start only.
+                Passed::Unreached(at) => {
+                    debug!(at, "the log does not reach a replay dispute base: following from an older one");
+                    self.below = Some(at);
+                    self.at = None;
+                    continue;
+                }
                 Passed::WrongBase(at) => {
                     warn!(at, "a replay dispute base is false: following from an older one");
                     // Games refuse it too.
@@ -209,11 +219,11 @@ impl Follower {
         if at.last.is_none()
             && let Some(before) = at.applied.checked_sub(1)
         {
-            // A log that does not reach the base, as one cut back below a snapshot of the history it dropped, makes
-            // the base false for it.
+            // A log that does not reach the base, as one cut back below a snapshot or one still being taken, gives
+            // way to an older base for this start.
             let Some(digest) = command_at(&self.log, before)? else {
                 debug!(base, "the log holds no command at seq {before}, the last before the base");
-                return Ok(Passed::WrongBase(base));
+                return Ok(Passed::Unreached(base));
             };
             at.last = Some(digest);
         }
@@ -380,49 +390,24 @@ fn command_at(log: &LogClaims, seq: u64) -> anyhow::Result<Option<[u8; 32]>> {
 
 #[cfg(test)]
 mod stalled_tests {
-    use std::io::Write;
     use std::path::Path;
-    use std::sync::Mutex;
-
-    use tracing_subscriber::fmt::MakeWriter;
 
     use super::*;
+    use crate::test_support::capture_alerts_and_resolutions;
 
-    /// A writer that keeps what the subscriber logs.
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
+    /// Runs `passes` through a new follower, and returns whether each raised the alert and how many resolved it.
+    fn run(passes: &[bool]) -> (Vec<bool>, usize) {
+        let (_guard, _alerts, mut resolved) = capture_alerts_and_resolutions();
+        let mut follower = Follower::new(LogClaims::new(Path::new("none")), Arc::new(States::new(1)));
+        let raised = passes
+            .iter()
+            .map(|&ok| follower.failed_enough(&if ok { Ok(0) } else { Err(anyhow::anyhow!("failed")) }))
+            .collect();
+        let mut resolutions = 0;
+        while resolved.try_recv().is_ok() {
+            resolutions += 1;
         }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl MakeWriter<'_> for Captured {
-        type Writer = Self;
-
-        fn make_writer(&self) -> Self {
-            self.clone()
-        }
-    }
-
-    /// Runs `passes` through a new follower and returns what each returned for `failed_enough`, and what was logged.
-    fn run(passes: &[bool]) -> (Vec<bool>, String) {
-        let captured = Captured::default();
-        let subscriber = tracing_subscriber::fmt().with_writer(captured.clone()).with_ansi(false).finish();
-        let raised = tracing::subscriber::with_default(subscriber, || {
-            let mut follower = Follower::new(LogClaims::new(Path::new("none")), Arc::new(States::new(1)));
-            passes
-                .iter()
-                .map(|&ok| follower.failed_enough(&if ok { Ok(0) } else { Err(anyhow::anyhow!("failed")) }))
-                .collect()
-        });
-        (raised, String::from_utf8(captured.0.lock().unwrap().clone()).unwrap())
+        (raised, resolutions)
     }
 
     /// Ten failed passes in a row raise the alert once, and the next pass that follows resolves it once.
@@ -431,18 +416,16 @@ mod stalled_tests {
         let mut passes = vec![true];
         passes.extend([false; 10]);
         passes.extend([true, true]);
-        let (raised, log) = run(&passes);
+        let (raised, resolutions) = run(&passes);
         assert_eq!(raised.iter().filter(|raised| **raised).count(), 1);
         assert!(raised[10], "raised at the tenth failure");
-        assert_eq!(log.matches("alert_resolved").count(), 2, "the first pass and the one after the run: {log}");
+        assert_eq!(resolutions, 2, "the first pass of the process and the first after the run");
     }
 
     /// A restarted process's first good pass resolves an alert the last process left open, though it failed none.
     #[test]
     fn a_new_process_resolves_on_its_first_good_pass_only() {
-        let (_, log) = run(&[true, true, true]);
-        assert_eq!(log.matches("alert_resolved").count(), 1, "{log}");
-        let (_, log) = run(&[false, true]);
-        assert_eq!(log.matches("alert_resolved").count(), 1, "{log}");
+        assert_eq!(run(&[true, true, true]).1, 1);
+        assert_eq!(run(&[false, true]).1, 1);
     }
 }

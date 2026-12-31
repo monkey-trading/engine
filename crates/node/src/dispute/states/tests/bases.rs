@@ -112,8 +112,8 @@ fn a_false_base_is_found_at_its_first_checkpoint_on_a_later_pass() {
     assert_honest(&states, next, &root);
 }
 
-/// A daily snapshot past the end of a log cut back below it gives way to an older base: the log holds the history the
-/// snapshot came from no longer.
+/// A daily snapshot past the end of a log, as one cut back below it, gives way to an older base for that start. The
+/// snapshot is not refused, because the log may reach it later.
 #[test]
 fn a_snapshot_past_a_cut_log_gives_way_to_an_older_base() {
     let (checkpoints, _) = super::checkpoints();
@@ -132,7 +132,7 @@ fn a_snapshot_past_a_cut_log_gives_way_to_an_older_base() {
     let states = Arc::new(States::new(usize::MAX));
     let mut follower = Follower::new(LogClaims::new(&path).with_snapshots(Some(dir)), states.clone()).checking_roots();
     assert_eq!(follower.pass().unwrap(), at - 2, "followed the cut log from an older base");
-    assert!(states.refused(at), "the snapshot past the log refused");
+    assert!(!states.refused(at), "the snapshot past the log is not refused: the log may reach it later");
 }
 
 // ── Helpers ──
