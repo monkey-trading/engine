@@ -85,8 +85,8 @@ impl QuotesSection {
     /// - The node config cannot be read, or its `[feeds.venues]` fails the node's check (`vote::config::load_venues`).
     /// - A key's file name is empty.
     /// - No connection of the node config opens under the keys given.
-    /// - A connection that opens is of a venue whose published history the second check reads, and `sources` has no
-    ///   section for it.
+    /// - A connection that opens is of Coinbase, Kraken, Massive or Alpaca, and `sources` has no section for its venue.
+    ///   The second check reads the published history of these four venues only.
     /// - A history source's origin has a path, or is not HTTPS. Loopback HTTP passes only with `allow_mock`.
     pub(crate) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
         ensure!(!self.price_vote.is_zero(), "quotes.price_vote is the zero address");
@@ -101,8 +101,9 @@ impl QuotesSection {
             "quotes.keys gives no key that a connection of quotes.node_config names, so none opens: add the keys of \
              at least one"
         );
-        // A recorded source with no history to check it against could never be confirmed. A quote of it that the
-        // record finds outside its tolerance would then go unchallenged.
+        // The second check needs a section for each venue whose history it can read. A venue that it cannot read, such
+        // as Bitstamp, CME or TraderMade, needs none. A quote from such a venue that the record finds outside its
+        // tolerance counts as unchecked. It is never paged or challenged.
         for conn in venues.connections.iter().filter(|conn| opened.contains(&conn.venue.name())) {
             let venue = conn.venue.name();
             let Some(section) = Sources::section(conn.venue) else { continue };

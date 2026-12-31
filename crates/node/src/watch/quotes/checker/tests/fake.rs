@@ -11,6 +11,9 @@ pub(super) struct Fake {
     pub(super) rules: Mutex<(u64, u16)>,
     /// The current rule set's version at the latest block. When it is `None`, the version at the poll's block applies.
     pub(super) latest_rules: Mutex<Option<u64>>,
+    /// The window in seconds and crypto's tolerance in basis points that the rule set gives at the latest block. When
+    /// it is `None`, the poll block's terms apply. A reorganisation can put such other terms under the same version.
+    pub(super) latest_terms: Mutex<Option<(u32, u16)>>,
     /// The price bond at the poll's block. `latest_bond` is the bond at the latest block, when that bond differs.
     pub(super) bond: Mutex<u64>,
     pub(super) latest_bond: Mutex<Option<u64>>,
@@ -86,6 +89,7 @@ impl Default for Fake {
         Self {
             rules: Mutex::new((1, 15)),
             latest_rules: Mutex::new(None),
+            latest_terms: Mutex::new(None),
             bond: Mutex::new(BOND),
             latest_bond: Mutex::new(None),
             next_rules: Mutex::new(None),
@@ -257,7 +261,9 @@ impl AvailabilityChain for Fake {
             let latest = *self.latest_rules.lock().unwrap();
             U256::from(latest.filter(|_| at == LATEST).unwrap_or(version)).abi_encode()
         } else if rulesOfCall::abi_decode(&data).is_ok() {
-            let window = *self.window.lock().unwrap();
+            let terms = (*self.window.lock().unwrap(), crypto);
+            let latest = (*self.latest_terms.lock().unwrap()).filter(|_| at == LATEST);
+            let (window, crypto) = latest.unwrap_or(terms);
             RuleSet { window, toleranceBps: [5, 10, 10, 10, 10, 10, 10, crypto] }.abi_encode()
         } else if challengeCountCall::abi_decode(&data).is_ok() {
             U256::from(*self.ids.lock().unwrap()).abi_encode()

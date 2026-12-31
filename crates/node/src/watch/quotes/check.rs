@@ -1,4 +1,4 @@
-//! The two checks of a logged quote, each made under `PriceVote`'s current rule set.
+//! This module makes the two checks of a logged quote, each under `PriceVote`'s current rule set.
 //!
 //! A rule set gives each quote a window, which spans a number of seconds on either side of the quote's time. The rule
 //! set also gives each asset class a tolerance, in basis points. A quote's tolerance is the one for its market's asset
@@ -13,11 +13,19 @@
 //! it. The first check also measures each quote's distance from the book that the record gives at the quote's time.
 //! The checker counts that distance in the `engine_watch_quote*` metrics.
 //!
-//! A quote that the first check finds outside is a suspect. A suspect stores the asset class that it was judged under.
-//! A later rule set judges the suspect again by that class (`rebase`). When the checked copy that holds the quote gives
-//! its market another asset class, the suspect is judged again under that class (`reclass`). When either moves the
-//! suspect's window or tolerance, the earlier verdicts do not stand. The suspect's `paged` and `refused` flags are then
-//! cleared, and they stay clear until both checks find the suspect false again.
+//! A quote that the first check finds outside is a suspect. A suspect stores the asset class that it was judged under,
+//! and its window and tolerance.
+//!
+//! At every poll, the current rule set gives the suspect a window and a tolerance by that class (`rebase`). The earlier
+//! verdicts stand while the window and the tolerance stay the same, whatever the rule set's version. A new rule set
+//! therefore clears them only when it moves the window or the tolerance. The same version with other terms also clears
+//! them. A reorganisation of the chain can put other terms under the same version.
+//!
+//! The checked copy that holds the quote can give its market another asset class. The suspect is then judged again
+//! under that class (`reclass`). A class change always clears the earlier verdicts.
+//!
+//! Clearing the verdicts clears the suspect's `paged` and `refused` flags. They stay clear until both checks find the
+//! suspect false again.
 //!
 //! This module only judges. The checker (`checker`) reads the published history, follows each suspect and sends the
 //! challenges.
@@ -129,6 +137,11 @@ pub(crate) struct Progress {
     /// rule set moves first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ends: Option<Deferred>,
+    /// The version of the rule set that the last false-quote line named (`alerts::page`). It is `None` until that line
+    /// is first logged. A paged suspect whose current version differs logs the line again, once the copy confirms the
+    /// quote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logged_rules: Option<u64>,
 }
 
 /// A check's finding that a suspect should end, stored while the copy cannot say the suspect's class.
@@ -154,7 +167,7 @@ pub(crate) enum Second {
     Unjudged(&'static str),
 }
 
-/// What a rule set other than a suspect's own, or another asset class, makes of the suspect.
+/// What the current rule set, or another asset class, makes of a suspect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rebased {
     /// The suspect's window and tolerance are those it already had.
@@ -181,6 +194,12 @@ impl Rules {
 }
 
 impl Suspect {
+    /// Returns whether `rules` gives the quote the window and the tolerance that the suspect stores.
+    pub(crate) fn same_terms(&self, rules: &Rules) -> bool {
+        let ts = Millis::try_from(self.ts).unwrap_or(Millis::MAX);
+        rules.window(ts) == self.window() && rules.tolerance(self.class) == self.tolerance_bps
+    }
+
     /// Returns the quote's window.
     pub(crate) fn window(&self) -> Window {
         Window { from: self.window_from, to: self.window_to }
@@ -253,24 +272,22 @@ pub(crate) fn first(
     }
 }
 
-/// Moves `suspect` onto `rules` when `rules` is another rule set than the suspect's own. Rebuilds the suspect's window
-/// and tolerance by its class, which also moves its publication time. Where `record` holds a book of the new window,
-/// judges the suspect again on the record. Returns `Rebased::Unchanged` when the rule set is the suspect's own, or when
-/// the window and the tolerance do not move.
+/// Moves `suspect` onto `rules`. Returns `Rebased::Unchanged` when `rules` gives the quote the suspect's own window and
+/// tolerance, whatever its version. Otherwise rebuilds the window and the tolerance by the suspect's class, which also
+/// moves the publication time. Where `record` holds a book of the new window, judges the suspect again on the record.
+///
+/// The terms are compared even under the suspect's own version. A reorganisation of the chain can put other terms under
+/// the same version.
 ///
 /// A suspect whose window or tolerance moved is judged again on the published history. Until then, its `paged` and
 /// `refused` flags stay clear.
 pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> Rebased {
-    if suspect.rules_version == rules.version {
+    suspect.rules_version = rules.version;
+    if suspect.same_terms(rules) {
         return Rebased::Unchanged;
     }
     let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
-    let (window, tolerance_bps) = (rules.window(ts), rules.tolerance(suspect.class));
-    suspect.rules_version = rules.version;
-    if window == suspect.window() && tolerance_bps == suspect.tolerance_bps {
-        return Rebased::Unchanged;
-    }
-    rejudge(record, suspect, (window, tolerance_bps))
+    rejudge(record, suspect, (rules.window(ts), rules.tolerance(suspect.class)))
 }
 
 /// Judges `suspect` again on `record` under `rules`. Rebuilds its window and tolerance by its class, whether or not

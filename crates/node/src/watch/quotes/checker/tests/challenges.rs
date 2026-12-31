@@ -11,7 +11,8 @@
 //! - that a challenge sent before a restart that lost its landing is found among the challenges after the count stored
 //!   before it, and is not sent again;
 //! - that nothing new is sent while a transaction that the challenger signed may still hold its nonce, whatever the
-//!   vote shows.
+//!   vote shows;
+//! - that a prepared challenge is not sent once a later suspect finds another challenge open in its checkpoint.
 
 use super::*;
 use crate::test_support::capture_alerts_and_resolutions;
@@ -398,4 +399,19 @@ async fn a_broadcast_the_providers_refuse_warns_with_their_reason_and_lets_its_c
     *fake.refuses_broadcast.lock().unwrap() = None;
     poll(&mut checker, &fake, &[]).await;
     assert_eq!(fake.challenged(), [3], "sent once the providers take it");
+}
+
+#[tokio::test]
+async fn a_prepared_challenge_is_not_sent_once_a_later_suspect_finds_its_checkpoint_busy() {
+    let dir = data_dir("watch-quotes-busy-after-prepare");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, true);
+    checker.suspects.push(judged(3, true));
+    checker.suspects.push(judged(4, true));
+    // Another account has challenged the later quote, in the same checkpoint at 5.
+    fake.open_of(&judged(4, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert!(fake.challenged().is_empty(), "nothing sent while another challenge holds the checkpoint");
+    let first = checker.suspects.iter().find(|suspect| suspect.seq == 3).expect("the first suspect");
+    assert_eq!(first.progress.challenges_before, None, "its search cursor cleared, since nothing went out");
 }

@@ -201,14 +201,8 @@ impl Checker {
         {
             return Ok(Some(fate));
         }
-        let judged_under = suspect.rules_version;
         let rebased = check::rebase(&self.record.lock().expect("the record's lock"), suspect, rules);
         match rebased {
-            // A new rule set with the same window and tolerance leaves the quote false. The page is logged again, so
-            // its line names the version that a challenge must name.
-            Rebased::Unchanged if suspect.progress.paged && suspect.rules_version != judged_under => {
-                alerts::page(suspect)
-            }
             Rebased::Unchanged => {}
             Rebased::Inside => {
                 let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
@@ -237,15 +231,20 @@ impl Checker {
     /// Runs `suspect`'s step once its published history puts it outside, up to its challenge. Unless a challenge has
     /// taken the suspect, the step holds it to the checked copy. It pages the suspect once the copy, read again, holds
     /// the quote.
+    ///
+    /// A paged suspect whose last false-quote line named another rule set's version logs that line again. It does so
+    /// only once a fresh read of the copy holds the quote under the suspect's class. While the copy cannot say, the
+    /// line waits.
     /// Error cases:
     /// - The copy cannot be read.
     fn after_history(&mut self, suspect: &mut Suspect, rules: &Rules) -> anyhow::Result<Fate> {
         if suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some() {
             return Ok(Fate::Keep);
         }
-        match self.copied(suspect, !suspect.progress.paged, rules)? {
+        let log = !suspect.progress.paged || suspect.progress.logged_rules != Some(suspect.rules_version);
+        match self.copied(suspect, log, rules)? {
             Copied::Gone(how) => return Ok(Fate::End(how)),
-            Copied::Holds if !suspect.progress.paged => alerts::page(suspect),
+            Copied::Holds if log => alerts::page(suspect),
             Copied::Holds | Copied::Waits | Copied::Reclassed => {}
         }
         Ok(Fate::Keep)

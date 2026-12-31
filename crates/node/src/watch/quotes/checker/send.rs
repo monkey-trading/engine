@@ -1,10 +1,11 @@
-//! A suspect's challenge, sent in two steps.
+//! This module sends a suspect's challenge in two steps.
 //!
 //! # The challenge step
 //!
 //! At the challenge step of a suspect's course, the checker approves the bond and reads the latest block. It sends
-//! nothing unless the latest block still holds the rule set and checkpoint that judged the quote, and a bond no higher
-//! than the one read. The challenge names that rule set and that bond, and the vote holds the challenge to them. The
+//! nothing unless the latest block still holds the rule set that judged the quote, with the same window and tolerance.
+//! The latest block must also hold the same checkpoint, and a bond no higher than the one read. The challenge names
+//! that rule set and that bond, and the vote holds the challenge to them. The
 //! checker stores the vote's count of challenges at the latest block in the suspect's progress. A poll tries at most
 //! one challenge.
 //!
@@ -24,15 +25,24 @@
 //!   it (`held`).
 //!
 //! While a transaction that the challenger signed may still hold its nonce, nothing new goes out (`nonces`, `held`),
-//! whatever the reads of the vote show. That transaction may be a challenge or an approval.
+//! whatever the reads of the vote show. That transaction may be a challenge or an approval. It may also be a transfer
+//! of nothing, sent in a challenge's place or to fill a gap below the stored nonces.
+//!
+//! A later suspect's step can find another challenge open in the checkpoint of a challenge already prepared. The
+//! prepared challenge is then not sent.
 //!
 //! # Refusals
 //!
 //! Every refusal is withdrawn as the poll starts. Only a refusal that the poll reads keeps
-//! `watch_quote_challenge_refused` raised. That is the estimate's rejection of the challenge, the providers' rejection
-//! of the challenge or its approval, or their rejection of a stored transaction sent again. A rejected estimate is not
-//! paged when the latest block explains the rejection. The latest block explains it when it holds another rule set or
-//! checkpoint, or a bond above the one read. Each log line names what the next poll does.
+//! `watch_quote_challenge_refused` raised. These refusals count:
+//!
+//! - the estimate's rejection of the challenge;
+//! - the providers' rejection of the challenge, or of the approval sent for it;
+//! - the providers' rejection of a stored challenge sent again, while the chain shows its quote untaken.
+//!
+//! The providers' rejection of a stored approval or transfer is only logged. A rejected estimate is not paged when the
+//! latest block explains the rejection. The latest block explains it when it holds another rule set or checkpoint, or
+//! a bond above the one read. Each log line names what the next poll does.
 
 use alloy::primitives::U256;
 use tracing::{info, warn};
@@ -113,12 +123,10 @@ impl Checker {
             Copied::Gone(how) => return Ok(Fate::End(how)),
         }
         let Some(account) = &self.challenger else { return Ok(Fate::Keep) };
-        let judged_by = (covered, suspect.rules_version);
         let now_ms = self.clock.now_ms();
         let mut keeper = Keeper { nonces: &mut self.nonces, quote: quoted(suspect), time, now_ms };
-        match challenge::prepare(chain, (at, &mut round.sent), (self.vote, account, &mut keeper), judged_by, &named)
-            .await?
-        {
+        let judged_by = (covered, &*suspect);
+        match challenge::prepare(chain, (at, &mut round.sent), (self.vote, account, &mut keeper), judged_by).await? {
             Prepared::Ready { challenges, bond } => {
                 suspect.progress.challenges_before = Some(challenges);
                 round.ready = Some((quoted(suspect), covered, bond));
@@ -150,6 +158,10 @@ impl Checker {
 
     /// Sends the challenge that this poll prepared, of the suspect of `quote`, in the checkpoint `covered`, paying at
     /// most `bond`. It first saves the stored file, so that the file holds the count stored before the challenge.
+    ///
+    /// A later suspect's step can find another challenge open in the same checkpoint after this challenge was
+    /// prepared. The checkpoint is then busy, and the challenge is not sent. Its search cursor is cleared, because
+    /// nothing went out to look for.
     /// Error cases:
     /// - The stored file cannot be written.
     /// - The challenge cannot be stored (`nonces::Unsaved`).
@@ -159,16 +171,32 @@ impl Checker {
         round: &mut Round,
         (quote, covered, bond): (Quoted, CheckpointId, U256),
     ) -> anyhow::Result<()> {
+        if round.busy.contains(&covered.seq) {
+            if let Some(suspect) = self.suspects.get_mut(&quote) {
+                suspect.progress.challenges_before = None;
+                self.dirty = true;
+                info!(
+                    seq = suspect.seq,
+                    market = suspect.market,
+                    source = suspect.source,
+                    checkpoint = covered.seq,
+                    rules = suspect.rules_version,
+                    "the watcher's challenge of the false quote is not sent: another challenge in its checkpoint is \
+                     open; the quote waits until that challenge ends"
+                );
+            }
+            return Ok(());
+        }
         self.save()?;
         let (at, time) = round.observed;
         let now_ms = self.clock.now_ms();
         let Self { suspects, challenger, vote, metrics, dirty, alerts, nonces, .. } = self;
         let (Some(account), Some(suspect)) = (challenger.as_ref(), suspects.get_mut(&quote)) else { return Ok(()) };
-        let (named, judged_by, checkpoint) = (suspect.named(), (covered, suspect.rules_version, bond), covered.seq);
+        let checkpoint = covered.seq;
         let mut keeper = Keeper { nonces, quote, time, now_ms };
+        let judged_by = (covered, &*suspect, bond);
         let opened =
-            challenge::send_challenge(chain, (at, &mut round.sent), (*vote, account, &mut keeper), judged_by, &named)
-                .await;
+            challenge::send_challenge(chain, (at, &mut round.sent), (*vote, account, &mut keeper), judged_by).await;
         *dirty = true;
         let (seq, market, source) = (suspect.seq, suspect.market, &suspect.source);
         match opened {

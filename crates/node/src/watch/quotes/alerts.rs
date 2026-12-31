@@ -218,7 +218,8 @@ impl Alerts {
 /// tolerance. From then on, its market and source's `watch_quote_false` stands for it. Logs the false line.
 ///
 /// The line's `rules` field is the version of the rule set that judged the quote. A challenge of the quote must name
-/// that version. The line is therefore logged again whenever another rule set judges the quote false.
+/// that version. The suspect stores the version that the line named. The checker logs the line again when the
+/// suspect's version differs from it.
 pub(crate) fn page(suspect: &mut Suspect) {
     let (lo, hi) = suspect.progress.history.clone().unwrap_or_default();
     info!(
@@ -237,6 +238,7 @@ pub(crate) fn page(suspect: &mut Suspect) {
         suspect.tolerance_bps
     );
     suspect.progress.paged = true;
+    suspect.progress.logged_rules = Some(suspect.rules_version);
 }
 
 /// Returns, by market and source, the span of the suspects whose progress satisfies `holds`.
@@ -267,7 +269,7 @@ fn false_text((market, source): (MarketId, &str), span: &Span<'_>) -> String {
         latest.record.0,
         latest.record.1,
         latest.tolerance_bps,
-        latest.rules_version
+        latest.progress.logged_rules.unwrap_or(latest.rules_version)
     );
     if span.count == 1 {
         return format!(

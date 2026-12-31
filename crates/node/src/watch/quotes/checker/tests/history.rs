@@ -7,7 +7,8 @@
 //! - that a venue's longest read finishes at its production pace while another venue is read beside it;
 //! - that a read longer than a poll goes on across polls;
 //! - that a history that would let a suspect go, under a class that the copy does not give it, waits for that class;
-//! - that a check that would let a suspect go while the copy is unchecked is stored, and taken before any history.
+//! - that a check that would let a suspect go while the copy is unchecked is stored, and taken before any history;
+//! - that a quote from a venue whose history the watcher cannot read counts as unchecked, and is never paged.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -354,4 +355,20 @@ async fn a_check_kept_under_a_rule_set_since_replaced_is_made_again_though_the_q
     poll(&mut checker, &fake, &[]).await;
     assert!(checker.suspects.is_empty(), "let go under rule set 3");
     assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "never paged");
+}
+
+#[tokio::test]
+async fn a_quote_from_a_venue_whose_history_the_watcher_cannot_read_counts_as_unchecked() {
+    let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-unread-venue");
+    let fake = Fake::holding(&[5]);
+    let mut checker = checker(&dir, false);
+    // The node config's Bitstamp connection quotes BTC. No history adapter reads Bitstamp.
+    let suspect = judged(3, false);
+    checker.suspects.push(Suspect { source: "bitstamp".into(), progress: Progress::default(), ..suspect });
+    poll(&mut checker, &fake, &[5]).await;
+    let bitstamp = SourceLabel { market: BTC.to_string(), source: "bitstamp".into() };
+    assert_eq!(checker.metrics.unchecked.get_or_create(&bitstamp).get(), 1, "counted as unchecked");
+    assert!(checker.suspects.is_empty(), "let go");
+    assert!(!raised(&mut alerts, "alert").iter().any(|name| name == "watch_quote_false"), "never paged");
 }
