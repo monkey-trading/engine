@@ -163,6 +163,11 @@ impl Points {
         self.points.range(low..=high).count()
     }
 
+    /// The prefix kept at `seq` (`keep`), if the latest kept prefixes still hold it.
+    pub(crate) fn kept_at(&self, seq: u64) -> Option<B256> {
+        self.kept.get(&seq).copied()
+    }
+
     /// Keeps the prefix after the command at `seq` as one a later checkpoint may need for a parent that is no point:
     /// not a point, so no counter starts again and no root changes.
     pub(crate) fn keep(&mut self, seq: u64, prefix: B256) {

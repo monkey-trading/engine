@@ -7419,8 +7419,11 @@ Known limits:
   number.
 - A rebuilt link stands in the log after the instructions that follow its sequence number. So
   where a link may stand, the watcher first waits before it raises the alert. That is a whole
-  number of interval caps after a checkpoint or link its copy holds. Until the watcher has read the
-  store's cap, which it tries at each poll, it is anywhere. Under a store with no cap, no link stands.
+  number of interval caps after a checkpoint or link its copy holds. Under a store with no cap, no
+  link stands.
+- Until the watcher has read the store's cap, any sequence number is a place where a link may stand.
+  It reads the cap until a read succeeds, and pages the Warning `watch_store_cap_unread` from the
+  third poll without it.
 - The watcher waits while its copy catches up toward the head the operator named when the watcher
   first judged the posting. It then waits until the copy passes a newer head, or for the grace. A
   replay challenge of the posting waits with the alert.

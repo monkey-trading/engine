@@ -170,8 +170,8 @@ fn a_passed_seq_waits_for_the_operators_head_before_it_differs() {
 }
 
 /// A posting at a passed seq where a link may stand waits while the copy catches up toward the head the operator named
-/// at the first judgment, however long that takes, and ends once the copy stalls for the grace. Past that head, the
-/// wait runs at most the grace though the operator names no newer head. It then differs, and stays so.
+/// at the first judgment. The wait ends once the copy stalls for the grace, or at `LINK_WAIT_CEILING`. Past that head,
+/// the wait runs at most the grace though the operator names no newer head. It then differs, and stays so.
 #[test]
 fn a_wait_for_a_link_at_a_passed_seq_ends_at_the_grace_and_stays_ended() {
     let mut copy = Copy { tip: Some(10), operator_head: Some(20), ..Copy::default() };

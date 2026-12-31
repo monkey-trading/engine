@@ -125,10 +125,11 @@ impl Dead {
         false
     }
 
-    /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches: none the vault
-    /// can take once `last` is final. `works` are taken in seq order. A checkpoint over a parent the set holds dead, in
-    /// this pass or an earlier one, is marked dead for its parent. Any other is marked dead for itself. A checkpoint the
-    /// chain reaches stays alive unless it was marked dead for itself: its parent is alive, whatever the set held there.
+    /// Marks dead every checkpoint of `works` past `last` that no chain of them from `last` reaches. The vault can
+    /// take none of them once `last` is final. `works` are taken in seq order. A checkpoint over a dead parent, as `over_dead`
+    /// judges it, is marked dead for its parent, whichever pass marked the parent. Any other is marked dead for itself,
+    /// as one over a parent revived there is. A checkpoint the chain reaches stays alive unless it was marked dead for
+    /// itself. Its parent is alive, whatever the set held there.
     pub(crate) fn off_chain(&mut self, last: &Checkpoint, works: &[Work]) {
         let mut sorted: Vec<&Work> = works.iter().filter(|work| work.checkpoint.seq > last.seq).collect();
         sorted.sort_by_key(|work| work.checkpoint.seq);
@@ -141,8 +142,8 @@ impl Dead {
                 alive.insert(key);
                 continue;
             }
-            let own = !reached && parent.as_ref().is_none_or(|parent| !self.dead.contains_key(parent));
-            self.mark(key, parent, epoch, own);
+            let over_dead = work.checkpoint.parent.is_some_and(|parent| self.over_dead(parent, epoch));
+            self.mark(key, parent, epoch, !reached && !over_dead);
         }
     }
 }

@@ -301,6 +301,12 @@ impl Replay {
         if let Some(held) = held.filter(|_| self.holds_prefix()) {
             ensure!(v3.prefix == held, "interval link {} signs prefix {}, the replay's is {held}", cp.seq, v3.prefix);
         }
+        // A prefix the replay kept at the seq, as a rebuild keeps its own at each link it takes, stands. A link logged
+        // after the seq left the latest prefixes may not replace it with another, though a known signer signed it: a
+        // discarded history's link would set the next link's points.
+        if let Some(kept) = self.points.kept_at(cp.seq) {
+            ensure!(v3.prefix == kept, "interval link {} signs prefix {}, the replay kept {kept}", cp.seq, v3.prefix);
+        }
         if at_tip {
             self.roots.take_back(&mut self.engine)?;
             let root = B256::from(self.engine.state_root());

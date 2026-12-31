@@ -155,26 +155,77 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
     // Until the store's interval cap is read, a rebuilt link's root waits on a replay of the copy from its start
-    // (`links`). Any seq is then a place a link may stand. So the read is tried again before each poll, briefly, until
-    // it succeeds, and its failure is logged once.
+    // (`links`), and any seq is a place where a link may stand. So a task of its own reads the cap until a read
+    // succeeds, and a slow provider holds up no poll. While no read has succeeded, Warning `watch_store_cap_unread`
+    // pages from the third poll on.
     let vault = cfg.custody.vault.parse::<AccountId>().context("the custody section's vault")?;
-    let mut warned = false;
+    let mut cap = read_cap(&cfg.custody, vault);
+    let mut unread_polls = 0u32;
     loop {
         if watcher.link_cap.is_none() {
-            let limits = (Duration::from_millis(500), Duration::from_secs(2));
-            match crate::custody::store_cap::read(&cfg.custody, vault, limits).await {
-                Ok(cap) => watcher.link_cap = Some(cap),
-                Err(e) if !warned => {
-                    warn!("the checkpoint store's interval cap is not read, so it is read again at each poll: {e:#}");
-                    warned = true;
+            match cap.try_recv() {
+                Ok(read) => {
+                    watcher.link_cap = Some(read);
+                    if unread_polls >= CAP_UNREAD_POLLS {
+                        info!(alert_resolved = "watch_store_cap_unread", "the checkpoint store's interval cap is read");
+                    }
                 }
-                Err(_) => {}
+                Err(_) => {
+                    unread_polls += 1;
+                    if unread_polls == CAP_UNREAD_POLLS {
+                        warn!(
+                            alert = "watch_store_cap_unread",
+                            "the checkpoint store's interval cap is not read yet: a rebuilt link is judged only on a \
+                             replay of the copy, and a posting at any passed seq waits for a link"
+                        );
+                    }
+                }
             }
         }
         watcher.step().await?;
         watcher.availability().await;
         watcher.dispute()?;
     }
+}
+
+/// The polls with the store's interval cap unread after which Warning `watch_store_cap_unread` pages.
+const CAP_UNREAD_POLLS: u32 = 3;
+
+/// How long the task reading the store's interval cap waits after a failed read before it reads again.
+const CAP_RETRY: Duration = Duration::from_secs(10);
+
+/// Returns the receiver of the interval cap of the checkpoint store of the vault at `vault`. A task of its own reads
+/// the cap through the custody quorum until a read succeeds. The receiver gets `None` for a store with no cap. A
+/// quorum that cannot be built logs why, and the cap is never read.
+fn read_cap(custody: &crate::config::CustodySection, vault: AccountId) -> tokio::sync::oneshot::Receiver<Option<u64>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let built = custody.evm.as_ref().context("the watcher needs [custody.evm]").and_then(|evm| {
+        let quorum = crate::custody::ContractQuorum::connect(custody, "checkpoint_store_cap")?;
+        Ok((quorum, (custody.chain_id, evm.usdc)))
+    });
+    let (quorum, configured) = match built {
+        Ok(built) => built,
+        Err(e) => {
+            warn!("the checkpoint store's interval cap cannot be read: {e:#}");
+            return rx;
+        }
+    };
+    let store = crate::checkpoints::store::address(vault);
+    tokio::spawn(async move {
+        loop {
+            match crate::custody::store_cap::read_on(quorum.quorum(), store, configured).await {
+                Ok(cap) => {
+                    let _ = tx.send(cap);
+                    return;
+                }
+                Err(e) => {
+                    tracing::debug!("reading the checkpoint store's interval cap again: {e:#}");
+                    sleep(CAP_RETRY).await;
+                }
+            }
+        }
+    });
+    rx
 }
 
 /// What the watcher holds.
@@ -239,8 +290,8 @@ pub(crate) struct Watcher<'a, C> {
     /// The roots the copy replays to at rebuilt links' seqs that postings name (`links`).
     link_roots: links::LinkRoots,
     /// The checkpoint store's interval cap, at whose multiples after each checkpoint the replica takes the state a
-    /// rebuilt link would stand at (`LiveReplay::want_link_roots`). `Some(None)` for a store with no cap, where no link
-    /// stands, and `None` while no read has succeeded.
+    /// rebuilt link would stand at (`LiveReplay::want_link_roots`). It is `Some(None)` for a store with no cap, where no
+    /// link stands, and `None` while no read has succeeded.
     link_cap: Option<Option<u64>>,
 }
 

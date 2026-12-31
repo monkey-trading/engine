@@ -53,7 +53,9 @@ fn a_withheld_boundary_is_rebuilt_from_the_log_and_the_next_checkpoint_follows_t
 }
 
 /// The checkpoint after a rebuild names a link up to the cap before it, further back than a replay's recent
-/// prefixes reach. A replay takes the link's prefix from the link the log holds, so the log still replays whole.
+/// prefixes reach. A replay takes the link's prefix from the link the log holds, so the log still replays whole. A
+/// later link at that seq with another prefix, though the node's key signed it, conflicts with the prefix the replay
+/// kept there, and the replay refuses it.
 #[test]
 fn a_replay_reads_the_checkpoint_over_a_link_further_back_than_its_recent_prefixes() {
     let cap = PrefixRing::CAPACITY as u64 + 500;
@@ -72,6 +74,19 @@ fn a_replay_reads_the_checkpoint_over_a_link_further_back_than_its_recent_prefix
     assert!(next.seq - (anchor + cap) > PrefixRing::CAPACITY as u64, "the link is past the recent prefixes");
     node.seq.flush().unwrap();
     Sequencer::read_log(&node.dir, |_| {}).expect("the log replays whole");
+
+    let key = node.seq.key.clone();
+    let mut work = links[0].clone();
+    let (seq, parent) = (work.checkpoint.seq, work.checkpoint.parent.unwrap());
+    let v3 = crate::log::CheckpointV3 { prefix: B256::repeat_byte(9), ..work.checkpoint.v3.unwrap() };
+    let root: B256 = work.checkpoint.root.parse().unwrap();
+    let domain = crate::log::CheckpointDomain { chain_id: node.seq.chain_id, vault: node.seq.vault };
+    let (signature, pq_signature) = key.sign_checkpoint_v3(domain, seq, &root.0, parent, &v3).unwrap().fields();
+    work.checkpoint = crate::log::Checkpoint { signature, pq_signature, v3: Some(v3), ..work.checkpoint };
+    node.seq.record(LogEntry::Link(crate::log::LinkEntry::sign(work, &key).unwrap())).unwrap();
+    node.seq.flush().unwrap();
+    let e = Sequencer::read_log(&node.dir, |_| {}).err().expect("a link at the seq with another prefix");
+    assert!(format!("{e:#}").contains("the replay kept"), "{e:#}");
 }
 
 /// A restart before the links are final takes them back from the log as outstanding checkpoints over the vault's
@@ -333,14 +348,21 @@ fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     assert!(!dead.holds(&branch[1]), "the rest of the branch, over a revived parent");
     assert!(!dead.takes(&link(402, Some(338), 1)), "the link rebuilt over it");
     assert!(dead.holds(&branch[0]), "the branch's first, dead for itself");
-    // The rebuilt links reach the worker's pass over the final chain before either has been taken, and a branch's
-    // later member passed over after its first one was dropped is dead only for its parent.
+    // The rebuilt links reach the worker's pass over the final chain before either has been taken. A branch's later
+    // member, passed over after its first one was dropped, is dead only for its parent.
     let mut dead = crate::checkpoints::Dead::default();
     dead.off_chain(&link(274, Some(210), 1).checkpoint, &branch[..1]);
     dead.off_chain(&link(274, Some(210), 1).checkpoint, &branch[1..]);
     let rebuilt = [link(338, Some(274), 1), link(402, Some(338), 1)];
     dead.off_chain(&link(274, Some(210), 1).checkpoint, &rebuilt);
     assert!(rebuilt.iter().all(|work| !dead.takes(work)), "the links the final chain reaches");
+    // A checkpoint off the final chain over a parent revived there is dead for itself, so it stays dead.
+    let mut dead = crate::checkpoints::Dead::default();
+    dead.kill(&link(202, Some(148), 1).checkpoint);
+    assert!(!dead.takes(&link(202, Some(138), 1)), "the link revived at the dead checkpoint's seq and root");
+    let (marker, fallback) = (link(250, Some(202), 1), link(266, Some(202), 1));
+    dead.off_chain(&marker.checkpoint, std::slice::from_ref(&fallback));
+    assert!(dead.takes(&fallback), "the fallback link beside the final marker");
 }
 
 // ── Helpers ──

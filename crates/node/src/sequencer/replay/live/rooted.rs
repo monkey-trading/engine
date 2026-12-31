@@ -118,8 +118,8 @@ impl LiveReplay {
 
     /// Whether a rebuilt link may stand at `seq` under the store's cap: a whole number of caps after a checkpoint or
     /// link the replica knows of (`anchor_seqs`), or, over the log's start, one command short of a whole number of caps
-    /// (`LinkPlan::first`). Any seq while the replica has not been told the cap, and none under a store with no cap,
-    /// where the gate rebuilds no link.
+    /// (`LinkPlan::first`). It is true of any seq while the replica has not been told the cap. It is false of every seq
+    /// under a store with no cap, where the gate rebuilds no link.
     pub(crate) fn may_hold_link(&self, seq: u64) -> bool {
         if !self.rooted.cap_known {
             return true;

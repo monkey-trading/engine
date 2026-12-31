@@ -1131,6 +1131,17 @@ that the published log does not. Or the log may have been cut back and extended 
    position, timestamp, turn, generation, and the time that the store recorded the post.
 3. Treat a difference as `watch_root_mismatch` does, with the same steps.
 
+### `watch_store_cap_unread`
+
+Warning. The watcher has not read the checkpoint store's interval cap after three polls. It reads
+the cap through the custody providers, on a task of its own, until a read succeeds. Until then, it
+judges a posted rebuilt link only by replaying its copy from the first instruction. A posting at any
+passed sequence number also waits up to 15 minutes for a link before it pages.
+
+1. Check that the custody providers in the watcher's config answer and agree on a final block. The
+   watcher's log names each failed read at debug level.
+2. Fix or replace the provider that fails. The alert resolves once a read succeeds.
+
 ### `watch_checkpoint_unauthenticated`
 
 Warning. The copy took the instructions of a range from chain, because the operator published them

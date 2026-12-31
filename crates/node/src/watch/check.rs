@@ -72,11 +72,11 @@ pub(super) struct Checks {
     passed: BTreeMap<Judged, HeadWait>,
 }
 
-/// The longest a posting at a seq where a link may stand waits for the copy to pass the operator's heads: fifteen
-/// minutes from its first judgment, whatever heads the operator names and whatever the configured grace. Heads are the
-/// operator's own word. A false checkpoint's signer could name a head the copy never reaches while it streams commands,
-/// which would keep the grace from running. Fifteen minutes leaves most of the hour-long challenge window for the
-/// dispute.
+/// The longest a posting at a seq where a link may stand waits for the copy to pass the operator's heads. It is fifteen
+/// minutes from the posting's first judgment, whatever heads the operator names and whatever the configured grace.
+/// Heads are the operator's own word. A false checkpoint's signer could name a head the copy never reaches while it
+/// streams commands, which would keep the grace from running. Fifteen minutes leaves most of the hour-long challenge
+/// window for the dispute.
 pub(super) const LINK_WAIT_CEILING: Duration = Duration::from_secs(15 * 60);
 
 /// A posting's wait for the copy to pass a head the operator named after the posting was first judged.

@@ -97,6 +97,20 @@ fn link_at(operator: &Path, seq: u64, parent: (u64, B256)) -> (LogEntry, Command
     (LogEntry::Link(LinkEntry::sign(work, &key).unwrap()), claim)
 }
 
+/// A replica not told the store's cap holds any seq open for a link. Told that the store has no cap, it holds none.
+/// Told the cap, it holds a seq a whole cap after the checkpoint entry it opened at.
+#[tokio::test]
+async fn a_replica_places_links_by_the_cap_it_was_told() {
+    let (_operator, copy, first) = operator_and_copy("watch-links-places", 14).await;
+    let mut follower = open(&copy);
+    let seq = first.0 + 3;
+    assert!(follower.replica().may_hold_link(seq), "any seq before the cap is told");
+    follower.want_link_roots(None);
+    assert!(!follower.replica().may_hold_link(seq), "no seq under a store with no cap");
+    follower.want_link_roots(Some(3));
+    assert!(follower.replica().may_hold_link(seq), "a whole cap after the checkpoint entry");
+}
+
 /// A replica told the store's cap after its open takes the state one cap past the checkpoint entry it opened at, as
 /// it passes that seq, and a posting there is judged on it.
 #[tokio::test]
