@@ -240,8 +240,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/watch" \
 ```
 
 The check reads nothing from the network. It prints the chain and vault, the operators the watcher
-follows, the contracts it checks, and the accounts it proves, challenges and answers from. It exits with an
-error that names the problem when the config is wrong.
+follows, the contracts it checks, and the accounts it proves, challenges and answers from. It exits
+with an error that names the problem when the config is wrong.
 
 This command starts the watcher, and restarts it when it stops or the host restarts:
 

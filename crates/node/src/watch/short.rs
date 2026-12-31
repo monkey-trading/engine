@@ -70,8 +70,8 @@ pub(super) struct ShortConfig {
     /// When present, the watcher challenges a range of the log that the operator has not served, from a second account.
     #[serde(default)]
     challenge: Option<ChallengerSection>,
-    /// When present, the watcher publishes a challenged range from its copy of the log when the operator has not, from
-    /// a third account.
+    /// The account that answers availability challenges. With it, the watcher publishes from its copy of the log each
+    /// challenged range that the operator has not published. It sends from an account of its own.
     #[serde(default)]
     respond: Option<ResponderSection>,
     /// Where the watcher keeps its copy of the log and its progress. The alert outbox is its `alerts` directory.
