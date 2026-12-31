@@ -8,8 +8,8 @@
 //! - that a transaction signed again has the same call, and so the same rule set and bond;
 //! - that a send that every provider rejects is paged, and so is a hold that lasts;
 //! - that a challenge whose broadcast went unanswered is counted once a search finds one that the watcher opened;
-//! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits while the
-//!   copy cannot say;
+//! - that a stored challenge is sent again only while its quote would be challenged at that time, and waits, logged
+//!   once, while every other check passes and the copy alone cannot say;
 //! - that a nonce below the stored ones that nothing holds is filled;
 //! - that a start rejects what another deployment stored.
 
@@ -303,11 +303,29 @@ async fn a_kept_challenge_whose_quote_a_replaced_copy_no_longer_holds_gives_its_
 
 #[tokio::test]
 async fn a_kept_challenge_waits_while_the_copy_cannot_say_its_quote_still_stands() {
-    let (dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-waits").await;
+    let (_guard, mut lines) = crate::test_support::capture_field("nonce");
+    let (dir, fake, mut checker, clock) = kept_challenge("watch-quotes-kept-waits").await;
     std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
     poll(&mut checker, &fake, &[]).await;
     assert!(fake.sent.lock().unwrap().is_empty(), "neither sent again nor replaced");
     assert_eq!(checker.nonces.kept()[0].kind, Kind::Challenge);
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    let waits: Vec<String> = std::iter::from_fn(|| lines.try_recv().ok())
+        .filter(|line| line["message"].starts_with("the challenger's kept challenge waits for the checked copy"))
+        .map(|line| line["nonce"].clone())
+        .collect();
+    assert_eq!(waits, ["0"], "the wait logged once, with its nonce, over two resends");
+}
+
+#[tokio::test]
+async fn a_kept_challenge_waiting_for_the_copy_gives_its_nonce_to_a_transfer_once_the_rule_set_changes() {
+    let (dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-waits-rules").await;
+    std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
+    // Rule set 2 is current at the latest block while the copy cannot say whether it holds the quote.
+    *fake.latest_rules.lock().unwrap() = Some(2);
+    poll(&mut checker, &fake, &[]).await;
+    assert!(transferred(&fake, &checker), "the rule set's change ends the challenge whatever the copy says");
 }
 
 #[tokio::test]

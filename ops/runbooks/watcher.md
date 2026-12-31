@@ -851,14 +851,18 @@ The second check makes a false challenge less likely, but it cannot make a chall
   - the quote is still paged false, and the chain shows no challenge of it;
   - the challenge's checkpoint still covers the quote, and the rule set that the challenge names
     still judges it;
-  - the watcher's checked copy still holds the quote, under the same asset class;
   - the latest block still holds that rule set and checkpoint, and a price bond no higher than the
-    one that the challenge names.
-- The watcher checks these conditions in that order. While the checked copy cannot yet say whether
-  it holds the quote under the same asset class, the challenge waits. The watcher then neither sends
-  it again nor reads the latest block for it.
-- During that wait, the watcher still finds a changed checkpoint at the next poll. It can miss a new
-  rule set, but only within the ten minutes that it waits for a sent challenge to show on chain.
+    one that the challenge names;
+  - the watcher's checked copy still holds the quote, under the same asset class.
+- The watcher checks these conditions in that order, so a change on chain ends the challenge
+  whatever the copy says. When every other condition holds and the copy cannot yet say whether it
+  holds the quote, the challenge waits. The watcher then neither sends it again nor replaces it.
+- The watcher logs each challenge's wait once, with its `nonce` field:
+
+  ```text
+  the challenger's kept challenge waits for the checked copy to say whether its quote still stands
+  ```
+
 - When a condition fails, the watcher sends a transfer of nothing to the challenger at the
   challenge's nonce, while the challenger's balance pays for it. Otherwise it sends nothing in the
   challenge's place, and the challenge can still land. Until the chain uses the nonce, either
@@ -1952,7 +1956,18 @@ Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 
    If the log says instead that the challenger's balance pays for no transfer to fill a nonce, fund
    the account as step 2 describes.
-4. Otherwise, find each provider's reason for rejecting the transaction. Search the watcher's log
+4. Search the watcher's log for the line below, with the alert's nonce in its `nonce` field:
+
+   ```text
+   the challenger's kept challenge waits for the checked copy to say whether its quote still stands
+   ```
+
+   If the line is there, the watcher holds the challenge back until its copy of the log can say
+   whether it holds the quote. The copy must be checked and must reach the quote's `seq`. After a
+   start, the watcher must also have read the copy's listings, and then logs `the copy's listings
+   before the quote check's start are read`. The wait ends by itself once the copy can say. Tell
+   the owner if no such line follows within an hour of the start.
+5. Otherwise, find each provider's reason for rejecting the transaction. Search the watcher's log
    for the line below, with the alert's nonce in its `nonce` field:
 
    ```text
@@ -1961,7 +1976,7 @@ Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 
    A reason that names the balance or the fees is fixed by step 2. A waiting challenge's rejection
    also raises [`watch_quote_challenge_refused`](#watch_quote_challenge_refused), whose steps apply.
-5. Tell the owner if the providers reject the transaction for any other reason, or if the alert
+6. Tell the owner if the providers reject the transaction for any other reason, or if the alert
    still stands an hour after the account is funded. Give the alert's message and the log lines.
    Do not move `nonces.json` aside while the watcher runs, or while the chain has not passed its
    nonces.

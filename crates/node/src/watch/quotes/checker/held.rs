@@ -7,12 +7,13 @@
 //! - A gap below the lowest stored nonce that has stood that long is filled with transfers of nothing to the
 //!   challenger itself. Such a gap opens, for example, after a reorganisation undid a released transaction.
 //! - A transaction that a receipt shows mined waits for the agreed block to pass it.
-//! - A challenge waits while the checked copy cannot say whether its quote still stands (`Checker::copy_says`).
 //! - A challenge is replaced at its nonce by a transfer of nothing once its quote would not be challenged at that
 //!   time. That is the case when its suspect is let go or taken, or is not paged false. It is the case when the suspect
 //!   is not covered by the challenge's checkpoint, is judged under another rule set, or is held otherwise by the copy.
 //!   It is also the case when the latest block does not hold the challenge's rule set or checkpoint, or holds a bond
 //!   above what the challenge pays (`challenge::still_holds`).
+//! - A challenge that passes every other check waits while the checked copy cannot say whether its quote still stands
+//!   (`Checker::copy_says`). Its wait is logged at info once, with its nonce.
 //! - A transaction whose fee cap the chain's gas price has passed is signed again at its nonce, while the balance
 //!   pays. The new fees are an eighth higher, or the chain's where those are higher. The call is unchanged.
 //! - Any other transaction is sent again as it is.
@@ -28,7 +29,7 @@
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::Context;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 use crate::custody::BlockRef;
 use crate::metrics::MarketLabel;
@@ -256,11 +257,12 @@ impl Checker {
         Ok(())
     }
 
-    /// Returns what the stored transaction `signed` of `account` is sent again as, at the agreed block `at`.
+    /// Returns what the stored transaction `signed` of `account` is sent again as, at the agreed block `at`. A
+    /// challenge that waits for the checked copy is not sent, and its wait is logged at info once.
     /// Error cases:
     /// - The fees, the balance, a transfer's estimate or a check of the challenge cannot be read.
     async fn next(
-        &self,
+        &mut self,
         chain: &impl VoteChain,
         (at, account): (BlockRef, Address),
         signed: &Signed,
@@ -273,10 +275,12 @@ impl Checker {
             Kind::Approval | Kind::Transfer => Standing::Stands,
         };
         if matches!(standing, Standing::Waits) {
-            debug!(
-                nonce = signed.sent.nonce,
-                "the challenger's kept challenge waits for the checked copy to say its quote still stands"
-            );
+            if self.nonces.note_wait(signed.sent.hash) {
+                info!(
+                    nonce = signed.sent.nonce,
+                    "the challenger's kept challenge waits for the checked copy to say whether its quote still stands"
+                );
+            }
             return Ok(Next::Nothing);
         }
         if let Standing::Gone(why) = standing {
@@ -330,9 +334,12 @@ impl Checker {
 
     /// Returns whether the stored challenge `signed` may go out again. It may only while its suspect would be
     /// challenged at that time. The suspect must be stored, untaken and paged false. It must be covered by the
-    /// checkpoint, and judged under the rule set, that the challenge names. The checked copy must hold its quote under
-    /// its class. The latest block must hold that rule set and checkpoint, and a price bond no higher than the most the
-    /// challenge pays. Otherwise, the vote would reject the challenge.
+    /// checkpoint, and judged under the rule set, that the challenge names. The latest block must hold that rule set and
+    /// checkpoint, and a price bond no higher than the most the challenge pays. Otherwise, the vote would reject the
+    /// challenge. The checked copy must also hold its quote under its class.
+    ///
+    /// Every check but the copy's runs first, so a change ends the challenge whatever the copy says. The result is
+    /// `Standing::Waits` only when every other check passes and the copy alone cannot say.
     /// Error cases:
     /// - A read fails.
     async fn standing(&self, chain: &impl VoteChain, signed: &Signed) -> anyhow::Result<Standing> {
@@ -354,19 +361,20 @@ impl Checker {
         if let Some(why) = gone {
             return Ok(Standing::Gone(why));
         }
-        match self.copy_says(suspect)? {
-            None => return Ok(Standing::Waits),
-            Some(Err(why)) => return Ok(Standing::Gone(format!("as {why}"))),
-            Some(Ok(())) => {}
-        }
         let Some(max_bond) = challenge::max_bond_of(&signed.sent) else {
             return Ok(Standing::Gone("as it names no bond".to_owned()));
         };
         let (latest, _) = chain.agreed().await?;
         // The suspect's version is the one that the stored challenge names, by the check above.
         let named = (signed.checkpoint, suspect, max_bond);
-        let unheld = challenge::still_holds(chain, latest, self.vote, named).await?;
-        Ok(unheld.map_or(Standing::Stands, |unheld| Standing::Gone(unheld.to_string())))
+        if let Some(unheld) = challenge::still_holds(chain, latest, self.vote, named).await? {
+            return Ok(Standing::Gone(unheld.to_string()));
+        }
+        Ok(match self.copy_says(suspect)? {
+            None => Standing::Waits,
+            Some(Err(why)) => Standing::Gone(format!("as {why}")),
+            Some(Ok(())) => Standing::Stands,
+        })
     }
 }
 

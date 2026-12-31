@@ -24,6 +24,7 @@
 //! This module only stores the transactions. The checker decides what to do with one that holds the others back
 //! (`checker::held`).
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -113,6 +114,8 @@ pub(crate) struct Nonces {
     /// The nonces below the lowest stored nonce that the chain had not passed at the last read, which no stored
     /// transaction holds. They are paired with when such a gap was first seen, by the watcher's clock.
     gap: Option<(Range<u64>, Millis)>,
+    /// The stored challenges whose wait for the checked copy has been logged, by hash. Each wait is logged once.
+    waits_logged: BTreeSet<B256>,
 }
 
 impl Nonces {
@@ -139,7 +142,7 @@ impl Nonces {
             );
             kept = Kept { chain_id, vault, ..Kept::default() };
         }
-        Ok(Self { path, kept, tended_ms: None, gap: None })
+        Ok(Self { path, kept, tended_ms: None, gap: None, waits_logged: BTreeSet::new() })
     }
 
     /// Returns the stored transactions, oldest first.
@@ -236,6 +239,14 @@ impl Nonces {
     pub(crate) fn gap(&self, now_ms: Millis) -> Option<Range<u64>> {
         let (gap, since) = self.gap.as_ref()?;
         (now_ms.saturating_sub(*since) >= RESEND_MS).then(|| gap.clone())
+    }
+
+    /// Records that the stored challenge `hash` waits for the checked copy. Returns true the first time for that
+    /// challenge, so the caller logs each wait once. Forgets the waits of transactions that are no longer stored.
+    pub(crate) fn note_wait(&mut self, hash: B256) -> bool {
+        let stored: BTreeSet<B256> = self.kept.sent.iter().map(|signed| signed.sent.hash).collect();
+        self.waits_logged.retain(|logged| stored.contains(logged));
+        self.waits_logged.insert(hash)
     }
 
     /// Records that a transaction was sent at `now_ms`. The stored transactions are next seen to `RESEND_MS` later.
