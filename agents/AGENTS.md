@@ -1569,9 +1569,9 @@ an index: load only the rule whose hint matches the current action.
   closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
   play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
   which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
-  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`); each move's replay starts from the newest state
-  `dispute/states.rs` stores before it (`States`, filled by a `Follower` of the log and by the replays themselves); a
-  step that needs two engines copies one through its encoding (`LogClaims::copy`);
+  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`). The state store, `States` in
+  `dispute/states.rs`, stores the engine states that moves replay from. A `Follower` fills it as it follows the log, and
+  so do the replays. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
   `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);

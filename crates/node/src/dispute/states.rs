@@ -9,8 +9,8 @@
 //!
 //! Each state is the engine's encoding, compressed with zstd. The states together take at most `STATES_BYTES`. Past
 //! that, the state stored or read longest ago goes first. Spare states are treated the same as any other state. The
-//! follower's states of old checkpoints therefore go before a running game's spares. A game reads its states every round, so a state a game
-//! plays from stays stored.
+//! follower's states of old checkpoints therefore go before a running game's spares. A game reads its states every
+//! round, so a state a game plays from stays stored.
 //!
 //! The store also holds the claims each replay between commands computed, by the positions asked for. Games of one
 //! checkpoint ask for the same positions in their first round, and again in every round where their opponents claim
@@ -51,8 +51,10 @@ const CLAIM_SETS: usize = 256;
 /// The most commands whose replay is ordered: 256, far more than the 16 games that play at once narrow to. The lowest
 /// goes first.
 const ORDERED_COMMANDS: usize = 256;
-/// The most replays that run at once: four, one for each game of a challenge. Each holds an engine and a core, so the
-/// sequencer and the server's other tasks keep most of its cores and memory.
+/// The most replays between commands and to a command that run at once. It is four, one for each game of a challenge.
+/// Each replay holds an engine and a core. The follower's replay and the claims a game computes inside its command do
+/// not count toward this limit. On a server with few cores, the replays and the sequencer can therefore compete for
+/// cores.
 pub(crate) const REPLAYS_AT_ONCE: usize = 4;
 /// How often a follower passes over its log. A pass reads the log's last segment again. A few seconds behind the log is
 /// far less than a checkpoint interval.
@@ -288,7 +290,8 @@ impl States {
         self.refused.lock().unwrap_or_else(PoisonError::into_inner).contains(&position)
     }
 
-    /// Returns the history the states belong to now. A replay reads it before it starts, and stores its states under it.
+    /// Returns the history the states belong to now. A replay reads it before it starts, and stores its states under
+    /// it.
     pub(crate) fn generation(&self) -> u64 {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner).generation
     }

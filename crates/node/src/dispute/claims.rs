@@ -123,8 +123,8 @@ impl LogClaims {
 
     /// Returns the claims after each of `positions` commands, in ascending order, by one replay from the newest state
     /// before the first. After no command, a claim is an empty engine's root with the zero prefix. With stored states, a
-    /// set of positions another game asked for is computed once, and a base whose next commands do not apply is
-    /// refused: the replay starts again from an older one.
+    /// set of positions another game asked for is computed once. A base whose next commands do not apply is rejected, and
+    /// the replay starts again from an older one.
     /// Error cases:
     /// - `positions` is not ascending, or the log does not hold as many commands as the last
     /// - the log cannot be read, or an entry's identity cannot be computed

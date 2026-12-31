@@ -3637,9 +3637,19 @@ checkpoints 100,000 instructions apart. A state took 11 MB, compressed, and betw
 seconds to store. One challenge's first round of claims between instructions took 36 seconds. Its
 opening inside an instruction then took 12 seconds more.
 
-Sixteen challenges of one checkpoint at once took 30 seconds for that round, which they computed
-once. Their openings then took from 18 to 52 seconds more. Each is far inside the first move's 30
-minutes. The figures come from a shared 15-core machine that was running other builds.
+Four challenges of one checkpoint at once took 38 seconds for that round. Their openings then took
+from 14 to 21 seconds more. Sixteen challenges at once took 30 seconds for the round, which they
+computed once, and from 18 to 52 seconds more for their openings. Each is far inside the first
+move's 30 minutes.
+
+Each measured group was one, four or sixteen games of one checkpoint. Every opening the bench
+measured is inside the same instruction, so the first game's replay to it served the others. Games
+whose openings are inside different instructions each replay separately to their own instruction.
+A move's opening first checks its starting state against the agreed claim. That check builds one
+more state tree. The bench's opening omits the check.
+
+The bench process's resident memory after each group finished was at most 3.3 GiB. The figures come
+from a shared 15-core machine that was running other builds.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
