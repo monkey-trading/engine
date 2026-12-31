@@ -219,6 +219,37 @@ impl Signers {
         self.signers.contains_key(&epoch)
     }
 
+    /// Returns the ML-DSA key id that the vault records for `epoch`, as stored, or read at the agreed block `observed`'s
+    /// and stored once that is final. It is none for an epoch the vault has not begun.
+    /// Error cases:
+    /// - no quorum, or the answer does not decode
+    pub(crate) async fn key_id_of(
+        &mut self,
+        chain: &impl WatchChain,
+        observed: &Observed,
+        vault: Address,
+        epoch: u64,
+    ) -> anyhow::Result<Option<B256>> {
+        if let Some(key) = self.keys.get(&epoch) {
+            return Ok(Some(*key));
+        }
+        let call = signerPqAtEpochCall { epoch }.abi_encode().into();
+        let out = chain.view(observed.at, "watch_proof_signer_pq", vault, call).await?;
+        let key = signerPqAtEpochCall::abi_decode_returns(&out).context("decoding an epoch's PQ key id")?;
+        if key.is_zero() {
+            return Ok(None);
+        }
+        if is_final(observed) {
+            self.keys.insert(epoch, key);
+        }
+        Ok(Some(key))
+    }
+
+    /// Returns whether the key id of `epoch` is stored, so that learning it reads nothing.
+    pub(crate) fn key_id_kept(&self, epoch: u64) -> bool {
+        self.keys.contains_key(&epoch)
+    }
+
     /// Returns whether the vault's signer of `epoch` read as zero at a finalized block as late as `finalized`, so that
     /// a read at that block would read zero again.
     pub(crate) fn unbegun_at(&self, epoch: u64, finalized: u64) -> bool {

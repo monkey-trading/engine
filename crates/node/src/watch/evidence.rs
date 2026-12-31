@@ -21,6 +21,7 @@ use tracing::{info, warn};
 
 use crate::log_heads::SignedHead;
 use crate::watch::lines::{Read, read_line};
+use crate::watch::prove::artefact::Source;
 use crate::watch::prove::artefact::{Kind, Signed};
 
 /// What the watcher keeps as evidence: its file, what one item is called, the signer epoch and seq it is held by, and
@@ -32,6 +33,10 @@ pub(super) trait Evidence: Serialize + DeserializeOwned + Clone + PartialEq {
     /// Whether `self`, held, proves all `other` would: by default only when they are the same.
     fn covers(&self, other: &Self) -> bool {
         self == other
+    }
+    /// Whether the item comes from a client, whose items may take only a share of the places held.
+    fn from_client(&self) -> bool {
+        false
     }
 }
 
@@ -48,6 +53,9 @@ impl Evidence for Signed {
     const WHAT: &'static str = "v2 answer or frame";
     fn key(&self) -> (u64, u64) {
         (self.epoch, self.seq)
+    }
+    fn from_client(&self) -> bool {
+        self.source == Source::Client
     }
     /// A v2 answer or frame proves what any other naming the same history does, the same turn assignment included, as
     /// long as it carries both halves wherever the other does: one is held for each, however many the stream carries
@@ -74,22 +82,35 @@ const REMEMBERED: usize = 4096;
 /// checkpoint open to a strike for as long as it lasts; at a chain point a second, each naming a new history, over an
 /// hour of the stream's frames, which share their memory with a client's lines the copy leaves to memory.
 const HELD: usize = 4_096;
+/// How many of the places held a client's items may take, so that what a client submits cannot shorten how long the
+/// stream's frames stay held, which a proof needs as a partner.
+const HELD_FROM_CLIENTS: usize = HELD / 4;
 
 /// The latest items of one kind, held in memory by signer epoch and seq, with the order they came in, oldest first, to
 /// let the oldest go past `HELD`, and those held since `take_fresh` last ran.
 pub(super) struct Holding<T> {
     held: BTreeMap<(u64, u64), Vec<T>>,
     order: VecDeque<(u64, u64)>,
+    /// The keys of the client's items held, oldest first.
+    from_clients: VecDeque<(u64, u64)>,
+    /// How many of a client's items may be held, which only the memory shared with the stream's frames limits.
+    client_share: usize,
     fresh: BTreeSet<(u64, u64)>,
 }
 
 impl<T> Default for Holding<T> {
     fn default() -> Self {
-        Self { held: BTreeMap::new(), order: VecDeque::new(), fresh: BTreeSet::new() }
+        Self { held: BTreeMap::new(), order: VecDeque::new(), from_clients: VecDeque::new(), client_share: usize::MAX, fresh: BTreeSet::new() }
     }
 }
 
 impl<T: Evidence> Holding<T> {
+    /// Creates a holding that shares its places with another source, so that a client's items take at most
+    /// `HELD_FROM_CLIENTS` of them.
+    pub(super) fn shared() -> Self {
+        Self { client_share: HELD_FROM_CLIENTS, ..Self::default() }
+    }
+
     /// Holds `item` by its signer epoch and seq, unless an item held covers it, letting the oldest go past `HELD`;
     /// whether it is held now.
     pub(super) fn hold(&mut self, item: T) -> bool {
@@ -98,22 +119,56 @@ impl<T: Evidence> Holding<T> {
         if at.iter().any(|held| held.covers(&item)) {
             return false;
         }
+        let from_client = item.from_client();
         at.push(item);
         self.order.push_back(key);
         self.fresh.insert(key);
+        if from_client {
+            self.from_clients.push_back(key);
+            // A client's items past their share let the client's oldest go, not the stream's.
+            if self.from_clients.len() > self.client_share
+                && let Some(oldest) = self.from_clients.pop_front()
+            {
+                self.let_go(oldest, true);
+            }
+        }
         if self.order.len() > HELD
             && let Some(oldest) = self.order.pop_front()
-            && let Some(at) = self.held.get_mut(&oldest)
         {
-            at.remove(0);
-            if at.is_empty() {
-                self.held.remove(&oldest);
-                // A key let go is fresh no more, so the fresh keys stay as few as the held ones however long nothing
-                // takes them.
-                self.fresh.remove(&oldest);
+            if self.let_go_first(oldest) == Some(true)
+                && let Some(at) = self.from_clients.iter().position(|held| *held == oldest)
+            {
+                self.from_clients.remove(at);
             }
         }
         true
+    }
+
+    /// Lets go the oldest item at `key`, of a client's when `client`, and its place in the order.
+    fn let_go(&mut self, key: (u64, u64), client: bool) {
+        let Some(at) = self.held.get_mut(&key) else { return };
+        let Some(position) = at.iter().position(|held| held.from_client() == client) else { return };
+        at.remove(position);
+        if at.is_empty() {
+            self.held.remove(&key);
+            self.fresh.remove(&key);
+        }
+        if let Some(place) = self.order.iter().position(|held| *held == key) {
+            self.order.remove(place);
+        }
+    }
+
+    /// Lets go the oldest item at `key`, which has left the order already, and says whether it was a client's.
+    fn let_go_first(&mut self, key: (u64, u64)) -> Option<bool> {
+        let at = self.held.get_mut(&key)?;
+        let gone = at.remove(0).from_client();
+        if at.is_empty() {
+            self.held.remove(&key);
+            // A key let go is fresh no more, so the fresh keys stay as few as the held ones however long nothing
+            // takes them.
+            self.fresh.remove(&key);
+        }
+        Some(gone)
     }
 
     /// Whether an item held covers `item`.

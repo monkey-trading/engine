@@ -129,3 +129,28 @@ fn a_start_reads_the_file_a_line_at_a_time_and_holds_only_its_last_heads() {
     let lines = written.iter().filter(|byte| **byte == b'\n').count() as u64;
     assert_eq!(lines, count + 2, "a head the file's last lines hold is not written again");
 }
+
+#[test]
+fn a_clients_items_take_a_share_of_the_places_held_and_never_the_streams() {
+    use crate::watch::evidence::Frames;
+    use crate::watch::prove::artefact::{Kind, Signed, Source};
+
+    let item = |seq: u64, source: Source| {
+        let head = engine_wire::Head { epoch: 1, turn: 1, position: 1, seq, prefix: [seq as u8; 32] };
+        let halves = (alloy::primitives::Bytes::from(vec![1; 65]), alloy::primitives::Bytes::new());
+        Signed::v2(Kind::Frame, (&head, B256::repeat_byte(7)), halves, source)
+    };
+    let mut frames = Frames::shared();
+    // The stream's frames fill the places, and a client then sends many more.
+    for seq in 0..3_000 {
+        frames.hold(item(seq, Source::Stream));
+    }
+    for seq in 10_000..14_000 {
+        frames.hold(item(seq, Source::Client));
+    }
+    let streams = (0..3_000).filter(|seq| !frames.at(1, *seq).is_empty()).count();
+    assert_eq!(streams, 3_000, "no stream frame was let go for a client's");
+    let clients = (10_000..14_000).filter(|seq| !frames.at(1, *seq).is_empty()).count();
+    assert_eq!(clients, 1_024, "a client's items hold a quarter of the places");
+    assert!(frames.at(1, 10_000).is_empty() && !frames.at(1, 13_999).is_empty(), "the client's oldest go first");
+}
