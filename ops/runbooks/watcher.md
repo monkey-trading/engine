@@ -1995,8 +1995,20 @@ Set `RPC` as [`watch_quote_false`](#watch_quote_false) describes.
 
    A reason that names the balance or the fees is fixed by step 2. A waiting challenge's rejection
    also raises [`watch_quote_challenge_refused`](#watch_quote_challenge_refused), whose steps apply.
-6. Tell the owner if the providers reject the transaction for any other reason, or if the alert
-   still stands an hour after the account is funded. Give the alert's message and the log lines.
+
+   If that line is missing, search for this line with the alert's nonce instead:
+
+   ```text
+   the challenger's kept transaction did not go out again
+   ```
+
+   It gives the providers' answers when none of them names the transaction's fault, such as a
+   timeout or a gateway's error. A provider may still hold the transaction, so the watcher keeps it.
+   Check the providers, as [Feed and custody failures](feed-and-custody-failures.md) describes.
+6. Tell the owner in any of these cases, with the alert's message and the log lines:
+   - the providers reject the transaction for any other reason;
+   - the providers' answers stay ambiguous for an hour;
+   - the alert still stands an hour after the account is funded.
    Do not move `nonces.json` aside while the watcher runs, or while the chain has not passed its
    nonces.
 
