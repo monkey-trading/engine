@@ -189,7 +189,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # alpaca_key_id = "data/alpaca-key-id"
 # alpaca_secret_key = "data/alpaca-secret-key"
 # The venues whose published history the watcher checks a quote outside the record on, each at its REST API's origin.
-# Every venue that the watcher opens a connection to needs one, or the watcher does not start.
+# The watcher reads the published history of Coinbase, Kraken, Massive and Alpaca only. Each of those venues that the
+# watcher opens a connection to needs a section, or the watcher does not start. Another venue needs none. Its quotes
+# outside the record count as unchecked, and are never paged or challenged.
 # [quotes.sources.coinbase]
 # base_url = "https://api.coinbase.com"
 # [quotes.sources.kraken]

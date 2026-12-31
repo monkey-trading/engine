@@ -793,11 +793,15 @@ does. If the class differs from the one the quote was judged under, the watcher 
 again under the new class's tolerance. Until both checks find it false again, it no longer counts
 towards `watch_quote_false`. If no listing gives the market a class, the watcher lets the quote go.
 
-A vote judges a challenge by the rule set that applies when the challenge opens. If the rule set
-changes before the watcher challenges a quote, the watcher judges the quote again under the new
-set, on its record and on the published history. Until both checks find the quote false again, it
-no longer counts towards `watch_quote_false`. The watcher lets a quote go when the new set puts it
-inside.
+A vote judges a challenge by the rule set that applies when the challenge opens. At every poll, the
+watcher compares each quote's window and tolerance with those of the current rule set. When either
+has moved, the watcher judges the quote again under the current rule set, on its record and on the
+published history. Until both checks find the quote false again, it no longer counts towards
+`watch_quote_false`. The watcher lets a quote go when the current rule set puts it inside.
+
+A new rule set can leave a false quote's window and tolerance as they were. The quote then stays
+false. Once its checked copy confirms the quote, the watcher logs `the logged quote is false` again,
+with the new rule set's version as `rules`.
 
 The second check makes a false challenge less likely, but it cannot make a challenge certain to win.
 
@@ -821,7 +825,7 @@ The second check makes a false challenge less likely, but it cannot make a chall
   watcher read and approved, as the most that the challenge pays.
 - `PriceVote` rejects the challenge with `RulesChanged` when another rule set applies by the time
   the challenge lands. It rejects the challenge with `BondAboveMax` when the bond has risen above
-  that most. A lower bond does not stop the challenge.
+  the maximum that the challenge specifies. A lower bond does not stop the challenge.
 - Just before it sends a challenge, the watcher reads the current rule set, the covering checkpoint
   and the price bond again at the latest block. It sends nothing, and raises no alert, in three
   cases:
@@ -942,9 +946,13 @@ Each section of the config has its own role:
   secret name that the node config's connection names. A connection that names its key by an
   environment variable takes the entry under that variable's name. The watcher never reads a key
   from its own environment. A connection whose key is not given is not opened.
-- `[quotes.sources.<venue>]` gives each venue's published history, as `engine vote` reads it. Every
-  venue that the watcher opens a connection to needs one, and the watcher does not start without
-  it.
+- `[quotes.sources.<venue>]` gives each venue's published history, as `engine vote` reads it. The
+  watcher reads the published history of Coinbase, Kraken, Massive and Alpaca only. Each of those
+  venues that the watcher opens a connection to needs a section, and the watcher does not start
+  without it.
+- Another venue, such as Bitstamp, needs no section. A quote from such a venue that lies outside
+  the record cannot be checked a second time. It counts as unchecked, and is never paged or
+  challenged.
 - `[quotes.challenger]` gives the challenger's key file.
 
 **Give the watcher a vendor account of its own.** A keyed vendor allows one live connection for each
@@ -1041,7 +1049,8 @@ current time. Its connections therefore treat those symbols as the trading serve
 - `engine_watch_quote_challenges_total` counts the challenges sent.
 
 `engine_watch_quote_unchecked_total` counts the quotes that could not be checked, by market and
-source.
+source. It includes each quote outside the record whose published history cannot judge it, such as
+a quote from a venue whose history the watcher does not read.
 
 ## Replay disputes
 
@@ -1651,8 +1660,8 @@ tolerance outside both the watcher's record of the source and the source's publi
 
 The message gives how many quotes there are and the first and last `seq`. It also gives the latest
 quote's mid, time and futures contract, with the record's range and the history's range. It ends
-with the version of the rule set that judged that quote. When the
-config has a `[quotes.challenger]` section, the watcher challenges each quote on `PriceVote` itself.
+with the version of the rule set that judged that quote. When the config has a `[quotes.challenger]`
+section, the watcher challenges each quote on `PriceVote` itself.
 
 The watcher raises the alert at every poll while one such quote is neither challenged nor let go.
 The alert resolves once the chain shows each of them challenged, from any account. A quote also
@@ -1677,7 +1686,7 @@ Each `cast call` prints an address.
 
    `rules` is the version of the rule set that judged the quote, which a challenge must name. The
    watcher logs the line again when another rule set judges the quote false. Use the latest line
-   for each `seq`.
+   for each quote, by its `seq` and `source`.
 2. Find the checkpoint that covers each quote. The watcher logs its `seq` as `covered`, and its
    `root`, in the line `the checkpoint that covers a quote outside the watcher's record` for the
    same `seq`. With no such line, no checkpoint that the watcher has agreed covers the quote yet,
@@ -1689,7 +1698,7 @@ Each `cast call` prints an address.
    cast call $PRICE_VOTE 'rulesVersion()(uint256)' --rpc-url $RPC
    ```
 
-   If it prints another number than the quote's `rules` from step 1, do not challenge the quote.
+   If it prints a number other than the quote's `rules` from step 1, do not challenge the quote.
    The watcher judges it again under the current rule set. It logs a new
    `the logged quote is false` line for the quote if the quote is still false. Start again from
    step 1 with that line.
@@ -1715,7 +1724,7 @@ Each `cast call` prints an address.
 
    If it reverts with `RulesChanged`, another rule set applied by the time it landed. Start again
    from step 1. If it reverts with `BondAboveMax`, the bond rose above the one you read. Run the
-   whole block again, the approval included.
+   whole block again, including the approval.
 
    **Changes the live system.** These are transactions, and the owner must approve them.
 5. Tell the operator. Check the trading server's feeds for the source, as
