@@ -1,6 +1,7 @@
-//! The replay dispute game's contracts as the node and the watcher call them: `ReplayDispute` with the calls it
-//! delegates to `ReplayDisputeExtension`, `ReplayProofs`, the stand-in step verifier, and the step statement a proof
-//! makes public, as `contracts/src/` declares them.
+//! The replay dispute game's contracts as the node and the watcher call them, as `contracts/src/` declares them.
+//! `ReplayDispute` is called with the calls it delegates to `ReplayDisputeExtension`, and those the extension delegates
+//! to `ReplayDisputeTakeOver`. The module also declares `ReplayProofs`, the stand-in step verifier, and the step
+//! statement that a proof makes public.
 
 use alloy::primitives::B256;
 use alloy::sol;
@@ -154,6 +155,8 @@ sol! {
     function gameAt(uint256 game) external view returns (GameHead memory head, GameTail memory tail);
     function points(uint256 game) external view returns (uint64[] memory);
     function reservedDigest(uint256 id, address defender) external view returns (bytes32);
+    function takeOverDigest(uint256 game, address from, address to) external view returns (bytes32);
+    function takenOverAt(uint256 game) external view returns (uint64);
     function proofs() external view returns (address);
     function moveTime() external view returns (uint64);
     function proofWindow() external view returns (uint64);
@@ -171,6 +174,7 @@ sol! {
         external
         returns (uint256 game);
     function defendReserved(uint256 id, bytes signature, bytes pqSignature) external returns (uint256 game);
+    function takeOver(uint256 game, address to, bytes signature, bytes pqSignature) external;
     function post(uint256 game, GameClaim[] claims) external;
     function answer(uint256 game, GameClaim[] theirs, GameClaim[] mine, bytes32 halt) external;
     function open(uint256 game, Opening opening, GameClaim[] claims) external;

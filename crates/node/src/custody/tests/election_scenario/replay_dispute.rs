@@ -6,10 +6,12 @@
 //!    the run that opened it ends, as at a turn's handover, to the last micro-step, where no one proves it by the
 //!    deadlines: the game is inconclusive, the checkpoint stands, a fifth of the challenger's bond is the vault's house
 //!    capital, and the reserved defence, which posted no bond, forfeits nothing;
-//! 2. a liar challenges a later honest checkpoint and asks for its last command's publication: the node's responder
-//!    publishes it through Availability's command entry point while the game's clocks wait, the game resumes with the
-//!    time it had left, the node proves the last micro-step with the stand-in prover, and its defence, which posted no
-//!    bond, takes the challenger's less the vault's fifth, the publisher's gas paid from the liar's deposit;
+//! 2. A liar challenges a later honest checkpoint. The member that opens its reserved defence stops. Once the defence's
+//!    move has waited half a move's time, the member that holds the key next takes it over to its own relayer. The liar
+//!    asks for the last command's publication. The node's responder publishes it through Availability's command entry
+//!    point while the game's clocks wait, and the game resumes with the time it had left. The node proves the last
+//!    micro-step with the stand-in prover. Its defence, which posted no bond, takes the challenger's less the vault's
+//!    fifth, and the publisher's gas is paid from the liar's deposit;
 //! 3. the node's relayer runs dry while it sequences more than 16^4 commands and closes the MONKEY period, and a checkpoint
 //!    signed with its key over the log's prefix with a false root at the close is posted: the watcher challenges it and
 //!    a liar defends it, the commands dissect in five rounds and the close's micro-steps in eight, the liar pads its
@@ -21,6 +23,7 @@
 mod cap;
 mod liar;
 mod players;
+mod take_over;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -171,33 +174,46 @@ async fn dev_scenario_a_false_root_is_struck_and_honest_roots_stand() {
         "PASS: inconclusive with no proof; checkpoint {c1} stands and {forfeit} of the challenger's bond went to the vault"
     );
 
-    println!("==> 2. a liar asks for an honest command's publication; the node publishes, proves and wins");
+    println!(
+        "==> 2. the opener stops; the key's next holder takes over, publishes the command a liar asks for and wins"
+    );
     let c2 = posted_after(&chain, &mut node, Some(c1)).await;
     let liar = Liar { sends: players::endpoint(&chain, liar_b), honest: (c2, 0), contest: true, ..liar };
     let bond = chain.view(escrow, bondOfCall { kind: REPLAY }).await;
     let id = challenge_honest(&chain, dispute, &liar, c2).await;
-    let (mut defender, _key) = players::defender(&chain, (&node, &signing, &custody), (deployment, relayer), true);
+    let successor = take_over::successor_relayer(&chain).await;
+    let holders = (deployment, relayer, successor);
+    let (mut defender, _key) =
+        take_over::stop_the_opener(&chain, dispute, (&node, &signing, &custody), holders, (&liar, &reader), id).await;
     let publisher = chain.accounts[8];
     let mut responder = players::responder(&chain, (&node, &custody), chain.availability.unwrap(), publisher);
-    let defended_before = claimable(&chain, dispute.game, relayer).await;
+    let defended_before = claimable(&chain, dispute.game, successor).await;
     let vault_before = chain.view(chain.usdc, balanceOfCall { account: chain.vault }).await;
     let deposit = chain.view(escrow, bondOfCall { kind: AVAILABILITY }).await;
     let players = (&mut defender, Some(&mut responder));
     let state = play_honest(&chain, dispute, players, (&liar, &reader), (id, stage::OVER)).await;
     assert_eq!(state.stage, stage::OVER, "the game ended by its proof");
+    assert_eq!(state.defender, successor, "the key's next holder took the defence over");
     assert!(state.requested, "the liar asked for the command's publication");
     let ended = challenge(&chain, dispute, id).await;
     assert_eq!(ended.status, LOST, "the defence won");
-    let defended = claimable(&chain, dispute.game, relayer).await - defended_before;
+    let defended = claimable(&chain, dispute.game, successor).await - defended_before;
     assert_eq!(defended, U256::ZERO, "the reserved defence posted no bond of its own");
     let house = bond * U256::from(FORFEIT_BPS) / U256::from(10_000);
-    assert_eq!(claimable(&chain, escrow, relayer).await, bond - house, "and the challenger's, less the vault's fifth");
+    assert_eq!(
+        claimable(&chain, escrow, successor).await,
+        bond - house,
+        "and the challenger's, less the vault's fifth"
+    );
     let vault_after = chain.view(chain.usdc, balanceOfCall { account: chain.vault }).await;
     assert_eq!(vault_after - vault_before, house, "the fifth is house capital");
     let gas = claimable(&chain, dispute.game, publisher).await;
     assert!(gas > U256::ZERO, "the publisher's gas paid");
     assert_eq!(claimable(&chain, dispute.game, liar_b).await + gas, deposit, "the rest of the deposit returned");
-    println!("PASS: the command published at {gas} of gas from the deposit; the defence won {}", bond - house);
+    println!(
+        "PASS: taken over after half a move; the command published at {gas} of gas; the defence won {}",
+        bond - house
+    );
 
     println!("==> 3. a false root at a MONKEY period close is challenged by the watcher and struck");
     round_trip(&node, &trader_key, TradeSide::Buy, "3", "100000", "99700").await;

@@ -1563,16 +1563,16 @@ an index: load only the rule whose hint matches the current action.
   (`reserved_digest`), which the game's `reservedDigest` must match, from a relayer of its own for gas alone, the
   reserved defence posting no bond,
   the slot read at every poll and opened again once a read at or past its landing block shows it empty, tried again
-  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing; every
-  defence its relayer holds played from its log whoever holds the turn, so one whose opener stops past a move's time
-  loses, which no other holder can take over until #2238, and an earlier turn's checkpoint's reserved defence opened
-  only by the member holding the key now while a strike slashes the member the checkpoint names, which #2238 also
-  closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
-  play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
-  which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
-  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`). The state store, `States` in
-  `dispute/states.rs`, stores the engine states that moves replay from. A `Follower` fills it as it follows the log, and
-  so do the replays. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
+  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing. The
+  node takes a stalled defence over, computing the holder's move first (`defend/stall.rs`, `defend/plays.rs`'s
+  `take_over`, `defend/plays/computed.rs`, `defend/digests.rs`), and watches every open challenge until it ends. It
+  plays every defence its relayer holds from its log, whoever holds the turn. `engine admin sign-take-over`
+  (`admin/take_over.rs`) signs a member's own hand-over. Each game's play, each reserved defence's opening (which plays
+  the game once it opens) and the settling pass are each a task of its own, which a poll starts and never waits for,
+  with a reader of its own, at most `PLAYS_AT_ONCE`, openings first (`defend/plays.rs`, `Did`), the relayer's sends
+  (`defend/sends.rs`). The state store, `States` in `dispute/states.rs`, stores the engine states that moves replay
+  from. A `Follower` fills it as it follows the log, and so do the replays. `LogClaims::copy` copies an engine through
+  its encoding for a step that needs two.
   `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);
@@ -1752,7 +1752,9 @@ an index: load only the rule whose hint matches the current action.
   naming the posting its caller judged and refused `PostingChanged` once the store holds another at the seq; up to four
   defences, the reserved one authorized by both halves of the signer pair of the checkpoint's epoch (`signerAtEpoch`,
   `signerPqAtEpoch`), or for an ended epoch's checkpoint of the signer in force (`checkpointSigner`, not retired),
-  over `reservedDigest`, and three open within the first move's time (#2172),
+  over `reservedDigest`, and three open within the first move's time (#2172). `takeOver` in
+  `src/ReplayDisputeTakeOver.sol` hands a stalled reserved defence to another defender, or opens an empty one for it.
+  Its rules are in the function's NatSpec (`test/ReplayDisputeTakeOver.t.sol`, `test/ReplayDisputeMember.t.sol`). The game has
   `defend(id, seq, epoch, postedAt, maxBond)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
   bonded with the replay bond held by the game and the reserved one with none, the named member's self-bond behind it,
   so its key holder pays only gas for any number of concurrent challenges; per defence a 16-way dissection over the
@@ -1779,10 +1781,13 @@ an index: load only the rule whose hint matches the current action.
   multiplier), a game that ends, or a publication that resumes one, once the checkpoint no longer stands as challenged
   closing the challenge with every bond and deposit returned. It settles logs from `V116` on, which it
   does not check on chain; the launch log starts at the latest version. Its rarer calls
-  run in `src/ReplayDisputeExtension.sol`, deployed first and delegated to over the storage `src/ReplayDisputeState.sol`
-  gives both, for EIP-170 (`test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`, `ReplayInit.t.sol`,
-  `ReplayDisputePromotion.t.sol`, a pausing strike's promotion at the member limit within `PROMOTION_GAS`, the
-  stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`). `Availability.requestCommand`, for
+  run in `src/ReplayDisputeExtension.sol`. The calls the extension does not know run in `src/ReplayDisputeTakeOver.sol`.
+  Each is deployed before the contract that delegates to it, and all three share the storage layout of
+  `src/ReplayDisputeState.sol`. The split keeps each contract within EIP-170, which
+  `test_theGameAndEveryContractItRunsFitEip170` checks. Tests: `test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`,
+  `ReplayInit.t.sol` and `ReplayDisputePromotion.t.sol` (a pausing strike's promotion at the member limit within
+  `PROMOTION_GAS`), with the stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`.
+  `Availability.requestCommand`, for
   a dispute contract holding the checkpoint, and `publishCommand` publish one command in 64 KiB chunks and record
   whether its entry matches the request's I (`answered`, read at once by a later request of the same posting: the subject names the checkpoint's seq, epoch,
   `postedAt` and points), an entry whose framing fails
@@ -3647,6 +3652,10 @@ Run from the repo root:
   authorizationNonce(<admin key>)>`, offline, printing the digest for the configuration's registry and chain, the
   ML-DSA-65 public key and both signatures that `register` takes (`admin/registration.rs`,
   `ops/runbooks/operator-candidate.md`)
+- Sign a member's hand-over of a reserved defence to its relayer: `cargo run -p engine-node -- admin --config <config>
+  --ledger --pq-key-file <file> sign-take-over --game <game> --from <defender> --to <relayer> --last-hand-over <n>`.
+  It runs offline with both halves of the member's admin key pair. `ops/runbooks/deploy-and-rollback.md` gives the
+  values to read first.
 - Production secrets dev scenario: `./scripts/dev-production-secrets.sh` (the vault scenario's
   requirements; obviously fake values, private temporary data, and its own free ports)
 - Operator election dev scenario: `./scripts/dev-operator-election.sh` (starts Anvil, deploys the

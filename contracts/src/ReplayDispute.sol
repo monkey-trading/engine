@@ -3,13 +3,11 @@ pragma solidity 0.8.36;
 
 import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
-import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {Availability} from "./Availability.sol";
 import {BondEscrow} from "./BondEscrow.sol";
 import {CheckpointStore} from "./CheckpointStore.sol";
 import {StepStatement} from "./IStepVerifier.sol";
-import {PqCheck} from "./PqVerifier.sol";
 import {ReplayDisputeExtension} from "./ReplayDisputeExtension.sol";
 import {ReplayDisputeState} from "./ReplayDisputeState.sol";
 import {ReplayInit} from "./ReplayInit.sol";
@@ -35,7 +33,10 @@ import {Vault} from "./Vault.sol";
 /// reserved one posts none, the named member's self-bond standing behind it, so any number of concurrent challenges of
 /// a checkpoint cost its signer gas alone. The challenger must win every game; the first defence to win ends the
 /// challenge as lost. The cap bounds the proofs an honest challenger of a false root must make; the reserved defence
-/// keeps a sham defence that loses on purpose from striking an honest root.
+/// keeps a sham defence that loses on purpose from striking an honest root. The key that authorizes the reserved
+/// defence can hand it to another defender, or open it for one (`takeOver`, in `ReplayDisputeTakeOver`). So can the
+/// admin key pair of the member the checkpoint identifies. A defender's process may stop. Its defence then loses unless
+/// one of them hands it on before the move's due.
 /// @notice A game dissects 16 ways. First the commands between the checkpoint's parent, whose root and prefix both sides
 /// take as agreed, and the checkpoint: each round the defender posts 15 claims, a state root and a command prefix each,
 /// at points evenly spaced between the agreed point and the disputed one, committed by their hash; the challenger gives
@@ -82,11 +83,12 @@ import {Vault} from "./Vault.sol";
 /// returned.
 /// @notice Each challenge is independent: several may hold one checkpoint, and each resolves on its own.
 /// @dev Its rarer calls, the publication's, the timeouts, the endings and the reads, run in `ReplayDisputeExtension`,
-/// which it delegates every call it does not know to, over the one storage layout `ReplayDisputeState` gives both; the
-/// proofs run in `ReplayProofs`. No admin but the vault's timelock, which names the verifier, kept by each session it
-/// opens, and raises the horizon. The vault must name this contract among its dispute contracts before it can bond,
-/// hold or strike: deployed unnamed, it is disabled until the timelock names it. Payments the game holds are credited
-/// and paid out on `claim`.
+/// which it delegates every call it does not know to. The extension delegates every call it does not know to
+/// `ReplayDisputeTakeOver`, which hands a reserved defence on. All three run over the one storage layout that
+/// `ReplayDisputeState` gives them. The proofs run in `ReplayProofs`. No admin but the vault's timelock, which names
+/// the verifier, kept by each session it opens, and raises the horizon. The vault must name this contract among its
+/// dispute contracts before it can bond, hold or strike: deployed unnamed, it is disabled until the timelock names it.
+/// Payments the game holds are credited and paid out on `claim`.
 contract ReplayDispute is ReplayDisputeState {
     using SafeERC20 for IERC20;
 
@@ -205,7 +207,7 @@ contract ReplayDispute is ReplayDisputeState {
         uint256 slot = RESERVED + 1;
         while (slot < SLOTS && c.defences & (1 << slot) != 0) ++slot;
         if (slot == SLOTS) revert SlotTaken(id, slot);
-        return _defend(id, c, slot, maxBond);
+        return _defend(id, c, slot, msg.sender, maxBond);
     }
 
     /// @notice Opens challenge `id`'s reserved defence, the caller its defender, within the first move's time: the
@@ -226,28 +228,8 @@ contract ReplayDispute is ReplayDisputeState {
     {
         Challenge storage c = _openChallenge(id);
         if (c.defences & 1 != 0) revert SlotTaken(id, RESERVED);
-        bytes32 digest = reservedDigest(id, msg.sender);
-        address signer = ECDSA.recover(digest, signature);
-        if (!_signs(c.epoch, signer, digest, pqSignature)) {
-            // A checkpoint of an epoch a promotion or a rotation ended: its key may be gone, so the signer in force
-            // authorizes its reserved defence.
-            uint64 epoch = vault.signerEpoch();
-            if (epoch == c.epoch || signer != vault.checkpointSigner() || !_signs(epoch, signer, digest, pqSignature)) {
-                revert NotAuthorized();
-            }
-        }
-        return _defend(id, c, RESERVED, 0);
-    }
-
-    /// @dev Whether `signer`, recovered from a digest's ECDSA half, and `pqSignature` are signer epoch `epoch`'s pair's
-    /// signatures over `digest`.
-    function _signs(uint64 epoch, address signer, bytes32 digest, bytes calldata pqSignature)
-        private
-        view
-        returns (bool)
-    {
-        return signer == vault.signerAtEpoch(epoch)
-            && PqCheck.accepts(vault.pqVerifier(), vault.signerPqAtEpoch(epoch), digest, pqSignature);
+        _authorize(c.epoch, reservedDigest(id, msg.sender), signature, pqSignature);
+        return _defend(id, c, RESERVED, msg.sender, 0);
     }
 
     /// @notice The digest the checkpoint's signer signs to authorize `defender` in challenge `id`'s reserved defence:
@@ -434,31 +416,6 @@ contract ReplayDispute is ReplayDisputeState {
             }
             count := add(count, seen)
         }
-    }
-
-    /// @dev Challenge `id`, open and inside its defences' time.
-    function _openChallenge(uint256 id) private view returns (Challenge storage c) {
-        c = challenges[id];
-        if (c.status != Status.Open) revert NotOpen(id);
-        if (block.timestamp >= uint256(c.openedAt) + moveTime) revert DefencesClosed(id);
-    }
-
-    /// @dev Opens challenge `id`'s defence in `slot`, taking the replay bond in force from the caller. Reverts
-    /// `BondAboveMax` when that bond is above `maxBond`.
-    function _defend(uint256 id, Challenge storage c, uint256 slot, uint256 maxBond) private returns (uint256 game) {
-        game = gameOf(id, slot);
-        // The reserved defence posts no bond: the named member's self-bond, which a strike slashes, stands behind it.
-        uint256 amount = slot == RESERVED ? 0 : escrow.bondOf(BondEscrow.Kind.Replay);
-        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
-        if (amount != 0) usdc.safeTransferFrom(msg.sender, address(this), amount);
-        c.defences |= uint8(1 << slot);
-        ++c.live;
-        Game storage g = games[game];
-        uint64 end = c.seq + 1;
-        (g.defender, g.bond, g.lo, g.hi, g.due) = (msg.sender, amount, c.start, end, c.openedAt + moveTime);
-        g.stage = end - c.start == 1 ? Stage.Opening : Stage.Commands;
-        (g.agreed, g.defenderClaim, g.challengerClaim, g.atTop) = (c.origin, Claim(c.root, c.prefix), c.claim, true);
-        emit Defended(id, game, msg.sender, amount);
     }
 
     /// @dev `game`, whose move it is for the challenger when `challenger`, else the defender, from the caller, not

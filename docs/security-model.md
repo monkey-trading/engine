@@ -3691,9 +3691,35 @@ abandons therefore holds the checkpoint no longer than its own deadline.
 
 The trading server that holds the turn opens the reserved defence from an account of its own.
 Its key signs only the digest that its own configuration gives for the game, the challenge and that
-account, whatever the custody providers answer. Only that account can move the game. The trading
-server plays each defence it opened for as long as its process runs, also after it hands the turn
-to the next member. The member that holds the turn then leaves that defence to it.
+account, whatever the custody providers answer. Only the account that holds a defence can move its
+game, until a hand-over below gives it to another.
+
+The trading server plays each defence its account holds for as long as its process runs, also
+after it hands the turn to the next member. The member that holds the turn then leaves that defence
+to the first member's trading server while that server plays it.
+
+A member whose process stops leaves its defence's moves unmade. Once a move it owes has waited half
+a move's time, 15 minutes at launch, the member that holds the signing key takes the defence over.
+Its trading server computes the move before it sends the hand-over. If the first member makes its
+move meanwhile, the game rejects the hand-over and that member keeps its defence. Otherwise the new
+account makes the move as soon as the hand-over lands, and every move after it.
+
+The key signs the hand-over on both halves of its pair. The digest covers the deployment, the game,
+the defender it takes the defence from, the new account and the defence's last hand-over. The game
+checks the hand-over as it checks the defence's opening. Each signed hand-over therefore moves the
+defence once at most.
+
+The member that a checkpoint identifies, whose self-bond a strike slashes, can also defend it. It
+signs the same hand-over with both halves of its admin key pair, as the registry records the pair.
+It opens the reserved defence, or takes it over, when the key has moved on to a member that does
+not defend the checkpoint. The reserved defence posts no bond. A reserved defence that wins is paid
+to the account that defends it when the game ends.
+
+A defence changes hands only after its defender has left a move it owes unmade for half the move's
+time. A defender that would have made the move later in that time can still lose the defence. The
+game opens an empty slot by a hand-over only once half the first move's time has passed. Each move
+changes hands once at most, also across a pause for a publication, so a new defender keeps the rest
+of its move.
 
 A watcher's copy stops at the first entry whose events a replay does not compute, and the watcher
 pages `watch_replay_refused`. The guardian's pause and its retirement of the signing key answer such
@@ -3842,12 +3868,24 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   which its signer can publish. A fault proof strikes such a checkpoint where a signed log head or
   instruction seal of its epoch names the published log at the same sequence number.
 - The member that holds the signing key opens the reserved defence, and the key moves with each
-  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens
-  it, not the member the checkpoint names. If that member does not open it, or loses its game, a
-  strike takes the self-bond of the member the checkpoint names.
-- Only the account that opened the reserved defence can move it. If that member's process stops for
-  longer than a move's time, the reserved defence loses its game, and the member that holds the
-  turn cannot take it over. Only the open defences can then keep an honest checkpoint standing.
+  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens it
+  from its trading server. If neither member defends the checkpoint, or the defence loses its game,
+  a strike takes the self-bond of the member the checkpoint identifies.
+- The member the checkpoint identifies can open its reserved defence or take it over only by hand,
+  as
+  [Take over a reserved defence by hand](../ops/runbooks/deploy-and-rollback.md#take-over-a-reserved-defence-by-hand)
+  describes.
+- Another member may hold the key and leave a member's checkpoint undefended. The trading server of
+  the member the checkpoint identifies pages nothing then. Its operator must watch the game and sign
+  the hand-over by hand.
+- A member that holds the signing key takes a reserved defence over only while its own process
+  runs. Suppose that no member that holds the key runs before a move falls due. If the member the
+  checkpoint identifies does not take the defence over by hand either, the defence loses its game.
+  Only the open defences can then keep an honest checkpoint standing.
+- The registry records a member's admin key pair only while the member is registered. A member that
+  deregisters can no longer open or take over its checkpoints' reserved defences, though its
+  self-bond stays at stake until its cooldown ends. A member should therefore stay registered until
+  the checkpoints of its last turn have left their challenge window.
 - The settlement of another challenge can raise the bond above a call's maximum just before a
   challenge, a defence or a request lands. The game then rejects that call. The rejection costs the
   side that sent the call only the gas.

@@ -7,9 +7,11 @@
 #      once the run that opened it ends, as at a turn's handover, to the last micro-step, where no one proves it: the
 #      game is inconclusive, the checkpoint stands, and a fifth of the challenger's bond is the vault's house capital,
 #      the reserved defence having posted no bond;
-#   2. a liar asks for an honest checkpoint's last command to be published: the node's responder publishes it through
-#      Availability with the game's clocks waiting, the game resumes, the node proves the last micro-step and its
-#      defence takes the challenger's bond less the vault's fifth, the publisher's gas paid from the liar's deposit;
+#   2. The member that opens an honest checkpoint's reserved defence stops. Once its move has waited half a move's time,
+#      the member that holds the key next takes the defence over. A liar asks for the checkpoint's last command to be
+#      published. The node's responder publishes it through Availability while the game's clocks wait, and the game
+#      resumes. The node proves the last micro-step, and its defence takes the challenger's bond less the vault's fifth.
+#      The publisher's gas is paid from the liar's deposit.
 #   3. a checkpoint signed with the node's key over the log's prefix, with a false root at a MONKEY period close more
 #      than 16^4 commands past the vault's latest: the watcher's dispute part challenges it, a liar defends it, the
 #      commands dissect in five rounds and the close's micro-steps in eight, the liar pads its list, two verification

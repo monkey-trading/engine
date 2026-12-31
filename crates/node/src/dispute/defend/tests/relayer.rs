@@ -10,7 +10,7 @@ use alloy::sol_types::SolCall;
 
 use super::{Chain, RELAYER};
 use crate::dispute::chain::{Refusal, Submits};
-use crate::dispute::contract::{closeCall, defendReservedCall, timeoutCall};
+use crate::dispute::contract::{closeCall, defendReservedCall, outcome, stage, takeOverCall, timeoutCall};
 
 /// The relayer's sends. Every send is refused while `refusing` is set. A reserved defence takes its challenge's slot.
 /// Each send lands in the block after the latest, `lands_after` after it was submitted. Each submission takes a moment.
@@ -33,6 +33,8 @@ pub(super) struct Relayer {
     pub held: tokio::sync::Semaphore,
     /// The challenges whose reserved defences were submitted, in order.
     pub openings: Mutex<Vec<u64>>,
+    /// The reserved games taken over, in order.
+    pub takeovers: Mutex<Vec<u64>>,
 }
 
 impl Relayer {
@@ -50,6 +52,7 @@ impl Relayer {
             hold: AtomicBool::new(false),
             held: tokio::sync::Semaphore::new(0),
             openings: Mutex::default(),
+            takeovers: Mutex::default(),
         }
     }
 }
@@ -72,6 +75,22 @@ impl Submits for Relayer {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
         self.sending.store(false, Ordering::SeqCst);
+        let mut chain = self.chain.0.lock().unwrap();
+        if data[..4] == takeOverCall::SELECTOR && chain.holder_moves_first {
+            // The holder's move lands first: it is the challenger's move, and the game refuses the take-over.
+            chain.head.challengerToMove = true;
+            return Err(Refusal("the take-over's transaction 0x02 reverted: NotStalled".to_owned()).into());
+        }
+        if data[..4] == takeOverCall::SELECTOR && chain.takes_over_late {
+            // The take-over lands once the move's time has run out, with the move still unmade, and may find the game
+            // timed out against the defence.
+            chain.time = chain.head.due;
+            if chain.ends_lost {
+                (chain.head.stage, chain.head.outcome) = (stage::OVER, outcome::CHALLENGER_WON);
+            }
+            return Err(Refusal("the take-over's transaction 0x03 reverted: NotStalled".to_owned()).into());
+        }
+        drop(chain);
         if *self.refusing.lock().unwrap() {
             return Err(Refusal("the move's transaction 0x01 reverted".to_owned()).into());
         }
@@ -91,6 +110,16 @@ impl Submits for Relayer {
             match id {
                 1 => game.head.defender = RELAYER,
                 _ => game.heads.entry(id * 4).or_default().defender = RELAYER,
+            }
+        }
+        if data[..4] == takeOverCall::SELECTOR {
+            let call = takeOverCall::abi_decode(&data)?;
+            let game = u64::try_from(call.game)?;
+            self.takeovers.lock().unwrap().push(game);
+            let mut chain = self.chain.0.lock().unwrap();
+            match game {
+                4 => (chain.head.defender, chain.taken_over_at) = (call.to, chain.head.due),
+                _ => chain.heads.entry(game).or_default().defender = call.to,
             }
         }
         Ok(B256::ZERO)

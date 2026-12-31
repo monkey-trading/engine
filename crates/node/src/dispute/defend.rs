@@ -5,24 +5,29 @@
 //! While the process holds the turn (`KeyHeld`), for each open challenge of a checkpoint its key signed, under the
 //! challenged epoch, it opens the challenge's reserved defence, authorized by both halves of its key over the digest
 //! its own terms give, which the game's must match, from its relayer, for gas alone: the reserved defence posts no
-//! bond. Whoever holds the turn, it plays each defence its relayer holds from its own log (`play`), which only that
-//! relayer may move, and closes or settles each challenge whose checkpoint no longer stands or whose games have ended.
-//! The `[availability]` responder publishes any command a challenger asks for.
+//! bond. Another account may hold a reserved defence, such as another holder of the key whose process stopped. When
+//! that holder leaves a move unmade for half the move's time, the node takes the defence over
+//! (`ReplayDispute.takeOver`) under the same key, once a move. It computes the move first, and sends it as soon as the
+//! take-over lands. Every open challenge stays watched until it ends, so a run that takes the key late still finds such
+//! a defence. Whoever holds the turn, it plays each defence its relayer
+//! holds from its own log (`play`), which only that relayer may move, and closes or settles each challenge whose
+//! checkpoint no longer stands or whose games have ended. The `[availability]` responder publishes any command a
+//! challenger asks for.
 //!
-//! Nothing it learns from a read is kept past a read that contradicts it: the reserved slot is read at every poll, and a
-//! defence or move it sent is taken as made only until a read at or past the block it landed in shows otherwise.
-//! Warning `replay_challenged` names each open challenge of its checkpoints while it holds the turn, and ends once a final
-//! block holds the challenge ended or the turn passes; Critical `replay_defence_failed` names a challenge whose reserved
-//! defence a poll could not open, Critical `replay_move_failed` one whose defence's move the chain refused at two reads in
-//! a row or that came due unmade, and Critical `replay_defence_lost`, once, one whose defence ended against the node,
-//! a defence that ended while the process was down, within `LOST_REACH` of its challenge's opening, included
-//! (`crate::dispute::alerts`).
+//! Nothing it learns from a read is kept past a read that contradicts it: the reserved slot is read at every poll, and
+//! a defence or move it sent is taken as made only until a read at or past the block it landed in shows otherwise.
+//! Warning `replay_challenged` names each open challenge of its checkpoints while it holds the turn. It ends once a
+//! final block holds the challenge ended, or the turn passes. Critical `replay_defence_failed` names a challenge whose
+//! reserved defence a poll could not open or take over. Critical `replay_move_failed` names one whose defence's move
+//! the chain refused at two reads in a row, or that came due unmade. Critical `replay_defence_lost` names, once, one
+//! whose defence ended against the node (`crate::dispute::alerts`). That includes a defence that ended while the
+//! process was down, within `LOST_REACH` of its challenge's opening.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use alloy::primitives::{Address, B256, U256, keccak256};
+use alloy::primitives::{Address, U256};
 use anyhow::Context;
 use tokio::sync::watch;
 use tokio::time::{MissedTickBehavior, interval};
@@ -40,18 +45,20 @@ use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
 use crate::standby_key::chain::StandbyChain;
 use crate::tee::EnclaveKey;
+pub(crate) use digests::{reserved_digest, take_over_digest, take_over_typed_hashes};
 use plays::{Did, Play, Plays, Shared};
 pub(crate) use sends::DeadlineSends;
+use stall::takes_over;
 
+mod digests;
 mod plays;
 mod sends;
+mod stall;
 
 /// The most new challenges one poll reads.
 const NEW_PER_POLL: u64 = 64;
 /// The most games that play at once, each with a reader of its own: more than the cores a trading server has.
 pub(crate) const PLAYS_AT_ONCE: usize = 16;
-/// The domain `ReplayDispute.reservedDigest` hashes first.
-const RESERVED_DOMAIN: &[u8] = b"engine.replay-defence.v1";
 
 /// The enclave key while this process holds a turn: the key a run serves under, set for as long as it serves and
 /// empty while a member follows, which the defender, living for the process's life, opens reserved defences under.
@@ -109,14 +116,14 @@ pub(crate) struct Defender<C, S> {
 /// The challenges a defender watches and what it alerts on.
 #[derive(Default)]
 struct Watched {
-    /// The challenges watched, by id: the open ones of the checkpoints of the key held, and those whose reserved
-    /// defence the relayer holds, each with the block that defence landed in while no read at or past it has shown it.
+    /// The challenges watched, by id: every open challenge, and each whose reserved defence the relayer holds. Each has
+    /// the block the relayer's defence landed in, while no read at or past it has shown it.
     open: BTreeMap<u64, Option<u64>>,
     /// The block each of its defences' last moves landed in, by game.
     landed: BTreeMap<u64, u64>,
     /// The challenges alerted on, with the seq each names, which its alert's end names too.
     alerted: BTreeMap<u64, u64>,
-    /// The challenges whose reserved defence a poll could not open, alerted on.
+    /// The challenges whose reserved defence a poll could not open or take over, alerted on.
     failed: BTreeSet<u64>,
     /// The challenges whose defence's move was refused or missed, alerted on.
     moves: MoveAlerts,
@@ -129,14 +136,19 @@ impl Watched {
             return;
         }
         self.landed.remove(&(id * SLOTS));
+        self.resolve(id, "the replay challenge has ended");
+    }
+
+    /// Resolves challenge `id`'s alerts, as `why` says.
+    fn resolve(&mut self, id: u64, why: &str) {
         if let Some(seq) = self.alerted.remove(&id) {
-            info!(alert_resolved = "replay_challenged", challenge = id, seq, "the replay challenge has ended");
+            info!(alert_resolved = "replay_challenged", challenge = id, seq, "{why}");
         }
         if self.failed.remove(&id) {
-            info!(alert_resolved = "replay_defence_failed", challenge = id, "the replay challenge has ended");
+            info!(alert_resolved = "replay_defence_failed", challenge = id, "{why}");
         }
         if self.moves.forget(id) {
-            info!(alert_resolved = "replay_move_failed", challenge = id, "the replay challenge has ended");
+            info!(alert_resolved = "replay_move_failed", challenge = id, "{why}");
         }
     }
 
@@ -232,14 +244,17 @@ where
         for id in self.cursor.due(count, NEW_PER_POLL) {
             // Counted read only once read, so a failed read is made again at the next poll.
             let challenge = block.view(game, challengeOfCall { id: U256::from(id) }).await?;
-            let signed = self.signed(&block, key.as_deref(), challenge.epoch).await?;
             let reserved = block.view(game, gameAtCall { game: U256::from(id * SLOTS) }).await?;
             let watched = self.watched.open.contains_key(&id);
             // A defence the relayer holds is watched whoever holds the turn: played while it plays, and reported if it
-            // ended against the node, as it may have while the process was down, unless that was long ago.
+            // ended against the node, as it may have while the process was down, unless that was long ago. Every open
+            // challenge is watched until it ends, so a run that takes the key later finds a defence to take over, and
+            // a defence handed to the relayer after its first move plays.
             let recent = in_lost_reach(challenge.openedAt, block.time());
             let held = reserved.head.defender == relayer && (challenge.status == OPEN || watched || recent);
-            if held || (signed && (challenge.status == OPEN || watched)) {
+            // A challenge watched before is kept until a final block holds it ended, which a reorganisation can undo
+            // until then.
+            if held || challenge.status == OPEN || watched {
                 self.watched.open.entry(id).or_insert(None);
             } else {
                 self.watched.forget(id);
@@ -279,9 +294,9 @@ where
             // A defence sent and not yet shown by a read at or past its block is kept, as the read says nothing of it.
             let pending = landed.is_some_and(|landed| block.number() < landed);
             if !signed && !holds && !pending {
-                // Neither the turn's checkpoint nor the relayer's defence: a reorganisation replaced it, or the turn
-                // passed before a defence opened.
-                self.watched.forget(id);
+                // Neither the turn's checkpoint nor the relayer's defence, for now. The challenge stays watched while it
+                // stays open, and its alerts are another member's to raise.
+                self.watched.resolve(id, "this node neither holds the key for the challenge nor defends it");
                 continue;
             }
             if let (true, Some(key)) = (signed, &key) {
@@ -295,12 +310,22 @@ where
                 }
                 if holds {
                     self.watched.open.insert(id, None);
-                    resolve_defence(&mut self.watched.failed, id);
+                    resolve_defence(&mut self.watched.failed, id, "the relayer");
                 } else if !state.defender.is_zero() {
-                    // Only the key authorizes the slot, so another account in it is another holder's relayer: the
-                    // member that held the turn when the challenge opened, which plays it for its process's life.
-                    debug!(challenge = id, defender = %state.defender, "another holder of the key defends the reserved slot");
-                    resolve_defence(&mut self.watched.failed, id);
+                    // Another account holds the slot. It is another key holder's relayer, or an account that the named
+                    // member's admin pair handed the defence to. That account's process plays the defence while it
+                    // runs. If that process stopped, its move goes unmade. Once half the move's time has passed, this
+                    // node takes the defence over under the key.
+                    let defender = state.defender;
+                    if !pending && takes_over(&block, &self.shared.deployment, (reserved, &state)).await? {
+                        warn!(challenge = id, %defender, "the reserved defence's move is unmade: taking it over");
+                        openings.push((id, state.due, Some(defender), key.clone()));
+                    } else if !(stall::owes(&state) && block.time() >= state.due) && !stall::lost(&state) {
+                        // A move left unmade past its due loses the game, and so does a game the defence lost, so the
+                        // alert stays until the challenge ends.
+                        debug!(challenge = id, %defender, "another account defends the reserved slot");
+                        resolve_defence(&mut self.watched.failed, id, "another account");
+                    }
                 } else if !pending
                     && !past_first_move((challenge.openedAt, self.shared.deployment.move_time), block.time())
                 {
@@ -309,11 +334,8 @@ where
                     if landed.is_some() {
                         warn!(challenge = id, "a reorganisation took the reserved defence: opening it again");
                     }
-                    openings.push((
-                        id,
-                        challenge.openedAt.saturating_add(self.shared.deployment.move_time),
-                        key.clone(),
-                    ));
+                    let due = challenge.openedAt.saturating_add(self.shared.deployment.move_time);
+                    openings.push((id, due, None, key.clone()));
                 }
             }
             if holds {
@@ -324,8 +346,8 @@ where
         // Each opening, each defence's play and the settling pass are tasks of their own, which this poll starts and
         // never waits for, so a game that comes due while another replays or a send lands plays at once; what a task
         // did is taken at the poll after it finishes. An opening that opened plays at once in its own task.
-        for (id, due, key) in openings {
-            self.plays.start_opening((id, due), key, &self.shared);
+        for (id, due, from, key) in openings {
+            self.plays.start_opening((id, due, from), key, &self.shared);
         }
         // The settling pass before the plays, so plays that wait never keep it from closing what another dispute struck
         // or ending what a party abandoned.
@@ -362,20 +384,6 @@ where
     }
 }
 
-/// The digest `ReplayDispute.reservedDigest` gives for `defender` in challenge `id` of `deployment`'s game: keccak-256
-/// of `engine.replay-defence.v1`, the chain id, the vault, the game, the challenge and the defender, packed, from the
-/// node's own terms.
-pub(crate) fn reserved_digest(deployment: &Deployment, id: u64, defender: Address) -> B256 {
-    let mut packed = Vec::with_capacity(RESERVED_DOMAIN.len() + 8 + 3 * 20 + 32);
-    packed.extend_from_slice(RESERVED_DOMAIN);
-    packed.extend_from_slice(&deployment.chain_id.to_be_bytes());
-    packed.extend_from_slice(deployment.vault.as_slice());
-    packed.extend_from_slice(deployment.game.as_slice());
-    packed.extend_from_slice(&U256::from(id).to_be_bytes::<32>());
-    packed.extend_from_slice(defender.as_slice());
-    keccak256(packed)
-}
-
 /// Records in `watched` what each task in `plays` that finished did.
 fn take_plays<C: StandbyChain + Send + 'static>(plays: &mut Plays<C>, watched: &mut Watched, patience: (u64, u64)) {
     for play in plays.finished() {
@@ -410,17 +418,22 @@ fn record_play(watched: &mut Watched, play: Play, patience: (u64, u64)) {
     }
 }
 
-/// Records in `open` and `failed` the outcome of an attempt to open challenge `id`'s reserved defence: open, with the
-/// block it landed in; otherwise left to the next poll under Critical `replay_defence_failed`.
+/// Records in `open` and `failed` the outcome of an attempt to open challenge `id`'s reserved defence or take it over.
+/// One that landed is open, with the block it landed in. A take-over the game refused because another account defends
+/// resolves the alert. Any other outcome is left to the next poll under Critical `replay_defence_failed`.
 fn record_defence(
     (open, failed): (&mut BTreeMap<u64, Option<u64>>, &mut BTreeSet<u64>),
     id: u64,
-    opened: anyhow::Result<u64>,
+    opened: anyhow::Result<Option<u64>>,
 ) {
     let why = match opened {
-        Ok(landed) => {
+        Ok(Some(landed)) => {
             open.insert(id, Some(landed));
-            resolve_defence(failed, id);
+            resolve_defence(failed, id, "the relayer");
+            return;
+        }
+        Ok(None) => {
+            resolve_defence(failed, id, "another account");
             return;
         }
         Err(e) => format!("{e:#}"),
@@ -429,16 +442,17 @@ fn record_defence(
         error!(
             alert = "replay_defence_failed",
             challenge = id,
-            "the reserved defence of a challenge of this node's checkpoint could not be opened: {why}"
+            "the reserved defence of a challenge of this node's checkpoint could not be opened or taken over: {why}"
         );
     } else {
-        debug!(challenge = id, "the reserved defence is still not open: {why}");
+        debug!(challenge = id, "the relayer still does not hold the reserved defence: {why}");
     }
 }
 
-fn resolve_defence(failed: &mut BTreeSet<u64>, id: u64) {
+/// Resolves challenge `id`'s `replay_defence_failed`, as `holder` now defends its reserved slot.
+fn resolve_defence(failed: &mut BTreeSet<u64>, id: u64, holder: &str) {
     if failed.remove(&id) {
-        info!(alert_resolved = "replay_defence_failed", challenge = id, "the reserved defence is open");
+        info!(alert_resolved = "replay_defence_failed", challenge = id, "{holder} defends the reserved slot");
     }
 }
 

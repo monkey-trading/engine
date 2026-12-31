@@ -1,6 +1,6 @@
-//! The replay dispute game a scenario's chain deploys beside its availability contracts: the extension, then the game,
-//! which deploys its INIT hasher and its proofs contract, a stand-in record of each release's program and the stand-in
-//! step verifier. The game is deployed unnamed and the timelock names it, its verifier and its program record in one
+//! The replay dispute game a scenario's chain deploys beside its availability contracts. It deploys the take-over
+//! extension, the extension, then the game, which deploys its INIT hasher and its proofs contract. It then deploys a
+//! stand-in record of each release's program and the stand-in step verifier. The game is deployed unnamed and the timelock names it, its verifier and its program record in one
 //! batch, as the deploy runbook does.
 
 use alloy::primitives::{Address, B256, U256};
@@ -63,10 +63,13 @@ impl Chain {
         let from = self.accounts[0];
         let genesis = B256::from(engine_core::Engine::new().state_root());
         let times = [MOVE_SECS, PROOF_WINDOW_SECS, SESSION_SECS];
-        let terms = (self.vault, contracts.escrow, contracts.availability, genesis, times, MAX_LIST_WEIGHT);
+        let (vault, escrow, availability) = (self.vault, contracts.escrow, contracts.availability);
+        let terms = (vault, escrow, availability, genesis, times, MAX_LIST_WEIGHT);
+        let artefact = "ReplayDisputeTakeOver.sol/ReplayDisputeTakeOver.json";
+        let take_over = deploy(&self.provider, from, artefact, &terms.abi_encode_params()).await;
+        let terms = (vault, escrow, availability, take_over, genesis, times, MAX_LIST_WEIGHT);
         let artefact = "ReplayDisputeExtension.sol/ReplayDisputeExtension.json";
         let extension = deploy(&self.provider, from, artefact, &terms.abi_encode_params()).await;
-        let (vault, escrow, availability) = (self.vault, contracts.escrow, contracts.availability);
         // A uint8 encodes as the word a uint256 of its value does.
         let levels = U256::from(HORIZON_LEVELS);
         let args = (vault, escrow, availability, extension, genesis, times, MAX_LIST_WEIGHT, levels);

@@ -6,9 +6,11 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
+import {ReplayDisputeTakeOver} from "../src/ReplayDisputeTakeOver.sol";
 import {Vault} from "../src/Vault.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
+import {MAX_INITCODE, MAX_RUNTIME} from "./helpers/CodeLimits.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
@@ -16,11 +18,6 @@ import {Vaults} from "./helpers/Vaults.sol";
 /// Arbitrum enforces: the vault's initcode carries its checkpoint store's creation code, and the game's its INIT hasher's
 /// and its proofs contract's.
 contract ContractSizesTest is GovernanceTest {
-    /// @notice EIP-170's most bytes of runtime code.
-    uint256 internal constant MAX_RUNTIME = 24_576;
-    /// @notice EIP-3860's most bytes of initcode, its constructor's arguments included.
-    uint256 internal constant MAX_INITCODE = 49_152;
-
     function test_theVaultFitsBothLimits() public {
         governance = _deployGovernance();
         // The fault proof, Availability, the price vote and the game, as the launch vault names them.
@@ -61,11 +58,14 @@ contract ContractSizesTest is GovernanceTest {
         assertLe(address(vault.checkpointStore()).code.length, MAX_RUNTIME, "the store's");
     }
 
-    /// @notice The game's and its extension's initcode; their deployments in the game's tests hold their runtime code to
-    /// EIP-170.
+    /// @notice The initcode of the game and of its two extensions. `ReplayDispute.t.sol` holds their runtime code to
+    /// EIP-170 (`test_theGameAndEveryContractItRunsFitEip170`).
     function test_theReplayDisputeGameFitsEip3860() public pure {
-        bytes memory extensionArgs = abi.encode(address(1), address(2), address(3), bytes32(0), [1, 1, 1], 1);
+        bytes memory takeOverArgs = abi.encode(address(1), address(2), address(3), bytes32(0), [1, 1, 1], 1);
+        bytes memory extensionArgs =
+            abi.encode(address(1), address(2), address(3), address(4), bytes32(0), [1, 1, 1], 1);
         bytes memory gameArgs = abi.encode(address(1), address(2), address(3), address(4), bytes32(0), [1, 1, 1], 1, 1);
+        assertLe(type(ReplayDisputeTakeOver).creationCode.length + takeOverArgs.length, MAX_INITCODE, "EIP-3860");
         assertLe(type(ReplayDisputeExtension).creationCode.length + extensionArgs.length, MAX_INITCODE, "EIP-3860");
         assertLe(type(ReplayDispute).creationCode.length + gameArgs.length, MAX_INITCODE, "EIP-3860");
     }

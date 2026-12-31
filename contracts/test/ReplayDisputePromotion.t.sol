@@ -9,6 +9,7 @@ import {LogHeads} from "../src/LogHeads.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
 import {ReplayDisputeState} from "../src/ReplayDisputeState.sol";
+import {ReplayDisputeTakeOver} from "../src/ReplayDisputeTakeOver.sol";
 import {MemberLimitTest} from "./helpers/MemberLimitTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
@@ -85,8 +86,8 @@ contract ReplayDisputePromotionTest is MemberLimitTest {
 
     function _moreDisputes() internal override returns (address[] memory more) {
         more = new address[](1);
-        // The game, which its deployer deploys after the extension.
-        more[0] = vm.computeCreateAddress(gameDeployer, vm.getNonce(gameDeployer) + 1);
+        // The game, which its deployer deploys after the take-over extension and the extension.
+        more[0] = vm.computeCreateAddress(gameDeployer, vm.getNonce(gameDeployer) + 2);
     }
 
     function _vaultHolds() internal override returns (CheckpointHolds) {
@@ -104,8 +105,10 @@ contract ReplayDisputePromotionTest is MemberLimitTest {
         Availability availability = new Availability(vault, escrow, 2 hours, 64, BOND_BURN_BPS);
         uint64[3] memory times = [MOVE, 1 hours, 1 hours];
         vm.startPrank(gameDeployer);
+        ReplayDisputeTakeOver takeOverExtension =
+            new ReplayDisputeTakeOver(vault, escrow, availability, EMPTY_ROOT, times, 150);
         ReplayDisputeExtension extension =
-            new ReplayDisputeExtension(vault, escrow, availability, EMPTY_ROOT, times, 150);
+            new ReplayDisputeExtension(vault, escrow, availability, takeOverExtension, EMPTY_ROOT, times, 150);
         game = new ReplayDispute(vault, escrow, availability, extension, EMPTY_ROOT, times, 150, 8);
         vm.stopPrank();
         ext = ReplayDisputeExtension(address(game));
