@@ -98,6 +98,12 @@ impl LogClaims {
         Self { states: Some(states), ..self }
     }
 
+    /// Waits for a place among the replays running at once, when this log has stored states. The place is given up when
+    /// it drops.
+    pub(crate) fn replaying(&self) -> Option<crate::dispute::states::Replaying<'_>> {
+        self.states.as_ref().map(|states| states.replaying())
+    }
+
     /// Returns the states this log's replays start from, for a test.
     #[cfg(test)]
     pub(crate) fn states(&self) -> Option<Arc<States>> {

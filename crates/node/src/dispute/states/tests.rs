@@ -212,11 +212,11 @@ fn a_state_larger_than_the_budget_is_not_stored() {
     assert_eq!(states.held(), (Vec::new(), 0));
 }
 
-/// While `REPLAYS_AT_ONCE` replays run, the next waits, and goes on once one ends.
+/// While the limit of replays runs, the next waits, and goes on once one ends.
 #[test]
 fn past_the_replays_at_once_a_replay_waits() {
     let states = Arc::new(States::new(usize::MAX));
-    let running: Vec<_> = (0..super::REPLAYS_AT_ONCE).map(|_| states.replaying()).collect();
+    let running: Vec<_> = (0..states.replay_limit()).map(|_| states.replaying()).collect();
     let (started, waited) = std::sync::mpsc::channel();
     let next = std::thread::spawn({
         let states = states.clone();
@@ -229,6 +229,13 @@ fn past_the_replays_at_once_a_replay_waits() {
     drop(running);
     waited.recv_timeout(std::time::Duration::from_secs(10)).expect("it goes on once one ends");
     next.join().unwrap();
+}
+
+/// The replays at once leave two cores to the server, at least one replay runs, and no more than four.
+#[test]
+fn the_replays_at_once_follow_the_cores() {
+    let at = super::replays_at_once;
+    assert_eq!([at(1), at(2), at(3), at(4), at(6), at(15)], [1, 1, 1, 2, 4, 4]);
 }
 
 /// A follower whose owner stopped ends its pass at the next command, keeping what it applied. A stop after a pass

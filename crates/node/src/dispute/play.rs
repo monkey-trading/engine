@@ -259,6 +259,7 @@ impl Side<'_> {
                     log.forget_command(seq);
                     return Err(e);
                 }
+                let _replaying = log.replaying();
                 let mut copy = LogClaims::copy(&engine)?;
                 let halt = disputed.halt(&mut engine)?;
                 let claims: Vec<GameClaim> =
@@ -460,6 +461,7 @@ impl Side<'_> {
         self.claims
             .blocking(move |log| {
                 let (mut engine, _, disputed) = log.before(seq)?;
+                let _replaying = log.replaying();
                 let steps: Vec<u64> = std::iter::once(lo).chain(points).collect();
                 let mut claims: Vec<GameClaim> =
                     disputed.claims(&mut engine, &steps)?.into_iter().map(GameClaim::from).collect();
