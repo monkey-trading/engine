@@ -450,6 +450,7 @@ case_ pull_request "$every" .github/actions/build-watcher-image/action.yaml
 each pull_request "image" scripts/build-watcher-image.sh scripts/check-watcher-image.sh
 case_ pull_request "image guest" scripts/oci-image.sh
 case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
+case_ pull_request "$every" .github/actions/node-test-swap/action.yaml
 each pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
 # The classifier, its table and its unit tests run every job, as the workflow does.
 for classifier in .github/workflows/ci.yaml .github/ci-areas.toml scripts/ci-areas.py scripts/ci-areas-test.py; do
