@@ -19,7 +19,7 @@ contract BondBurnHarness {
 }
 
 /// The burn of a share of a slashed self-bond. The share runs from 1 to 9,999 basis points. The burned amount is
-/// rounded up and sent to the burn address, and the rest is returned for the prover.
+/// rounded up and burned with MONKEY's own burn, which lowers the total supply. The rest is returned for the prover.
 contract BondBurnTest is Test {
     BondBurnHarness internal harness = new BondBurnHarness();
     /// The real token, which this test deployed and so may mint.
@@ -40,19 +40,22 @@ contract BondBurnTest is Test {
 
     function test_halfABondIsBurnedAndTheRestReturned() public {
         token.mint(address(harness), 1_000e18);
+        // The token's `burn` logs a transfer to the zero address. It also lowers the total supply.
+        vm.expectEmit(address(token));
+        emit IERC20.Transfer(address(harness), address(0), 500e18);
         vm.expectEmit(address(harness));
         emit BondBurn.BondBurned(member, 500e18);
         assertEq(harness.burn(token, member, 1_000e18, 5_000), 500e18);
-        assertEq(token.balanceOf(BondBurn.BURN_ADDRESS), 500e18, "half burned");
+        assertEq(token.totalSupply(), 500e18, "half burned");
         assertEq(token.balanceOf(address(harness)), 500e18, "half left for the prover");
     }
 
     function test_theBurnRoundsUpSoTheMemberNeverKeepsMore() public {
         token.mint(address(harness), 3);
         assertEq(harness.burn(token, member, 3, 5_000), 1, "two of three base units burned");
-        assertEq(token.balanceOf(BondBurn.BURN_ADDRESS), 2);
+        assertEq(token.totalSupply(), 1);
         assertEq(harness.burn(token, member, 1, 1), 0, "one base unit at the least share is burned whole");
-        assertEq(token.balanceOf(BondBurn.BURN_ADDRESS), 3);
+        assertEq(token.totalSupply(), 0);
     }
 
     function test_nothingSlashedBurnsNothing() public {
@@ -67,7 +70,8 @@ contract BondBurnTest is Test {
         bps = uint16(bound(bps, 1, 9_999));
         token.mint(address(harness), slashed);
         uint256 rest = harness.burn(token, member, slashed, bps);
-        uint256 burned = token.balanceOf(BondBurn.BURN_ADDRESS);
+        uint256 burned = slashed - token.totalSupply();
+        assertEq(token.balanceOf(address(harness)), rest, "the rest left for the prover");
         assertEq(burned + rest, slashed);
         assertGe(burned * 10_000, slashed * bps, "at least the share burned");
         assertLt(burned * 10_000, slashed * bps + 10_000, "rounded up by less than one base unit");

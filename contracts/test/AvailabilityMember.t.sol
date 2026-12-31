@@ -73,6 +73,7 @@ contract AvailabilityMemberTest is LivenessTest {
         uint256 id = _challenge();
         uint256 bond = staking.lockedBond(member);
         assertEq(bond, MIN_BOND);
+        uint256 supply = monkey.totalSupply();
         vm.warp(block.timestamp + DEADLINE);
         vm.expectEmit(address(availability));
         emit BondBurn.BondBurned(member, bond / 2);
@@ -80,7 +81,7 @@ contract AvailabilityMemberTest is LivenessTest {
         emit Availability.ChallengeWon(id, 2, false, member, bond);
         availability.strike(id);
         assertEq(staking.lockedBond(member), 0, "the whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), bond / 2, "half burned");
+        assertEq(supply - monkey.totalSupply(), bond / 2, "half burned");
         assertEq(monkey.balanceOf(challenger), bond / 2, "the rest paid to the challenger");
         assertEq(monkey.balanceOf(address(availability)), 0, "nothing kept");
         assertEq(escrow.claimable(challenger), BOND, "and its bond returned");
@@ -95,13 +96,14 @@ contract AvailabilityMemberTest is LivenessTest {
         _postCurrent(20);
         uint256 id = _challenge();
         vm.warp(block.timestamp + DEADLINE);
+        uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(availability));
         emit BondBurn.BondBurned(alice, MIN_BOND / 4);
         vm.expectEmit(address(availability));
         emit Availability.ChallengeWon(id, 1, false, alice, MIN_BOND);
         availability.strike(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "a quarter burned");
         assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
         assertEq(monkey.balanceOf(address(availability)), 0, "nothing kept");
     }
@@ -158,11 +160,12 @@ contract AvailabilityMemberTest is LivenessTest {
         vm.prank(alice);
         uint256 id = availability.challenge(20, 0, BOND);
         uint256 before = monkey.balanceOf(alice);
+        uint256 supply = monkey.totalSupply();
         vm.warp(block.timestamp + DEADLINE);
         availability.strike(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
         assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "only half of it back");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "the other half burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the other half burned");
         assertEq(escrow.claimable(alice), BOND, "its challenge bond returned");
     }
 

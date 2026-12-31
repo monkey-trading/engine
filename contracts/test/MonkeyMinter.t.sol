@@ -3,6 +3,7 @@ pragma solidity 0.8.36;
 
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {IERC20Errors} from "@openzeppelin-contracts/interfaces/draft-IERC6093.sol";
 import {TimelockController} from "@openzeppelin-contracts/governance/TimelockController.sol";
 
 import {MonkeyMinter} from "../src/MonkeyMinter.sol";
@@ -86,6 +87,25 @@ contract MonkeyMinterTest is GovernanceTest {
         vm.expectRevert(abi.encodeWithSelector(MonkeyToken.NotMinter.selector, address(vault)));
         vm.prank(address(vault));
         monkey.mint(address(this), 1);
+    }
+
+    /// A holder burns its own MONKEY, which lowers the total supply and logs a transfer to the zero address. No holder
+    /// can burn more than it holds.
+    function testAHolderBurnsItsOwnMonkey() public {
+        address holder = makeAddr("holder");
+        vm.prank(address(minter));
+        monkey.mint(holder, 10);
+        vm.expectEmit(address(monkey));
+        emit IERC20.Transfer(holder, address(0), 4);
+        vm.prank(holder);
+        monkey.burn(4);
+        assertEq(monkey.balanceOf(holder), 6);
+        assertEq(monkey.totalSupply(), 6);
+        vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, holder, 6, 7));
+        vm.prank(holder);
+        monkey.burn(7);
+        vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, address(this), 0, 1));
+        monkey.burn(1);
     }
 
     function testRefusesAZeroBudget() public {

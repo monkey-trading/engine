@@ -59,7 +59,7 @@ use artefacts::{Artefact, ChallengeWindowOpen, CheckpointsStruck, EquivocationPr
 use artefacts::{UnknownCheckpoint, WithdrawalAlreadyPaid, balanceOfCall, boundUnderCall, checkpointEpochAtCall};
 use artefacts::{checkpoint, forge, seal, sealed_at, send_pending, strike_call, withdrawal_against};
 use artefacts::{commitCall, epochStruckCall, hasCheckpointAtCall, latestRootCall, latestSeqCall, lockedBondCall};
-use artefacts::{payableFromCall, settleCall, strikePausedCall, struckEpochCall, usedNoncesCall};
+use artefacts::{payableFromCall, settleCall, strikePausedCall, struckEpochCall, totalSupplyCall, usedNoncesCall};
 use stage::BOND;
 
 /// The store's challenge window: an hour, so the forged checkpoint is still inside it when the epoch is struck.
@@ -68,8 +68,6 @@ const WINDOW_SECS: u64 = 3_600;
 const STOLEN_UNITS: u64 = 50_000_000_000;
 /// The members' names, by index.
 const NAMES: [&str; 3] = ["A", "B", "C"];
-/// The address the dispute contracts send the burned share of a slashed self-bond to (`BondBurn.BURN_ADDRESS`).
-const BURN_ADDRESS: Address = alloy::primitives::address!("000000000000000000000000000000000000dEaD");
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Anvil and compiled contracts; scripts/dev-operator-faults.sh runs it"]
@@ -213,6 +211,7 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     artefacts::send(&chain, prover, chain.dispute_fault_proof, commitCall { commitment }.abi_encode()).await;
     let copied = artefacts::commitment(&chain, &a, &b, copier_to).await;
     let fault_proof = chain.dispute_fault_proof;
+    let supply = chain.view(chain.monkey, totalSupplyCall {}).await;
     chain.automine(false).await;
     let sent = [
         send_pending(&chain, copier, fault_proof, commitCall { commitment: copied }.abi_encode()).await,
@@ -234,8 +233,8 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert_eq!((proven.member, proven.recipient, proven.taken), (members.accounts[x], prover_to, bond));
     let reward = reward_of(bond);
     assert_eq!(chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await, reward, "held as the reward");
-    let burned = chain.view(chain.monkey, balanceOfCall { account: BURN_ADDRESS }).await;
-    assert_eq!(burned, bond - reward, "the deployment's share of the bond burned");
+    let burned = supply - chain.view(chain.monkey, totalSupplyCall {}).await;
+    assert_eq!(burned, bond - reward, "the deployment's share of the bond burned, out of MONKEY's supply");
     assert!(chain.view(chain.staking, lockedBondCall { candidate: members.accounts[x] }).await.is_zero());
     let (late, late_to) = (chain.impersonated("a later prover").await, recipient("the later prover's recipient"));
     let receipt = prove(&chain, late, (&a, &b), late_to).await;

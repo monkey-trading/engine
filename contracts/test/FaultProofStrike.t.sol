@@ -192,6 +192,7 @@ contract FaultProofStrikeTest is StrikeTest {
         _commit(a, b, payee);
         uint256 bond = staking.lockedBond(alice);
         assertEq(bond, MIN_BOND);
+        uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(faultProof));
         emit BondBurn.BondBurned(alice, bond / 2);
         vm.expectEmit(address(faultProof));
@@ -204,7 +205,7 @@ contract FaultProofStrikeTest is StrikeTest {
         assertEq(taken, bond);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
         assertFalse(registry.isEligible(alice), "slashed below the minimum, she stops qualifying");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), bond / 2, "half burned");
+        assertEq(supply - monkey.totalSupply(), bond / 2, "half burned");
         assertEq(monkey.balanceOf(address(faultProof)), bond / 2, "the rest held as the epoch's reward");
         assertEq(monkey.balanceOf(payee), 0);
         assertEq(faultProof.strikes(1), 1);
@@ -251,6 +252,7 @@ contract FaultProofStrikeTest is StrikeTest {
     function test_aMemberThatCommitsAgainstItselfFirstWinsBackOnlyHalfItsSelfBond() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         uint256 before = monkey.balanceOf(alice);
+        uint256 supply = monkey.totalSupply();
         vm.prank(alice);
         faultProof.commit(faultProof.commitmentOf(a, b, alice));
         vm.roll(block.number + 1);
@@ -261,7 +263,7 @@ contract FaultProofStrikeTest is StrikeTest {
         assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
         assertEq(_settle(1), alice);
         assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "only half of it back");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 2, "the other half burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the other half burned");
     }
 
     /// @notice A copier who sees a committed proof, commits to it under its own recipient and lands it first, even
@@ -811,11 +813,10 @@ contract FaultProofStrikeTest is StrikeTest {
 
     // ── Gas ──
 
-    /// A paid strike takes about 520k gas, and the test holds it under 550k. The strike reads a signed checkpoint and a
-    /// head under the vault's stand-in verifier. The vault retires the signer and pauses, the staking contract slashes,
-    /// and the fault proof burns half the bond. The burn's first transfer writes the burn address's balance, about 30k
-    /// of the figure. The pinned verifier's two ML-DSA-65 verifications, about 1.6M each, and the promotion come on
-    /// top.
+    /// A paid strike takes about 503k gas, and the test holds it under 550k. The strike reads a signed checkpoint and a
+    /// head under the vault's stand-in verifier. The vault retires the signer and pauses. The staking contract slashes
+    /// the member's self-bond. The fault proof burns half of it with the MONKEY token's `burn` function. The figure
+    /// leaves out the promotion and the pinned verifier's two ML-DSA-65 verifications, about 1.6M gas each.
     function test_aPaidStrikeFitsInABlock() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         _commit(a, b, payee);

@@ -37,6 +37,8 @@ contract MonkeyMinterHandler is GovernanceTest {
 
     /// @notice The highest entitlement any root of either vault proved for each actor.
     uint256[3] public highestProven;
+    /// @notice What each actor has burned of its MONKEY.
+    uint256[3] public burned;
     uint256 public moves;
     uint256 public mints;
     /// @notice Mints against a root of the vault a move named.
@@ -95,7 +97,8 @@ contract MonkeyMinterHandler is GovernanceTest {
         (bytes32[] memory keys, bytes32[] memory values) = _leaves(amountsAt[index][seq]);
         bytes32[] memory siblings = TreeBuilder.proof(keys, values, actor);
         uint256 claimed = minter.emissionsClaimed(account);
-        // The handler mints only through claims, so the minter's total is the token's supply.
+        // The handler mints only through claims. It burns only through its `burn` action. The supply and what was burned
+        // therefore add up to the minter's total.
         uint256 totalBefore = minter.totalClaimed();
         uint256 released = minter.released(block.timestamp);
 
@@ -120,16 +123,35 @@ contract MonkeyMinterHandler is GovernanceTest {
         }
         uint256 amount = minter.claimEmissions(account, entitled, seq, siblings);
         if (refused) {
-            assertEq(monkey.totalSupply(), totalBefore, "a refused claim mints nothing");
+            assertEq(monkey.totalSupply() + totalBurned(), totalBefore, "a refused claim mints nothing");
             assertEq(minter.emissionsClaimed(account), claimed, "a refused claim moves no record");
             assertEq(minter.totalClaimed(), totalBefore, "a refused claim moves no total");
             return;
         }
         assertEq(amount, entitled - claimed, "a claim mints what its root adds to the record");
-        assertEq(monkey.totalSupply(), totalBefore + amount);
+        assertEq(monkey.totalSupply() + totalBurned(), totalBefore + amount);
         assertEq(minter.totalClaimed(), totalBefore + amount);
         mints++;
         if (moves != 0) mintsAfterMove++;
+    }
+
+    /// @dev Burns part of an actor's MONKEY, which lowers the supply and frees room under the cap. The action does
+    /// nothing while that actor holds no MONKEY.
+    function burn(uint256 actorSeed, uint256 amountSeed) external {
+        uint256 actor_ = actorSeed % actors.length;
+        uint256 balance = monkey.balanceOf(actors[actor_]);
+        if (balance == 0) return;
+        uint256 amount = bound(amountSeed, 1, balance);
+        vm.prank(actors[actor_]);
+        monkey.burn(amount);
+        burned[actor_] += amount;
+    }
+
+    /// @notice Returns the MONKEY that every actor has burned in all, in base units.
+    function totalBurned() public view returns (uint256 total) {
+        for (uint256 i; i < actors.length; ++i) {
+            total += burned[i];
+        }
     }
 
     /// @dev Moves time on by up to a day, releasing up to 144 periods' budgets.
@@ -245,7 +267,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
         _govern(address(minter), abi.encodeCall(MonkeyMinter.setVault, (alpha)));
         handler = new MonkeyMinterHandler(minter, [alpha, launch], governance);
         targetContract(address(handler));
-        bytes4[] memory selectors = new bytes4[](7);
+        bytes4[] memory selectors = new bytes4[](8);
         selectors[0] = MonkeyMinterHandler.post.selector;
         selectors[1] = MonkeyMinterHandler.claim.selector;
         selectors[2] = MonkeyMinterHandler.claimNewest.selector;
@@ -253,6 +275,7 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
         selectors[4] = MonkeyMinterHandler.retire.selector;
         selectors[5] = MonkeyMinterHandler.move.selector;
         selectors[6] = MonkeyMinterHandler.warp.selector;
+        selectors[7] = MonkeyMinterHandler.burn.selector;
         targetSelector(FuzzSelector(address(handler), selectors));
     }
 
@@ -268,21 +291,21 @@ contract MonkeyMinterInvariantTest is GovernanceTest {
             proven += handler.highestProven(i);
         }
         assertLe(monkey.totalSupply(), proven);
-        assertEq(monkey.totalSupply(), minted);
+        assertEq(monkey.totalSupply() + handler.totalBurned(), minted);
     }
 
-    /// @dev Across every move, the minter's total is what it minted, within the emissions released by the
-    /// block's time.
+    /// @dev Across every move and burn, the minter's total is what it minted, within the emissions released by the
+    /// block's time. A burn lowers the supply and does not change the minter's total.
     function invariant_NothingMintsPastTheReleased() public view {
-        assertEq(minter.totalClaimed(), monkey.totalSupply());
+        assertEq(minter.totalClaimed(), monkey.totalSupply() + handler.totalBurned());
         assertLe(minter.totalClaimed(), minter.released(block.timestamp));
     }
 
-    /// @dev The one record is exactly what each account holds, whichever vault's root minted it.
+    /// @dev The one record is exactly what each account holds and has burned, whichever vault's root minted it.
     function invariant_TheRecordIsWhatEachAccountHolds() public view {
         for (uint256 i; i < handler.actorCount(); ++i) {
             address account = handler.actor(i);
-            assertEq(monkey.balanceOf(account), minter.emissionsClaimed(account));
+            assertEq(monkey.balanceOf(account) + handler.burned(i), minter.emissionsClaimed(account));
         }
     }
 }

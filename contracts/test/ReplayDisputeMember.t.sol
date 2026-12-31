@@ -66,6 +66,7 @@ contract ReplayDisputeMemberTest is LivenessTest {
 
     function test_anUndefendedChallengeBurnsTheAvailabilityContractsShareAndPaysTheChallengerTheRest() public {
         uint256 id = _challenge();
+        uint256 supply = monkey.totalSupply();
         vm.warp(block.timestamp + MOVE);
         vm.expectEmit(address(game));
         emit BondBurn.BondBurned(alice, MIN_BOND / 4);
@@ -73,7 +74,7 @@ contract ReplayDisputeMemberTest is LivenessTest {
         emit ReplayDisputeState.ChallengeEnded(id, ReplayDisputeState.Status.Struck, alice, MIN_BOND);
         ext.settle(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "a quarter burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "a quarter burned");
         assertEq(monkey.balanceOf(challenger), MIN_BOND * 3 / 4, "the rest paid to the challenger");
         assertEq(monkey.balanceOf(address(game)), 0, "nothing kept");
         assertEq(escrow.claimable(challenger), REPLAY_BOND, "and its bond returned");
@@ -89,11 +90,12 @@ contract ReplayDisputeMemberTest is LivenessTest {
         usdc.approve(address(game), REPLAY_BOND);
         uint256 id = _challengeFrom(alice);
         uint256 before = monkey.balanceOf(alice);
+        uint256 supply = monkey.totalSupply();
         vm.warp(block.timestamp + MOVE);
         ext.settle(id);
         assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
         assertEq(monkey.balanceOf(alice) - before, MIN_BOND * 3 / 4, "only the unburned rest back");
-        assertEq(monkey.balanceOf(BondBurn.BURN_ADDRESS), MIN_BOND / 4, "the share burned");
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "the share burned");
     }
 
     /// @notice A strike sent with too little gas for the slash of the named member's self-bond reverts and changes
