@@ -8,7 +8,7 @@ use alloy::primitives::{Address, U256};
 use engine_core::types::AccountId;
 
 use super::super::chain::AvailabilityContracts;
-use super::{Chain, Node, PUBLISHED, Watcher, challenge, claimableCall, hasCheckpointAtCall, holdsAtCall};
+use super::{Chain, Node, PUBLISHED, Watcher, bondOfCall, challenge, claimableCall, hasCheckpointAtCall, holdsAtCall};
 use crate::availability::Role;
 use crate::availability::chain::deadlineCall;
 use crate::config::CustodySection;
@@ -37,6 +37,8 @@ pub(super) async fn member_publishes(
     assert!(follower.tip().is_some_and(|(seq, _)| seq >= newest), "the member's copy holds the checkpoint");
     let held_short = CopyView { head: Some(after), dir: node.dir.clone(), manifest: node.state.manifest.clone() };
     let postings: Vec<u64> = seqs.iter().copied().chain([newest]).collect();
+    // The bond the watcher's challenge posts, which a lost challenge forfeits.
+    let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
     watcher.step(chain, store, &postings, &held_short).await;
     let opened = challenge(chain, contracts.availability, id).await;
     assert_eq!((opened.seq, opened.index), (newest, 0), "the watcher's challenge of the newest checkpoint");
@@ -70,7 +72,7 @@ pub(super) async fn member_publishes(
     assert_eq!(chain.view(contracts.holds, holdsAtCall { seq: newest }).await, U256::ZERO, "the hold ended");
     assert!(chain.view(store, hasCheckpointAtCall { seq: newest }).await, "nothing is struck");
     let paid = chain.view(contracts.escrow, claimableCall { recipient: relayer }).await;
-    assert_eq!(paid, opened.bond, "the member's relayer is paid the bond, with no member named");
+    assert_eq!(paid, bond, "the member's relayer is paid the forfeited bond, with no member named");
     println!(
         "PASS: a member's copy published checkpoint {newest}'s range from its own relayer a third of the way to the \
          deadline; the hold ended and nothing was struck"
