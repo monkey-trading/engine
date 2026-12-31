@@ -1,5 +1,5 @@
-//! What the scenario builds around the watcher: the venue connections the node and the watcher open, the watcher's
-//! config and the copy its base check follows.
+//! What the scenario builds around the watcher. That is the venue connections that the node and the watcher open, the
+//! watcher's config, and the copy that its base check follows.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -21,11 +21,11 @@ use crate::tee::EnclaveKey;
 use crate::test_support::{DEV_CONFIG, SEGMENT_COMMANDS};
 use crate::watch::WatchConfig;
 
-/// The watcher's polls: often, so a check follows the log closely.
+/// How often the watcher polls, every 100 ms, so that a check follows the log closely.
 const POLL_MS: u64 = 100;
 
-/// Kraken's connection at `url`, quoting BTC-USD and ETH-USD, at the pace the scenario's node and watcher read it: a
-/// quote a symbol every half second once a burst is spent, and a book stale after six.
+/// Returns Kraken's connection at `url`, quoting BTC-USD and ETH-USD, at the pace at which the scenario's node and
+/// watcher read it. A symbol quotes every half second once a burst is spent, and a book is stale after six seconds.
 pub(super) fn venues(url: &str) -> VenuesSection {
     toml::from_str(&format!(
         "timeout = '5s'\nreconnect_min = '100ms'\nreconnect_max = '1s'\nstale_after = '6s'\n\
@@ -36,8 +36,8 @@ pub(super) fn venues(url: &str) -> VenuesSection {
     .expect("the scenario's venues parse")
 }
 
-/// Opens the node's own connection to its stand-in at `url`, as the node's feeds do: through the real venue feed, its
-/// quotes sent to the node's sequencer, read on the node's clock.
+/// Opens the node's own connection to its stand-in at `url`, in the same way as the node's feeds do. The connection
+/// runs through the real venue feed, sends its quotes to the node's sequencer, and reads the node's clock.
 pub(super) fn feed_node(node: &Node, url: &str) -> JoinHandle<anyhow::Result<()>> {
     let venues = venues(url);
     let conn = venues.connections[0].clone();
@@ -48,9 +48,14 @@ pub(super) fn feed_node(node: &Node, url: &str) -> JoinHandle<anyhow::Result<()>
     tokio::spawn(venue::run_reporting(conn, Credentials::Public, timing, tls, quotes, (FeedStatus::default(), 0), None))
 }
 
-/// The watcher's config: `config/watch.toml` for `chain`'s vault and its proxies, with its data in `data`, `LogHeads`
-/// at `log_heads`, following no operator under `key`'s ML-DSA key, and checking quotes against `price_vote` from the
-/// node config the repository publishes, Kraken's published trades at `history`, challenging from `challenger`.
+/// Returns the watcher's config, built from `config/watch.toml` for `chain`'s vault and its proxies. The config has
+/// these settings:
+///
+/// - its data in `data`, and `LogHeads` at `log_heads`;
+/// - no operator to follow, under `key`'s ML-DSA key;
+/// - quotes checked against `price_vote`, from the node config that the repository publishes;
+/// - Kraken's published trades read at `history`;
+/// - challenges sent from `challenger`.
 pub(super) fn watch_config(
     chain: &Chain,
     data: &Path,
@@ -90,8 +95,9 @@ pub(super) fn watch_config(
     WatchConfig::load(&path, true).expect("the watcher's config loads")
 }
 
-/// The copy of the log in `dir`, empty or a copy of the stopped node's, opened for `chain`'s vault and signed by `key`:
-/// what the watcher's base check follows, apart from the node's own log its quote check reads.
+/// Opens the copy of the log in `dir`, for `chain`'s vault and signed by `key`. The copy is empty, or a copy of the
+/// stopped node's log. The watcher's base check follows this copy, apart from the node's own log that its quote check
+/// reads.
 pub(super) fn open_copy(chain: &Chain, dir: &Path, key: &EnclaveKey) -> Follower {
     let domain = CheckpointDomain { chain_id: 31_337, vault: AccountId(chain.vault.into()) };
     let signers = std::iter::once(AccountId(key.address())).collect();

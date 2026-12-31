@@ -1,7 +1,9 @@
-//! The scenario's Kraken: loopback stand-ins for its book stream, one for the node and one for the watcher, and for its
-//! published trades, all drawn from one true price of each market at each time. The node's stream carries the true
-//! books but for the moments the scenario forges them 40 bps above the truth; the watcher's, and the published trades
-//! every voter and the watcher read, never do.
+//! The scenario's stand-ins for Kraken.
+//!
+//! Loopback stand-ins serve Kraken's book stream, one for the node and one for the watcher. Another serves Kraken's
+//! published trades. All of them draw from one true price of each market at each time. The node's stream carries the
+//! true books, except for the moments when the scenario forges them 40 bps above the true price. The watcher's stream
+//! never carries forged books. Nor do the published trades that every voter and the watcher read.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,23 +24,25 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::clock::Clock;
 use crate::feeds::tests::fake::kraken_books;
 
-/// The markets the scenario prices, each with its Kraken symbol, its true price's centre and swing, and the half of
-/// the spread its books carry.
+/// The markets that the scenario prices. Each has its Kraken symbol, its true price's centre and swing, and half of the
+/// spread that its books carry.
 const MARKETS: [(MarketId, &str, f64, f64, f64); 2] =
     [(1, "BTC/USD", 100_000.0, 30.0, 5.0), (2, "ETH/USD", 4_000.0, 2.5, 1.0)];
-/// How long the true price stands still: a venue's books move and a quote is judged against a range, not a point.
+/// How long the true price stands still, 10 s. A venue's books move, and a quote is judged against a range rather than
+/// a point.
 const STEP_MS: Millis = 10_000;
-/// The period of the true price's swing.
+/// The period of the true price's swing, four minutes.
 const PERIOD_MS: f64 = 240_000.0;
-/// How often a stand-in sends its books.
+/// How often a stand-in sends its books, every 200 ms.
 const BOOK_EVERY: Duration = Duration::from_millis(200);
-/// How far above the truth the forged BTC-USD book lies: 40 bps, far past crypto's 15.
+/// How far above the true price the forged BTC-USD book lies, 40 bps. That is far past crypto's tolerance of 15 bps.
 const FORGED_BPS: f64 = 40.0;
-/// How far ahead of a request's `since` the published trades run, and how far apart they are.
+/// How far ahead of a request's `since` the published trades run, 100 s. `PUBLISHED_EVERY_MS` is how far apart they
+/// are, 1 s.
 const PUBLISHED_SPAN_MS: i64 = 100_000;
 const PUBLISHED_EVERY_MS: i64 = 1_000;
 
-/// The true mid of `market` at `ms`, in steps of half a unit, which a book's price prints exactly.
+/// Returns the true mid of `market` at `ms`, in steps of half a unit, which a book's price prints exactly.
 pub(super) fn truth(market: MarketId, ms: Millis) -> f64 {
     let (_, _, centre, swing, _) =
         MARKETS.iter().find(|row| row.0 == market).copied().expect("a market the scenario prices");
@@ -47,25 +51,25 @@ pub(super) fn truth(market: MarketId, ms: Millis) -> f64 {
     (mid * 2.0).round() / 2.0
 }
 
-/// The forged mid of BTC-USD at `ms`: the truth, 40 bps up.
+/// Returns the forged mid of BTC-USD at `ms`, which is the true mid 40 bps up, rounded to a whole unit.
 pub(super) fn forged(ms: Millis) -> f64 {
     (truth(1, ms) * (1.0 + FORGED_BPS / 10_000.0)).round()
 }
 
-/// The stand-ins the node and the watcher read.
+/// The stand-ins that the node and the watcher read.
 pub(super) struct Feeds {
-    /// Where the node's connection reaches its stand-in.
+    /// The URL at which the node's connection reaches its stand-in.
     pub node_url: String,
-    /// Where the watcher's connection reaches its own.
+    /// The URL at which the watcher's connection reaches its own stand-in.
     pub watcher_url: String,
-    /// While set, the node's stand-in sends the forged BTC-USD book.
+    /// While this flag is set, the node's stand-in sends the forged BTC-USD book.
     pub forging: Arc<AtomicBool>,
-    /// Where Kraken's published trades are read.
+    /// The origin from which Kraken's published trades are read.
     pub history_url: String,
 }
 
 impl Feeds {
-    /// Serves the book stand-ins, stamping each book at `clock`, and the published trades.
+    /// Serves the book stand-ins, timestamping each book by `clock`, and the published trades.
     pub(super) async fn serve(clock: Arc<dyn Clock>) -> Self {
         let forging = Arc::new(AtomicBool::new(false));
         let node_url = stream(clock.clone(), Some(forging.clone())).await;
@@ -74,7 +78,7 @@ impl Feeds {
     }
 }
 
-/// The books of both markets as of `ms`, forged where `forged` says so.
+/// Returns the books of both markets as of `ms`, with BTC-USD's book forged when `forge` is set.
 fn books(ms: Millis, forge: bool) -> Vec<String> {
     MARKETS
         .iter()
@@ -85,8 +89,8 @@ fn books(ms: Millis, forge: bool) -> Vec<String> {
         .collect()
 }
 
-/// Serves a loopback WebSocket that sends every connection both markets' books each `BOOK_EVERY`, forged while
-/// `forging` is set, and returns its `ws://` URL.
+/// Serves a loopback WebSocket that sends every connection both markets' books each `BOOK_EVERY`, and returns its
+/// `ws://` URL. The books are forged while `forging` is set.
 async fn stream(clock: Arc<dyn Clock>, forging: Option<Arc<AtomicBool>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a loopback port");
     let url = format!("ws://{}", listener.local_addr().expect("a bound port"));
@@ -119,8 +123,9 @@ async fn stream(clock: Arc<dyn Clock>, forging: Option<Arc<AtomicBool>>) -> Stri
     url
 }
 
-/// Serves Kraken's public trades as the voter and the watcher read them: every second from the request's time, at the
-/// true price then, newest last, for the pair it names; and no candles. Returns its origin.
+/// Serves Kraken's public trades in the form in which the voter and the watcher read them, and returns its origin. It
+/// serves a trade every second from the request's time, at the true price at that time, newest last, for the pair that
+/// the request names. It serves no candles.
 async fn history() -> String {
     let app = axum::Router::new()
         .route(

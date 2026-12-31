@@ -26,11 +26,12 @@
 #      block after that. The vault then strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
 #      The fault proof burns half of the member's self-bond. Once the challenge window passes, the watcher's recipient
 #      holds the other half.
-#   7. a watcher's quote check, on the price vote scenario's Anvil stage (`scripts/dev-watch-quotes.sh`, an engine-node
-#      lib test): the node prices BTC-USD and ETH-USD from a loopback stand-in for Kraken and the watcher records its
-#      own connection to another; honest books for WATCH_HONEST_MINUTES minutes (60 by default) raise no false quote
-#      and no challenge, and books 40 bps off sent to the node alone are found outside the record and the published
-#      trades, paged, challenged by the watcher and upheld by three stakers' votes.
+#   7. a watcher's quote check runs on the price vote scenario's Anvil stage (`scripts/dev-watch-quotes.sh`, an
+#      engine-node lib test). The node prices BTC-USD and ETH-USD from a loopback stand-in for Kraken. The watcher
+#      records its own connection to another stand-in. Honest books for WATCH_HONEST_MINUTES minutes, 60 by default,
+#      raise no false quote and no challenge. Books 40 bps off are then sent to the node alone. The watcher finds them
+#      outside its record and outside the published trades, pages them, and challenges them. Three stakers' votes
+#      uphold the challenge.
 #
 # Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
 # timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.
@@ -44,10 +45,10 @@
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
-# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE and
-# WATCH_SKIP_PROVES and WATCH_SKIP_QUOTES skip legs 5, 6 and 7, which compile the node's lib tests. ANVIL_PORT, RPC_{A,B,C}_PORT,
-# API_PORT, METRICS_PORT, WATCH_METRICS_PORT and ACCESS_SOURCE_PORT override 20545, 20546-20548, 20443, 20464, 20465
-# and 20466. SCENARIO_LOG_DIR keeps the logs.
+# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE,
+# WATCH_SKIP_PROVES and WATCH_SKIP_QUOTES skip legs 5, 6 and 7, which compile the node's lib tests. ANVIL_PORT,
+# RPC_{A,B,C}_PORT, API_PORT, METRICS_PORT, WATCH_METRICS_PORT and ACCESS_SOURCE_PORT override 20545, 20546-20548,
+# 20443, 20464, 20465 and 20466. SCENARIO_LOG_DIR keeps the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -689,7 +690,7 @@ else
   echo "PASS: leg 6 (proves and is paid)"
 fi
 step "Leg 7 (quote check): a watcher challenges a quote the node logged 40 bps off, and the stakers uphold it"
-# CI's prebuilt lane has no compiled lib tests; `dev-daily-rotation` runs the same test beside the price vote scenario.
+# CI's prebuilt lane has no compiled lib tests. `dev-daily-rotation` runs the same test beside the price vote scenario.
 if [[ -n "${WATCH_SKIP_QUOTES:-}" ]]; then
   echo "SKIP: leg 7 (quote check): WATCH_SKIP_QUOTES is set; scripts/dev-watch-quotes.sh runs it"
 else

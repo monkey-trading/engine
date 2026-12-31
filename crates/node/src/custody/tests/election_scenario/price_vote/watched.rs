@@ -1,26 +1,33 @@
-//! The watcher's quote check, with the price vote: the dev scenario `scripts/dev-watch-quotes.sh` runs. On the price
-//! vote scenario's stage (Anvil, the vault naming a `PriceVote` over a bond escrow, three stakers 50:30:20 each running
-//! the voter `engine vote` runs, a dev node posting checkpoints), the node prices BTC-USD and ETH-USD through its real
-//! venue feed from a loopback stand-in for Kraken's book stream. A watcher over the node's log, with a connection to a
-//! second stand-in of its own and Kraken's published trades, checks every quote the node logs. The stand-in's true
-//! price moves on a fixed curve; its published trades and every staker's hold that curve. It checks:
-//! 1. the quotes the node's feed logs are checked by the watcher against its own record and found inside the
-//!    tolerance, for both markets;
-//! 2. a `Prices` command naming a source BTC-USD's listing does not name is refused by the engine, naming the source,
-//!    and the watcher warns `watch_source_unchecked` for the logged quote, which it does not record;
-//! 3. for `WATCH_HONEST_MINUTES` minutes (an hour by default) both stand-ins feed the truth while it moves, and the
-//!    watcher pages no false quote and opens no challenge, and its largest distance stays inside the tolerance;
-//! 4. the node's stand-in alone sends BTC-USD books 40 bps above the truth for a moment, standing in for a forged
-//!    quote, while the published trades keep the true price, and the node logs one forged quote or more (the feed may
-//!    send a standing book again before the truth resumes): the watcher finds a logged forged quote outside its record;
-//!    the node then stops and the watcher restarts over a copy of its log, so its judge agrees the checkpoint that
-//!    holds the quotes, in which alone the quote check challenges; it finds a forged quote outside the published
-//!    trades too, pages `watch_quote_false` for BTC-USD's Kraken quotes naming a forged seq, and challenges it, bonded,
-//!    on the price vote, naming the quote, a checkpoint over it, and the rule set and bond the vote records for the
-//!    challenge, as the guarded call requires; nothing but forged quotes is challenged, each in turn until every one is
-//!    challenged, let go or waits behind its checkpoint's open challenge, and the page resolves unless one so waits;
-//! 5. the stakers each find the quote outside, the vote upholds it, the checkpoint's epoch is struck and the signer
-//!    retired, and the watcher's bond returns to its credit; and the node's log replays to its roots.
+//! The dev scenario of the watcher's quote check with the price vote, which `scripts/dev-watch-quotes.sh` runs.
+//!
+//! The scenario runs on the price vote scenario's stage. That stage is an Anvil chain whose vault names a `PriceVote`
+//! over a bond escrow, with three stakers at 50:30:20 that each run the voter that `engine vote` runs. A dev node posts
+//! checkpoints there. The node prices BTC-USD and ETH-USD through its real venue feed, from a loopback stand-in for
+//! Kraken's book stream. A watcher over the node's log checks every quote that the node logs. The watcher has a
+//! connection of its own to a second stand-in, and reads Kraken's published trades. The stand-ins' true price moves on
+//! a fixed curve. Their published trades and every staker's stand-in hold that curve.
+//!
+//! The scenario checks these steps:
+//!
+//! 1. The watcher checks the quotes that the node's feed logs against its own record. It finds them inside the
+//!    tolerance, for both markets.
+//! 2. The engine rejects a `Prices` command that names a source BTC-USD's listing does not name, and the rejection
+//!    names the source. The watcher does not record that source, and warns `watch_source_unchecked` for the logged
+//!    quote.
+//! 3. For `WATCH_HONEST_MINUTES` minutes, an hour by default, both stand-ins feed the true price while it moves. The
+//!    watcher pages no false quote and opens no challenge. Its largest distance stays inside the tolerance.
+//! 4. The node's stand-in alone sends BTC-USD books 40 bps above the true price for a moment, in place of a forged
+//!    quote. The published trades keep the true price. The node logs one or more forged quotes, because the feed may
+//!    send a standing book again before the true price resumes. The watcher finds a logged forged quote outside its
+//!    record. The node then stops, and the watcher restarts over a copy of the node's log. The watcher's judge then
+//!    agrees the checkpoint that holds the quotes, and the quote check challenges only in such a checkpoint. The
+//!    watcher finds a forged quote outside the published trades too. It pages `watch_quote_false` for BTC-USD's Kraken
+//!    quotes, naming a forged seq. It challenges the quote on the price vote with a bond. The challenge names the
+//!    quote, a checkpoint over it, and the rule set and bond that the vote records for the challenge, as the guarded
+//!    call requires. Only forged quotes are challenged, each in turn, until every one is challenged, let go, or waits
+//!    behind its checkpoint's open challenge. The page resolves unless a quote waits in that way.
+//! 5. The stakers each find the quote outside, and the vote upholds it. The checkpoint's epoch is struck, and the
+//!    signer is retired. The watcher's bond returns to its credit. The node's log replays to its roots.
 
 mod stage;
 mod stand_in;
@@ -55,7 +62,7 @@ use crate::watch::Watcher;
 use crate::watch::quotes::{Given, give};
 use stand_in::Feeds;
 
-/// The honest run's length when `WATCH_HONEST_MINUTES` names none.
+/// The honest run's length in minutes when `WATCH_HONEST_MINUTES` sets none, an hour.
 const HONEST_MINUTES: u64 = 60;
 /// Crypto's tolerance in the price vote's first rule set, in basis points.
 const CRYPTO_BPS: i64 = 15;
@@ -97,8 +104,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         stakers.push(started.await);
     }
 
-    // The watcher: a key of its own funded with USDC for the bonds and ether for gas, reading the node's log as its
-    // copy, with its connection to its own stand-in, on the node's clock.
+    // The watcher has a key of its own, funded with USDC for the bonds and ether for gas. It reads the node's log as
+    // its copy, connects to its own stand-in, and runs on the node's clock.
     let key = SigningKey::from_slice(&[0x71; 32]).expect("the watcher's challenger key");
     let challenger = Address::from(engine_core::eip712::address(key.verifying_key()).0);
     let funds = U256::from(7 * PRICE_BOND);
@@ -148,7 +155,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         largest(&metrics, 2)
     );
 
-    // 2. A quote naming a source BTC-USD's listing does not name is refused, and the watcher cannot check it.
+    // 2. The engine rejects a quote that names a source BTC-USD's listing does not name. The watcher cannot check the
+    // quote.
     let ts = node.clock.now_ms();
     let quote = SourceQuote { source: "okx".into(), mid: "100000".parse().expect("a mid"), ts, contract: None };
     let events = node.submit(Command::Prices { market: 1, quotes: vec![quote] }).await;
@@ -159,7 +167,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     assert!(refused.as_deref().is_some_and(|reason| reason.contains("okx")), "the engine names the source: {events:?}");
     println!("PASS: the engine refused the quote from the unlisted source okx: {}", refused.unwrap_or_default());
 
-    // 3. An honest run: nothing false, nothing challenged, and the unlisted source's quote reported unchecked.
+    // 3. An honest run finds nothing false and challenges nothing. The unlisted source's quote is reported as
+    // unchecked.
     let (checked_before, run) = ((checked(&metrics, 1), checked(&metrics, 2)), Duration::from_secs(60 * minutes));
     let mut next_report = Instant::now();
     let begun = Instant::now();
@@ -225,14 +234,15 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     })
     .await;
     // The watcher's base check has followed an empty copy, whose judge agrees no checkpoint. Once the node stops, the
-    // watcher restarts over a copy of its log, which holds the checkpoint over the quote, and takes the suspect up from
-    // what it kept.
+    // watcher restarts over a copy of the node's log, which holds the checkpoint over the quote. It takes the suspect
+    // up from what it stored.
     feed.abort();
     pace.abort();
     let (log, clock) = (node.dir.clone(), node.clock.clone());
     node.stop().await;
-    // Mined past the finality the watcher reads, the node's last checkpoints are final, so its judge settles each in
-    // turn rather than reading the same provisional ones again at every poll.
+    // Blocks are mined past the finality that the watcher reads, so the node's last checkpoints are final. The
+    // watcher's judge therefore settles each in turn, rather than reading the same provisional ones again at every
+    // poll.
     chain.rpc("anvil_mine", json!(["0x80"])).await;
     drop(watcher);
     copy_dir(&log, &data.join("judged"));
@@ -254,7 +264,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     if chain.latest_timestamp().await < published {
         chain.mine_at(published).await;
     }
-    // A start resolves what an earlier run may have left open: only a resolution after the challenge counts.
+    // A start resolves what an earlier run may have left open. Only a resolution after the challenge counts.
     while resolutions.try_recv().is_ok() {}
     wait_for("the watcher to challenge the forged quote", async {
         while challenges(&chain, vote).await.is_empty() {
@@ -263,8 +273,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
         }
     })
     .await;
-    // The watcher challenges one forged quote at a time, and one a checkpoint: it is pumped until every forged quote it
-    // keeps is challenged, let go, or waits behind the open challenge of its checkpoint.
+    // The watcher challenges one forged quote at a time, and one a checkpoint. It is pumped until every forged quote
+    // that it stores is challenged, let go, or waits behind the open challenge of its checkpoint.
     wait_for("every forged quote to be challenged, let go or held behind its checkpoint's challenge", async {
         while !forged_waiting(&data, &seqs, &open_checkpoints(&chain, vote).await).0.is_empty() {
             pump(&mut watcher).await;
@@ -274,7 +284,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     .await;
     let held = forged_waiting(&data, &seqs, &open_checkpoints(&chain, vote).await).1;
     let ids = challenges(&chain, vote).await;
-    // A checkpoint holds one challenge at a time; forged quotes in two checkpoints may each take one.
+    // A checkpoint holds one challenge at a time. Forged quotes in two checkpoints may each take one.
     for id in &ids {
         let opened = challenge_of(&chain, vote, *id).await;
         assert!(seqs.contains(&opened.quote.seq), "only forged quotes are challenged: {:?}", opened.quote);
@@ -301,8 +311,8 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     let counted = metrics.challenges.get_or_create(&MarketLabel { market: 1 }).get();
     assert_eq!(counted, ids.len() as u64, "each counted");
     assert_eq!(chain.view(contracts.holds, super::holdsAtCall { seq: checkpoint }).await, U256::from(1), "the hold");
-    // The check pages at every poll while a quote is false and unchallenged, so one more poll pages only while a forged
-    // quote waits behind its checkpoint's open challenge, and otherwise the page has resolved.
+    // The check pages at every poll while a quote is false and unchallenged. One more poll therefore pages only while a
+    // forged quote waits behind its checkpoint's open challenge. Otherwise, the page has resolved.
     pump(&mut watcher).await;
     let paging = std::iter::from_fn(|| alerts.try_recv().ok())
         .any(|alert| alert["alert"] == "watch_quote_false" && alert["market"] == "1");
@@ -353,7 +363,7 @@ async fn dev_scenario_a_watcher_challenges_a_false_quote_and_stakers_uphold_it()
     println!("PASS: the node's log replays to its roots");
 }
 
-/// A venue quote the log holds.
+/// A venue quote that the log holds.
 #[derive(Debug)]
 struct Logged {
     seq: u64,
@@ -362,7 +372,7 @@ struct Logged {
     ts: i64,
 }
 
-/// Each Kraken quote the log in `dir` holds, in log order.
+/// Returns each Kraken quote that the log in `dir` holds, in log order.
 fn kraken_quotes(dir: &std::path::Path) -> Vec<Logged> {
     let mut quotes = Vec::new();
     for entry in log_entries(dir) {
@@ -376,8 +386,9 @@ fn kraken_quotes(dir: &std::path::Path) -> Vec<Logged> {
     quotes
 }
 
-/// The seqs of what `file`, a file the quote check keeps in `data`, lists in `list`, each at `path` within its entry:
-/// the suspects of `quotes.json`, the quotes its record found outside, or the checkpoints `judged.json` holds agreed.
+/// Returns the seqs of the entries that `file` lists in `list`, each read at `path` within its entry. `file` is a file
+/// that the quote check stores in `data`. The list is either the suspects of `quotes.json`, which are the quotes that
+/// the record found outside, or the agreed checkpoints of `judged.json`.
 fn kept(data: &std::path::Path, (file, list): (&str, &str), path: &[&str]) -> Vec<u64> {
     let Ok(kept) = std::fs::read(data.join(file)) else { return Vec::new() };
     let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept file parses");
@@ -386,8 +397,9 @@ fn kept(data: &std::path::Path, (file, list): (&str, &str), path: &[&str]) -> Ve
     entries.iter().filter_map(seq).collect()
 }
 
-/// The forged quotes of `seqs` the quote check in `data` keeps that no challenge has taken: those still to be challenged
-/// or let go, then those paged false that wait behind the open challenge of their checkpoint, one of `open`.
+/// Returns the forged quotes of `seqs` that the quote check in `data` stores and that no challenge has taken. The first
+/// list holds those still to be challenged or let go. The second holds those paged false that wait behind the open
+/// challenge of their checkpoint, which is one of `open`.
 fn forged_waiting(data: &std::path::Path, seqs: &[u64], open: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let Ok(kept) = std::fs::read(data.join("quotes.json")) else { return (seqs.to_vec(), Vec::new()) };
     let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the kept file parses");
@@ -405,7 +417,7 @@ fn forged_waiting(data: &std::path::Path, seqs: &[u64], open: &[u64]) -> (Vec<u6
     (pending, held)
 }
 
-/// The checkpoints an open challenge of the price vote at `vote` names.
+/// Returns the checkpoints that an open challenge of the price vote at `vote` names.
 async fn open_checkpoints(chain: &Chain, vote: Address) -> Vec<u64> {
     let mut open = Vec::new();
     for id in challenges(chain, vote).await {
@@ -417,7 +429,7 @@ async fn open_checkpoints(chain: &Chain, vote: Address) -> Vec<u64> {
     open
 }
 
-/// One poll of the watcher, its base check and its quote check.
+/// Runs one poll of the watcher, its base check and its quote check.
 async fn pump(watcher: &mut Watching<'_>) {
     watcher.step().await.expect("a poll");
     watcher.quotes().await.expect("the quote check's poll");
@@ -435,7 +447,8 @@ fn collect(alerts: &mut UnboundedReceiver<Alert>, seen: &mut Vec<Alert>) {
     }
 }
 
-/// An honest run raises none of the quote check's alarms but the warning about a source it does not record.
+/// Asserts that an honest run raises none of the quote check's alarms, apart from the warning about a source that it
+/// does not record.
 fn assert_honest(seen: &[Alert]) {
     for alert in seen {
         let name = alert["alert"].as_str();
@@ -446,18 +459,19 @@ fn assert_honest(seen: &[Alert]) {
     }
 }
 
-/// How many quotes of `market` the watcher has compared with its record.
+/// Returns how many quotes of `market` the watcher has compared with its record.
 fn checked(metrics: &WatchQuoteMetrics, market: u32) -> u64 {
     metrics.checked.get_or_create(&MarketLabel { market }).get()
 }
 
-/// The largest distance from its record, in basis points, the watcher has found in a quote of `market`.
+/// Returns the largest distance from its record, in basis points, that the watcher has found in a quote of `market`.
 fn largest(metrics: &WatchQuoteMetrics, market: u32) -> i64 {
     metrics.largest_difference_bps.get_or_create(&MarketLabel { market }).get()
 }
 
-/// The rule set version and the most of a bond that the call opening challenge `id` on `vote` named, read from the
-/// transaction that emitted its `Challenged` event and decoded as the contract declares the call.
+/// Returns the rule set version and the maximum bond that the call opening challenge `id` on `vote` named. They are
+/// read from the transaction that emitted the challenge's `Challenged` event, and decoded as the contract declares the
+/// call.
 async fn guard_of(chain: &Chain, vote: Address, id: u64) -> (U256, U256) {
     let topics = [format!("{:#x}", Challenged::SIGNATURE_HASH), format!("{:#x}", B256::from(U256::from(id)))];
     let filter = json!({ "address": format!("{vote:#x}"), "fromBlock": "0x0", "toBlock": "latest", "topics": topics });
@@ -469,7 +483,7 @@ async fn guard_of(chain: &Chain, vote: Address, id: u64) -> (U256, U256) {
     (call.expectedRules, call.maxBond)
 }
 
-/// The ids of the challenges the price vote holds, from the first.
+/// Returns the ids of the challenges that the price vote holds, from the first.
 async fn challenges(chain: &Chain, vote: Address) -> Vec<u64> {
     let mut ids = Vec::new();
     while challenge_of(chain, vote, ids.len() as u64 + 1).await.opening.challenger != Address::ZERO {

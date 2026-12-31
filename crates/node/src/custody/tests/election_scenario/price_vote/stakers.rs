@@ -40,8 +40,8 @@ impl Staker {
         Self::start_reading(chain, custody, (contract, log_heads), copy, (seed, stake), None).await
     }
 
-    /// `start`, with the voter also reading Kraken's published history from `kraken`, the origin of a stand-in, when
-    /// one is given.
+    /// Runs `start`, with the voter also reading Kraken's published history from `kraken`, the origin of a stand-in,
+    /// when one is given.
     pub(super) async fn start_reading(
         chain: &Chain,
         custody: &CustodySection,

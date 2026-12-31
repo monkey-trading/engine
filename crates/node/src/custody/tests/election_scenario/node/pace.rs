@@ -1,4 +1,4 @@
-//! Sequenced time at the pace of real time, for a scenario whose venue feeds and watcher read the node's clock.
+//! Runs a test node's clock at the pace of real time, for a scenario whose venue feeds and watcher read that clock.
 
 use std::time::{Duration, Instant};
 
@@ -9,15 +9,16 @@ use super::Node;
 use crate::sequencer::Request;
 use crate::test_support::sample_around;
 
-/// How often the clock moves on.
+/// How often the clock advances, every 50 ms.
 const CLOCK_STEP: Duration = Duration::from_millis(50);
-/// Clock steps between the trusted time samples the sequencer and the API read.
+/// The number of clock steps between the trusted time samples that the sequencer and the API read, 10.
 const STEPS_PER_SAMPLE: u32 = 10;
 
 impl Node {
-    /// Moves sequenced time on at the pace of real time, as a node's clock runs, until the returned task is aborted:
-    /// the clock every 50 ms and a trusted time sample every half second. A scenario whose feeds and watcher read this
-    /// clock calls it once; `advance_to` and `tick` still move the clock on from where it stands.
+    /// Advances the node's clock at the pace of real time, as a node's clock runs, until the returned task is aborted.
+    /// The clock advances every 50 ms, and a trusted time sample goes out every half second. A scenario whose feeds and
+    /// watcher read this clock calls this function once. `advance_to` and `tick` still advance the clock from where it
+    /// stands.
     pub(in super::super) fn keep_pace(&self) -> JoinHandle<()> {
         let (clock, samples, tx) = (self.clock.clone(), self.samples.clone(), self.state.tx.clone());
         tokio::spawn(async move {
