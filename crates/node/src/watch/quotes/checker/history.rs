@@ -2,6 +2,9 @@
 //!
 //! # Each poll
 //!
+//! A suspect's history counts as published once the agreed block's time is `PUBLICATION_MARGIN_MS` past the end of
+//! the suspect's window (`Suspect::published_at`). The reads use `engine vote`'s adapters (`vote::sources`).
+//!
 //! At each poll, the checker first takes the reads that finished. Each finished read judges its suspect, while the
 //! suspect still stands in the window that the read was for. Then each venue with no read in flight starts one. The
 //! venue reads one of its suspects whose history is published and not yet read, chosen in this order:

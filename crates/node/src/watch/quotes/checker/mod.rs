@@ -210,13 +210,11 @@ impl Checker {
     }
 
     /// Runs one poll's work at the agreed block `observed`, with its time in seconds, over the checkpoints that the
-    /// watcher's judge found, `judged`. The poll runs these steps in order:
-    ///
-    /// 1. It withdraws every refusal, so that only a refusal this poll reads stands.
-    /// 2. It reads the current rule set. Only when that read succeeds does it check each quote whose window has closed
-    ///    against the record, save the suspects it found, and advance each suspect (`settle`).
-    /// 3. It lets go of the checkpoints that the store shows past their window, raises the alerts, and warns of the
-    ///    sources that the watcher does not record.
+    /// watcher's judge found, `judged`. The poll first withdraws every refusal, so that only a refusal this poll reads
+    /// stands. It then reads the current rule set. Only when that read succeeds does it check each quote whose window
+    /// has closed against the record, save the suspects it found, and advance each suspect (`settle`). Last, it lets go
+    /// of the checkpoints that the store shows past their window, raises the alerts, and warns of the sources that the
+    /// watcher does not record.
     /// Error cases:
     /// - The price vote judges the checkpoints of another checkpoint store than the vault's.
     /// - The stored file cannot be written.

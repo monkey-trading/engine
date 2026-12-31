@@ -7,7 +7,8 @@
 //! The engine rejects a quote stamped more than `MAX_QUOTE_LEAD_MS` past its command's time. It also rejects a quote
 //! stamped before the epoch. No such quote waits in the queue. The checker reports it as unchecked at once.
 //!
-//! The queue holds at most a cap of quotes. Past the cap, the soonest due quote is let go unchecked.
+//! The queue holds at most `MAX_WAITING` quotes, one million. Past that cap, the soonest due quote is let go
+//! unchecked.
 //!
 //! The read of the copy (`tail`) holds the quotes that wait for its scan of the copy's listings in a queue of its own.
 
