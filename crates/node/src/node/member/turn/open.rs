@@ -51,6 +51,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if let Some(archive) = self.delivered.and_then(|delivered| delivered.archive.as_ref()) {
             archive.send_replace(None);
         }
+        // The availability responder answers from no log while the copy opens.
+        if let Some(feed) = self.delivered.and_then(|delivered| delivered.availability.as_ref()) {
+            feed.send_replace(None);
+        }
         // The chain and trusted time are read before the copy is bootstrapped: a read that fails then leaves the
         // copy empty, so the open tried again bootstraps it again, and may still start its replica from a snapshot.
         let at = self.vault.observe(View::Finalized, &[]).await?;
@@ -181,6 +185,10 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         self.metrics.full_replays.inc_by(follower.replays());
         if let Some(archive) = self.delivered.and_then(|delivered| delivered.archive.as_ref()) {
             archive.send_replace(Some(follower.manifest()));
+        }
+        // While the member follows, the availability responder answers from its copy, as a copy.
+        if let Some(feed) = self.delivered.and_then(|delivered| delivered.availability.as_ref()) {
+            feed.send_replace(Some(crate::availability::LogSource::copy(dir.to_path_buf(), follower.manifest())));
         }
         info!(seq = ?follower.replica().last_seq(), elapsed = ?started.elapsed(), "built the replica from the copy");
         Ok((follower, stats, history, marks))

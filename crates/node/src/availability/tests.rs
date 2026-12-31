@@ -14,6 +14,7 @@ use crate::availability::range::tests_support::OwnLog;
 use crate::test_support::{capture_alerts, capture_alerts_and_resolutions};
 
 mod commands;
+mod copies;
 
 const CONTRACT: Address = Address::repeat_byte(0xaa);
 const RELAYER: Address = Address::repeat_byte(0xbb);

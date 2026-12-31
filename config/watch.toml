@@ -115,8 +115,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [prove.client.listen.proxy_protocol]
 # trusted = ["10.0.0.0/24"]
 
-# The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
-# account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.
+# The deployment's `Availability` contract, whose published ranges the copy is held to, with `[challenger]` the account
+# the watcher bonds its challenges from, and with `[responder]` the account it publishes challenged ranges from its copy
+# with: optional, and absent here, where the dev deployment has none.
 # [availability]
 # contract = "0x..."
 # How long the copy may lack a posted checkpoint's commands, from the posting and from the poll that first found the
@@ -126,6 +127,12 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
 # apart from `[prove]`'s and `[dispute]`'s, which the watcher refuses to share, and `[vote]`'s, which the voter refuses.
 # key_file = "data/watch-challenger.key"
+# [availability.responder]
+# A file holding the account's private key in hex, funded with ether for gas. The watcher publishes a challenged range
+# from its copy once a third of the challenge's deadline has passed with the range still unpublished, and pays the gas
+# of what it publishes unless its publication is the one that stands. An account apart from every other the watcher
+# sends from, which the watcher refuses to share, and `[vote]`'s, which the voter refuses.
+# key_file = "data/watch-responder.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
 # reach and, with `defend`, defends each challenge of one it reaches: optional, and absent here, where the dev deployment

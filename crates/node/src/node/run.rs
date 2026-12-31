@@ -73,6 +73,11 @@ pub(crate) async fn run_with_cpu(
         delivered.archive = Some(sources);
         process.spawn(async move { ("log archive uploader", uploader.run().await) });
     }
+    // One availability responder for the process's life, as the poster while a run serves and from the member's copy
+    // while it follows: each writer hands it its log.
+    let (feed, fed) = tokio::sync::watch::channel(None);
+    crate::availability::spawn(&cfg, fed, &mut process)?;
+    delivered.availability = Some(feed);
     if let Some(uploader) = crate::daily_snapshots::SnapshotUploader::for_config(&cfg, &delivered.values, &metrics)? {
         process.spawn(async move { ("daily snapshot uploader", uploader.run().await) });
     }

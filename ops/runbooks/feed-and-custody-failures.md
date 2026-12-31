@@ -1101,16 +1101,30 @@ a release and the deadlines above are running.
 
 ## Availability challenges
 
-Use this procedure when `availability_challenged` or `availability_unanswered` fires.
+Use this procedure when `availability_challenged`, `availability_published_from_copy` or
+`availability_unanswered` fires.
 
 Anyone who cannot get part of the log a checkpoint commits to can challenge it on the `Availability`
 contract. The challenge names one range of the checkpoint's instructions and holds the checkpoint
 and every later one, so payments against them wait.
 
-The trading server answers a challenge of its own checkpoint at once. It publishes the range from a
-third relayer, `availability.relayer`, through the checkpoint endpoint, and that relayer pays the
-gas. A range of 1 MiB takes about 12 transactions and 21 million gas, about $0.60 at Arbitrum One's
-prices of December 2026.
+The trading server in office answers a challenge of its own checkpoint at once. It publishes the
+range from a third relayer, `availability.relayer`, through the checkpoint endpoint, and that relayer
+pays the gas. A range of 1 MiB takes about 12 transactions and 21 million gas, about $0.60 at
+Arbitrum One's prices of December 2026.
+
+Every other trading server that follows a copy of the log answers too: a rotation-set member between
+its turns, and a standby, each from its own `availability.relayer`. So does `engine watch` with an
+`[availability.responder]` key.
+
+A copy waits until a third of the deadline has passed, 40 minutes at launch. It then publishes the
+range only while it is still unpublished, and stops once another publisher's range stands. It raises
+`availability_published_from_copy` when it publishes, because the trading server in office did not
+answer in time.
+
+The bond pays only the publication that stands. A copy whose publication does not stand pays its
+own gas, up to about $0.60 a range. Keep each member's, standby's and watcher's relayer funded as
+you keep the trading server's.
 
 The relayer must differ from the checkpoint and log-head relayers and from the liveness caller. No
 alert watches its balance. Keep it funded for a few ranges at a hundred times today's gas price,
@@ -1151,7 +1165,11 @@ signer, pauses payments and slashes the named member's self-bond, as
    answer it. A checkpoint the vault holds that this log does not is not this trading server's
    history. Treat it as an incident, as [Incident response](incident-response.md) describes.
 
-**How to tell it is resolved.** The challenge's status is no longer `1`, and both alerts resolve.
+5. If `availability_published_from_copy` fired, find out why the trading server in office did not
+   answer. Its own `availability_challenged` and `availability_unanswered` alerts, or their absence,
+   show whether it was down or could not publish.
+
+**How to tell it is resolved.** The challenge's status is no longer `1`, and every alert resolves.
 
 **When to escalate.** Tell the owner at once when `availability_unanswered` fires, because a strike
 follows at the deadline.

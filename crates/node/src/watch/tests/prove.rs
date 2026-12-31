@@ -368,6 +368,7 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         contract: Address::repeat_byte(0xa1),
         grace: std::time::Duration::from_secs(300),
         challenger: Some(crate::watch::availability::ChallengerSection { key_file: key_file.clone() }),
+        responder: None,
     });
     let chain = Proving::new(observed(None), false);
     let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));

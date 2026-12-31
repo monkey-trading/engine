@@ -100,6 +100,13 @@ with the operator's trading server or with the operator.
      keys.
    - With `operator.rotation_enabled = true`, the configuration also needs `[log_heads]`, as every
      rotation-set member's does.
+   - With `[availability]`, the standby answers availability challenges from its copy, from
+     `availability.relayer` through its checkpoint endpoint. It publishes a range only once a third of
+     the deadline has passed with the range still unpublished, as
+     [Availability challenges](feed-and-custody-failures.md#availability-challenges) describes.
+   - Give the standby an `availability.relayer` of its own, apart from the candidate's trading
+     server's, and fund it with about 0.05 ether. Two processes that publish from one relayer each
+     move the other's publication, so neither may finish in time.
 
    ```toml
    [standby]

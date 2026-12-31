@@ -17,10 +17,13 @@
 //! 7. `engine replay` over the node's log without the range's whole segments, which end with that checkpoint entry,
 //!    does not replay alone, and replays to the whole log's state with the range from the watcher's files or read from
 //!    chain, naming the gap and the missing checkpoint entry;
-//! 8. a checkpoint the scenario forges with the node's key, over a history its log does not hold, is challenged by the
-//!    watcher at the doubled bond and goes unanswered; past its window the hold keeps it from giving a claim root, and
-//!    once the deadline passes the watcher strikes it: the forged checkpoint is refused, the signer retired, and the
-//!    watcher's bond returned.
+//! 8. the node in office stops answering right after the watcher challenges its newest checkpoint, and a member
+//!    following a copy of its log publishes the range from a relayer of its own once a third of the deadline has
+//!    passed: the hold ends and nothing is struck;
+//! 9. a checkpoint the scenario forges with the node's key, over a history its log does not hold, is challenged by the
+//!    watcher at four times the bond, since two challenges were lost, and goes unanswered; past its window the hold
+//!    keeps it from giving a claim root, and once the deadline passes the watcher strikes it: the forged checkpoint is
+//!    refused, the signer retired, and the watcher's bond returned.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -48,6 +51,7 @@ use crate::tee::EnclaveKey;
 use crate::test_support::{SEGMENT_COMMANDS, scratch_dir, wait_for};
 use crate::watch::availability::{Account, AvailabilityWatch, ChallengerSection, CopyView, Posting, Watch};
 
+mod copy;
 mod gap;
 
 // The reads and errors the scenario checks, as `contracts/src/` declares them.
@@ -131,7 +135,8 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     println!("PASS: the watcher's challenge holds checkpoint {later}; the authorization against {earlier} paid");
 
     // 3. The node's responder publishes the range in several transactions, and the hold ends.
-    let mut responder = responder(&chain, &node, &custody, contracts, relayer);
+    let poster = LogSource::poster(node.dir.clone(), node.state.manifest.clone());
+    let mut responder = responder(&chain, &custody, contracts, relayer, poster);
     wait_for("the range published", async {
         loop {
             responder.step().await.unwrap_or_else(|e| println!("a poll failed: {e:#}"));
@@ -185,14 +190,22 @@ async fn dev_scenario_a_challenged_range_is_published_and_an_unanswered_one_stri
     //    files and from chain.
     gap::replay_fills((&chain, contracts), (&node, &watcher), signer, (published.firstSeq, later)).await;
 
-    // 8. A forged checkpoint goes unanswered and strikes once the deadline passes.
+    // 8. The node in office stops answering, and a member's copy publishes the range.
+    let held = (signer, &[earlier, later, after][..], after);
+    let newest = copy::member_publishes((&chain, store, contracts), (&mut node, &mut watcher, &custody), held, 2).await;
+
+    // 9. A forged checkpoint goes unanswered and strikes once the deadline passes.
     let forged = forge(&chain, &signing, store).await;
     let bond = chain.view(contracts.escrow, bondOfCall { kind: 0 }).await;
-    assert_eq!(bond, U256::from(2 * super::chain::availability::BOND), "the lost challenge doubled the bond");
-    let copy = CopyView { head: Some(after), ..copy };
-    let seqs = [earlier, later, after, forged];
+    assert_eq!(
+        bond,
+        U256::from(4 * super::chain::availability::BOND),
+        "the two lost challenges doubled the bond twice"
+    );
+    let copy = CopyView { head: Some(newest), ..copy };
+    let seqs = [earlier, later, after, newest, forged];
     watcher.step(&chain, store, &seqs, &copy).await;
-    let forged_id = 2;
+    let forged_id = 3;
     assert_eq!(challenge(&chain, contracts.availability, forged_id).await.seq, forged, "the watcher's challenge");
     responder.step().await.unwrap();
     assert_eq!(challenge(&chain, contracts.availability, forged_id).await.status, OPEN, "the node cannot answer it");
@@ -239,6 +252,7 @@ impl Watcher {
             contract: contracts.availability,
             grace: Duration::from_secs(1),
             challenger: Some(ChallengerSection { key_file }),
+            responder: None,
         };
         let ranges = Ranges::default();
         let watch = Watch::open(&cfg, &dir, 31_337, ranges.clone()).expect("the watch opens");
@@ -294,14 +308,15 @@ async fn challenge(chain: &Chain, availability: Address, id: u64) -> Challenge {
     chain.view(availability, challengeOfCall { id: U256::from(id) }).await
 }
 
-/// The node's availability responder over the chain, publishing from `relayer` through Anvil's unlocked account, in
-/// calls of at most 2,000 bytes of pieces, so a range of a few commands takes several transactions.
+/// An availability responder over the chain, answering from `log` as its role says and publishing from `relayer`
+/// through Anvil's unlocked account, in calls of at most 2,000 bytes of pieces, so a range of a few commands takes
+/// several transactions.
 fn responder(
     chain: &Chain,
-    node: &Node,
     custody: &CustodySection,
     contracts: super::chain::AvailabilityContracts,
     relayer: Address,
+    log: LogSource,
 ) -> Responder<StandbyReader, Endpoint> {
     let reader = StandbyReader::connect_named(custody, contracts.log_heads, "availability").expect("a reader");
     let checkpoints: CheckpointSection = toml::from_str(&format!(
@@ -312,7 +327,6 @@ fn responder(
     let section: AvailabilitySection =
         toml::from_str(&format!("contract = '{:#x}'\nrelayer = '{relayer:#x}'", contracts.availability)).unwrap();
     let endpoint = Endpoint::new(&checkpoints, &section, 31_337).expect("an endpoint");
-    let log = LogSource { dir: node.dir.clone(), manifest: node.state.manifest.clone() };
     Responder::new(reader, endpoint, (section.contract, relayer), log, Duration::from_millis(200))
         .with_call_bytes(2_000)
 }

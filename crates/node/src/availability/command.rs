@@ -31,7 +31,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     /// - the log cannot be read, or lacks the command
     pub(super) async fn judge_command(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<(RangeEntry, bool)> {
         let seq = challenge.firstSeq;
-        let (log, read) = (self.log.clone(), seq);
+        let (log, read) = (self.in_use()?, seq);
         let entry = tokio::task::spawn_blocking(move || entry_at(&log, read))
             .await
             .context("reading the requested command did not finish")??;
@@ -79,6 +79,10 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
         let of = calls.len() + from;
         for (index, call) in calls.into_iter().enumerate() {
+            // A copy stops once another publisher's entry stands.
+            if !self.copy_may_send(id, challenge).await? {
+                return Ok(());
+            }
             self.landed = self.sending.send(self.contract, call.abi_encode()).await?;
             debug!(request = id, chunk = from + index + 1, of, "published part of the requested command");
         }

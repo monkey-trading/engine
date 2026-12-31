@@ -298,6 +298,7 @@ async fn a_start_that_is_not_a_members_checks_its_genesis_staking_config_against
         authority: None,
         store: None,
         archive: None,
+        availability: None,
     };
     let (keys, kept, held) = (crate::node::KeyStart::default(), Arc::default(), Default::default());
     let mut chain_read = false;

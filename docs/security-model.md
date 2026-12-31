@@ -3330,15 +3330,34 @@ A range of 1,000 instructions of 800 bytes took 10 transactions and 16.6 million
 Sepolia. A 1 MiB range took 12 transactions and 20.8 million gas. That was under a dollar a range at
 Arbitrum One's prices of December 2026. The deadline is 2 hours from the challenge at launch.
 
-The trading server answers a challenge of its own checkpoint at once. It publishes from a relayer
-account of its own through its checkpoint endpoint, and never while a call it sent earlier may still
-land. A call sent before a restart can still land late, and leave the publication where its log
-cannot go on. The trading server then fills the publication out to its end, which the contract
-discards, and publishes again.
+The trading server in office answers a challenge of its own checkpoint at once. It publishes from a
+relayer account of its own through its checkpoint endpoint, and never while a call it sent earlier
+may still land. A call sent before a restart can still land late, and leave the publication where
+its log cannot go on. The trading server then fills the publication out to its end, which the
+contract discards, and publishes again.
 
-It raises Warning `availability_challenged` for every open challenge. It raises Critical
+Any copy of the log answers too, so an outage of the trading server in office loses no challenge
+while another copy is up. A rotation-set member answers from its copy between its turns, and so does
+a standby. The log watcher, `engine watch`, answers from its copy when its config names a responder
+account. A checkpoint is struck only when no copy answers by the deadline.
+
+A copy answers only once a third of the deadline has passed, 40 minutes at launch. It publishes only
+while the challenge is still open, and it reads the challenge again before each call. So it stops
+once another publisher's range stands, and in the usual case only the trading server in office pays
+for the range.
+
+Each copy publishes from a relayer of its own, on a publication of its own, so two publishers never
+get in each other's way. Nothing checks that two processes use different relayers. Two that shared
+one would move each other's publication, so each operator configures its own.
+
+The forfeited bond pays only the publication that stands. A copy whose publication does not stand
+therefore pays its own gas for what it sent, up to about a dollar a range at the prices above.
+
+Each responder raises Warning `availability_challenged` for every open challenge. It raises Critical
 `availability_unanswered` once half the deadline has passed, unless its log holds no entry at the
-checkpoint's sequence number or holds it with another points root.
+checkpoint's sequence number or holds it with another points root. Both alerts say whether the
+responder is the trading server in office or a copy. A copy that publishes raises Warning
+`availability_published_from_copy`, since the trading server in office did not answer in time.
 
 **The outcome.**
 

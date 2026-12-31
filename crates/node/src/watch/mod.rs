@@ -154,9 +154,13 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
+    let mut responder = availability::WatchResponder::for_config(cfg)?;
     loop {
         watcher.step().await?;
         watcher.availability().await;
+        if let Some(responder) = &mut responder {
+            responder.step(watcher.following.follower().map(|follower| &*follower)).await;
+        }
         watcher.dispute()?;
     }
 }

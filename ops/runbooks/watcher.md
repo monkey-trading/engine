@@ -28,6 +28,10 @@ served, from another account of its own. That account's transactions approve a c
 challenge the range, and strike or close the watcher's own challenge once that challenge can no
 longer be answered.
 
+With `[availability.responder]`, the watcher also answers challenges from its copy, from a third
+account of its own. It publishes a challenged range that its copy holds once a third of the deadline
+has passed with the range still unpublished.
+
 A MONKEY staker can run `engine vote` beside the watcher, from the same config's `[vote]` section. It
 votes the staker's stake in price challenges, judging each challenged quote from the watcher's copy
 and the venue's published history.
@@ -782,9 +786,34 @@ key_file = "/etc/engine-watch/challenger.key"   # the account's private key in h
 
 Fund the account with ether for gas and USDC for the capped bond, $40,000 at launch, since the bond
 doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
-watcher never logs it. The account must not be the one that `[prove]` or `[dispute]` sends from,
-because two senders at one account take each other's nonces. The watcher refuses to start on such a
-config. Nor may it be the staker's account that `engine vote` sends from, which the voter refuses.
+watcher never logs it.
+
+The account must not be the one that `[prove]`, `[availability.responder]` or `[dispute]` sends
+from, because two senders at one account take each other's nonces. The watcher refuses to start on
+such a config. Nor may it be the staker's account that `engine vote` sends from, which the voter
+refuses.
+
+### Answering challenges
+
+With `[availability.responder]`, the watcher answers availability challenges from its copy of the
+log, as a rotation-set member and a standby do. The trading server in office answers at once. The
+watcher waits until a third of the deadline has passed, 40 minutes at launch, so in the usual case
+it sends nothing.
+
+If the range is still unpublished then, and its copy holds the checkpoint, the watcher publishes the
+range from the responder account. It reads the challenge again before each call, and stops once
+another publisher's range stands. It raises Warning `availability_published_from_copy` when it
+publishes, and Critical `availability_unanswered` past half the deadline.
+
+```toml
+[availability.responder]
+key_file = "/etc/engine-watch/responder.key"   # the account's private key in hex
+```
+
+Fund the account with ether for gas, about 0.05 ether. A range of 1 MiB takes about 21 million gas.
+A lost challenge's bond pays only the publication that stands, so the watcher pays its own gas for a
+publication that another publisher finishes first. The account must differ from every other account
+the watcher or the voter sends from, which each refuses to start on.
 
 ## Price challenges
 
@@ -856,8 +885,8 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 - **The staker's own account.** Its weight is its own stake, with its pending unstake and
   self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
   this account can cast it. The account must differ from the accounts that `[prove]`,
-  `[availability.challenger]` and `[dispute]` send from, and the voter refuses to start on such a
-  config.
+  `[availability.challenger]`, `[availability.responder]` and `[dispute]` send from, and the voter
+  refuses to start on such a config.
 
   Run exactly one voter for each staking key. A second voter under the same key takes the first's
   nonces. It cannot reveal a commitment that the first made, since each voter draws its own salt.

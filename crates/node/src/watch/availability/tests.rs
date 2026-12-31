@@ -442,6 +442,7 @@ fn section(key_file: Option<PathBuf>) -> AvailabilityWatch {
         contract: CONTRACT,
         grace: Duration::from_secs(300),
         challenger: key_file.map(|key_file| ChallengerSection { key_file }),
+        responder: None,
     }
 }
 

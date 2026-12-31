@@ -46,6 +46,8 @@ pub(crate) use cut::{Standing, clear_rollback, keep_rollback, kept_rollback, rol
 pub(crate) use cut::{keep_seal_rollback, named_rollback, unnamed};
 pub(crate) mod deployment;
 mod follow;
+mod open;
+use open::{open_copy, open_copy_replayed};
 pub(crate) mod frame_limits;
 use chain::{Chain, rollback_of};
 #[cfg(test)]
@@ -64,9 +66,7 @@ mod replica;
 pub(crate) use replica::{Expect, Follower, OutOfStep};
 
 use crate::config::{CustodyProvider, NodeConfig, StandbySection};
-use crate::log::{
-    CheckpointDomain, CheckpointParent, LogEntry, LogWriter, Manifest, Offset, ReplayWorkers, SegmentedLog,
-};
+use crate::log::{CheckpointDomain, CheckpointParent, LogEntry, LogWriter, ReplayWorkers, SegmentedLog};
 use crate::node::member::turn::COMING_UP;
 use crate::telemetry::Telemetry;
 
@@ -104,13 +104,25 @@ pub async fn run(mut cfg: NodeConfig, mut telemetry: Telemetry, start: crate::Ke
     let metrics_listener = crate::metrics::bind(cfg.metrics.listen).await?;
     // A standby relays seeds too: every rotation-set member's node runs the relayer.
     let seed_relay = crate::seed_relay::task(&cfg, &metrics)?;
+    // It also answers availability challenges from its copy, as a copy, from its own relayer.
+    let (feed, fed) = tokio::sync::watch::channel(None);
+    let availability = crate::availability::for_config(&cfg, fed)?;
     let following = async {
         match delivered.listener {
             Some(listener) => tokio::select! {
-                outcome = serve(&cfg, &standby) => outcome,
+                outcome = serve(&cfg, &standby, &feed) => outcome,
                 outcome = listener.run() => outcome,
             },
-            None => serve(&cfg, &standby).await,
+            None => serve(&cfg, &standby, &feed).await,
+        }
+    };
+    let following = async {
+        match availability {
+            Some(responder) => tokio::select! {
+                outcome = following => outcome,
+                outcome = responder.run() => outcome.and_then(|()| bail!("the availability responder stopped")),
+            },
+            None => following.await,
         }
     };
     // The copy fills the disk while it follows.
@@ -138,7 +150,7 @@ pub async fn run(mut cfg: NodeConfig, mut telemetry: Telemetry, start: crate::Ke
 /// Follows and takes over; alert routing is the caller's.
 /// Error cases:
 /// - see `run`
-async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()> {
+async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availability::Feed) -> anyhow::Result<()> {
     let my_key: AccountId = cfg.operator()?.address;
     let chain = crate::handover::vault_reader(cfg)?.context("standby mode needs [checkpoints]")?;
     let archive = archive::archive_client(standby.danger_accept_invalid_certs)?.with_mirrors(&standby.mirrors);
@@ -155,6 +167,10 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
     backfill::prepare(&archive, &operator, dir, (domain, cfg.node.replay_workers), trust).await?;
     let (mut writer, mut copied) =
         open_copy(dir, cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave))?;
+    let answer_from = |writer: &LogWriter| {
+        feed.send_replace(Some(crate::availability::LogSource::copy(dir.to_path_buf(), writer.subscribe_manifest())));
+    };
+    answer_from(&writer);
     info!(operator = %operator.origin, enclave = %operator.enclave, "standby following the operator in effect");
     // When the followed operator last moved: its successor may take a while to serve.
     let mut moved_at: Option<std::time::Instant> = None;
@@ -176,6 +192,7 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
                     continue;
                 };
                 writer.flush().context("flushing the copy before the takeover")?;
+                feed.send_replace(None);
                 drop(writer);
                 let checked = (domain, (signers, backfill::identities(cfg, operator.enclave)), cfg.node.replay_workers);
                 let origins = operator.archive();
@@ -270,9 +287,11 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
                 if let Some(seq) = cut::standby_cut(&mut provisional, dir, operator.enclave, &copied) {
+                    feed.send_replace(None);
                     drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
                     (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;
+                    answer_from(&writer);
                     continue;
                 }
                 if let Some(paged) = follow_failed.take() {
@@ -303,66 +322,6 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection) -> anyhow::Result<()>
             }
         }
     }
-}
-
-/// Opens the copy for appends, with `empty` taking its entries as the copy's chain, finishing an
-/// interrupted cut first: a crash during a takeover's or a replica's cut leaves a `takeover.json`
-/// marker (`cut`), and re-running the truncation is idempotent, so the next start finishes the
-/// surgery before following again. The copy is read from its last checkpoint, which its checks replayed, from a
-/// daily snapshot or whole, so a start reads none of it before; one with no checkpoint is read whole, and one
-/// whose oldest segments are only in the archive from the first command the segments on this host hold.
-/// Error cases:
-/// - the copy cannot be opened, or its links computed, or a marked cut cannot be finished
-/// - the segments on this host hold no checkpoint, from which the copy's link is computed
-fn open_copy(dir: &std::path::Path, segment_commands: u64, empty: Chain) -> anyhow::Result<(LogWriter, Chain)> {
-    cut::finish(dir)?;
-    // A last checkpoint the segments here cannot give leaves the open below to read what they hold and say why.
-    let last = crate::log::last_checkpoint(dir).ok().flatten().map(|checkpoint| Offset::start_of(checkpoint.seq));
-    let open =
-        |from: Option<Offset>| open_copy_replayed(dir, segment_commands, empty.clone(), from, || (), |_, _| Ok(()));
-    let opened = open(last).or_else(|e| match e.downcast_ref::<crate::log::NotLocal>() {
-        Some(crate::log::NotLocal { first_local: Some(first), .. }) => open(Some(Offset::start_of(*first))),
-        _ => Err(e),
-    });
-    opened.map(|(writer, copied, ())| (writer, copied))
-}
-
-/// `open_copy`, also handing each entry to `apply` on what `fresh` starts each attempt with, and
-/// reading the copy from the command at `from` when given, from its start otherwise: a replica
-/// replays the copy as it is opened, with no second read. A read from a command takes the copy's
-/// link from the first checkpoint after it, as the link restarts at each.
-/// Error cases:
-/// - as `open_copy`, or `apply` refuses an entry
-/// - the copy holds no segment from `from` on (`SegmentedLog::open_from`), or no checkpoint after it
-fn open_copy_replayed<R>(
-    dir: &std::path::Path,
-    segment_commands: u64,
-    empty: Chain,
-    from: Option<Offset>,
-    fresh: impl Fn() -> R,
-    mut apply: impl FnMut(&mut R, &LogEntry) -> anyhow::Result<()>,
-) -> anyhow::Result<(LogWriter, Chain, R)> {
-    let mut open = |dir: &std::path::Path| {
-        let (manifest_tx, _) = tokio::sync::watch::channel(Manifest::default());
-        let mut copied = empty.clone();
-        let mut replayed = fresh();
-        let mut linked = false;
-        let visit = |entry: LogEntry| {
-            linked |= matches!(entry, LogEntry::Checkpoint(_));
-            apply(&mut replayed, &entry)?;
-            copied.record(entry)
-        };
-        let log = match from {
-            Some(from) => SegmentedLog::open_from(dir, from, visit)?,
-            None => SegmentedLog::open(dir, visit)?,
-        };
-        if let Some(from) = from {
-            ensure!(linked, "the copy holds no checkpoint from {from} on, from which its link is computed");
-        }
-        anyhow::Ok((log.into_writer(segment_commands, manifest_tx)?, copied, replayed))
-    };
-    cut::finish(dir)?;
-    open(dir)
 }
 
 /// Finalizes the copy for the takeover: refreshes completed segments from the archive in case the

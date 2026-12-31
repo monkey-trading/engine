@@ -1,17 +1,20 @@
-//! The node's answers to availability challenges of its own checkpoints (`contracts/src/Availability.sol`). A challenge
-//! names a checkpoint the vault holds and one range of its commands, between two of its prefix points, and holds the
-//! checkpoint and every later one until the range is published on chain; left unpublished by its deadline, the
-//! checkpoint is struck.
+//! The node's answers to availability challenges (`contracts/src/Availability.sol`). A challenge names a checkpoint the
+//! vault holds and one range of its commands, between two of its prefix points, and holds the checkpoint and every later
+//! one until the range is published on chain; left unpublished by its deadline, the checkpoint is struck.
+//!
+//! The responder answers from the log a writer hands it (`LogSource`): as the poster, from the log of the node in
+//! office, or from a copy of the log, as a following member, a standby and `engine watch` hold one (`copy`). A copy
+//! answers only once a third of the deadline has passed and while the challenge is still open.
 //!
 //! Every `[availability] poll_interval`, the responder reads the contract at the latest block the custody quorum agrees
 //! on: each challenge opened since its last read, and, from its start, those whose deadline has not passed, read back
 //! from the newest a page a poll until one past its deadline. It raises Warning `availability_challenged` for every open
 //! challenge. For each one naming a checkpoint its log holds as posted, the checkpoint entry's points root the
-//! challenge's, it publishes the range at once from the availability relayer through the checkpoint endpoint: the
-//! range's endpoint points with their paths first, then its entries in calls that each fit a transaction, from wherever
-//! the relayer's publication on chain stands, so a restart or a dropped call goes on from there, and never while a call
-//! this process sent may still land. A call sent before a restart can land late and leave the publication where the log
-//! cannot go on; the responder then fills it out to its end, which the contract discards, and publishes again.
+//! challenge's, it publishes the range from its relayer: the range's endpoint points with their paths first, then its
+//! entries in calls that each fit a transaction, from wherever the relayer's publication on chain stands, so a restart
+//! or a dropped call goes on from there, and never while a call this process sent may still land. A call sent before a
+//! restart can land late and leave the publication where the log cannot go on; the responder then fills it out to its
+//! end, which the contract discards, and publishes again.
 //!
 //! Past half the deadline with the challenge still open, it raises Critical `availability_unanswered`, unless the log
 //! holds no entry at the checkpoint's seq or holds it with another points root: such a challenge cannot be answered
@@ -31,6 +34,7 @@ use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, info, warn};
 
 use crate::availability::chain::{Challenge, OPEN, Reads, Sending};
+pub(crate) use crate::availability::copy::{Feed, Role};
 use crate::availability::pieces::{CALL_PIECES, Place, calls_from};
 use crate::availability::range::{Interval, RangeEntry};
 use crate::config::NodeConfig;
@@ -39,18 +43,18 @@ use crate::log::Manifest;
 use crate::standby_key::chain::StandbyChain;
 
 mod alerts;
+mod book;
+use book::Book;
+#[cfg(test)]
+use book::START_SCAN;
 pub(crate) mod bounds;
 pub(crate) mod chain;
 pub(crate) mod command;
+mod copy;
 pub(crate) mod gaps;
 pub(crate) mod pieces;
 pub(crate) mod published;
 pub(crate) mod range;
-
-/// The most challenges one poll reads back from the newest at a start, until one past its deadline.
-const START_SCAN: u64 = 256;
-/// The most new challenges one poll reads.
-const NEW_PER_POLL: u64 = 64;
 
 /// Pins the latest block a chain agrees on, whose reads are `Reads`.
 pub(crate) trait Pin: Sync {
@@ -75,11 +79,25 @@ impl<C: StandbyChain> Pin for C {
     }
 }
 
-/// The log the node answers from: its directory and the manifest its writer publishes.
+/// The log the node answers from: its directory, the manifest its writer publishes, and whether the node posted the
+/// checkpoints it holds or follows a copy of them.
 #[derive(Clone, Debug)]
 pub(crate) struct LogSource {
     pub dir: PathBuf,
     pub manifest: watch::Receiver<Manifest>,
+    pub role: Role,
+}
+
+impl LogSource {
+    /// The log of the node in office, which posts its checkpoints.
+    pub(crate) fn poster(dir: PathBuf, manifest: watch::Receiver<Manifest>) -> Self {
+        Self { dir, manifest, role: Role::Poster }
+    }
+
+    /// A copy of the log, which a following member, a standby or `engine watch` holds.
+    pub(crate) fn copy(dir: PathBuf, manifest: watch::Receiver<Manifest>) -> Self {
+        Self { dir, manifest, role: Role::Copy }
+    }
 }
 
 /// Whether a checkpoint the vault holds is one the log holds, as posted.
@@ -92,17 +110,6 @@ enum Ownership {
     Unheld,
 }
 
-/// What the responder has read of the contract: the next challenge id not yet read, `None` before the start's read,
-/// the next older id the start's read goes on back from, `None` once it reached one past its deadline, the deadline,
-/// and, by id, the challenges open at the last read and those not yet past their deadline, read again at each poll.
-#[derive(Default)]
-struct Book {
-    next: Option<u64>,
-    back: Option<u64>,
-    deadline: Option<u64>,
-    open: BTreeMap<u64, Challenge>,
-}
-
 /// A challenge's range as read from the log: the checkpoint and the first and last seqs it was read for, and its
 /// entries.
 type ReadRange = ((u64, u64, u64), Vec<RangeEntry>);
@@ -113,7 +120,10 @@ pub(crate) struct Responder<C, S> {
     pub sending: S,
     pub contract: Address,
     pub relayer: Address,
-    pub log: LogSource,
+    /// The log each writer hands the responder, none while no writer runs.
+    feed: watch::Receiver<Option<LogSource>>,
+    /// The log the current poll answers from.
+    log: Option<LogSource>,
     pub poll: Duration,
     book: Book,
     /// Each challenged checkpoint the node has judged, by seq and points root.
@@ -129,91 +139,17 @@ pub(crate) struct Responder<C, S> {
     /// The open command requests whose prefixes the log's entry does not join, logged once: a defence that posted
     /// other prefixes asked for them, its game is its own, and nothing pages for them.
     unjoined: BTreeSet<u64>,
+    /// The open challenges a copy has published for, which `availability_published_from_copy` was raised for.
+    copied: BTreeSet<u64>,
     /// The block the last call the relayer sent landed in: a read below it might not see the call.
     landed: u64,
     /// The most bytes of pieces one call carries.
     call_bytes: usize,
 }
 
-impl Book {
-    /// Reads the new challenges, a page of the start's read back and the held ones at `block`, returning those no longer
-    /// open. Nothing it read counts until every read has succeeded, so a failed read is made again at the next poll.
-    /// Error cases:
-    /// - a read fails
-    async fn read(&mut self, block: &impl Reads, contract: Address) -> anyhow::Result<Vec<(u64, Challenge)>> {
-        if self.deadline.is_none() {
-            self.deadline = Some(block.deadline(contract).await?);
-        }
-        let count = block.count(contract).await?;
-        let time = block.time();
-        let mut seen = Vec::new();
-        let (next, mut back) = match self.next {
-            Some(next) => {
-                // A reorganisation that undid challenges may open others at the same ids: read them again.
-                let next = next.min(count + 1);
-                let last = count.min(next.saturating_add(NEW_PER_POLL - 1));
-                for id in next..=last {
-                    seen.push((id, block.challenge(contract, id).await?));
-                }
-                (last.max(next - 1) + 1, self.back)
-            }
-            None => (count + 1, (count > 0).then_some(count)),
-        };
-        if let Some(from) = back {
-            // Challenges open in id order with one deadline each, so the first one past its deadline ends the read.
-            let low = from.saturating_sub(START_SCAN - 1).max(1);
-            back = (low > 1).then(|| low - 1);
-            for id in (low..=from).rev() {
-                let challenge = block.challenge(contract, id).await?;
-                if challenge.dueAt <= time {
-                    back = None;
-                    break;
-                }
-                seen.push((id, challenge));
-            }
-        }
-        for id in self.open.keys().copied().collect::<Vec<_>>() {
-            if seen.iter().all(|(seen, _)| *seen != id) {
-                seen.push((id, block.challenge(contract, id).await?));
-            }
-        }
-        (self.next, self.back) = (Some(next), back);
-        let mut closed = Vec::new();
-        for (id, challenge) in seen {
-            let held = self.open.get(&id).filter(|held| held.status == OPEN).cloned();
-            if held.is_none() && challenge.status != OPEN && challenge.dueAt <= time {
-                self.open.remove(&id);
-                continue;
-            }
-            if let Some(held) = held {
-                // Resolved under the fields it was raised with, though a reorganisation emptied its record or put
-                // another challenge at its id.
-                if !same_challenge(&held, &challenge) {
-                    closed.push((id, Challenge { status: 0, ..held }));
-                } else if challenge.status != OPEN {
-                    closed.push((id, Challenge { status: challenge.status, ..held }));
-                }
-            }
-            // Held until its deadline passes, so a reorganisation that opens it again is seen.
-            if challenge.status == OPEN || challenge.dueAt > time {
-                self.open.insert(id, challenge);
-            } else {
-                self.open.remove(&id);
-            }
-        }
-        Ok(closed)
-    }
-}
-
-/// Whether `a` and `b`, read at one id, are the same challenge: a reorganisation can put another there. A bound moves
-/// only the range, and an outcome only the status.
-fn same_challenge(a: &Challenge, b: &Challenge) -> bool {
-    (a.challenger, a.seq, a.points, a.postedAt, a.epoch, a.dueAt)
-        == (b.challenger, b.seq, b.points, b.postedAt, b.epoch, b.dueAt)
-}
-
 impl<C: Pin, S: Sending> Responder<C, S> {
-    /// A responder that has read nothing yet.
+    /// A responder that has read nothing yet, answering from `log`, as the tests and scenarios build one.
+    #[cfg(test)]
     pub(crate) fn new(
         chain: C,
         sending: S,
@@ -221,12 +157,25 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         log: LogSource,
         poll: Duration,
     ) -> Self {
+        // The sender goes, and the receiver keeps its last value.
+        Self::following(chain, sending, (contract, relayer), watch::channel(Some(log)).1, poll)
+    }
+
+    /// A responder that has read nothing yet, answering from the log `feed` holds at each poll.
+    pub(crate) fn following(
+        chain: C,
+        sending: S,
+        (contract, relayer): (Address, Address),
+        feed: watch::Receiver<Option<LogSource>>,
+        poll: Duration,
+    ) -> Self {
         Self {
             chain,
             sending,
             contract,
             relayer,
-            log,
+            feed,
+            log: None,
             poll,
             book: Book::default(),
             owned: BTreeMap::new(),
@@ -235,6 +184,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             unanswered: BTreeSet::new(),
             foreign: BTreeSet::new(),
             unjoined: BTreeSet::new(),
+            copied: BTreeSet::new(),
             landed: 0,
             call_bytes: CALL_PIECES,
         }
@@ -262,10 +212,12 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
     }
 
-    /// One poll: reads the open challenges, raises and resolves their alerts, and answers each of the node's own.
+    /// One poll: reads the open challenges, raises and resolves their alerts, and answers each one its log can answer.
+    /// It does nothing while no writer hands it a log. A copy answers once a third of the deadline has passed.
     /// Error cases:
     /// - the chain cannot be read
     pub(crate) async fn step(&mut self) -> anyhow::Result<()> {
+        let Some(role) = self.refresh_log() else { return Ok(()) };
         let contract = self.contract;
         let (time, closed, fenced) = {
             let Self { chain, book, landed, .. } = &mut *self;
@@ -300,7 +252,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             }
             let answerable =
                 !matches!(judged, Ok(Ownership::Foreign | Ownership::Unheld)) && !self.unjoined.contains(&id);
-            self.alert(id, &challenge, time, deadline, answerable);
+            self.alert(id, &challenge, (time, deadline), (answerable, role));
             let interval = match judged {
                 Ok(Ownership::Ours(interval)) => interval,
                 Ok(Ownership::Foreign | Ownership::Unheld) => continue,
@@ -313,7 +265,8 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                     continue;
                 }
             };
-            if fenced {
+            // A copy leaves the first third of the deadline to the node in office.
+            if fenced || (role == Role::Copy && time < copy::answers_from(challenge.dueAt, deadline)) {
                 continue;
             }
             let answered = match challenge.command {
@@ -336,7 +289,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         let judged = match self.owned.get(&key) {
             Some(judged) => judged.clone(),
             None => {
-                let log = self.log.clone();
+                let log = self.in_use()?;
                 let seq = challenge.seq;
                 let interval = tokio::task::spawn_blocking(move || range::interval(&log.dir, &log.manifest, seq))
                     .await
@@ -378,6 +331,9 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
         if !challenge.bounded {
             let bounds = bounds::bounds(&interval.points, challenge.index as usize)?;
+            if !self.copy_may_send(id, challenge).await? {
+                return Ok(());
+            }
             self.landed = self.sending.send(self.contract, chain::bound_call(id, bounds)).await?;
             info!(challenge = id, seq = challenge.seq, "bounded the challenged range");
             return Ok(());
@@ -395,7 +351,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         };
         let identity = (challenge.seq, challenge.firstSeq, challenge.endSeq);
         if self.ranges.get(&id).is_none_or(|(read_for, _)| *read_for != identity) {
-            let (log, interval_, index) = (self.log.clone(), interval.clone(), challenge.index as usize);
+            let (log, interval_, index) = (self.in_use()?, interval.clone(), challenge.index as usize);
             let entries =
                 tokio::task::spawn_blocking(move || range::entries_of(&log.dir, &log.manifest, &interval_, index))
                     .await
@@ -416,11 +372,18 @@ impl<C: Pin, S: Sending> Responder<C, S> {
                 place.seq
             );
             let filler = pieces::abandon(place, challenge.endSeq);
+            if !self.copy_may_send(id, challenge).await? {
+                return Ok(());
+            }
             self.landed = self.sending.send(self.contract, chain::publish_call(id, filler)).await?;
             return Ok(());
         };
         let total = calls.len();
         for (sent, call) in calls.into_iter().enumerate() {
+            // A copy stops once another publisher's range stands.
+            if !self.copy_may_send(id, challenge).await? {
+                return Ok(());
+            }
             self.landed = self.sending.send(self.contract, chain::publish_call(id, call)).await?;
             debug!(challenge = id, call = sent + 1, of = total, "published part of the challenged range");
         }
@@ -429,24 +392,37 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     }
 }
 
-/// Spawns the responder `[availability]` names, if any, over the log in `node.log_dir` whose writer publishes
-/// `manifest`, reading the custody quorum at the block the LogHeads contract's read agrees and sending through the
-/// checkpoint endpoint.
+/// The responder `[availability]` names, if any, answering from the log each writer the node runs hands `feed`: the
+/// serving sequencer's as the poster, and a following member's or a standby's copy as a copy (`Feed`). It reads the
+/// custody quorum at the block the LogHeads contract's read agrees and sends through the checkpoint endpoint from the
+/// availability relayer. One responder serves for the process's life in both roles, so the two never send from the
+/// relayer at once.
 /// Error cases:
 /// - the section is set without `[checkpoints]` or `[log_heads]`, or the reader or endpoint cannot be built
-pub(crate) fn spawn(
+pub(crate) fn for_config(
     cfg: &NodeConfig,
-    manifest: watch::Receiver<Manifest>,
-    tasks: &mut tokio::task::JoinSet<(&'static str, anyhow::Result<()>)>,
-) -> anyhow::Result<()> {
-    let Some(section) = &cfg.availability else { return Ok(()) };
+    feed: watch::Receiver<Option<LogSource>>,
+) -> anyhow::Result<Option<Responder<StandbyReader, chain::Endpoint>>> {
+    let Some(section) = &cfg.availability else { return Ok(None) };
     let checkpoints = cfg.checkpoints.as_ref().context("[availability] requires [checkpoints]")?;
     let log_heads = cfg.log_heads.as_ref().context("[availability] requires [log_heads]")?;
     let reader = StandbyReader::connect_named(&cfg.custody, log_heads.contract, "availability")?;
     let endpoint = chain::Endpoint::new(checkpoints, section, cfg.custody.chain_id)?;
-    let log = LogSource { dir: cfg.node.log_dir.clone(), manifest };
-    let responder = Responder::new(reader, endpoint, (section.contract, section.relayer), log, section.poll_interval);
-    tasks.spawn(async move { ("availability", responder.run().await) });
+    let addresses = (section.contract, section.relayer);
+    Ok(Some(Responder::following(reader, endpoint, addresses, feed, section.poll_interval)))
+}
+
+/// Spawns `for_config`'s responder, if any, into `tasks` for the process's life.
+/// Error cases:
+/// - as `for_config`
+pub(crate) fn spawn(
+    cfg: &NodeConfig,
+    feed: watch::Receiver<Option<LogSource>>,
+    tasks: &mut tokio::task::JoinSet<(&'static str, anyhow::Result<()>)>,
+) -> anyhow::Result<()> {
+    if let Some(responder) = for_config(cfg, feed)? {
+        tasks.spawn(async move { ("availability", responder.run().await) });
+    }
     Ok(())
 }
 

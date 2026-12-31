@@ -101,7 +101,7 @@ pub(super) fn responder(
     let section: AvailabilitySection =
         toml::from_str(&format!("contract = '{:#x}'\nrelayer = '{relayer:#x}'", contracts.availability)).unwrap();
     let endpoint = PublishingEndpoint::new(&checkpoints, &section, 31_337).expect("an endpoint");
-    let log = LogSource { dir: node.dir.clone(), manifest: node.state.manifest.clone() };
+    let log = LogSource::poster(node.dir.clone(), node.state.manifest.clone());
     Responder::new(reader, endpoint, (section.contract, relayer), log, Duration::from_millis(200))
 }
 
