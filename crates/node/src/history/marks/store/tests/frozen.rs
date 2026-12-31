@@ -1,6 +1,7 @@
-//! A frozen copy of the cache at a daily snapshot's checkpoint: written beside the cache with the anchors it holds and
-//! the root over its rows, the newest few kept, and taken into an empty cache, under any key, only when every chain in
-//! it is the one those anchors name and its rows are the ones the root covers.
+//! These tests check frozen copies of the cache at a daily snapshot's checkpoint. A copy is written beside the cache,
+//! with the anchors it holds and the root over its rows, and the newest few copies are retained. A copy is imported
+//! into an empty cache, under any key, only when every chain in it matches those anchors and its rows are the ones
+//! that the root covers.
 
 use super::*;
 use crate::history::marks::store::Frozen;
@@ -9,8 +10,9 @@ use crate::log::Offset;
 
 const BASE: i64 = 1_792_489_860_000;
 
-/// A frozen copy imports into an empty cache as the cache it was taken from serves it, every resolution, pinned
-/// rows and provider-seeded rows included, with its backfill markers, and the import goes on taking marks.
+/// A frozen copy imports into an empty cache as the source cache serves it, with its backfill markers. The import
+/// includes every resolution, the pinned rows and the provider-seeded rows. The imported cache then goes on accepting
+/// marks.
 #[tokio::test]
 async fn a_frozen_copy_imports_as_the_cache_it_was_taken_from() {
     let (path, mut store) = fresh_store_at("marks-frozen-import", Retentions::defaults());
@@ -30,8 +32,8 @@ async fn a_frozen_copy_imports_as_the_cache_it_was_taken_from() {
     assert_eq!(every_page(&imported).await, every_page(&store).await, "the import goes on as the cache does");
 }
 
-/// A frozen copy the host rolled back to an earlier one of the same cache is refused, though every row in it is
-/// authentic, and the cache it would go into is left empty.
+/// A frozen copy that the host rolled back to an earlier copy of the same cache is rejected, though every row in it is
+/// authentic. The cache that it would go into is left empty.
 #[tokio::test]
 async fn a_rolled_back_frozen_copy_is_refused() {
     let (path, mut store) = fresh_store_at("marks-frozen-rollback", Retentions::defaults());
@@ -49,7 +51,7 @@ async fn a_rolled_back_frozen_copy_is_refused() {
     assert!(every_page(&imported).await.iter().all(|page| page.entries.is_empty()), "the refusal left rows");
 }
 
-/// A frozen copy with a row deleted, or with an earlier authentic version of a row the cache pinned, is refused.
+/// A frozen copy with a row deleted, or with an earlier authentic version of a row that the cache pinned, is rejected.
 #[tokio::test]
 async fn a_frozen_copy_with_a_row_deleted_or_restored_is_refused() {
     let (path, mut store) = fresh_store_at("marks-frozen-altered", Retentions::defaults());
@@ -99,10 +101,11 @@ async fn a_frozen_copy_with_a_row_deleted_or_restored_is_refused() {
     assert!(error.contains("run nonce"), "{error}");
 }
 
-/// A frozen copy imports into a cache under another marks key, as after a start under keys sealed afresh, on the root
-/// the freeze found, its rows tagged under a run nonce the import drew, and the import goes on taking marks as the
-/// cache does, and serves its rows again when its file is reopened under the nonce it stored. The anchors of a snapshot written before the root was carried, which decode with none, take the copy
-/// only under the key that wrote it.
+/// A frozen copy is imported into a cache under another marks key, as after a start under freshly sealed keys. The
+/// import checks the copy against the root that the freeze found, and tags its rows under a run nonce that it drew. The
+/// imported cache then goes on accepting marks in the same way as the source cache, and serves its rows again when its
+/// file is reopened under the stored nonce. Anchors that have no `root` field decode with no root. A start checks the
+/// rows of a copy with such anchors under the key that wrote it.
 #[tokio::test]
 async fn a_frozen_copy_imports_under_another_key_on_its_root() {
     let (path, mut store) = fresh_store_at("marks-frozen-new-key", Retentions::defaults());
@@ -122,7 +125,8 @@ async fn a_frozen_copy_imports_under_another_key_on_its_root() {
     store.observe(&later).unwrap();
     assert_eq!(every_page(&imported).await, every_page(&store).await, "the import goes on as the cache does");
 
-    // A restart reads the nonce the import stored and keys from it, so every imported and later row must carry it.
+    // A restart reads the nonce that the import stored and derives its key from it. Every imported and later row must
+    // therefore authenticate under the key derived from that nonce.
     let (stored, path) = (nonce(&imported), imported.path().to_owned());
     drop(imported);
     let reopened = Store::open(&path, Retentions::defaults(), [0x24; 32]).unwrap();
@@ -142,9 +146,9 @@ async fn a_frozen_copy_imports_under_another_key_on_its_root() {
     assert_eq!(every_page(&same_key).await, served, "the key that wrote it takes it");
 }
 
-/// Under another marks key, where no row's tag can be checked, a copy in which the host changed a row, swapped two
-/// rows' prices, or removed a row and relinked the chain around it, so every chain still meets its anchors, is refused
-/// on the root alone, and the cache it would go into is left empty, under the run nonce it had.
+/// Under another marks key, no row's tag can be checked. The host may have changed a row, swapped two rows' prices,
+/// or removed a row and relinked the chain around it. Every chain then still meets its anchors, but the root alone
+/// rejects the copy. The cache that the copy would go into is left empty, under the run nonce it had.
 #[tokio::test]
 async fn a_changed_reordered_or_removed_row_is_refused_on_the_root() {
     let (path, mut store) = fresh_store_at("marks-frozen-root", Retentions::defaults());
@@ -203,8 +207,8 @@ async fn a_changed_reordered_or_removed_row_is_refused_on_the_root() {
     .await;
 }
 
-/// The freeze reads its copy back under the key that wrote the cache, so a cache whose row the host rewrote gets no
-/// root over it, no copy takes its name, and the refused copy is removed.
+/// The freeze reads its copy back under the key that wrote the cache. A cache with a row that the host rewrote
+/// therefore gets no root over it, and the rejected copy is removed.
 #[test]
 fn a_freeze_refuses_a_row_the_host_rewrote() {
     let (path, mut store) = fresh_store_at("marks-frozen-rewritten", Retentions::defaults());
@@ -219,7 +223,7 @@ fn a_freeze_refuses_a_row_the_host_rewrote() {
     assert!(!copy.with_extension("tmp").exists(), "the refused copy is left staged");
 }
 
-/// The newest `KEPT` frozen copies stay beside the cache, and the older ones go.
+/// The newest `KEPT` frozen copies stay beside the cache, and the older ones are removed.
 #[test]
 fn the_newest_frozen_copies_are_kept() {
     let (path, mut store) = fresh_store_at("marks-frozen-kept", Retentions::defaults());
@@ -234,8 +238,8 @@ fn the_newest_frozen_copies_are_kept() {
     assert_eq!(held, [vec![false; kept], vec![true; KEPT]].concat());
 }
 
-/// With the daily snapshots' directory, the copies of the newest `KEPT` snapshots it lists stay however many later
-/// freezes no published snapshot names, and so does the newest freeze's, whose snapshot is not listed yet.
+/// With the daily snapshots' directory, the copies of the newest `KEPT` snapshots it lists stay, however many later
+/// freezes have no published snapshot. The newest freeze's copy, whose snapshot is not listed yet, also stays.
 #[test]
 fn the_copies_of_the_newest_listed_snapshots_are_kept() {
     let (path, mut store) = fresh_store_at("marks-frozen-listed", Retentions::defaults());
@@ -267,8 +271,8 @@ fn the_copies_of_the_newest_listed_snapshots_are_kept() {
 
 // ── Helpers ──
 
-/// Marks in two markets over five minutes, a late mark that rewrites a minute below the head, and a provider seed
-/// below them with its backfill marker.
+/// Writes marks in two markets over three minutes, a late mark that rewrites a minute below the head, and a provider
+/// seed below them with its backfill marker.
 fn fill(store: &mut Store) {
     store
         .observe(&[
@@ -294,18 +298,18 @@ fn fill(store: &mut Store) {
     store.mark_backfilled(2, "coinbase", "ETH-USD", BASE, coverage).unwrap();
 }
 
-/// A store on a fresh scratch file under another marks key than `mac_key`'s, as after a start under keys sealed
-/// afresh.
+/// Opens a store on a fresh scratch file under a marks key other than `mac_key`'s, as after a start under freshly
+/// sealed keys.
 fn other_key_store(name: &str) -> Store {
     Store::open(&crate::test_support::scratch_dir(name).join(MARKS_FILE), Retentions::defaults(), [0x24; 32]).unwrap()
 }
 
-/// The run nonce `store`'s rows are tagged under.
+/// Returns the run nonce under which `store`'s rows are tagged.
 fn nonce(store: &Store) -> crate::history::marks::store::auth::Epoch {
     crate::history::marks::store::setup::read_epoch(&store.conn).unwrap()
 }
 
-/// Every page of markets 1 and 2 at every resolution.
+/// Returns every page of markets 1 and 2 at every resolution.
 async fn every_page(store: &Store) -> Vec<MarksPage> {
     let mut pages = Vec::new();
     for market in [1, 2] {

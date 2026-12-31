@@ -1,5 +1,5 @@
-//! The prune plans from the committed anchors and reads and deletes by primary-key prefix, and
-//! a read that races a commit re-synchronizes against it.
+//! These tests check that the prune plans from the committed anchors, and reads and deletes by primary-key prefix.
+//! They also check that a read that races a commit re-synchronizes against it.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ use crate::history::marks::store::{ChainAnchors, PageQuery};
 const HOUR: i64 = 3_600_000;
 const BASE: i64 = 1_792_000_020_000;
 
-/// How SQLite plans `sql` with the prune's named parameters bound.
+/// Returns how SQLite plans `sql` with the prune's named parameters bound.
 fn plan_of(store: &Store, sql: &str) -> Vec<String> {
     let mut stmt = store.conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
     stmt.query_map(named_params! {":market": 1, ":resolution": 1, ":horizon": 0}, |row| row.get::<_, String>(3))
@@ -23,15 +23,15 @@ fn plan_of(store: &Store, sql: &str) -> Vec<String> {
         .unwrap()
 }
 
-/// Every stored pair with its row count.
+/// Returns every stored pair with its row count.
 fn pairs_on_disk(store: &Store) -> BTreeSet<(u32, i64, i64)> {
     let mut stmt =
         store.conn.prepare("SELECT market, resolution, COUNT(*) FROM marks GROUP BY market, resolution").unwrap();
     stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap().collect::<Result<_, _>>().unwrap()
 }
 
-/// Requires no bounded resolution to hold a row below its horizon and every committed anchor to
-/// equal what the file holds.
+/// Checks that no bounded resolution holds a row below its horizon, and that every committed anchor equals what the
+/// file holds.
 fn assert_pruned_and_anchored(store: &Store, newest: i64) {
     let retentions = store.retentions();
     for resolution in Resolution::ALL {
@@ -79,8 +79,8 @@ fn a_flush_prunes_every_pair_whose_floor_expired_and_nothing_else() {
         .unwrap();
     assert_pruned_and_anchored(&store, BASE + HOUR / 2);
     let kept = pairs_on_disk(&store);
-    // A flush for another market moves the horizon past both idle markets' older rows: their
-    // pairs are neither in the batch nor touched by it, only their committed floors expired.
+    // A flush for another market moves the horizon past every 1m row of both idle markets. The batch has no sample
+    // for either market, so the write finds their pairs only through their committed floors.
     let newest = BASE + 5 * HOUR / 2;
     store.observe(&[(3, newest, fixed("4"))]).unwrap();
     assert_pruned_and_anchored(&store, newest);
@@ -90,13 +90,13 @@ fn a_flush_prunes_every_pair_whose_floor_expired_and_nothing_else() {
     let d1: i64 =
         store.conn.query_row("SELECT COUNT(*) FROM marks WHERE resolution = 3", [], |row| row.get(0)).unwrap();
     assert_eq!(d1, 3, "1d is unbounded and keeps every market");
-    // A pair the batch creates below the horizon, in a flush another market's sample sets, is
-    // pruned in the transaction that creates it.
+    // A pair that the batch creates below the horizon is pruned in the transaction that creates it. Another market's
+    // sample in the same flush sets that horizon.
     let newest = BASE + 4 * HOUR;
     store.observe(&[(3, newest, fixed("5")), (4, BASE, fixed("6"))]).unwrap();
     assert_pruned_and_anchored(&store, newest);
     assert!(remaining(&store, 4).is_empty());
-    // A pair the batch moves gets its older half pruned and its newer half kept.
+    // A pair that the batch moves has its older half pruned and its newer half retained.
     let newest = BASE + 6 * HOUR;
     store
         .observe(&[(3, newest - HOUR / 2, fixed("7")), (3, newest, fixed("8")), (3, newest - 3 * HOUR, fixed("9"))])
@@ -105,7 +105,7 @@ fn a_flush_prunes_every_pair_whose_floor_expired_and_nothing_else() {
     assert_eq!(remaining(&store, 3), [newest - HOUR / 2 - (newest - HOUR / 2) % 60_000, newest - newest % 60_000]);
 }
 
-/// The 1m buckets `market` holds, oldest first.
+/// Returns the 1m buckets that `market` holds, oldest first.
 fn remaining(store: &Store, market: u32) -> Vec<i64> {
     store
         .conn
@@ -117,9 +117,9 @@ fn remaining(store: &Store, market: u32) -> Vec<i64> {
         .unwrap()
 }
 
-/// Reads market `market`'s whole 1m series from a connection of `store`, running `race` on the
-/// store once the first attempt holds its snapshot, `races` times at most, one per attempt. Returns
-/// the attempts the read took and its outcome.
+/// Reads market `market`'s whole 1m series from a connection of `store`. Once an attempt holds its snapshot, the
+/// function runs `race` on the store. It does so for at most `races` attempts, once for each. Returns the attempts
+/// that the read took and its outcome.
 fn read_racing(
     store: &mut Store,
     market: u32,
@@ -167,7 +167,7 @@ fn a_commit_creating_the_pair_between_snapshot_and_anchor_resolves_on_the_next_a
 fn a_commit_removing_the_pair_between_snapshot_and_anchor_resolves_on_the_next_attempt() {
     let mut store = fresh_store("marks-race-remove", hour_retentions());
     store.observe(&[(1, BASE, fixed("1"))]).unwrap();
-    // Another market's flush, two hours on, expires every 1m bucket market 1 holds.
+    // Another market's flush, two hours later, expires every 1m bucket that market 1 holds.
     let (attempts, page) = read_racing(&mut store, 1, 1, |store, _| {
         store.observe(&[(2, BASE + 2 * HOUR, fixed("5"))]).unwrap();
     });
@@ -184,7 +184,7 @@ fn two_raced_attempts_resolve_on_the_third_and_a_third_race_is_refused_as_a_roll
     });
     assert_eq!(attempts, [0, 1, 2]);
     assert_eq!(page.unwrap().entries.len(), 3);
-    // A commit landing in the last, strict attempt is indistinguishable from a rollback.
+    // A commit that lands in the last attempt, which is strict, cannot be told apart from a rollback.
     let (attempts, page) = read_racing(&mut store, 1, 3, |store, attempt| {
         store.observe(&[(1, BASE + 600_000 + 60_000 * attempt as i64, fixed("3"))]).unwrap();
     });
@@ -196,7 +196,7 @@ fn two_raced_attempts_resolve_on_the_third_and_a_third_race_is_refused_as_a_roll
 async fn a_prune_deletes_only_from_pairs_the_write_validated() {
     let (path, mut store) = fresh_store_at("marks-prune-validated", hour_retentions());
     store.observe(&[(1, BASE, fixed("1"))]).unwrap();
-    // The host plants a row in idle market 1's 1m pair, below any horizon a later flush sets.
+    // The host plants a row in idle market 1's 1m pair, below any horizon that a later flush sets.
     let planted = BASE - 3 * HOUR;
     Connection::open(&path)
         .unwrap()
@@ -215,13 +215,13 @@ async fn a_prune_deletes_only_from_pairs_the_write_validated() {
             )
             .unwrap()
     };
-    // A flush whose horizon leaves market 1's committed floor in place neither validates nor prunes
-    // that pair: the planted row is not deleted, and its readers refuse the pair.
+    // A flush whose horizon leaves market 1's committed floor in place neither validates nor prunes that pair. The
+    // planted row is not deleted, and the pair's readers reject the pair.
     store.observe(&[(2, BASE + HOUR / 2, fixed("2"))]).unwrap();
     assert_eq!(planted_rows(&store), 1, "the prune reached a pair the write did not validate");
     let err = store.reader().page(1, Resolution::M1, i64::MIN, i64::MAX, 10, 10).await.expect_err("served");
     assert!(format!("{err:#}").contains("rolled back"), "{err:#}");
-    // A flush that would prune the pair validates it first, and refuses.
+    // A flush that would prune the pair validates it first, and is rejected.
     let err = store.observe(&[(2, BASE + 2 * HOUR, fixed("3"))]).expect_err("pruned an unvalidated chain");
     assert!(format!("{err:#}").contains("no longer matches its committed anchor"), "{err:#}");
     assert_eq!(planted_rows(&store), 1);
@@ -231,8 +231,7 @@ async fn a_prune_deletes_only_from_pairs_the_write_validated() {
 fn a_commit_rewriting_only_an_interior_row_resolves_on_the_next_attempt() {
     let mut store = fresh_store("marks-race-interior", Retentions::defaults());
     store.observe(&[(1, BASE, fixed("1")), (1, BASE + 60_000, fixed("2")), (1, BASE + 120_000, fixed("3"))]).unwrap();
-    // A late sample rewrites the middle bucket: the floor and head the reader checks are untouched,
-    // so only the pin tells its older snapshot from a replay.
+    // A late sample rewrites the middle bucket. The floor and head that the reader checks are untouched.
     let (attempts, page) = read_racing(&mut store, 1, 1, |store, _| {
         store.observe(&[(1, BASE + 60_000 + 1_000, fixed("9"))]).unwrap();
     });

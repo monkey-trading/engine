@@ -1,6 +1,6 @@
-//! Chain refusals: the writer and the recovery reset declining to heal a host deletion,
-//! whatever shape the hole takes — a recreated bucket, a batch that fills above it, a prune
-//! that could re-floor over it, or a reset row that records it.
+//! These tests check that the writer and the recovery reset reject a host deletion rather than heal it, whatever
+//! shape the hole takes. The shapes are a recreated bucket, a batch that fills above the hole, a prune that could set
+//! a new floor over it, and a reset row that records it.
 
 use rusqlite::Connection;
 
@@ -19,9 +19,10 @@ async fn a_seed_batch_recreating_a_deleted_bucket_and_filling_above_it_refuses()
             (market, base + 180_000, fixed("4")),
         ])
         .unwrap();
-    // The host deletes B. A backfill batch that recreates B and also fills X between B and C
-    // would let X's re-link take the gap through the recreated B: the batch refuses, because the
-    // row above can only name a bucket that predates the batch.
+    // The test calls the buckets at 0, 1, 2 and 3 minutes after `base` A, B, C and D. X is the bucket at 90
+    // seconds. The host deletes B. A backfill batch that recreates B and also fills X, between B and C, would let X's
+    // re-link close the gap through the recreated B. The batch is rejected, because the row above can only link to a
+    // bucket that existed before the batch.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -59,7 +60,7 @@ async fn a_reset_refuses_to_launder_a_deletion_through_a_row_it_removes() {
     let (path, mut store) = fresh_store_at("marks-chain-reset-launder", Retentions::defaults());
     let market = 1;
     let base = 1_792_489_860_000;
-    // A log-derived, B seeded, C log-derived, D seeded: B is the interior seeded bucket.
+    // A is log-derived, B is seeded, C is log-derived and D is seeded. B is the interior seeded bucket.
     store.observe(&[(market, base, fixed("1"))]).unwrap();
     store
         .seed(
@@ -90,9 +91,9 @@ async fn a_reset_refuses_to_launder_a_deletion_through_a_row_it_removes() {
             base + 180_000,
         )
         .unwrap();
-    // The host deletes the interior seeded bucket B. The reset will not re-chain D over the
-    // hole — C's own link names the missing B — and rebuilds the derived cache from nothing
-    // instead, so the deletion cannot be laundered into a servable chain.
+    // The host deletes the interior seeded bucket B. The reset does not re-chain D over the hole, because C's own link
+    // points to the missing B. The reset rebuilds the derived cache from nothing instead, so the deletion cannot be
+    // laundered into a chain that can be served.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -115,9 +116,9 @@ async fn a_prune_refuses_to_erase_the_row_recording_a_host_deletion() {
             (market, base + 180_000, fixed("4")),
         ])
         .unwrap();
-    // The host deletes the interior bucket B. A flush whose horizon sweeps past C deletes the
-    // row that still records the hole: the prune refuses, because the expiring prefix's own
-    // links must be intact before the delete erases them.
+    // The buckets A to D are at 0, 1, 2 and 3 minutes after `base`. The host deletes the interior bucket B. A flush
+    // whose horizon passes C would delete the row that still records the hole. The prune is rejected, because the
+    // expiring prefix's own links must be intact before the delete erases them.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -133,8 +134,8 @@ async fn a_malformed_end_tag_fails_the_read_instead_of_aborting() {
     let market = 1;
     let base = 1_792_489_860_000;
     store.observe(&[(market, base, fixed("1"))]).unwrap();
-    // The host truncates the head row's tag to one byte; the read must fail like any other
-    // corruption, never panic (release builds abort on panic).
+    // The host truncates the head row's tag to one byte. The read must fail like any other corruption and never
+    // panic, because release builds abort on a panic.
     Connection::open(&path)
         .unwrap()
         .execute("UPDATE marks SET tag = x'01' WHERE market = 1 AND resolution = 1", [])
@@ -160,8 +161,8 @@ async fn a_prune_refuses_an_edited_link_even_below_the_horizon() {
             (market, base + 180_000, fixed("4")),
         ])
         .unwrap();
-    // The host deletes B and edits C's link to skip the hole, without the tag that binds it:
-    // the row no longer authenticates, and the prune refuses to delete it.
+    // The host deletes B and edits C's link to skip the hole, without the tag that binds the link. The edited row
+    // fails authentication, and the prune fails rather than delete the row.
     let host = Connection::open(&path).unwrap();
     host.execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000]).unwrap();
     host.execute(
@@ -179,7 +180,7 @@ async fn a_backfill_refuses_to_relink_a_restored_floor_row() {
     let (path, mut store) = fresh_store_at("marks-chain-restored-floor", Retentions::defaults());
     let market = 1;
     let base = 1_792_489_860_000;
-    // C is the floor beneath D; capture the authentic NULL-link version of its row.
+    // C is the floor beneath D. Capture the authentic version of C's row, whose link is NULL.
     store.observe(&[(market, base + 120_000, fixed("3")), (market, base + 180_000, fixed("4"))]).unwrap();
     let old_tag: Vec<u8> = Connection::open(&path)
         .unwrap()
@@ -189,7 +190,8 @@ async fn a_backfill_refuses_to_relink_a_restored_floor_row() {
             |row| row.get(0),
         )
         .unwrap();
-    // A backfill seeds A and B below C: C re-links over them, floor and head anchors move down.
+    // A backfill seeds A and B below C. C re-links over them and the floor anchor moves down to A. The head stays at
+    // D.
     store
         .seed(
             &[
@@ -215,9 +217,9 @@ async fn a_backfill_refuses_to_relink_a_restored_floor_row() {
             base + 180_000,
         )
         .unwrap();
-    // The host deletes B and restores C's captured floor row, tag and all: the ends still match
-    // the committed anchors, but reads refuse the broken chain. A backfill retry recreating B
-    // must not re-link the restored row over the hole.
+    // The host deletes B and restores C's captured floor row, including its tag. The ends still match the committed
+    // anchors, but reads reject the broken chain. A backfill retry that recreates B must not re-link the restored row
+    // over the hole.
     let host = Connection::open(&path).unwrap();
     host.execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000]).unwrap();
     host.execute(
@@ -251,7 +253,7 @@ async fn a_seed_batch_relinking_past_a_surviving_older_row_refuses() {
     let (path, mut store) = fresh_store_at("marks-chain-run-below-survivor", Retentions::defaults());
     let market = 1;
     let base = 1_792_489_860_000;
-    // C is the floor beneath D; capture its authentic NULL-link row.
+    // C is the floor beneath D. Capture C's authentic row, whose link is NULL.
     store.observe(&[(market, base + 120_000, fixed("3")), (market, base + 180_000, fixed("4"))]).unwrap();
     let old_tag: Vec<u8> = Connection::open(&path)
         .unwrap()
@@ -261,7 +263,7 @@ async fn a_seed_batch_relinking_past_a_surviving_older_row_refuses() {
             |row| row.get(0),
         )
         .unwrap();
-    // A backfill seeds A, B1, B2 below C.
+    // A backfill seeds A, B1 and B2 below C.
     store
         .seed(
             &[
@@ -296,8 +298,8 @@ async fn a_seed_batch_relinking_past_a_surviving_older_row_refuses() {
             base + 180_000,
         )
         .unwrap();
-    // The host deletes B1 and B2 and restores C's captured floor row; the pre-existing A
-    // survives below. A backfill retry recreating both must not re-link C over A's head.
+    // The host deletes B1 and B2 and restores C's captured floor row, while the existing A survives below. A backfill
+    // retry that recreates both must not re-link C over A's head.
     let host = Connection::open(&path).unwrap();
     host.execute(
         "DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket IN (?1, ?2)",
@@ -344,7 +346,7 @@ async fn a_prune_refuses_to_publish_a_restored_row_as_the_new_floor() {
     let (path, mut store) = fresh_store_at("marks-chain-prune-restored-floor", hour_retentions());
     let market = 1;
     let base = 1_792_489_860_000;
-    // C is the floor beneath D; capture its authentic NULL-link row, then seed A and B below it.
+    // C is the floor beneath D. Capture C's authentic row, whose link is NULL, then seed A and B below C.
     store.observe(&[(market, base + 120_000, fixed("3")), (market, base + 180_000, fixed("4"))]).unwrap();
     let old_tag: Vec<u8> = Connection::open(&path)
         .unwrap()
@@ -379,8 +381,8 @@ async fn a_prune_refuses_to_publish_a_restored_row_as_the_new_floor() {
             base + 180_000,
         )
         .unwrap();
-    // The host deletes B and restores C's captured floor row. A flush whose horizon sweeps A and
-    // the hole past must not publish the restored row as the new floor.
+    // The host deletes B and restores C's captured floor row. A flush whose horizon passes A and the hole must not
+    // publish the restored row as the new floor.
     let host = Connection::open(&path).unwrap();
     host.execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000]).unwrap();
     host.execute(
@@ -407,9 +409,9 @@ async fn a_prune_refuses_a_floor_that_skips_the_last_deleted_bucket() {
             (market, base + 180_000, fixed("4")),
         ])
         .unwrap();
-    // The host deletes Z (between the oldest Y and A), leaving A naming it. A flush whose
-    // horizon sweeps only Y must not re-floor A: its authentic link names Z, which this prune
-    // did not delete.
+    // The buckets Y, Z and A are at 0, 1 and 2 minutes after `base`. The host deletes Z, which lies between the oldest
+    // row Y and A, and leaves A pointing to Z. A flush whose horizon passes only Y must not make A the new floor,
+    // because A's authentic link points to Z, which this prune did not delete.
     Connection::open(&path)
         .unwrap()
         .execute("DELETE FROM marks WHERE market = 1 AND resolution = 1 AND bucket = ?1", [base + 60_000])
@@ -424,7 +426,7 @@ async fn a_prune_refuses_a_floor_linking_an_earlier_deleted_bucket() {
     let (path, mut store) = fresh_store_at("marks-chain-prune-earlier-link", hour_retentions());
     let market = 1;
     let base = 1_792_489_860_000;
-    // A and C first: C's authentic row links to A. Then B between them: C re-links to B.
+    // Write A and C first, so C's authentic row links to A. Then write B between them, so C re-links to B.
     store.observe(&[(market, base, fixed("1")), (market, base + 120_000, fixed("3"))]).unwrap();
     let (old_tag, old_prev_tag): (Vec<u8>, Vec<u8>) = Connection::open(&path)
         .unwrap()
@@ -436,8 +438,8 @@ async fn a_prune_refuses_a_floor_linking_an_earlier_deleted_bucket() {
         .unwrap();
     store.observe(&[(market, base + 180_000, fixed("4"))]).unwrap();
     store.observe(&[(market, base + 60_000, fixed("2"))]).unwrap();
-    // The host restores C's captured A-link row while B survives. A flush whose horizon sweeps
-    // A and B must refuse: C's authentic link names an earlier bucket than the last deleted.
+    // The host restores C's captured row that links to A, while B survives. A flush whose horizon passes A and B must
+    // be rejected, because C's authentic link points to a bucket earlier than the last one deleted.
     let host = Connection::open(&path).unwrap();
     host.execute(
         "UPDATE marks SET prev_bucket = ?1, tag = ?2, prev_tag = ?3 WHERE market = 1 AND resolution = 1 AND bucket = ?4",

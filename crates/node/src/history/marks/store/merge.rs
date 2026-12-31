@@ -1,7 +1,11 @@
-//! Merging a log mark into its bucket: the live write path. A fresh bucket takes the chain
-//! link naming the bucket below it and repairs the floor or gap link above it; a row the host
-//! altered — to other prices, another provenance, an unparseable value, or a broken chain link —
-//! fails the write, which then changes nothing.
+//! This module merges a log mark into its bucket, which is the live write path.
+//!
+//! A fresh bucket receives a chain link that points to the bucket below it. It also repairs the link of the row above
+//! it, where that link was the floor's NULL or crossed the gap that the bucket fills. A row that the host altered
+//! fails the write, which then changes nothing. The host may have altered the row's prices, its provenance, a value
+//! so that it does not parse, or its chain link.
+//!
+//! This module does not seed provider history or prune old buckets. `chain` does both.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -19,16 +23,18 @@ use crate::history::marks::store::SnapRow;
 use crate::history::marks::store::auth::{Pins, Rewrites, Row, tag};
 use crate::history::marks::store::chain::{PREDECESSOR, ROW_AT, SUCCESSOR, ensure_current, retag, rewrote, verify_row};
 
-/// The row store a merge writes, shared with nothing else so the statement is the merge's alone.
+/// The statement that stores the row a merge writes. Nothing else shares it, so the statement belongs to the merge
+/// alone.
 const INSERT: &str =
     "INSERT OR REPLACE INTO marks (market, resolution, bucket, open, high, low, close, provenance, prev_bucket, tag, prev_tag)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)";
 
-/// The statements one write prepares once and every sample's merge reuses: the row a sample
-/// lands in, the chain link below it, the store that writes it, and the row above a fresh
-/// bucket, with what the write rewrote in place: the head and pins each pair stood at, so a merge
-/// into a lower bucket is known to sit under a row, and the buckets rewritten. Dropped before the
-/// write commits.
+/// The statements that one write prepares once and every sample's merge reuses, with what the write rewrote in place.
+///
+/// The statements read the row that a sample lands in, the chain link below it and the row above a fresh bucket, and
+/// they store the row. The struct also holds each pair's pins as the write found them, and each pair's head, which
+/// rises when a merge lands a bucket above it. A merge into a lower bucket is thereby known to sit under a row. The
+/// struct also holds the buckets that the write rewrote. The struct is dropped before the write commits.
 pub(crate) struct MergeStmts<'tx> {
     row_at: Statement<'tx>,
     predecessor: Statement<'tx>,
@@ -38,7 +44,8 @@ pub(crate) struct MergeStmts<'tx> {
     rewrites: Rewrites,
 }
 
-/// A pair as the write found it: where its head stood and the rows pinned in it.
+/// A pair in a write, with the bucket of its head so far in the write and the rows pinned in it as the write found
+/// them.
 struct PairState {
     head: Millis,
     pins: Arc<Pins>,
@@ -70,10 +77,10 @@ impl<'tx> MergeStmts<'tx> {
         })
     }
 
-    /// Requires the stored row at `bucket` with `tag` to be the version last written for it
-    /// (see `ensure_current`), as the write began or as this write left it.
+    /// Checks that the stored row at `bucket`, with `tag`, is the version last written for it, as the write found it
+    /// or as this write left it. The free function `ensure_current` gives the rules.
     /// Error cases:
-    /// - the row is not that version
+    /// - as for the free function `ensure_current`
     pub(crate) fn ensure_current(
         &self,
         mac: &hmac::Hmac<sha2::Sha256>,
@@ -88,7 +95,7 @@ impl<'tx> MergeStmts<'tx> {
         ensure_current(mac, tx, pins, self.rewrites.get(&pair), pair, bucket, tag)
     }
 
-    /// The bucket below `bucket` and its tag, if any.
+    /// Returns the bucket below `bucket` and its tag. Returns `None` when no bucket is below it.
     /// Error cases:
     /// - the predecessor query fails
     pub(crate) fn predecessor(
@@ -103,20 +110,26 @@ impl<'tx> MergeStmts<'tx> {
             .with_context(|| format!("reading the {market} {resolution:?} chain below {bucket}"))
     }
 
-    /// The buckets this write rewrote in place.
+    /// Returns the buckets that this write rewrote in place.
     pub(crate) fn into_rewrites(self) -> Rewrites {
         self.rewrites
     }
 }
 
-/// Merges `mark` into the `(market, resolution, bucket)` row: kept open, widened high and low,
-/// moved close, and the bucket now log-derived. A fresh bucket takes the chain link naming the
-/// bucket below it and repairs the floor or gap link above it; a row the host altered — to other
-/// prices, another provenance, an unparseable value, or a broken chain link — fails the write,
-/// which then changes nothing.
+/// Merges `mark` into the `(market, resolution, bucket)` row, which then becomes log-derived. For a log-derived row,
+/// the open is unchanged, the high and low widen to include the mark, and the close becomes the mark. A fresh row or a
+/// provider-seeded row has all four prices set to the mark.
+///
+/// A fresh bucket receives a chain link that points to the bucket below it. It also repairs the link of the row above
+/// it, where that link was the floor's NULL or crossed the gap that the bucket fills. A row that the host altered
+/// fails the write, which then changes nothing. The host may have altered the row's prices, its provenance, a value
+/// so that it does not parse, or its chain link.
 /// Error cases:
-/// - the transaction fails, a stored price does not parse, a chain link no longer resolves, or a row
-///   it builds on is not the version last written for it
+/// - the transaction fails
+/// - a stored row fails authentication
+/// - a stored price does not parse
+/// - a chain link does not resolve
+/// - a row that the write builds on is not the version last written for that row
 pub(crate) fn merge(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -133,8 +146,8 @@ pub(crate) fn merge(
         .with_context(|| format!("reading the {market} {resolution:?} bucket at {bucket}"))?;
     let pred = stmts.predecessor(market, resolution, bucket)?;
     let (pred_bucket, pred_tag) = (pred.map(|pred| pred.0), pred.map(|pred| pred.1));
-    // Only a write below the head builds on a row with another above it; the head itself was
-    // checked against its committed anchor when the write began.
+    // Only a write below the head builds on a row that has another row above it. The head itself was checked against
+    // its committed anchor when the write began.
     let below_head = stmts.pairs.get(&(market, resolution)).is_some_and(|state| bucket < state.head);
     let (open, high, low, close, prev, prev_tag) = match &row {
         None => {
@@ -142,9 +155,9 @@ pub(crate) fn merge(
             (text.clone(), text.clone(), text.clone(), text, pred_bucket, pred_tag)
         }
         Some(row) => {
-            // A row whose tag does not match its stored fields, or whose link names a bucket that
-            // is not the one actually below it, was rewritten or undermined; refuse to build on
-            // it, so host edits never reach a merge or a signed answer.
+            // A row whose tag does not match its stored fields was rewritten. A row whose link points to a bucket
+            // other than the one actually below it was undermined. Building on either is rejected, so host edits
+            // never reach a merge or a signed answer.
             verify_row(mac, market, resolution, row)
                 .with_context(|| format!("reading the {market} {resolution:?} bucket at {bucket}"))?;
             ensure!(
@@ -155,8 +168,8 @@ pub(crate) fn merge(
                 stmts.ensure_current(mac, tx, market, resolution, bucket, row.tag)?;
             }
             if row.provenance != Provenance::LogDerived.as_str() {
-                // A provider-seeded bucket the log now speaks for is rebuilt from the log mark
-                // alone, so a log-derived bucket is exactly what the public log proves.
+                // A provider-seeded bucket that the log has a mark for is rebuilt from the log mark alone. A
+                // log-derived bucket is therefore exactly what the public log proves.
                 let text = mark.to_string();
                 (text.clone(), text.clone(), text, mark.to_string(), row.prev, row.prev_tag)
             } else {
@@ -178,7 +191,7 @@ pub(crate) fn merge(
         && below_head
         && let Some((below, below_tag)) = pred
     {
-        // A gap fill binds its predecessor's tag: refuse to bind a restored older version.
+        // A row that fills a gap binds its predecessor's tag, so reject a predecessor that is a restored older version.
         stmts.ensure_current(mac, tx, market, resolution, below, below_tag)?;
     }
     let provenance = Provenance::LogDerived.as_str();
@@ -211,8 +224,9 @@ pub(crate) fn merge(
     if fresh && bucket > state.head {
         state.head = bucket;
     } else if !fresh && (bucket < state.head || state.pins.contains_key(&bucket)) {
-        // A row with one above it that changed, or a pinned head that did: the row above bound
-        // its earlier tag, and the pin is its tag now.
+        // The changed row has a row above it, or it is a pinned head. Where a row is above it, that row bound the
+        // changed row's earlier tag. Either way, the changed row's
+        // current tag becomes its pin.
         rewrote(&mut stmts.rewrites, market, resolution, bucket);
     }
     if fresh {
@@ -221,16 +235,22 @@ pub(crate) fn merge(
     Ok(())
 }
 
-/// After a fresh bucket `bucket`, re-links the pre-existing row above it when the insert leaves
-/// that link stale. The successor's authenticated link must name the greatest pre-existing
-/// bucket below it — this transaction's fresh run included, walked past — or the insert is
-/// filling the very gap, or the floor position, that link records: any other shape, including
-/// a NULL link with pre-existing rows below, or a link naming the insert itself, is a restored
-/// or rewritten row the writer refuses to build on, never heals. Rows in `fresh`, inserted by
-/// the same transaction, are skipped: they chained to the bucket as they went in.
+/// Re-links the existing row above a fresh bucket `bucket`, when the insert leaves that row's link stale.
+///
+/// The successor's authenticated link must point to the greatest existing bucket below the successor. The search for
+/// that bucket passes over the rows in `fresh`. A merge passes only the insert itself, and a seed passes every row that
+/// it inserted into the pair. Equivalently, the insert must be filling
+/// the very gap, or the floor position, that the link records. Any other shape shows a restored or rewritten row,
+/// which the writer rejects and never heals. Such shapes include a NULL link with existing rows below it, and a link
+/// that points to the insert itself.
+///
+/// Rows in `fresh`, inserted by the same transaction, are skipped, because they chained to the bucket as they went
+/// in.
 /// Error cases:
-/// - the transaction fails, the successor's row fails authentication, or it is not the version last
-///   written for it
+/// - the transaction fails
+/// - the successor's row fails authentication
+/// - the successor's link does not point to the bucket below it
+/// - the successor's row is not the version last written for it, as `ensure_current` lists
 pub(crate) fn relink_successor(
     mac: &hmac::Hmac<sha2::Sha256>,
     tx: &Transaction,
@@ -260,7 +280,7 @@ pub(crate) fn relink_successor(
         succ.bucket
     );
     stmts.ensure_current(mac, tx, market, resolution, succ.bucket, succ.tag)?;
-    // The row now below the successor is the insert itself, as stored.
+    // After the insert, the row below the successor is the insert itself, as stored.
     let insert_tag: [u8; 16] = tx
         .query_row(
             "SELECT tag FROM marks WHERE market = ?1 AND resolution = ?2 AND bucket = ?3",
@@ -269,7 +289,7 @@ pub(crate) fn relink_successor(
         )
         .with_context(|| format!("reading the {market} {resolution:?} bucket at {bucket}"))?;
     retag(mac, tx, market, resolution, &succ, Some((bucket, insert_tag)))?;
-    // The row above the successor bound the tag it carried until now.
+    // A successor that is the head is pinned too.
     rewrote(&mut stmts.rewrites, market, resolution, succ.bucket);
     Ok(())
 }
