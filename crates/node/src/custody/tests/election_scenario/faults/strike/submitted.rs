@@ -85,6 +85,7 @@ async fn dev_scenario_a_watcher_strikes_with_an_answer_a_client_submits_over_htt
         proxy_protocol: None,
         requests_per_minute: 10,
         bytes_per_minute: 256 * 1024,
+        connections_per_minute: 30,
         total_bytes_per_minute: 4 * 1024 * 1024,
         max_body_bytes: 64 * 1024,
         max_file_bytes: 1 << 30,

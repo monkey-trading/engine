@@ -364,7 +364,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
         let route = match client.and_then(|client| client.listen.as_ref().map(|listen| (client, listen))) {
-            Some((client, listen)) => Some(submit::Route::bind(listen, client.answers.clone()).await?),
+            Some((client, listen)) => {
+                Some(submit::Route::bind(listen, client.answers.clone(), cfg.poll_interval).await?)
+            }
             None => None,
         };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));

@@ -41,7 +41,7 @@ use crate::watch::submit::limits::{Limits, Window};
 pub(super) use crate::watch::submit::service::Route;
 
 /// How long the route waits for the watcher's verdict before it answers 503.
-const VERDICT_WAIT: Duration = Duration::from_secs(30);
+pub(in crate::watch) const VERDICT_WAIT: Duration = Duration::from_secs(30);
 /// How many seconds a client is told to wait when the watcher is busy or cannot check yet.
 const RETRY_LATER: u64 = 30;
 /// Why a submission waits when the chain cannot be read, after which the poll leaves the rest of its checks.
@@ -72,6 +72,9 @@ pub(in crate::watch) enum Verdict {
 pub(in crate::watch) struct Check {
     pub signed: Signed,
     pub reply: oneshot::Sender<Verdict>,
+    /// The span of the request, which the poll loop enters while it checks the submission, so that the logs of the
+    /// route, the check and the append share the request's identifier.
+    pub span: tracing::Span,
 }
 
 /// The route's answer to one request.
@@ -123,6 +126,7 @@ impl Intake {
         let limits = Limits::new(
             listen.requests_per_minute,
             listen.bytes_per_minute,
+            listen.connections_per_minute,
             listen.total_bytes_per_minute,
             Instant::now(),
         );
@@ -172,6 +176,12 @@ impl Intake {
         answer
     }
 
+    /// Returns whether `client` may open a connection, and counts it.
+    pub(super) fn admit_connection(&self, client: IpAddr) -> bool {
+        let mut limits = self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        limits.charge_connection(client, Instant::now()).is_ok()
+    }
+
     /// Gives back the unit that `admit` took from `client`'s allowance of records that do not verify.
     pub(super) fn refund(&self, client: IpAddr) {
         self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refund_invalid(client, Instant::now());
@@ -209,7 +219,7 @@ impl Intake {
             return (Answer::refused(429, "the watcher has used its share of bytes for the minute").after(wait), false);
         }
         let (reply, verdict) = oneshot::channel();
-        if self.checks.try_send(Check { signed: record.signed(), reply }).is_err() {
+        if self.checks.try_send(Check { signed: record.signed(), reply, span: tracing::Span::current() }).is_err() {
             self.saturated.raise(&"the queue of checks is full");
             let answer = Answer::refused(503, "the watcher has too many submissions to check").after(RETRY_LATER);
             return (answer, false);

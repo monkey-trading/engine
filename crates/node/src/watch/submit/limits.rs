@@ -58,6 +58,8 @@ struct Client {
     bytes: Bucket,
     /// Spent by each record that did not verify.
     invalid: Bucket,
+    /// Spent by each connection.
+    connections: Bucket,
 }
 
 /// The limits `[prove.client.listen]` sets.
@@ -65,6 +67,7 @@ struct Client {
 pub(super) struct Limits {
     requests: f64,
     bytes: f64,
+    connections: f64,
     total: f64,
     clients: HashMap<IpAddr, Client>,
     all: Bucket,
@@ -72,10 +75,11 @@ pub(super) struct Limits {
 
 impl Limits {
     /// Creates the limits, with a full bucket for each client address and for all clients together at `now`.
-    pub(super) fn new(requests: u32, bytes: u64, total: u64, now: Instant) -> Self {
+    pub(super) fn new(requests: u32, bytes: u64, connections: u32, total: u64, now: Instant) -> Self {
         Self {
             requests: f64::from(requests),
             bytes: bytes as f64,
+            connections: f64::from(connections),
             total: total as f64,
             clients: HashMap::new(),
             all: Bucket::full(total as f64, now),
@@ -94,11 +98,12 @@ impl Limits {
         if self.clients.len() >= TRACKED && !self.clients.contains_key(&key) {
             self.forget_idle(now);
         }
-        let (requests, capacity) = (self.requests, self.bytes);
+        let (requests, capacity, connections) = (self.requests, self.bytes, self.connections);
         let state = self.clients.entry(key).or_insert_with(|| Client {
             requests: Bucket::full(requests, now),
             bytes: Bucket::full(capacity, now),
             invalid: Bucket::full(INVALID_PER_MINUTE, now),
+            connections: Bucket::full(connections, now),
         });
         state.requests.take(requests, 1.0, now)?;
         let invalid = state.invalid.level(INVALID_PER_MINUTE, now);
@@ -108,6 +113,25 @@ impl Limits {
         state.bytes.take(capacity, bytes as f64, now)?;
         state.invalid = Bucket { left: invalid - 1.0, at: now };
         Ok(())
+    }
+
+    /// Charges a connection from `client` at `now`. A connection that the address opens beyond its share is closed
+    /// without a handshake, which costs the route little.
+    /// Error cases:
+    /// - the address has opened its share of connections for the minute, and the error gives the seconds to wait
+    pub(super) fn charge_connection(&mut self, client: IpAddr, now: Instant) -> Result<(), u64> {
+        let key = client_key(client);
+        if self.clients.len() >= TRACKED && !self.clients.contains_key(&key) {
+            self.forget_idle(now);
+        }
+        let (requests, capacity, connections) = (self.requests, self.bytes, self.connections);
+        let state = self.clients.entry(key).or_insert_with(|| Client {
+            requests: Bucket::full(requests, now),
+            bytes: Bucket::full(capacity, now),
+            invalid: Bucket::full(INVALID_PER_MINUTE, now),
+            connections: Bucket::full(connections, now),
+        });
+        state.connections.take(connections, 1.0, now)
     }
 
     /// Charges `bytes` of a body that parsed as a record against the bytes all clients share, so that bodies that are
@@ -130,11 +154,12 @@ impl Limits {
     /// table full, it drops the half of the addresses that sent a request longest ago. It counts addresses, so that
     /// addresses that sent at one instant are not all dropped together.
     fn forget_idle(&mut self, now: Instant) {
-        let (requests, bytes) = (self.requests, self.bytes);
+        let (requests, bytes, connections) = (self.requests, self.bytes, self.connections);
         self.clients.retain(|_, client| {
             client.requests.level(requests, now) < requests
                 || client.bytes.level(bytes, now) < bytes
                 || client.invalid.level(INVALID_PER_MINUTE, now) < INVALID_PER_MINUTE
+                || client.connections.level(connections, now) < connections
         });
         if self.clients.len() >= TRACKED {
             let mut by_age: Vec<(Instant, IpAddr)> =
@@ -190,7 +215,7 @@ mod tests {
     #[test]
     fn an_address_gets_its_requests_for_a_minute_and_then_a_wait() {
         let start = Instant::now();
-        let mut limits = Limits::new(10, 1 << 20, 1 << 22, start);
+        let mut limits = Limits::new(10, 1 << 20, 1_000, 1 << 22, start);
         let client: IpAddr = "203.0.113.7".parse().unwrap();
         for _ in 0..10 {
             limits.charge(client, 100, start).expect("within the ten");
@@ -205,7 +230,7 @@ mod tests {
     #[test]
     fn the_bytes_are_limited_by_address_and_in_all() {
         let start = Instant::now();
-        let mut limits = Limits::new(100, 1_000, 1_500, start);
+        let mut limits = Limits::new(100, 1_000, 1_000, 1_500, start);
         let (a, b): (IpAddr, IpAddr) = ("198.51.100.1".parse().unwrap(), "198.51.100.2".parse().unwrap());
         limits.charge(a, 1_000, start).unwrap();
         limits.refund_invalid(a, start);
@@ -219,7 +244,7 @@ mod tests {
     #[test]
     fn an_ipv6_address_is_limited_with_its_64_and_an_ipv4_one_mapped_into_ipv6_as_itself() {
         let start = Instant::now();
-        let mut limits = Limits::new(1, 1_000, 1_000_000, start);
+        let mut limits = Limits::new(1, 1_000, 1_000, 1_000_000, start);
         limits.charge("2001:db8:0:1::1".parse().unwrap(), 1, start).unwrap();
         assert!(limits.charge("2001:db8:0:1::2".parse().unwrap(), 1, start).is_err());
         limits.charge("2001:db8:0:2::1".parse().unwrap(), 1, start).expect("another /64");
@@ -232,7 +257,7 @@ mod tests {
     #[test]
     fn an_address_has_a_few_records_a_minute_that_do_not_verify_counting_those_in_flight() {
         let start = Instant::now();
-        let mut limits = Limits::new(100, 1 << 20, 1 << 22, start);
+        let mut limits = Limits::new(100, 1 << 20, 1_000, 1 << 22, start);
         let client: IpAddr = "203.0.113.50".parse().unwrap();
         // Three requests are in flight, none answered yet: a fourth finds the allowance spent.
         for _ in 0..3 {
@@ -247,9 +272,22 @@ mod tests {
     }
 
     #[test]
+    fn an_address_opens_a_few_connections_a_minute_and_then_waits() {
+        let start = Instant::now();
+        let mut limits = Limits::new(10, 1 << 20, 3, 1 << 22, start);
+        let client: IpAddr = "203.0.113.60".parse().unwrap();
+        for _ in 0..3 {
+            limits.charge_connection(client, start).expect("within its three");
+        }
+        assert_eq!(limits.charge_connection(client, start), Err(20), "a connection refills in 20 seconds");
+        limits.charge_connection(client, at(start, 20)).expect("one refilled");
+        limits.charge_connection("203.0.113.61".parse().unwrap(), start).expect("another address has its own");
+    }
+
+    #[test]
     fn the_table_of_addresses_stays_bounded_and_drops_the_oldest_by_count() {
         let start = Instant::now();
-        let mut limits = Limits::new(10, 1_000, u64::MAX / 2, start);
+        let mut limits = Limits::new(10, 1_000, 1_000, u64::MAX / 2, start);
         for n in 0..TRACKED as u32 {
             let when = start + Duration::from_micros(u64::from(n));
             limits.charge(IpAddr::V4(std::net::Ipv4Addr::from(n)), 1, when).ok();
