@@ -12,8 +12,8 @@ import {pqSign} from "./mocks/MockPqVerifier.sol";
 /// frame conflicts with a checkpoint, a head, another answer or a frame of its epoch that names another prefix at its
 /// seq, and with nothing else; its ECDSA half signs its digest itself, which binds every field and its tag, and its
 /// ML-DSA-65 half, which a frame between chain points lacks, is verified when present. Artefacts that carry both halves
-/// and identify a member slash its self-bond. The fault proof burns half of the bond and pays the rest to a committed
-/// recipient. A frame with ECDSA alone strikes and pauses and pays nothing.
+/// and identify a member slash its self-bond. The fault proof holds half of the bond for the member's appeal and pays
+/// the rest to a committed recipient. A frame with ECDSA alone strikes and pauses and pays nothing.
 contract FaultProofAnswersTest is StrikeTest {
     bytes internal constant ANSWER_TAG = "engine.response.v2";
     bytes internal constant FRAME_TAG = "engine.frame.v2";
@@ -199,7 +199,8 @@ contract FaultProofAnswersTest is StrikeTest {
         assertEq(member, alice);
         assertEq(taken, MIN_BOND);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
-        assertEq(monkey.balanceOf(address(faultProof)), MIN_BOND / 2, "the bond less its burned half");
+        assertEq(monkey.balanceOf(address(faultProof)), MIN_BOND, "the held half and the reward");
+        assertEq(faultProof.holdOf(1).amount, MIN_BOND / 2, "half held");
         assertEq(_settle(1), payee);
         assertEq(monkey.balanceOf(payee), MIN_BOND / 2);
     }

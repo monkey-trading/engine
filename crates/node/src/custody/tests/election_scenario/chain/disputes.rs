@@ -9,8 +9,9 @@ use crate::checkpoints::scenario::deploy;
 
 /// The input proof's allowed lag.
 pub(in crate::custody::tests::election_scenario) const INPUT_LAG_SECS: u64 = 3_600;
-/// The share of a slashed self-bond that every dispute contract the scenarios deploy burns, in basis points. It is the
-/// deployment's half, set in `[bond_burn]` of `ops/runbooks/production-deployment.toml`.
+/// The share of a slashed self-bond that every dispute contract the scenarios deploy holds for the member's appeal, or
+/// burns where none is appealable, in basis points. It is the deployment's half, set in `[bond_burn]` of
+/// `ops/runbooks/production-deployment.toml`.
 pub(in crate::custody::tests::election_scenario) const BOND_BURN_BPS: u16 = 5_000;
 
 /// Deploys, from `from`, the fault proof and the input proof over the vault that `from`'s deployment after them makes:

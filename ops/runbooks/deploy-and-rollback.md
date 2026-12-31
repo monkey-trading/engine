@@ -23,6 +23,7 @@ This runbook has these sections:
 - [Deploy the bond escrow](#deploy-the-bond-escrow)
 - [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges)
 - [Deploy the price vote](#deploy-the-price-vote)
+- [Deploy the appeal contract](#deploy-the-appeal-contract)
 - [Deploy the replay dispute game](#deploy-the-replay-dispute-game)
 - [Name the replay dispute game](#name-the-replay-dispute-game)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
@@ -1125,9 +1126,15 @@ Run the commands from `contracts/` in a checkout of the release's commit.
 
 6. **Deploy the fault proof** on Arbitrum, naming the vault and the `[bond_burn]` share.
 
-   The share is the part of a slashed self-bond that the fault proof burns. A proven fault pays the
+   The share is the part of a slashed self-bond that the fault proof holds for the member's appeal.
+   The share is burned unless stakers uphold the appeal, as
+   [Deploy the appeal contract](#deploy-the-appeal-contract) describes. A proven fault pays the
    prover only the rest. The share is 5,000 basis points, which is half. Nothing changes the share
    once the contract is deployed.
+
+   This vault names no appeal contract. A held share therefore stays in the fault proof or the
+   input proof until the timelock names a `BondAppeal` with `addDisputeContract`, as the end of this
+   step describes.
 
    **Changes the live system.** The owner must approve the deployment.
 
@@ -1139,7 +1146,7 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    The constructor reverts with `InvalidBondBurn` for a share of 0 or of 10,000 basis points or
    more. The address that the command prints must be the planned `FAULT_PROOF`, which the vault
    named as a dispute contract when it deployed. Check that the vault answers for the fault proof,
-   and that the fault proof burns the share:
+   and that the fault proof holds the share:
 
    ```shell
    cast call $VAULT 'isDisputeContract(address)(bool)' $FAULT_PROOF --rpc-url $RPC
@@ -1200,7 +1207,7 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    allowed lag is 43,200 seconds, which is 12 hours, and the owner has still to confirm it. Nothing
    changes the lag once the contract is deployed.
 
-   The input proof burns the same share of a slashed self-bond as the fault proof.
+   The input proof holds the same share of a slashed self-bond for an appeal as the fault proof.
 
    **Changes the live system.** The owner must approve the deployment.
 
@@ -1408,7 +1415,8 @@ cast call $HOLDS 'store()(address)' --rpc-url $RPC
 The commands print `$HOLDS` and `$STORE`. Once the bond escrow is deployed, deploy the availability
 contract. Its arguments are, in order: `$VAULT`; `$BOND_ESCROW`; the `[availability]` values
 `deadline`, in seconds, and `gas_rate`, in USDC base units per byte; and the `[bond_burn]` share, in
-basis points. The replay dispute game burns this contract's share too.
+basis points. The availability contract burns that share at once. The replay dispute game holds the
+same share for the member's appeal.
 
 ```shell
 forge create src/Availability.sol:Availability --rpc-url $RPC --account <deployer> --broadcast \
@@ -1517,10 +1525,69 @@ Voters run `engine vote` beside `engine watch`, as [Run a watcher](watcher.md) d
 launch trading server needs no relayer for the vote. It only raises `price_challenged` while a
 challenge holds its checkpoint.
 
+## Deploy the appeal contract
+
+Use this procedure for the launch vault only, in step 3 of
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts), after the price vote, which it
+reads.
+
+`BondAppeal` is the dispute contract through which a struck member appeals the share of its
+self-bond that is due to be burned. The fault proof, the input proof, the price vote and the replay
+dispute game each hold that share instead of burning it at once. The availability contract burns
+its share at once, so its faults cannot be appealed.
+
+MONKEY stakers decide each appeal by a vote on the price vote's terms, with stake at risk as in a
+price vote. An upheld appeal returns the held share and the appeal's bond to the member. Any other
+outcome burns the held share. The strike stands whatever the vote decides.
+
+**Changes the live system.** The owner must approve the deployment. The appeal period is in
+`[bond_appeal]` of [production-deployment.toml](production-deployment.toml).
+
+Only a dispute contract that the vault lists can reserve stake and release a held share. The vault
+therefore lists the appeal contract's address among its dispute contracts. The address is planned
+before the vault deploys, and the contract must deploy at it. Its arguments are, in order:
+
+1. `$VAULT`;
+2. `$PRICE_VOTE`, whose escrow and vote terms the contract takes;
+3. the appeal period, in seconds.
+
+Run the command from `contracts/` in a checkout of the release's commit:
+
+```shell
+forge create src/BondAppeal.sol:BondAppeal --rpc-url $RPC --account <deployer> --broadcast \
+  --constructor-args $VAULT $PRICE_VOTE 604800
+```
+
+The constructor reverts in these cases:
+
+- `InvalidAppealPeriod`, for an appeal period under 86,400 seconds (a day) or over 2,592,000
+  (30 days);
+- `WrongVault`, when the price vote is over another vault.
+
+Set `BOND_APPEAL` to the address that the command prints, which must be the planned one, and check
+it:
+
+```shell
+cast call $VAULT 'isDisputeContract(address)(bool)' $BOND_APPEAL --rpc-url $RPC
+cast call $BOND_APPEAL 'escrow()(address)' --rpc-url $RPC
+cast call $BOND_APPEAL 'terms()((uint64,uint64,uint64,uint16,uint16))' --rpc-url $RPC
+```
+
+The commands print `true`, `$BOND_ESCROW`, and the terms. The terms are the `[bond_appeal]` period,
+then the `[price_vote]` commit and reveal periods, quorum and slash, from
+[production-deployment.toml](production-deployment.toml). At the file's values, the last command
+prints `(604800 [6.048e5], 43200 [4.32e4], 43200 [4.32e4], 2000, 1000)`.
+
+**If the contract is at another address, deploy the launch vault again.** The vault's dispute
+contracts are set when it deploys. Only the timelock can add one later, after its delay.
+
+No trading server or voter process reads the appeal contract. A member appeals, and stakers vote,
+by calling it directly.
+
 ## Deploy the replay dispute game
 
 Use this procedure for the launch vault only, in step 3 of
-[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts), after the price vote.
+[Move to a new vault](vault-move.md#3-deploy-the-launch-contracts), after the appeal contract.
 
 The replay dispute game settles a challenge of a checkpoint whose state root the published
 instructions do not produce. The challenger and each defender narrow the instructions down to one

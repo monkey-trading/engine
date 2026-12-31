@@ -4,7 +4,7 @@ pragma solidity 0.8.36;
 import {StdStorage, stdStorage} from "forge-std/Test.sol";
 
 import {CheckpointStore} from "../src/CheckpointStore.sol";
-import {BondBurn} from "../src/BondBurn.sol";
+import {BondHoldStore} from "../src/BondHolds.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {LogHeads} from "../src/LogHeads.sol";
 import {OperatorRegistry} from "../src/OperatorRegistry.sol";
@@ -18,8 +18,8 @@ import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 /// `FaultProof.strike`: two artefacts of one signer epoch at one seq that cannot both be true strike the epoch, for
 /// each kind of conflict it accepts, and nothing else does.
 /// A conflict whose artefacts all carry both halves slashes the whole self-bond of the one member they name. The fault
-/// proof burns half of the bond and pays the rest to the first prover committed to it from an earlier block. A member
-/// that commits against itself therefore wins back only half.
+/// proof holds half of the bond for the member's appeal and pays the rest to the first prover committed to it from an
+/// earlier block. A member that commits against itself therefore wins back only half, unless stakers uphold its appeal.
 /// A copy, a conflict with a seal, a later proof of the epoch and a conflict naming no single member pay nothing. A
 /// strike of the epoch in force promotes at once, past its key holder, and the struck epoch's heads and vouches count
 /// for no one.
@@ -187,14 +187,14 @@ contract FaultProofStrikeTest is StrikeTest {
 
     // ── Who is paid ──
 
-    function test_theFirstCommittedProofSlashesTheMembersWholeBondAndBurnsHalfOfIt() public {
+    function test_theFirstCommittedProofSlashesTheMembersWholeBondAndHoldsHalfOfIt() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         _commit(a, b, payee);
         uint256 bond = staking.lockedBond(alice);
         assertEq(bond, MIN_BOND);
         uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(faultProof));
-        emit BondBurn.BondBurned(alice, bond / 2);
+        emit BondHoldStore.BondHeld(1, alice, 1, bond / 2);
         vm.expectEmit(address(faultProof));
         emit FaultProof.EquivocationProven(
             1, 40, prover, FaultProof.Kind.Checkpoint, FaultProof.Kind.HeadV2, true, alice, payee, bond
@@ -205,8 +205,13 @@ contract FaultProofStrikeTest is StrikeTest {
         assertEq(taken, bond);
         assertEq(staking.lockedBond(alice), 0, "the whole bond");
         assertFalse(registry.isEligible(alice), "slashed below the minimum, she stops qualifying");
-        assertEq(supply - monkey.totalSupply(), bond / 2, "half burned");
-        assertEq(monkey.balanceOf(address(faultProof)), bond / 2, "the rest held as the epoch's reward");
+        assertEq(monkey.totalSupply(), supply, "nothing burned");
+        BondHoldStore.Hold memory held = faultProof.holdOf(1);
+        assertEq(held.member, alice);
+        assertEq(held.epoch, 1);
+        assertEq(held.heldAt, block.timestamp);
+        assertEq(held.amount, bond / 2, "half held for an appeal");
+        assertEq(monkey.balanceOf(address(faultProof)), bond, "the held half and the rest, the epoch's reward");
         assertEq(monkey.balanceOf(payee), 0);
         assertEq(faultProof.strikes(1), 1);
         // The reward pays once the challenge window has passed since the first claim, to anyone's call, once.
@@ -221,6 +226,7 @@ contract FaultProofStrikeTest is StrikeTest {
         vm.prank(copier);
         faultProof.settle(1);
         assertEq(monkey.balanceOf(payee), bond / 2);
+        assertEq(monkey.balanceOf(address(faultProof)), bond / 2, "the held half stays");
         assertTrue(faultProof.paid(1));
         vm.expectRevert(abi.encodeWithSelector(StrikeReward.AlreadyPaid.selector, uint64(1)));
         faultProof.settle(1);
@@ -247,8 +253,8 @@ contract FaultProofStrikeTest is StrikeTest {
     }
 
     /// @notice A member can commit to a proof against itself before it signs two histories, so that its own
-    /// commitment is the earliest. It still loses half its self-bond, because half is burned and its reward is only
-    /// the rest.
+    /// commitment is the earliest. Its reward is still only half its self-bond, because the other half is held for an
+    /// appeal that stakers decide.
     function test_aMemberThatCommitsAgainstItselfFirstWinsBackOnlyHalfItsSelfBond() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
         uint256 before = monkey.balanceOf(alice);
@@ -263,7 +269,8 @@ contract FaultProofStrikeTest is StrikeTest {
         assertEq(staking.lockedBond(alice), 0, "the whole bond slashed");
         assertEq(_settle(1), alice);
         assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "only half of it back");
-        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the other half burned");
+        assertEq(faultProof.holdOf(1).amount, MIN_BOND / 2, "the other half held");
+        assertEq(monkey.totalSupply(), supply);
     }
 
     /// @notice A copier who sees a committed proof, commits to it under its own recipient and lands it first, even
@@ -296,7 +303,7 @@ contract FaultProofStrikeTest is StrikeTest {
         vm.prank(copier);
         faultProof.strike(a, b, copier);
         assertEq(_settle(1), payee);
-        assertEq(monkey.balanceOf(payee), MIN_BOND / 2, "the bond less its burned half");
+        assertEq(monkey.balanceOf(payee), MIN_BOND / 2, "the bond less its held half");
         assertEq(monkey.balanceOf(copier), 0);
     }
 
@@ -815,9 +822,9 @@ contract FaultProofStrikeTest is StrikeTest {
 
     // ── Gas ──
 
-    /// A paid strike takes about 503k gas, and the test holds it under 550k. The strike reads a signed checkpoint and a
+    /// A paid strike takes about 563k gas, and the test holds it under 600k. The strike reads a signed checkpoint and a
     /// head under the vault's stand-in verifier. The vault retires the signer and pauses. The staking contract slashes
-    /// the member's self-bond. The fault proof burns half of it with the MONKEY token's `burn` function. The figure
+    /// the member's self-bond. The fault proof holds half of it for an appeal, which writes a new hold. The figure
     /// leaves out the promotion and the pinned verifier's two ML-DSA-65 verifications, about 1.6M gas each.
     function test_aPaidStrikeFitsInABlock() public {
         (FaultProof.Artefact memory a, FaultProof.Artefact memory b) = _hybridConflict();
@@ -827,7 +834,7 @@ contract FaultProofStrikeTest is StrikeTest {
         faultProof.strike(a, b, payee);
         uint256 used = before - gasleft();
         emit log_named_uint("strike, gas", used);
-        assertLt(used, 550_000);
+        assertLt(used, 600_000);
     }
 
     // ── Helpers ──

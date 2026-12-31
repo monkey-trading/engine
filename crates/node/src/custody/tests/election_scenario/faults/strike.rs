@@ -15,9 +15,9 @@
 //!    node stopped posting on `checkpoint_conflict` when the forged checkpoint landed, as a node does);
 //! 4. the signed checkpoint against a v2 head of the node's real prefix at the seq, both hybrid, names the member
 //!    epoch 2's assignment bound. A copier sending the proof in the block after its prover's commitment, committed in
-//!    that block, claims nothing. The prover's claim slashes the member's whole self-bond. The fault proof burns half
-//!    of the bond and keeps the rest as the epoch's reward. A later proof of the epoch, or the copier's from a later
-//!    block, takes nothing over;
+//!    that block, claims nothing. The prover's claim slashes the member's whole self-bond. The fault proof holds half
+//!    of the bond for the member's appeal and keeps the rest as the epoch's reward. A later proof of the epoch, or the
+//!    copier's from a later block, takes nothing over;
 //! 5. the node resumes under epoch 3's key from the vault's checkpoint, cut back by its takeover start's cut, recording
 //!    the rollback before any other command, every market in its pre-open window and the notice naming the rollback;
 //! 6. the paid withdrawal is not paid again;
@@ -27,6 +27,7 @@
 //!    posted against it, and the node's checkpoint worker reads the strike and refuses client requests at once.
 
 mod answered;
+mod appealed;
 pub(in crate::custody::tests::election_scenario) mod artefacts;
 pub(in crate::custody::tests::election_scenario) mod payout;
 mod stage;
@@ -55,11 +56,12 @@ use crate::liveness::Released;
 use crate::log_heads::Head;
 use crate::tee::EnclaveKey;
 use crate::test_support::wait_for;
+use artefacts::usedNoncesCall;
 use artefacts::{Artefact, ChallengeWindowOpen, CheckpointsStruck, EquivocationProven, SignerRetired};
 use artefacts::{UnknownCheckpoint, WithdrawalAlreadyPaid, balanceOfCall, boundUnderCall, checkpointEpochAtCall};
 use artefacts::{checkpoint, forge, seal, sealed_at, send_pending, strike_call, withdrawal_against};
 use artefacts::{commitCall, epochStruckCall, hasCheckpointAtCall, latestRootCall, latestSeqCall, lockedBondCall};
-use artefacts::{payableFromCall, settleCall, strikePausedCall, struckEpochCall, totalSupplyCall, usedNoncesCall};
+use artefacts::{holdOfCall, payableFromCall, settleCall, strikePausedCall, struckEpochCall, totalSupplyCall};
 use stage::BOND;
 
 /// The store's challenge window: an hour, so the forged checkpoint is still inside it when the epoch is struck.
@@ -232,9 +234,11 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     let proven = event::<EquivocationProven>(&receipts[2]);
     assert_eq!((proven.member, proven.recipient, proven.taken), (members.accounts[x], prover_to, bond));
     let reward = reward_of(bond);
-    assert_eq!(chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await, reward, "held as the reward");
-    let burned = supply - chain.view(chain.monkey, totalSupplyCall {}).await;
-    assert_eq!(burned, bond - reward, "the deployment's share of the bond burned, out of MONKEY's supply");
+    let kept = chain.view(chain.monkey, balanceOfCall { account: fault_proof }).await;
+    assert_eq!(kept, bond, "the reward and the held share");
+    let hold = chain.view(fault_proof, holdOfCall { holdId: U256::from(1) }).await;
+    assert_eq!((hold.member, hold.epoch, U256::from(hold.amount)), (members.accounts[x], 2, bond - reward), "{hold:?}");
+    assert_eq!(chain.view(chain.monkey, totalSupplyCall {}).await, supply, "nothing burned while it is held");
     assert!(chain.view(chain.staking, lockedBondCall { candidate: members.accounts[x] }).await.is_zero());
     let (late, late_to) = (chain.impersonated("a later prover").await, recipient("the later prover's recipient"));
     let receipt = prove(&chain, late, (&a, &b), late_to).await;
@@ -244,8 +248,8 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(event::<EquivocationProven>(&again).recipient.is_zero(), "the copier's commitment is the later");
     println!(
         "PASS: the hybrid proof named {}: the copier ahead of it claimed nothing, the prover's claim slashed the whole \
-         {BOND} MONKEY self-bond, burned half and kept the rest as epoch 2's reward, and neither a later proof nor the \
-         copier's took it over",
+         {BOND} MONKEY self-bond, held half for an appeal and kept the rest as epoch 2's reward, and neither a later \
+         proof nor the copier's took it over",
         NAMES[x]
     );
 
@@ -311,7 +315,7 @@ async fn dev_scenario_an_equivocating_signer_is_struck_and_the_next_member_resum
     assert!(chain.view(chain.monkey, balanceOfCall { account: copier_to }).await.is_zero());
     println!(
         "PASS: payments stayed paused until epoch 3's first checkpoint, {posted_at}, passed its window, and epoch 2's \
-         reward paid the prover's recipient the half of the {BOND} MONKEY self-bond that was not burned"
+         reward paid the prover's recipient the half of the {BOND} MONKEY self-bond that is not held"
     );
 
     // 8. Two seals epoch 3's key signs at one seq strike epoch 3, the epoch the node runs under, with no checkpoint
@@ -385,10 +389,10 @@ async fn prove(
 }
 
 /// Returns what the earliest committed prover is paid of a slashed self-bond `bond`. That is the part the deployment's
-/// share leaves unburned, with the burn rounded up as `BondBurn` rounds it.
+/// share leaves unheld, with the held share rounded up as `BondHolds` rounds it.
 fn reward_of(bond: U256) -> U256 {
-    let burned = (bond * U256::from(BOND_BURN_BPS) + U256::from(9_999)) / U256::from(10_000);
-    bond - burned
+    let held = (bond * U256::from(BOND_BURN_BPS) + U256::from(9_999)) / U256::from(10_000);
+    bond - held
 }
 
 /// The first `E` event `receipt` holds.

@@ -233,9 +233,9 @@ proposed launch value is 12 hours.
 
 A valid proof strikes the checkpoint's signer epoch, as
 [A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. It also slashes
-the self-bond of the member whose turn the checkpoint names. The input proof burns half of the bond
-and pays the prover the rest. The trading server therefore signs no checkpoint that such a proof
-could strike.
+the self-bond of the member whose turn the checkpoint names. The input proof holds half of the bond
+for the member's appeal and pays the prover the rest. The trading server therefore signs no
+checkpoint that such a proof could strike.
 
 **Do not remove `[checkpoints] input_proof` from a release to clear the hold.** The input proof
 remains one of the vault's dispute contracts. Anyone could therefore still strike a checkpoint that

@@ -36,6 +36,9 @@ sol! {
     function lockedBond(address candidate) external view returns (uint256);
     function balanceOf(address account) external view returns (uint256);
     function totalSupply() external view returns (uint256);
+    #[derive(Debug, PartialEq, Eq)]
+    struct Hold { address member; uint64 heldAt; bool released; uint64 epoch; uint192 amount; }
+    function holdOf(uint256 holdId) external view returns (Hold memory);
     function settle(uint64 epoch) external returns (address recipient, uint256 amount);
     struct Withdrawal {
         address account;

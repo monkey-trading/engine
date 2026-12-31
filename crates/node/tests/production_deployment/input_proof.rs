@@ -36,7 +36,7 @@ fn the_runbooks_deploy_and_check_the_input_proof_with_the_allowed_lag() {
     let moving = fs::read_to_string(MOVE).unwrap();
     let pages = [
         ("deploy-and-rollback.md", &runbook, "\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY]\""),
-        ("vault-move.md", &moving, "\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE]\""),
+        ("vault-move.md", &moving, "\"[$FAULT_PROOF,$INPUT_PROOF,$AVAILABILITY,$PRICE_VOTE,$BOND_APPEAL]\""),
     ];
     for (page, text, disputes) in pages {
         assert!(text.contains(disputes), "{page}'s vault does not name exactly {disputes}");

@@ -81,6 +81,7 @@ export LOG_HEADS=0x...                  # log_heads.contract, if configured
 export AVAILABILITY=0x...               # availability.contract, if configured
 export INPUT_PROOF=0x...                # checkpoints.input_proof, if configured
 export PRICE_VOTE=0x...                 # price_vote.contract, if configured
+export BOND_APPEAL=0x...                # the vault's appeal contract, if deployed: watcher.md, "Appeals"
 export REGISTRY=0x...                   # custody.evm.staking.registry.contract
 export USDC=0x...                       # custody.evm.usdc
 export TIMELOCK=0x...                   # the vault's governance(): cast call $VAULT 'governance()(address)'

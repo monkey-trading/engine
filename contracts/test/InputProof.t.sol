@@ -5,6 +5,7 @@ import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {FaultProof} from "../src/FaultProof.sol";
 import {GovernanceRecord} from "../src/GovernanceRecord.sol";
 import {BondBurn} from "../src/BondBurn.sol";
+import {BondHoldStore} from "../src/BondHolds.sol";
 import {InputProof} from "../src/InputProof.sol";
 import {DepositInputs} from "../src/DepositInputs.sol";
 import {InputRecords} from "../src/InputRecords.sol";
@@ -19,10 +20,10 @@ import {BOND_BURN_BPS, OTHER_BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
 /// `InputProof`: a checkpoint the vault holds, whose counters contradict a source's own records, counts fewer of a
 /// source's events than an earlier held checkpoint, or leaves out an event older than the allowed lag, is struck on
 /// one call. A stored digest of zero commits six zero counters. The strike slashes its turn's member's self-bond. The
-/// input proof burns half of the bond and pays the rest to the earliest committed recipient. Honest counters, an old
-/// count with its true hash, an event within the lag, counters the stored digest does not commit, a struck or unposted
-/// checkpoint, and a source that does not resolve or count prove nothing. A strike that pauses the vault keeps gas for
-/// its promotion and promotes.
+/// input proof holds half of the bond for the member's appeal and pays the rest to the earliest committed recipient.
+/// Honest counters, an old count with its true hash, an event within the lag, counters the stored digest does not
+/// commit, a struck or unposted checkpoint, and a source that does not resolve or count prove nothing. A strike that
+/// pauses the vault keeps gas for its promotion and promotes.
 contract InputProofTest is LivenessTest {
     using InputProofCounters for InputProof.InputCounter[6];
 
@@ -44,7 +45,8 @@ contract InputProofTest is LivenessTest {
         _deploy(recorded, BOND_BURN_BPS);
     }
 
-    /// @dev Deploys the fixture with an input proof that burns `bondBurnBps` basis points of each slashed self-bond.
+    /// @dev Deploys the fixture with an input proof that holds `bondBurnBps` basis points of each slashed self-bond for
+    /// the member's appeal.
     /// When `recorded` is true, the schedule's governance record lists the vote and the fault proof.
     function _deploy(bool recorded, uint16 bondBurnBps) internal {
         _deployLiveness();
@@ -147,8 +149,9 @@ contract InputProofTest is LivenessTest {
         assertTrue(store.epochStruck(1));
         assertFalse(store.hasCheckpointAt(seq), "the checkpoint inside its window is refused");
         assertEq(staking.lockedBond(alice), 0, "her whole bond");
-        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "half burned");
-        assertEq(monkey.balanceOf(address(proof)), MIN_BOND / 2, "the rest held as the epoch's reward");
+        assertEq(monkey.totalSupply(), supply, "nothing burned");
+        assertEq(proof.holdOf(1).amount, MIN_BOND / 2, "half held for an appeal");
+        assertEq(monkey.balanceOf(address(proof)), MIN_BOND, "the held half and the rest, the epoch's reward");
         (address recipient,,, uint64 settlesAt,,) = proof.rewards(1);
         assertEq(recipient, payee);
         assertEq(settlesAt, block.timestamp + store.challengeWindow());
@@ -163,9 +166,9 @@ contract InputProofTest is LivenessTest {
         proof.settle(1);
     }
 
-    /// @notice The strike burns the share that the input proof was deployed with. Here the share is a quarter, so a
-    /// contract that burned a fixed half would fail the test.
-    function test_aStrikeBurnsTheShareTheInputProofWasDeployedWith() public {
+    /// @notice The strike holds the share that the input proof was deployed with. Here the share is a quarter, so a
+    /// contract that held a fixed half would fail the test.
+    function test_aStrikeHoldsTheShareTheInputProofWasDeployedWith() public {
         _deploy(true, OTHER_BOND_BURN_BPS);
         InputProof.InputCounter[6] memory counters = _honest();
         uint8 source = proof.STAKING();
@@ -175,11 +178,12 @@ contract InputProofTest is LivenessTest {
         vm.roll(block.number + 1);
         uint256 supply = monkey.totalSupply();
         vm.expectEmit(address(proof));
-        emit BondBurn.BondBurned(alice, MIN_BOND / 4);
+        emit BondHoldStore.BondHeld(1, alice, 1, MIN_BOND / 4);
         (,, uint256 taken) = proof.proveMismatch(seq, 1, counters, source, payee);
         assertEq(taken, MIN_BOND, "the whole bond slashed");
-        assertEq(supply - monkey.totalSupply(), MIN_BOND / 4, "a quarter burned");
-        assertEq(monkey.balanceOf(address(proof)), MIN_BOND * 3 / 4, "the rest held as the epoch's reward");
+        assertEq(monkey.totalSupply(), supply, "nothing burned");
+        assertEq(proof.holdOf(1).amount, MIN_BOND / 4, "a quarter held for an appeal");
+        assertEq(monkey.balanceOf(address(proof)), MIN_BOND, "the held quarter and the rest, the epoch's reward");
         (,,, uint64 settlesAt,,) = proof.rewards(1);
         vm.warp(settlesAt);
         proof.settle(1);
@@ -596,7 +600,7 @@ contract InputProofTest is LivenessTest {
         assertEq(taken, MIN_BOND);
         assertEq(staking.lockedBond(alice), 0);
         assertEq(_settle(1), payee);
-        assertEq(monkey.balanceOf(payee), MIN_BOND / 2, "the bond less its burned half");
+        assertEq(monkey.balanceOf(payee), MIN_BOND / 2, "the bond less its held half");
     }
 
     /// A front-run fall keeps both its checkpoints, the earlier one too, which the strike refuses with the later.

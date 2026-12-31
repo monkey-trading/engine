@@ -397,6 +397,7 @@ for availability in crates/node/src/availability/mod.rs crates/node/src/watch/av
   case_ pull_request "$node_code daily_rotation watch scenario_tests engine_build" "$availability"
 done
 case_ pull_request "daily_rotation" scripts/dev-price-vote.sh
+case_ pull_request "daily_rotation" scripts/dev-bond-appeal.sh
 for vote in crates/node/src/vote/mod.rs crates/node/src/vote/voter/mod.rs crates/node/src/price_challenges.rs \
   crates/node/src/custody/watch_reader/vote.rs; do
   case_ pull_request "$node_code daily_rotation watch scenario_tests engine_build" "$vote"

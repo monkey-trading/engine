@@ -6,11 +6,12 @@
 # holds no ETH and resolves it once funded. A thief holding epoch 2's key posts a checkpoint at that seq over another
 # history; the watcher commits to the proof in the next block and strikes from the block after, pages
 # watch_proof_submitted, and the vault strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
-# The fault proof burns half of the member's self-bond. Once the challenge window has passed, the watcher's recipient
-# holds the other half. Then, on a stage of its own, a client hands a watcher a v2 account answer that epoch 2's key
-# signed, an answer that gives another prefix at that seq. The watcher passes over a copy of it whose ML-DSA half was
-# swapped. The watcher proves the answer against the posted head and strikes epoch 2. The fault proof again burns half
-# of the member's self-bond and keeps the rest as the reward.
+# The fault proof holds half of the member's self-bond for the member's appeal. Once the challenge window has passed,
+# the watcher's recipient holds the other half. Then, on a stage of its own, a client hands a watcher a v2 account
+# answer that epoch 2's key signed, an answer that gives another prefix at that seq. The watcher passes over a copy
+# of it whose ML-DSA half was swapped. The watcher proves the answer against the posted head and strikes epoch 2.
+# The fault proof again holds half of the member's self-bond for the member's appeal and keeps the rest as the
+# reward.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used. Passes with
 # `PASS: handed the client's answer, the watcher proved it ...` after `PASS: past the challenge window ...`.
 set -euo pipefail
