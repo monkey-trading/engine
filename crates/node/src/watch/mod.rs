@@ -154,14 +154,18 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
-    // A cap that cannot be read leaves each rebuilt link's root to a replay of the copy from its start (`links`).
+    // A cap that cannot be read leaves each rebuilt link's root to a replay of the copy from its start (`links`), and
+    // any seq a place a link may stand at, so the read is tried again before each poll until it succeeds.
     let vault = cfg.custody.vault.parse::<AccountId>().context("the custody section's vault")?;
-    let limits = (Duration::from_secs(2), Duration::from_secs(60));
-    watcher.link_cap = crate::custody::store_cap::read(&cfg.custody, vault, limits).await.unwrap_or_else(|e| {
-        warn!("the checkpoint store's interval cap is not read, so a rebuilt link is judged on a replay: {e:#}");
-        None
-    });
+    let mut cap_read = false;
     loop {
+        if !cap_read {
+            let limits = (Duration::from_secs(2), Duration::from_secs(10));
+            match crate::custody::store_cap::read(&cfg.custody, vault, limits).await {
+                Ok(cap) => (watcher.link_cap, cap_read) = (cap, true),
+                Err(e) => warn!("the checkpoint store's interval cap is not read, so it is read again: {e:#}"),
+            }
+        }
         watcher.step().await?;
         watcher.availability().await;
         watcher.dispute()?;

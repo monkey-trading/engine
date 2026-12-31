@@ -72,8 +72,16 @@ pub(super) struct Checks {
     passed: BTreeMap<Judged, HeadWait>,
 }
 
+/// The longest a posting at a seq where a link may stand waits for the copy to pass the operator's heads, from its
+/// first judgment, whatever heads the operator names. Heads are the operator's own word. A false checkpoint's signer
+/// could name a head the copy never reaches while it streams commands, which would keep the grace from running. The
+/// bound leaves most of the challenge window for the dispute.
+pub(super) const LINK_WAIT_CEILING: Duration = Duration::from_secs(15 * 60);
+
 /// A posting's wait for the copy to pass a head the operator named after the posting was first judged.
 struct HeadWait {
+    /// When the posting was first judged, from which the wait lasts at most `LINK_WAIT_CEILING`.
+    started: Instant,
     /// The head the operator's last heartbeat named when the posting was first judged, which may predate the link.
     first: Option<u64>,
     /// The first head named after that. The operator named it after it logged the link.
@@ -141,13 +149,15 @@ impl Checks {
     }
 
     /// `Waiting` while the copy has still to pass a head the operator named after `what` was first judged, as the
-    /// head it named before may predate the link. `None` once the copy is past such a head, or once the grace has run
-    /// out (`HeadWait::since`), whatever heads the operator named or did not. The copy has passed the posting's seq,
-    /// and the posting is then judged on what the copy holds. The wait ends once for each posting.
+    /// head it named before may predate the link. `None` once the copy is past such a head, once the grace has run
+    /// out (`HeadWait::since`), or once `LINK_WAIT_CEILING` has passed since the first judgment, whatever heads the
+    /// operator named or did not. The copy has passed the posting's seq, and the posting is then judged on what the
+    /// copy holds. The wait ends once for each posting.
     pub(super) fn wait_for_head(&mut self, what: Judged, held: &impl Held, now: Instant) -> Option<Verdict> {
         let (tip, head) = (held.last_seq(), held.operator_head());
         let past = |first: Option<u64>| first.zip(tip).is_some_and(|(first, tip)| tip > first);
         let wait = self.passed.entry(what).or_insert(HeadWait {
+            started: now,
             first: head,
             target: None,
             since: now,
@@ -166,7 +176,9 @@ impl Checks {
             (wait.since, wait.tip, wait.past_first) = (now, tip, past(wait.first));
         }
         let passed = wait.target.zip(tip).is_some_and(|(target, tip)| tip > target);
-        wait.over |= passed || now.duration_since(wait.since) >= self.grace;
+        let ceiling = LINK_WAIT_CEILING.max(self.grace);
+        wait.over |=
+            passed || now.duration_since(wait.since) >= self.grace || now.duration_since(wait.started) >= ceiling;
         (!wait.over).then_some(Verdict::Waiting)
     }
 

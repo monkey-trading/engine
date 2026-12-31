@@ -191,6 +191,24 @@ fn a_wait_for_a_link_at_a_passed_seq_ends_at_the_grace_and_stays_ended() {
     assert_eq!(checks.judge(other, &mut copy, now + GRACE), Verdict::Differs { held: None }, "and stays ended");
 }
 
+/// A posting at a passed seq where a link may stand waits at most `LINK_WAIT_CEILING` from its first judgment, though
+/// the operator names a head the copy never reaches and the copy keeps taking commands toward it.
+#[test]
+fn a_wait_for_a_link_ends_at_its_ceiling_whatever_head_is_named() {
+    let mut copy = Copy { tip: Some(10), operator_head: Some(1 << 62), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let now = Instant::now();
+    let posted = Judged::Checkpoint(5, hash(1));
+    let ceiling = crate::watch::check::LINK_WAIT_CEILING;
+    let mut at = now;
+    while at < now + ceiling {
+        assert_eq!(checks.judge(posted, &mut copy, at), Verdict::Waiting, "the copy moves toward the named head");
+        copy.tip = copy.tip.map(|tip| tip + 1);
+        at += GRACE / 2;
+    }
+    assert_eq!(checks.judge(posted, &mut copy, now + ceiling), Verdict::Differs { held: None }, "at the ceiling");
+}
+
 /// A false root at a passed seq where no rebuilt link may stand differs at once, whatever head the operator names.
 #[test]
 fn a_passed_seq_where_no_link_may_stand_differs_at_once() {

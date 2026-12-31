@@ -323,6 +323,16 @@ fn a_link_rebuilt_in_a_later_epoch_is_not_dead() {
     assert!(!dead.takes(&link(202, Some(138), 1)), "the link over another parent");
     assert!(!dead.takes(&link(266, Some(202), 1)), "the link rebuilt over it");
     assert!(dead.takes(&link(202, Some(148), 1)), "the dead main checkpoint itself");
+    // A branch a final checkpoint does not reach dies with its first checkpoint, the rest of it for their parent, so
+    // the links rebuilt over the final checkpoint at its seqs and roots live.
+    let mut dead = crate::checkpoints::Dead::default();
+    let branch = [link(338, Some(300), 1), link(402, Some(338), 1)];
+    dead.off_chain(&link(274, Some(210), 1).checkpoint, &branch);
+    assert!(branch.iter().all(|work| dead.holds(work)), "the whole branch");
+    assert!(!dead.takes(&link(338, Some(274), 1)), "the link rebuilt over the final checkpoint");
+    assert!(!dead.holds(&branch[1]), "the rest of the branch, over a revived parent");
+    assert!(!dead.takes(&link(402, Some(338), 1)), "the link rebuilt over it");
+    assert!(dead.holds(&branch[0]), "the branch's first, dead for itself");
 }
 
 // ── Helpers ──

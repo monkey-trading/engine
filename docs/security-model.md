@@ -7424,6 +7424,9 @@ Known limits:
 - The watcher waits while its copy catches up toward the head the operator named when the watcher
   first judged the posting. It then waits until the copy passes a newer head, or for the grace. A
   replay challenge of the posting waits with the alert.
+- Heads are the operator's own word, so the wait lasts at most 15 minutes from the watcher's first
+  judgment of the posting, whatever heads the operator names. A watcher whose copy is still catching
+  up after that pages the posting.
 - A link signed again, or rebuilt over another parent, may carry another points root, epoch,
   assignment or signer at a sequence number where the copy holds a checkpoint. A posting that differs
   from the copy only in those fields waits the same way before the watcher raises

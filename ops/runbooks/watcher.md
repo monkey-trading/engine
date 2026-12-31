@@ -1160,7 +1160,7 @@ A replay that reaches another root raises `watch_root_mismatch` instead. A poste
 inputs digest, seal link or timestamp that differs from the link raises `watch_checkpoint_mismatch`
 at once, while the replay runs. A link signed again, or rebuilt over another parent, may carry
 another points root, epoch, assignment or signer at the same `seq`. So a difference in one of those
-first waits for the operator's head, within the grace, as such a link comes later in the log.
+first waits for the operator's head, for at most 15 minutes, as such a link comes later in the log.
 
 If the replay failed, its log line gives the reason. Fix what the reason names, then restart the
 watcher, which replays again.

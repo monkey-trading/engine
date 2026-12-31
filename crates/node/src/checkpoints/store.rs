@@ -171,9 +171,12 @@ impl StoredCheckpoint {
         }
     }
 
-    /// Checks that this record, the store's at `cp`'s seq, holds every field `cp` signs and its signer.
+    /// Checks that this record, the store's at `cp`'s seq, holds every field `cp` signs and its signer. The fields the
+    /// state and the log at the seq fix come first: the root, prefix, inputs digest, seal link and stamp. Then come
+    /// those a checkpoint signed again, or over another parent, at the same seq may carry differently: the points root,
+    /// epoch, assignment and signer. So the field named is one of the first kind whenever one of them differs.
     /// Error cases:
-    /// - the store holds no checkpoint there, or a field differs (`Differs`, naming it and both values)
+    /// - the store holds no checkpoint there, or a field differs (`Differs`, naming the first and both values)
     pub(crate) fn check(&self, cp: &Checkpoint) -> anyhow::Result<()> {
         let seq = cp.seq;
         ensure!(self.signer != Address::ZERO, "the checkpoint store holds no checkpoint at seq {seq}");
@@ -186,8 +189,8 @@ impl StoredCheckpoint {
             ("prefix", format!("{}", v3.prefix), format!("{}", word(self.prefix))),
             ("inputs", format!("{}", v3.inputs), format!("{}", word(self.inputs))),
             ("seal link", format!("{}", v3.seal_link), format!("{}", word(self.sealLink))),
-            ("points root", format!("{}", v3.points), format!("{}", word(self.points))),
             ("stamp", v3.stamp.to_string(), self.stamp.to_string()),
+            ("points root", format!("{}", v3.points), format!("{}", word(self.points))),
             ("epoch", v3.epoch.to_string(), self.epoch.to_string()),
             ("turn", v3.assignment.turn.to_string(), self.turn.to_string()),
             ("position", v3.assignment.position.to_string(), self.position.to_string()),
@@ -250,7 +253,8 @@ mod tests {
         assert!(post_call(&v2).is_err(), "the store takes v3 alone");
     }
 
-    /// A stored record matches the checkpoint it holds, and names the first field that differs.
+    /// A stored record matches the checkpoint it holds, and names the first field that differs, a field the state and
+    /// the log fix before one a checkpoint signed again may carry differently.
     #[test]
     fn a_stored_record_is_checked_field_by_field() {
         let cp = v3_checkpoint();
@@ -275,6 +279,10 @@ mod tests {
         let other = StoredCheckpoint { stamp: v3.stamp + 1, ..stored.clone() };
         let error = other.check(&cp).unwrap_err().to_string();
         assert!(error.contains("stamp"), "{error}");
+        let both = StoredCheckpoint { points: alloy::primitives::B256::repeat_byte(3), ..other.clone() };
+        let error = both.check(&cp).unwrap_err();
+        let field = error.downcast_ref::<Differs>().map(|differs| differs.field);
+        assert_eq!(field, Some("stamp"), "a false stamp named before a points root that differs too");
         let absent = StoredCheckpoint { signer: Address::ZERO, ..stored };
         assert!(absent.check(&cp).is_err(), "no checkpoint at the seq");
     }
