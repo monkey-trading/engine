@@ -33,32 +33,32 @@ mod refusals;
 mod restarts;
 mod retire;
 mod rivals;
-mod sources;
+pub(crate) mod sources;
 mod voter;
 
 /// The quote time the tests judge: 2026-12-17 14:30:00 UTC.
-pub(super) const TS: i64 = 1_797_517_800_000;
+pub(crate) const TS: i64 = 1_797_517_800_000;
 /// The market the tests list as crypto, and one they list as FX.
-pub(super) const BTC: MarketId = 1;
-pub(super) const EUR: MarketId = 10;
+pub(crate) const BTC: MarketId = 1;
+pub(crate) const EUR: MarketId = 10;
 
-pub(super) fn fixed(text: &str) -> Fixed {
+pub(crate) fn fixed(text: &str) -> Fixed {
     text.parse().unwrap()
 }
 
 /// A command entry at `seq` with `events`.
-pub(super) fn entry(seq: u64, cmd: Command, events: Vec<Event>) -> LogEntry {
+pub(crate) fn entry(seq: u64, cmd: Command, events: Vec<Event>) -> LogEntry {
     LogEntry::Command(CommandEntry { sequenced: Sequenced { seq, ts: TS, cmd }, events: Some(events), seal: None })
 }
 
 /// The genesis listing of `market` as `class`, applied.
-pub(super) fn listing(seq: u64, market: MarketId, class: AssetClass) -> LogEntry {
+pub(crate) fn listing(seq: u64, market: MarketId, class: AssetClass) -> LogEntry {
     let spec = crate::common::market(market, &format!("M{market}"), class, Schedule::AlwaysOpen, 1_000);
     entry(seq, Command::Admin(AdminCommand::UpsertMarket(spec)), vec![Event::AdminApplied])
 }
 
 /// A `Prices` command at `seq` for `market` holding `quotes` of `(source, mid, ts, contract)`.
-pub(super) fn prices(seq: u64, market: MarketId, quotes: &[(&str, &str, i64, Option<&str>)]) -> LogEntry {
+pub(crate) fn prices(seq: u64, market: MarketId, quotes: &[(&str, &str, i64, Option<&str>)]) -> LogEntry {
     let quotes = quotes
         .iter()
         .map(|(source, mid, ts, contract)| SourceQuote {
@@ -72,7 +72,7 @@ pub(super) fn prices(seq: u64, market: MarketId, quotes: &[(&str, &str, i64, Opt
 }
 
 /// Writes `entries` as the segment of `dir` whose first command is `first`, each a line.
-pub(super) fn write_segment(dir: &Path, first: u64, entries: &[LogEntry]) {
+pub(crate) fn write_segment(dir: &Path, first: u64, entries: &[LogEntry]) {
     std::fs::create_dir_all(dir).unwrap();
     let text: String = entries.iter().map(|entry| serde_json::to_string(entry).unwrap() + "\n").collect();
     std::fs::write(dir.join(segment_name(first)), text).unwrap();
@@ -90,7 +90,7 @@ pub(super) fn data_dir(name: &str, prices: Vec<LogEntry>) -> PathBuf {
 }
 
 /// Marks the copy in `dir` checked, as the watcher does once every byte of it has replayed, writing the mark afresh.
-pub(super) fn mark_checked(dir: &Path) {
+pub(crate) fn mark_checked(dir: &Path) {
     std::fs::File::create(dir.join(crate::standby::backfill::CHECKED)).unwrap();
 }
 
@@ -101,7 +101,7 @@ pub(super) fn tracked(dir: &Path) -> Vec<u64> {
 }
 
 /// A node config whose `[feeds]` names Coinbase and Kraken for BTC, and Massive's forex for EUR-USD, in `dir`.
-pub(super) fn node_config(dir: &Path) -> PathBuf {
+pub(crate) fn node_config(dir: &Path) -> PathBuf {
     let path = dir.join("node.toml");
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(

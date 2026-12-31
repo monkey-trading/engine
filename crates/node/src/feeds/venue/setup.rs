@@ -10,7 +10,30 @@ use tokio::time::{Instant, sleep};
 use tracing::info;
 
 use crate::config::VenuesSection;
-use crate::feeds::venue::{Timing, VenueFeed};
+use crate::feeds::venue::VenueFeed;
+
+/// How often a venue task sequences a symbol's latest quote, how it times out and reconnects, and
+/// how old a quote may be and still count as the venue quoting.
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// The rate a symbol's quotes may be sequenced at: one per interval, with a burst of a few first. A book update
+    /// that moves the mid sequences its symbol's quote at once while the budget lasts; past it, updates coalesce to the
+    /// newest and wait for the budget to refill, so venue messages a hostile host floods in cannot amplify sequencer
+    /// load past this rate. One that repeats the mid waits until the engine's quote is half of `stale_after` or the
+    /// market's `max_age_ms` old, whichever is shorter.
+    pub interval: Duration,
+    /// The deadline for a read: the login, the subscription, and each message after, whatever its
+    /// market's hours (but for a venue that may go quiet, once subscribed and while no market it
+    /// quotes is open, see `Adapter::may_go_quiet`), or longer for a venue with a slower heartbeat (see `Adapter::read_timeout`).
+    pub timeout: Duration,
+    pub reconnect_min: Duration,
+    pub reconnect_max: Duration,
+    pub stale_after: Duration,
+    /// How often a connection pings its venue (see `delay`).
+    pub ping_interval: Duration,
+    /// How far behind a connection's stream may be, by its pings, before what it reads counts as no quote.
+    pub max_delay: Duration,
+}
 
 impl Timing {
     /// The timing a venue section configures: `min_quote_spacing` is the per-symbol sequencing

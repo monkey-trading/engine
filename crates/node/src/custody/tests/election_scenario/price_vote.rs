@@ -25,6 +25,7 @@
 mod challenges;
 mod stakers;
 mod venue;
+mod watched;
 
 use std::sync::Arc;
 use std::time::Duration;

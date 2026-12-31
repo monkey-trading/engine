@@ -3491,6 +3491,10 @@ challenge lands. The contract also rejects the challenge when the bond is higher
 challenger's maximum. A challenger is therefore never judged by a rule set that it did not read, and
 never pays more than it agreed to.
 
+The contract checks the rule set by its version alone. A reorganisation of blocks that are not final
+could put other terms under a version. The watcher therefore challenges only once the chain's final
+block holds the version with the terms that judged the quote.
+
 A voter answers inside when no quote at that sequence number matches every field that the
 challenge names. The mid must match as the log writes it. Such a challenge names no logged price. A
 log that voters cannot get makes the answer inconclusive, since proving that is the availability
@@ -3539,9 +3543,24 @@ many trades, quotes, candles or bars it held. `engine vote --show` prints it. Th
 raises Warning `price_challenged` while a price challenge holds one of its checkpoints. It answers
 nothing, since the voters decide.
 
+**The watcher's check.** `engine watch` can check the venue quotes in the log. With that check on,
+the watcher opens its own connections to each source that the trading server's published config
+names, and records each source's books. It compares every logged quote with its record, within the
+window and tolerance of the current rule set.
+
+When a quote lies outside the record's range by more than the tolerance, the watcher checks the
+quote again on the venue's published history. The watcher challenges only a quote that lies
+outside both ranges.
+
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
+- A watcher reads each class from the trading server's own vendor. An outage of that vendor leaves
+  both the watcher and the trading server without the source, so a quote skewed during it goes
+  unchecked.
+- A watcher checks only the quotes logged after it starts, and only those from sources it records.
+- A watcher challenges only under a rule set that a final block holds. After a new rule set, a
+  challenge waits until the chain finalises the change, which uses part of the checkpoint's window.
 - A new rule set, or the settlement of a lost challenge that raises the bond, can land just before a
   challenge. The contract then rejects the challenge, and the challenger loses only its gas. The
   challenger must read the rule set and the bond again, and challenge again within the checkpoint's

@@ -191,7 +191,8 @@ async fn a_warm_feed_judges_its_symbols_by_the_starts_listings_as_it_goes_live()
     let (feed, mut rx) = feed_with_rules(true);
     let (live, held_live) = tokio::sync::watch::channel(false);
     let (listings, held_listings) = tokio::sync::watch::channel(Arc::new(Listings::default()));
-    let mut feed = feed.held_back_by(Held { live: held_live, hours: Arc::default(), listings: held_listings });
+    let mut feed =
+        feed.held_back_by(Held { live: held_live, hours: Arc::default(), listings: held_listings, send_held: false });
     // Opened with no listings, as by a member with no copy, it judges nothing and reasserts nothing.
     assert!(router.take().is_empty(), "a feed with no listings logged a source alert or its health");
     let mut buffered = BTreeMap::from([(SYMBOL.to_owned(), Pending::default())]);

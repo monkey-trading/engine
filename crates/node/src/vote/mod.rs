@@ -27,13 +27,14 @@ use crate::watch::WatchConfig;
 
 pub(crate) mod chain;
 mod config;
+pub(crate) use self::config::load_venues;
 pub use self::config::{AlpacaSource, MassiveSource, PublicSource, SourcesSection, VoterSection};
-mod copy;
-mod decide;
-mod sources;
+pub(crate) mod copy;
+pub(crate) mod decide;
+pub(crate) mod sources;
 mod store;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod voter;
 
 pub(crate) use self::voter::Voter;

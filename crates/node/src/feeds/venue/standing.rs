@@ -195,8 +195,9 @@ impl VenueFeed {
     /// Re-dates into `buffered`, for `emit` to sequence, each standing book the answer to `ping`
     /// vouches for (see the module), noting its deadline from that ping. A book whose symbol is held
     /// back, whose market has not stayed open since its stamp, or whose kept book no longer tops out
-    /// at its mid is forgotten instead. Nothing is re-dated once the answer itself is past
-    /// `timing.max_delay`. Returns whether any book was.
+    /// at its mid is forgotten instead. A feed that sends every symbol (`Held::send_held`) re-dates
+    /// the first two kinds all the same, because `emit` sends them. Nothing is re-dated once the answer
+    /// itself is past `timing.max_delay`. Returns whether any book was.
     pub(super) fn redate_books(
         &mut self,
         ping: Ping,
@@ -216,9 +217,9 @@ impl VenueFeed {
         let mut redated = false;
         for Redated { symbol, read_ts, venue_ts, quote } in self.standing.redate(ping) {
             let market = self.instruments[&symbol].market;
-            let why = if self.is_held(&symbol) {
+            let why = if !self.sends(&symbol) {
                 Some("its symbol is held back")
-            } else if !self.open_throughout(market, read_ts, now.max(venue_ts)) {
+            } else if !self.send_held && !self.open_throughout(market, read_ts, now.max(venue_ts)) {
                 Some("its market has not stayed open since it")
             } else if !adapter.tops_at(&symbol, quote.mid) {
                 Some("the kept book has no top at its mid")
@@ -292,17 +293,18 @@ impl VenueFeed {
     /// answer gave the symbol (see the module), unless it is from behind: its own stamp would not
     /// count at that one, or is before that of a book the connection already read for the symbol.
     /// Nor is it raised when its market was not open throughout from its own stamp to that one: a
-    /// book from a closure is not carried past it.
+    /// book from a closure is not carried past it. A feed that sends every symbol (`Held::send_held`)
+    /// does carry such a book past the closure, because its engine's hours say nothing of the
+    /// market's. `redate_books` re-dates that feed's books in the same way.
     fn after_given(&self, symbol: &str, quote: SourceQuote) -> SourceQuote {
         let market = self.instruments[symbol].market;
         let behind = |given: Millis| {
             given.saturating_sub(quote.ts) > self.count_bound_ms(market)
                 || self.standing.newest.get(symbol).is_some_and(|newest| quote.ts < *newest)
         };
+        let open = |given: Millis| self.send_held || self.open_throughout(market, quote.ts, given);
         match self.standing.given_for(symbol) {
-            Some(given) if given > quote.ts && !behind(given) && self.open_throughout(market, quote.ts, given) => {
-                SourceQuote { ts: given, ..quote }
-            }
+            Some(given) if given > quote.ts && !behind(given) && open(given) => SourceQuote { ts: given, ..quote },
             _ => quote,
         }
     }

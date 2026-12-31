@@ -13,6 +13,7 @@ mod reasons;
 mod roots;
 mod snapshot_archive;
 mod storage;
+mod watch_quotes;
 use crate::metrics::reasons::{REJECT_KINDS, prices_reject_reason, reject_kind};
 pub use archive::ArchiveMetrics;
 pub use latency::{LATENCY_BUCKETS, LatencyMetrics};
@@ -21,6 +22,7 @@ pub(crate) use listener::{alongside, bind};
 pub use roots::RootMetrics;
 pub use snapshot_archive::SnapshotArchiveMetrics;
 pub use storage::{StorageMetrics, StoreLabel, VolumeLabel};
+pub use watch_quotes::{SourceLabel, WatchQuoteMetrics};
 
 use engine_core::Fixed;
 use engine_core::deposits::DepositReject;
@@ -128,6 +130,7 @@ pub struct Metrics {
     pub tls_certificate_not_after: FloatGauge,
     pub tls_certificate_pending: Gauge,
     pub storage: StorageMetrics,
+    pub watch_quotes: WatchQuoteMetrics,
 }
 
 impl Metrics {
@@ -175,6 +178,7 @@ impl Metrics {
             tls_certificate_not_after: FloatGauge::default(),
             tls_certificate_pending: Gauge::default(),
             storage: StorageMetrics::default(),
+            watch_quotes: WatchQuoteMetrics::default(),
         };
         let r = &mut metrics.registry;
         r.register(
@@ -325,6 +329,7 @@ impl Metrics {
             metrics.tls_certificate_pending.clone(),
         );
         metrics.storage.register(r);
+        metrics.watch_quotes.register(r);
         let typed = [
             "order_rejected",
             "multi_order_rejected",
