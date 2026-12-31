@@ -25,7 +25,7 @@ use alloy::sol;
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::Context;
 use serde::Deserialize;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 use crate::availability::chain::Challenge;
 use crate::availability::published::{Origin, Ranges};
@@ -34,6 +34,7 @@ use crate::log::LogEntry;
 use crate::standby::Follower;
 use crate::watch::check::Judged;
 use crate::watch::judge::Open;
+use crate::watch::nonces::Unsaved;
 use crate::watch::nonces::sender::Sender;
 
 pub(crate) mod account;
@@ -75,6 +76,8 @@ const LAND_WAIT: Duration = Duration::from_secs(60);
 /// The file in the watcher's data directory that stores the challenger's signed transactions until the chain passes
 /// their nonces.
 const NONCES: &str = "availability-nonces.json";
+/// The challenger's name in its logs, and the alert that a long hold of its calls pages.
+const NAMED: (&str, &str) = ("the availability challenger", "watch_challenger_held");
 /// How long a posting must stay settled before the watcher stops reading it, past any reorganisation: two hours.
 const SETTLED_FOR: u64 = 7_200;
 
@@ -203,6 +206,8 @@ pub(crate) struct Watch {
     /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps
     /// stood at its block (`standing`).
     standing: bool,
+    /// The failed save of the challenger's stored transactions, which stops the watcher (`unsaved`).
+    unsaved: Option<anyhow::Error>,
 }
 
 impl AvailabilityWatch {
@@ -223,9 +228,7 @@ impl Watch {
     pub(crate) fn open(cfg: &AvailabilityWatch, dir: &Path, chain_id: u64, ranges: Ranges) -> anyhow::Result<Self> {
         let account = cfg.challenger.as_ref().map(|c| Account::load(&c.key_file, chain_id)).transpose()?;
         let deployment = (chain_id, cfg.contract);
-        let sender = account
-            .map(|account| Sender::open(account, (dir, NONCES), "the availability challenger", deployment))
-            .transpose()?;
+        let sender = account.map(|account| Sender::open(account, (dir, NONCES), NAMED, deployment)).transpose()?;
         let dir = dir.join("published");
         std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
         let kept = crate::availability::published::read_dir(&dir)?;
@@ -257,6 +260,7 @@ impl Watch {
             polls: 0,
             short_since: None,
             standing: false,
+            unsaved: None,
         })
     }
 
@@ -287,19 +291,33 @@ impl Watch {
             self.compare_kept(copy).await;
         }
         let Some(sender) = self.sender.as_mut() else { return };
-        match sender.tend(chain, at).await {
+        match sender.tend(chain, (at, time)).await {
             Ok(false) => {}
             Ok(true) => {
                 debug!("a transaction the challenger signed may still be pending: it sends nothing new this poll")
             }
-            Err(e) => warn!("the challenger's kept transactions could not be saved: {e:#}"),
+            Err(e) => return self.unsaved(e),
         }
         if let Err(e) = self.follow_own(chain, (at, time), copy).await {
+            if e.is::<Unsaved>() {
+                return self.unsaved(e);
+            }
             warn!("the watcher's own challenge could not be read: {e:#}");
         }
         if let Err(e) = self.challenge(chain, (at, time), postings, copy).await {
+            if e.is::<Unsaved>() {
+                return self.unsaved(e);
+            }
             warn!("the watcher's challenge failed: {e:#}");
         }
+    }
+
+    /// Records that the challenger's stored transactions could not be saved (`Unsaved`), which stops the watcher at the
+    /// end of the poll (`Watcher::availability`). A transaction that is not on disk could be lost at a restart while it
+    /// holds its nonce.
+    fn unsaved(&mut self, e: anyhow::Error) {
+        error!("the availability challenger's kept transactions could not be saved: {e:#}");
+        self.unsaved = Some(e);
     }
 
     /// Whether the last poll read every kept range's posting standing, as a range fills the copy only then.
@@ -364,8 +382,8 @@ fn copy_commands(
 impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watcher<'_, C> {
     /// The availability part of a poll: the challenges and their published ranges at the agreed block the poll read,
     /// and the watcher's own challenges of the postings not yet matched.
-    pub(in crate::watch) async fn availability(&mut self) {
-        let (Some(watch), Some(observed)) = (self.availability.as_mut(), self.observed) else { return };
+    pub(in crate::watch) async fn availability(&mut self) -> anyhow::Result<()> {
+        let (Some(watch), Some(observed)) = (self.availability.as_mut(), self.observed) else { return Ok(()) };
         let open = &self.open;
         // The postings in the scan, and those the judge keeps open once the scan has passed their final blocks.
         let mut seen: BTreeSet<(u64, B256)> = self.scan.events().iter().map(|event| (event.seq, event.root)).collect();
@@ -380,9 +398,13 @@ impl<C: crate::watch::chain::WatchChain + AvailabilityChain> crate::watch::Watch
             .collect();
         let copy = self.following.follower().map(|follower| CopyView::of(follower));
         watch.step(&self.chain, (observed.0, observed.1), &postings, copy.as_ref()).await;
+        if let Some(e) = watch.unsaved.take() {
+            return Err(e);
+        }
         if let Some(missing) = fillable(watch, &postings) {
             self.following.fill(&watch.ranges, &missing);
         }
+        Ok(())
     }
 }
 

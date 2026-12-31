@@ -3,7 +3,7 @@
 //! that no open or published range explains pages Warning `watch_challenge_refused`. Nothing is challenged until every
 //! challenge opened so far has been read, so a restart knows the watcher's own and the stop an answer set.
 
-use alloy::primitives::{B256, Bytes, U256};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::sol_types::SolCall;
 use anyhow::Context;
 use tracing::{debug, info, warn};
@@ -15,8 +15,8 @@ use super::{
 use crate::availability::chain::{Challenge, OPEN, challengeCall, challengeCountCall, challengeOfCall};
 use crate::checkpoints::store::{challengeWindowCall, checkpointAtCall, parentOfCall};
 use crate::custody::BlockRef;
-use crate::watch::availability::CopyView;
 use crate::watch::availability::chain::AvailabilityChain;
+use crate::watch::availability::{CopyView, Failed};
 
 /// The polls a sent challenge may go unseen before the watcher counts it as not having taken effect.
 const CONFIRM_POLLS: u32 = 3;
@@ -193,10 +193,6 @@ impl Watch {
             let approval = approveCall { spender: self.contract, amount: bond }.abi_encode();
             self.call(chain, (at, sent), usdc, approval.into()).await.context("approving the bond")?;
             sent += 1;
-            // An approval that may still be pending holds the challenge back to a later poll.
-            if self.pending() {
-                return Ok(());
-            }
         }
         // The challenge sets `maxBond` to the bond read at the agreed block. The contract rejects the challenge when the
         // bond rises above that maximum before the transaction lands.
@@ -256,6 +252,10 @@ impl Watch {
                 }
             }
             let Some(id) = found else {
+                // A challenge whose transaction may still be pending can still land, so the polls do not count.
+                if self.pending() {
+                    return Ok(());
+                }
                 if own.polls + 1 >= CONFIRM_POLLS {
                     warn!(seq = own.seq, index = own.index, "the watcher's challenge did not take effect");
                     self.own = None;
@@ -339,8 +339,8 @@ impl Watch {
         Ok(())
     }
 
-    /// Returns whether a transaction that the challenger signed may still be pending (`Sender::pending`). While one may,
-    /// the challenger signs nothing new.
+    /// Returns whether a transaction that the challenger signed may still be pending (`Sender::pending`). While such a
+    /// transaction is stored, the challenger signs nothing new.
     fn pending(&self) -> bool {
         self.sender.as_ref().is_some_and(|sender| sender.pending().is_some())
     }
@@ -353,11 +353,11 @@ impl Watch {
         &mut self,
         chain: &impl AvailabilityChain,
         at: (BlockRef, u64),
-        to: alloy::primitives::Address,
+        to: Address,
         input: Bytes,
     ) -> anyhow::Result<()> {
         let sender = self.sender.as_mut().context("a call needs the challenger")?;
-        sender.call(chain, at, to, input, LAND_WAIT).await.map(|_| ()).map_err(super::Failed::into_error)
+        sender.call(chain, at, to, input, LAND_WAIT).await.map(|_| ()).map_err(Failed::into_error)
     }
 }
 

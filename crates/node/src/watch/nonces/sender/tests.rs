@@ -1,7 +1,8 @@
 //! These tests cover the sender against a fake chain. A transaction that may still be pending holds back every new
-//! call until the chain passes its nonce. A stored transaction is sent again every `RESEND_MS`, and signed again at
-//! higher fees once the chain's price passes its fee cap. A gap below the stored nonces is filled with a transfer, and
-//! a broadcast that every provider rejects holds nothing.
+//! call until the chain passes its nonce, and pages the sender's alert after ten minutes. A stored transaction is sent
+//! again every `RESEND_MS`, and signed again at higher fees once the chain's price passes its fee cap. A mined one
+//! whose receipt a reorganisation took away is sent again. A gap below the stored nonces is filled with a transfer,
+//! and a broadcast that every provider rejects holds nothing.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -11,13 +12,15 @@ use alloy::eips::Decodable2718;
 use alloy::primitives::{B256, keccak256};
 
 use super::*;
-use crate::test_support::scratch_dir;
+use crate::test_support::{capture_alerts_and_resolutions, scratch_dir};
 use crate::watch::nonces::RESEND_MS;
 
 /// The contract the tests call.
 const TO: Address = Address::repeat_byte(0xc0);
 /// The agreed block of every poll.
 const AT: BlockRef = BlockRef { number: 7, hash: B256::ZERO };
+/// The tests' sender's name in its logs, and its alert.
+const NAMED: (&str, &str) = ("the tests' sender", "test_held");
 
 /// A fake chain: the nonce mined at every agreed block, the transactions a provider took, the receipts, and the sends
 /// that no provider answers or that every provider rejects.
@@ -133,7 +136,7 @@ fn sender(name: &str) -> (Sender, std::path::PathBuf) {
     let dir = scratch_dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     let account = Account::from_key(k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap(), 31_337);
-    (Sender::open(account, (&dir, "nonces.json"), "the tests' sender", (31_337, TO)).unwrap(), dir)
+    (Sender::open(account, (&dir, "nonces.json"), NAMED, (31_337, TO)).unwrap(), dir)
 }
 
 /// Calls `TO` from `sender` at the agreed block `AT`, with no wait for a receipt.
@@ -154,12 +157,12 @@ async fn an_unanswered_broadcast_holds_back_the_next_call_until_the_chain_passes
     let Err(Failed::Unsent(e)) = call(&mut sender, &chain).await else { panic!("a held call") };
     assert!(e.is::<Held>(), "{e:#}");
     assert_eq!(chain.taken.lock().unwrap().len(), 1, "nothing new is signed over the pending transaction");
-    assert!(sender.tend(&chain, AT).await.unwrap(), "the chain has not passed it");
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap(), "the chain has not passed it");
     let account = Account::from_key(k256::ecdsa::SigningKey::from_slice(&[0x42; 32]).unwrap(), 31_337);
-    let mut reopened = Sender::open(account, (&dir, "nonces.json"), "the tests' sender", (31_337, TO)).unwrap();
+    let mut reopened = Sender::open(account, (&dir, "nonces.json"), NAMED, (31_337, TO)).unwrap();
     assert_eq!(reopened.pending(), Some(0), "a restart keeps it");
     chain.mine();
-    assert!(!reopened.tend(&chain, AT).await.unwrap(), "the chain passed it");
+    assert!(!reopened.tend(&chain, (AT, 0)).await.unwrap(), "the chain passed it");
     assert_eq!(reopened.pending(), None);
     call(&mut reopened, &chain).await.unwrap();
     let taken = chain.taken.lock().unwrap();
@@ -189,7 +192,7 @@ async fn a_broadcast_every_provider_rejects_holds_nothing() {
     let Err(Failed::Unsent(e)) = call(&mut sender, &chain).await else { panic!("a rejected broadcast") };
     assert!(e.is::<BroadcastRefused>(), "{e:#}");
     assert_eq!(sender.pending(), None);
-    assert!(!sender.tend(&chain, AT).await.unwrap());
+    assert!(!sender.tend(&chain, (AT, 0)).await.unwrap());
 }
 
 /// A transaction that may still be pending is sent again every `RESEND_MS`, and signed again at its nonce at higher
@@ -200,15 +203,15 @@ async fn a_pending_transaction_is_sent_again_and_signed_again_at_higher_fees() {
     let (mut sender, _dir) = sender("nonces-sender-resent");
     *chain.unanswered.lock().unwrap() = 1;
     let _ = call(&mut sender, &chain).await;
-    assert!(sender.tend(&chain, AT).await.unwrap());
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap());
     assert_eq!(chain.taken.lock().unwrap().len(), 1, "not due again until `RESEND_MS` has passed");
     tokio::time::advance(Duration::from_millis(u64::try_from(RESEND_MS).unwrap())).await;
-    assert!(sender.tend(&chain, AT).await.unwrap());
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap());
     let first = chain.taken.lock().unwrap()[0].clone();
     assert_eq!(chain.taken.lock().unwrap()[1], first, "sent again as it is");
     *chain.fees.lock().unwrap() = (1_000, 1);
     tokio::time::advance(Duration::from_millis(u64::try_from(RESEND_MS).unwrap())).await;
-    assert!(sender.tend(&chain, AT).await.unwrap());
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap());
     let resigned = chain.taken.lock().unwrap()[2].clone();
     assert_eq!(nonce_of(&resigned), 0, "at its nonce");
     assert!(fee_cap_of(&resigned) > fee_cap_of(&first), "at higher fees");
@@ -222,17 +225,58 @@ async fn a_gap_below_the_stored_nonces_is_filled_with_a_transfer() {
     let chain = Chain::new();
     let (mut sender, _dir) = sender("nonces-sender-gap");
     call(&mut sender, &chain).await.unwrap();
-    assert!(!sender.tend(&chain, AT).await.unwrap(), "the chain passed the first call");
+    assert!(!sender.tend(&chain, (AT, 0)).await.unwrap(), "the chain passed the first call");
     *chain.unanswered.lock().unwrap() = 1;
     let _ = call(&mut sender, &chain).await;
     // A reorganisation undoes the first call, so nonce 0 lies below the stored nonce 1 and nothing holds it.
     *chain.mined.lock().unwrap() = 0;
-    assert!(sender.tend(&chain, AT).await.unwrap());
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap());
     tokio::time::advance(Duration::from_millis(u64::try_from(RESEND_MS).unwrap())).await;
-    assert!(sender.tend(&chain, AT).await.unwrap());
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap());
     let taken = chain.taken.lock().unwrap();
     let filler = taken.iter().find(|raw| nonce_of(raw) == 0 && **raw != taken[0]).expect("a transfer at nonce 0");
     let TxEnvelope::Eip1559(signed) = TxEnvelope::decode_2718(&mut filler.as_ref()).unwrap() else { panic!("1559") };
     assert_eq!(signed.tx().to.to().copied(), Some(sender.account.address), "a transfer to the account itself");
     assert!(signed.tx().input.is_empty(), "of nothing");
+}
+
+/// A landed transaction whose receipt a reorganisation took away, before the agreed block passed its nonce, may be
+/// pending again. Once its resend is due, it is sent again and holds back the next call.
+#[tokio::test(start_paused = true)]
+async fn a_mined_transaction_whose_receipt_is_gone_is_sent_again() {
+    let chain = Chain::new();
+    let (mut sender, _dir) = sender("nonces-sender-reorged");
+    call(&mut sender, &chain).await.unwrap();
+    *chain.mined.lock().unwrap() = 0;
+    chain.receipts.lock().unwrap().clear();
+    assert!(!sender.tend(&chain, (AT, 0)).await.unwrap(), "its receipt is read again only once due");
+    tokio::time::advance(Duration::from_millis(u64::try_from(RESEND_MS).unwrap())).await;
+    assert!(sender.tend(&chain, (AT, 0)).await.unwrap(), "no receipt shows it mined any more");
+    assert_eq!(chain.taken.lock().unwrap().len(), 2, "sent again");
+    let Err(Failed::Unsent(e)) = call(&mut sender, &chain).await else { panic!("a held call") };
+    assert!(e.is::<Held>(), "{e:#}");
+}
+
+/// A transaction that may still be pending pages the sender's alert, once an episode, after it has held the sender
+/// back for ten minutes by block time. The alert resolves once the chain passes its nonce, and the first poll of a run
+/// resolves an episode that an earlier run left open.
+#[tokio::test]
+async fn a_long_hold_pages_the_senders_alert_until_the_chain_passes_the_nonce() {
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let chain = Chain::new();
+    let (mut sender, _dir) = sender("nonces-sender-held");
+    assert!(!sender.tend(&chain, (AT, 1_000)).await.unwrap());
+    assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "test_held", "an earlier run's episode");
+    *chain.unanswered.lock().unwrap() = 1;
+    let _ = call(&mut sender, &chain).await;
+    sender.tend(&chain, (AT, 1_000)).await.unwrap();
+    sender.tend(&chain, (AT, 1_599)).await.unwrap();
+    assert!(alerts.try_recv().is_err(), "held for less than ten minutes");
+    sender.tend(&chain, (AT, 1_600)).await.unwrap();
+    assert_eq!(alerts.try_recv().unwrap()["alert"], "test_held");
+    sender.tend(&chain, (AT, 1_700)).await.unwrap();
+    assert!(alerts.try_recv().is_err(), "once an episode");
+    chain.mine();
+    sender.tend(&chain, (AT, 1_800)).await.unwrap();
+    assert_eq!(resolved.try_recv().unwrap()["alert_resolved"], "test_held");
 }

@@ -119,7 +119,8 @@ impl<C: VoteChain> Voter<C> {
             Deployment { chain_id: account.chain_id(), contract: section.contract, account: Some(account.address) };
         let state = store.state(deployment)?;
         let catalog = store.catalog();
-        let sender = Sender::open(account, (&dir, NONCES), "the voter", (deployment.chain_id, section.contract))?;
+        let named = ("the voter", "vote_held");
+        let sender = Sender::open(account, (&dir, NONCES), named, (deployment.chain_id, section.contract))?;
         Ok(Self {
             chain,
             contract: section.contract,
@@ -173,8 +174,7 @@ impl<C: VoteChain> Voter<C> {
             self.escrow = Some(read(&self.chain, at, self.contract, escrowCall {}).await?);
         }
         // While a transaction the voter signed may still be pending, this poll sends nothing new (`Held`).
-        let held = self.sender.tend(&self.chain, at).await?;
-        if held {
+        if self.sender.tend(&self.chain, (at, time)).await? {
             debug!("a transaction the voter signed may still be pending: it sends nothing new this poll");
         }
         let count = read(&self.chain, at, self.contract, challengeCountCall {}).await?;
@@ -185,8 +185,7 @@ impl<C: VoteChain> Voter<C> {
             self.state.next = last + 1;
         }
         self.scan_copy().await;
-        let budget = if held { 0 } else { SENDS_PER_POLL };
-        let mut poll = Poll { at, time, sent: 0, budget, finalized: None };
+        let mut poll = Poll { at, time, sent: 0, budget: SENDS_PER_POLL, finalized: None };
         // One challenge that does not read holds up none of the others.
         for id in self.state.tracked.clone() {
             match self.follow(&mut poll, &terms, id).await {
@@ -243,8 +242,8 @@ impl<C: VoteChain> Voter<C> {
         Ok(())
     }
 
-    /// Returns whether `poll` may send another resolution, close or settlement. It may while its budget lasts and no
-    /// transaction the voter signed may still be pending.
+    /// Returns whether `poll` may send another resolution, close or settlement. The poll may while its budget lasts. It
+    /// may not while a transaction that the voter signed may still be pending.
     fn may_send(&self, poll: &Poll) -> bool {
         poll.budget > 0 && self.sender.pending().is_none()
     }
@@ -267,8 +266,9 @@ impl<C: VoteChain> Voter<C> {
         Ok(())
     }
 
-    /// `send`, to the contract `to`, through the voter's stored transactions (`Sender::call`). A call that went out takes
-    /// its nonce, landed, reverted or not landed yet, so the poll's next call is signed at the one after it.
+    /// `send`, to the contract `to`, through the voter's stored transactions (`Sender::call`). A call that landed or
+    /// reverted takes its nonce, and the poll's next call is signed above it. A call not seen to land may still be
+    /// pending, and it holds back every later call until the chain passes its nonce.
     /// Error cases:
     /// - as `Sender::call`'s, `Held` among them while a transaction the voter signed may still be pending
     async fn send_to(&mut self, poll: &mut Poll, to: Address, input: Bytes) -> anyhow::Result<()> {

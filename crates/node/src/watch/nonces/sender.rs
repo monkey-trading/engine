@@ -3,14 +3,25 @@
 //!
 //! Before the sender broadcasts a call, it stores the signed transaction on disk. It then waits for the transaction's
 //! receipt. A transaction that a receipt shows mined, landed or reverted, takes its nonce. Any other transaction may
-//! still be pending at its nonce, because its broadcast went unanswered or its receipt did not show in time. While
-//! such a transaction is stored, the sender signs nothing new (`Held`), so no call takes that nonce again. Each call is
-//! signed above the nonce of every stored transaction, as well as at or above the nonce mined at its agreed block.
+//! still be pending at its nonce. Its broadcast went unanswered, or its receipt did not show in time. While such a
+//! transaction is stored, the sender signs nothing new (`Held`), so no call takes that nonce again. Each call is
+//! signed above the nonce of every stored transaction. It is also signed at or above the nonce mined at its agreed
+//! block.
 //!
 //! At each poll (`Sender::tend`), the sender releases the transactions whose nonces the chain has passed. Every
-//! `RESEND_MS`, it sends again each stored transaction that no receipt shows mined. It signs the transaction again at
-//! higher fees once the chain's gas price has passed its fee cap. It also fills a gap below the stored nonces with
-//! transfers of nothing to itself.
+//! `RESEND_MS`, it reads each stored transaction's receipt again. It sends again each transaction that no receipt
+//! shows mined, a mined one whose receipt a reorganisation took away included. It signs a transaction again at higher
+//! fees once the chain's gas price has passed its fee cap. It also fills a gap below the stored nonces with transfers
+//! of nothing to itself. Once a transaction has held the sender back for `HELD_FOR`, it pages the alert that its caller
+//! names, until the chain passes the nonce.
+//!
+//! The quote challenger's checker sees to its own stored transactions (`quotes::checker::held`), and differs in two
+//! ways. It holds back new calls while any stored transaction's nonce is unpassed, a mined one included. This sender
+//! holds back only while a transaction may be pending, so one poll can send several calls. The checker also reads the
+//! balance before it fills a gap or raises fees. The availability chain gives no balance, so this sender sends
+//! regardless, and logs a provider's rejection of a transaction that the balance cannot pay.
+//!
+//! This module only sends. Each caller decides what a held call means for its own steps.
 
 use std::path::Path;
 use std::time::Duration;
@@ -28,12 +39,16 @@ use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
 use crate::watch::nonces::{Holds, Nonces, TRANSFER_GAS, Unsaved, raised, receipts};
 use crate::watch::prove::account::{Account, Gas, Sent};
 
+/// How long a transaction that may still be pending holds the sender back, by block time, before the sender pages its
+/// alert: ten minutes.
+const HELD_FOR: u64 = 600;
+
 /// A transaction that the sender signed, stored until the chain passes its nonce.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Pending {
     pub sent: Sent,
-    /// Whether a receipt that the providers agree on showed the transaction mined, landed or reverted. Such a
+    /// Whether a receipt that the providers agree on last showed the transaction mined, landed or reverted. Such a
     /// transaction holds back nothing, though it stays stored until the chain passes its nonce.
     #[serde(default)]
     pub mined: bool,
@@ -68,21 +83,31 @@ pub(crate) struct Sender {
     nonces: Nonces<Pending>,
     /// The start of the sender's clock, which `RESEND_MS` and a gap's wait count from.
     started: tokio::time::Instant,
+    /// The sender's name in its logs, and the alert that a long hold pages.
+    owner: &'static str,
+    alert: &'static str,
+    /// The nonce of the transaction that holds the sender back, and the block time when a poll first found it so.
+    held_since: Option<(u64, u64)>,
+    /// Whether the hold's alert is raised. It is `None` at a start, so the first poll resolves an episode that an
+    /// earlier run left open.
+    paged: Option<bool>,
 }
 
 impl Sender {
     /// Opens the sender of `account`, whose transactions `file` in the directory `dir` stores for the deployment of
-    /// chain `chain_id` and contract `contract`. `owner` names the sender in an error.
+    /// chain `chain_id` and contract `contract`. `owner` names the sender in its logs and errors, and `alert` is the
+    /// alert that a long hold pages.
     /// Error cases:
     /// - as `Nonces::open_file`'s
     pub(crate) fn open(
         account: Account,
         (dir, file): (&Path, &str),
-        owner: &str,
+        (owner, alert): (&'static str, &'static str),
         deployment: (u64, Address),
     ) -> anyhow::Result<Self> {
         let nonces = Nonces::open_file(dir, file, owner, deployment)?;
-        Ok(Self { account, nonces, started: tokio::time::Instant::now() })
+        let started = tokio::time::Instant::now();
+        Ok(Self { account, nonces, started, owner, alert, held_since: None, paged: None })
     }
 
     /// Returns the lowest nonce of a stored transaction that no receipt shows mined, `None` when there is none. While
@@ -91,46 +116,19 @@ impl Sender {
         self.nonces.kept().iter().filter(|pending| !pending.mined).map(|pending| pending.sent.nonce).min()
     }
 
-    /// Sees to the stored transactions at the agreed block `at`, as the module doc describes. Returns whether a stored
-    /// transaction may still be pending (`pending`). Releases every transaction that another account signed.
+    /// Sees to the stored transactions at the agreed block `at`, whose time is `time` in seconds, as the module doc
+    /// describes. Returns whether a stored transaction may still be pending (`pending`). Releases every transaction
+    /// that another account signed.
     /// Error cases:
     /// - The stored transactions cannot be saved (`Unsaved`).
-    pub(crate) async fn tend(&mut self, chain: &impl AvailabilityChain, at: BlockRef) -> anyhow::Result<bool> {
-        let account = self.account.address;
-        if self.nonces.account().is_some_and(|signer| signer != account) && !self.nonces.kept().is_empty() {
-            info!(signer = ?self.nonces.account(), %account, "the transactions another account signed hold back none");
-            self.nonces.release(u64::MAX)?;
-        }
-        if self.nonces.kept().is_empty() {
-            return Ok(false);
-        }
-        let mined = match chain.nonce(at, account).await {
-            Ok(mined) => mined,
-            Err(e) => {
-                warn!(%account, "whether the account's kept transactions hold a nonce cannot be read: {e:#}");
-                return Ok(self.pending().is_some());
-            }
-        };
-        self.nonces.release(mined)?;
-        let now_ms = self.now_ms();
-        self.nonces.saw_mined(mined, now_ms);
-        if !self.nonces.due(now_ms) {
-            return Ok(self.pending().is_some());
-        }
-        for nonce in self.nonces.gap(now_ms).into_iter().flatten() {
-            match self.fill(chain, nonce).await {
-                Err(e) if e.is::<Unsaved>() => return Err(e),
-                Err(e) => warn!(%account, nonce, "the nonce below the kept transactions is not filled: {e:#}"),
-                Ok(()) => {}
-            }
-        }
-        for pending in self.nonces.kept().to_vec() {
-            match self.tend_one(chain, pending).await {
-                Err(e) if e.is::<Unsaved>() => return Err(e),
-                Err(e) => warn!(%account, "a kept transaction is not seen to this poll: {e:#}"),
-                Ok(()) => {}
-            }
-        }
+    pub(crate) async fn tend(
+        &mut self,
+        chain: &impl AvailabilityChain,
+        (at, time): (BlockRef, u64),
+    ) -> anyhow::Result<bool> {
+        let tended = self.see_to(chain, at).await;
+        self.page_held(time);
+        tended?;
         Ok(self.pending().is_some())
     }
 
@@ -169,20 +167,99 @@ impl Sender {
         landed
     }
 
+    /// Releases, fills and sends again the stored transactions at the agreed block `at`, as the module doc describes.
+    /// `tend` then pages or resolves the alert.
+    /// Error cases:
+    /// - The stored transactions cannot be saved (`Unsaved`).
+    async fn see_to(&mut self, chain: &impl AvailabilityChain, at: BlockRef) -> anyhow::Result<()> {
+        let account = self.account.address;
+        let owner = self.owner;
+        if self.nonces.account().is_some_and(|signer| signer != account) && !self.nonces.kept().is_empty() {
+            info!(signer = ?self.nonces.account(), %account, "the transactions that another account of {owner} signed hold back none");
+            self.nonces.release(u64::MAX)?;
+        }
+        if self.nonces.kept().is_empty() {
+            return Ok(());
+        }
+        let mined = match chain.nonce(at, account).await {
+            Ok(mined) => mined,
+            Err(e) => {
+                warn!(%account, "whether the kept transactions of {owner} hold a nonce cannot be read: {e:#}");
+                return Ok(());
+            }
+        };
+        self.nonces.release(mined)?;
+        let now_ms = self.now_ms();
+        self.nonces.saw_mined(mined, now_ms);
+        if !self.nonces.due(now_ms) {
+            return Ok(());
+        }
+        for nonce in self.nonces.gap(now_ms).into_iter().flatten() {
+            match self.fill(chain, nonce).await {
+                Err(e) if e.is::<Unsaved>() => return Err(e),
+                Err(e) => {
+                    warn!(%account, nonce, "the nonce below the kept transactions of {owner} is not filled: {e:#}")
+                }
+                Ok(()) => {}
+            }
+        }
+        for pending in self.nonces.kept().to_vec() {
+            match self.tend_one(chain, pending).await {
+                Err(e) if e.is::<Unsaved>() => return Err(e),
+                Err(e) => warn!(%account, "a kept transaction of {owner} is not seen to this poll: {e:#}"),
+                Ok(()) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Pages the sender's alert once a transaction that may still be pending has held it back for `HELD_FOR` by block
+    /// time `time`, in seconds. Resolves it once none holds the sender back.
+    fn page_held(&mut self, time: u64) {
+        let (account, owner, alert) = (self.account.address, self.owner, self.alert);
+        let Some(nonce) = self.pending() else {
+            if self.paged.replace(false) != Some(false) {
+                info!(alert_resolved = alert, %account, "no transaction that {owner} signed holds back its calls");
+            }
+            self.held_since = None;
+            return;
+        };
+        let since = match self.held_since {
+            Some((held, since)) if held == nonce => since,
+            _ => time,
+        };
+        self.held_since = Some((nonce, since));
+        let held_for = time.saturating_sub(since);
+        if held_for >= HELD_FOR && self.paged.replace(true) != Some(true) {
+            warn!(
+                alert,
+                %account,
+                nonce,
+                "a transaction that {owner} signed has held back every new call for {held_for} s, since the chain has \
+                 not used its nonce {nonce}"
+            );
+        }
+    }
+
     /// Fills `nonce`, below every stored transaction, with a transfer of nothing to the account itself at the chain's
     /// fees. No stored transaction holds that nonce, and nothing sends again the transaction there that a
-    /// reorganisation undid, so the transfer takes its place. The transfer is stored before it is sent.
+    /// reorganisation undid. The transfer therefore takes its place. It is stored before it is sent.
     /// Error cases:
     /// - The fees or a transfer's estimate cannot be read.
     /// - The transfer cannot be stored (`Unsaved`).
     async fn fill(&mut self, chain: &impl AvailabilityChain, nonce: u64) -> anyhow::Result<()> {
-        let account = self.account.address;
+        let (account, owner) = (self.account.address, self.owner);
         let (price, priority) = chain.fees().await?;
         let estimate = chain.estimate(account, account, Bytes::new()).await?.context("a transfer the chain refuses")?;
         let gas = Gas::at(price, priority, TRANSFER_GAS.max(estimate.saturating_add(estimate / 4)));
         let sent = self.account.sign(nonce, gas, account, Bytes::new());
         let hash = sent.hash;
-        warn!(%account, nonce, %hash, "a nonce below the kept transactions that nothing holds is filled with a transfer of nothing");
+        warn!(
+            %account,
+            nonce,
+            %hash,
+            "a nonce below the kept transactions of {owner} that nothing holds is filled with a transfer of nothing"
+        );
         self.nonces.keep(account, Pending { sent: sent.clone(), mined: false })?;
         if let Err(e) = chain.send(&sent.raw).await {
             warn!(%account, nonce, %hash, "the transfer that fills a nonce did not go out: {e:#}");
@@ -190,19 +267,25 @@ impl Sender {
         Ok(())
     }
 
-    /// Sends the stored transaction `pending` again, unless a receipt shows it mined. Signs it again at higher fees
-    /// first once the chain's gas price has passed its fee cap. The replacement is stored before it is sent.
+    /// Reads the receipts of the stored transaction `pending` again, and sends it again unless a receipt shows it
+    /// mined. A transaction stored as mined whose receipt is gone, as after a reorganisation, may be pending again. It
+    /// is signed again at higher fees first once the chain's gas price has passed its fee cap. The replacement is
+    /// stored before it is sent.
     /// Error cases:
     /// - The fees cannot be read, or the transaction cannot be signed again.
     /// - The receipt's outcome or the replacement cannot be stored (`Unsaved`).
     async fn tend_one(&mut self, chain: &impl AvailabilityChain, pending: Pending) -> anyhow::Result<()> {
-        if pending.mined {
-            return Ok(());
-        }
-        let (account, hash, nonce) = (self.account.address, pending.sent.hash, pending.sent.nonce);
+        let (account, owner, hash, nonce) = (self.account.address, self.owner, pending.sent.hash, pending.sent.nonce);
         let hashes: Vec<_> = std::iter::once(hash).chain(pending.sent.superseded.iter().copied()).collect();
-        if receipts(chain, &hashes).await.0 {
-            return self.nonces.note(hash, |kept| kept.mined = true);
+        let mined = receipts(chain, &hashes).await.0;
+        if mined != pending.mined {
+            if !mined {
+                warn!(%account, nonce, %hash, "a kept transaction of {owner} shows no receipt any more: it may be pending again");
+            }
+            self.nonces.note(hash, |kept| kept.mined = mined)?;
+        }
+        if mined {
+            return Ok(());
         }
         let kept = Account::gas_of(&pending.sent)?;
         let fees = chain.fees().await?;
@@ -211,13 +294,19 @@ impl Sender {
         } else {
             let (max_fee, priority) = raised(kept, fees, kept.limit);
             let resigned = self.account.resign(&pending.sent, (max_fee, priority))?;
-            info!(%account, nonce, max_fee, "the chain's gas price has passed a kept transaction's fee cap: it is signed again at higher fees");
+            info!(
+                %account,
+                nonce,
+                max_fee,
+                "the chain's gas price has passed the fee cap of a kept transaction of {owner}: it is signed again at \
+                 higher fees"
+            );
             self.nonces.replace(hash, Pending { sent: resigned.clone(), mined: false })?;
             resigned
         };
-        info!(%account, nonce, hash = %out.hash, "a kept transaction is not mined yet: it is sent again");
+        info!(%account, nonce, hash = %out.hash, "a kept transaction of {owner} is not mined yet: it is sent again");
         if let Err(e) = chain.send(&out.raw).await {
-            warn!(%account, nonce, hash = %out.hash, "a kept transaction did not go out again: {e:#}");
+            warn!(%account, nonce, hash = %out.hash, "a kept transaction of {owner} did not go out again: {e:#}");
         }
         Ok(())
     }

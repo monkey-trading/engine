@@ -97,6 +97,10 @@ impl<C: VoteChain> Voter<C> {
             }
             Err(e) => return self.failed(Some(id), Step::Commit, &e),
         }
+        // A commitment held back by a pending transaction is not watched for its reveal, since it was never sent.
+        if self.sender.pending().is_some() {
+            return debug!(challenge = id, "the commitment waits for a transaction the voter signed to be mined");
+        }
         // Its reveal is watched, and kept so on disk, from before it is sent: a chain that stops reading, or a crash or
         // restart in an outage, still pages. A commitment that never lands drops the watch at the next poll's read.
         self.state.unrevealed.insert(id, Unrevealed::of(&challenge.opening, terms));

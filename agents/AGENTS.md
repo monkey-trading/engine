@@ -1501,10 +1501,8 @@ an index: load only the rule whose hint matches the current action.
   `production` build refuses. With `[quotes]`, it checks every venue quote in the log against its own record of the
   venue and against the venue's published history. The module docs of `watch/quotes/` give the rules. With
   `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its dev scenario is
-  `scripts/dev-watch-quotes.sh`. `watch/nonces.rs` stores each sender's signed transactions until the chain passes
-  their nonces: the quote challenger's in `nonces.json`, and through `watch/nonces/sender.rs` the availability
-  challenger's in `availability-nonces.json` and the voter's in `vote/nonces.json`. None signs a new call while one
-  may still be pending. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
+  `scripts/dev-watch-quotes.sh`. `watch/nonces.rs` stores each sender's signed transactions, and
+  `watch/nonces/sender.rs` sends the voter's and the availability challenger's calls through it. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
   in `sequencer/recovery_scale/watch_bench.rs`.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed

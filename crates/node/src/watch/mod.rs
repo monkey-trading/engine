@@ -160,7 +160,7 @@ async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metric
     }
     loop {
         watcher.step().await?;
-        watcher.availability().await;
+        watcher.availability().await?;
         watcher.quotes().await?;
         watcher.dispute().await;
     }

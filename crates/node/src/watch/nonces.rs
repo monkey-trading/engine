@@ -2,8 +2,9 @@
 //!
 //! The watcher's quote challenger, its availability challenger and the voter (`engine vote`) each send from an account
 //! of their own. Each saves every transaction that it signs to a file of its own before it stores the transaction in
-//! memory or sends it. A restart therefore never loses a nonce that a transaction may hold. Any failed save of the file
-//! is an error (`Unsaved`), and nothing is sent after one.
+//! memory or sends it. A restart therefore never loses a nonce that a transaction may hold. A failed save of the file
+//! is an error (`Unsaved`), and a transaction that could not be stored is never sent. The two challengers stop the
+//! watcher on a failed save. The voter's poll fails with `vote_failed`, and the poll after it tries again.
 //!
 //! # How transactions are released
 //!
@@ -54,7 +55,9 @@ pub(crate) trait Holds: Clone + std::fmt::Debug + PartialEq + Serialize + Deseri
 #[serde(deny_unknown_fields, bound = "S: Holds")]
 struct Kept<S> {
     chain_id: u64,
-    vault: Address,
+    /// The vault for the quote challenger, and the contract that the sender calls for the others.
+    #[serde(rename = "vault")]
+    contract: Address,
     /// The account that signed the stored transactions.
     account: Option<Address>,
     /// The signed transactions whose nonce the chain had not passed at the last read, in the order in which they were
@@ -63,14 +66,14 @@ struct Kept<S> {
 }
 
 impl<S> Kept<S> {
-    /// Returns an empty store for the deployment of chain `chain_id` and vault or contract `vault`.
-    fn empty((chain_id, vault): (u64, Address)) -> Self {
-        Self { chain_id, vault, account: None, sent: Vec::new() }
+    /// Returns an empty store for the deployment of chain `chain_id` and vault or contract `contract`.
+    fn empty((chain_id, contract): (u64, Address)) -> Self {
+        Self { chain_id, contract, account: None, sent: Vec::new() }
     }
 }
 
 /// A failed save of the stored transactions. A transaction that is not on disk could be lost at a restart while it
-/// holds its nonce, so nothing is sent after one.
+/// holds its nonce, so a transaction that could not be stored is never sent.
 #[derive(Debug)]
 pub(crate) struct Unsaved;
 
@@ -111,13 +114,13 @@ impl<S: Holds> Nonces<S> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Kept::empty((chain_id, vault)),
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
-        if (kept.chain_id, kept.vault) != (chain_id, vault) {
+        if (kept.chain_id, kept.contract) != (chain_id, vault) {
             anyhow::ensure!(
                 kept.sent.is_empty(),
                 "{} keeps {owner}'s transactions for {} on chain {}, which may still hold its nonces there: once that \
                  chain has passed them, move it aside to watch {vault}",
                 path.display(),
-                kept.vault,
+                kept.contract,
                 kept.chain_id
             );
             kept = Kept::empty((chain_id, vault));
