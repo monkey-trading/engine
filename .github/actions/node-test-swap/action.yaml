@@ -1,0 +1,59 @@
+name: Give a compile of engine-node's tests swap to spare
+description: >-
+  Grows the runner's swap in compressed memory (zram) to `swap-gib` before a job compiles engine-node's library tests.
+  Checking that crate's tests takes rustc about 15 to 17 GiB at its peak, before it generates any code, so neither
+  fewer build jobs nor a lower opt-level brings it under a standard runner's memory. That runner has about 15.6 GiB,
+  of which about 14.4 GiB is free, and 3 GiB of zram, so the compile passes only by swapping into zram. A job that
+  runs out of memory loses its runner, and the step's log with it. Swap on the runner's disk is no margin: a test job
+  given 13 GiB of it lost its runner. zram keeps the swapped pages in memory, compressed, so the action grows it
+  instead, keeping its compressor. It prints the memory and swap before and after. It leaves the swap as it is, with a warning, when the
+  runner has no zram device or the device already holds pages.
+inputs:
+  swap-gib:
+    description: The size of the zram device once the action has run, in GiB of pages before compression.
+    default: "12"
+runs:
+  using: composite
+  steps:
+    - name: Grow the runner's zram swap
+      shell: bash
+      env:
+        WANTED_GIB: ${{ inputs.swap-gib }}
+      run: |
+        set -euo pipefail
+        show() {
+          free -m
+          swapon --show
+        }
+        show
+        warn() {
+          echo "::warning::the runner's swap stays as it is: $1"
+        }
+        device=$(swapon --show=NAME --noheadings | grep -m 1 '^/dev/zram' || true)
+        if [[ -z "$device" ]]; then
+          warn "it has no zram device"
+          exit 0
+        fi
+        used=$(swapon --show=NAME,USED --bytes --noheadings | awk -v device="$device" '$1 == device { print $2 }')
+        if [[ "${used:-1}" != 0 ]]; then
+          warn "$device already holds ${used:-some} bytes"
+          exit 0
+        fi
+        block=/sys/block/${device#/dev/}
+        # The bracketed name is the compressor in use. A reset may restore the kernel's default, so it is set again.
+        algorithm=$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$block/comp_algorithm")
+        grown() {
+          # The device is empty, so turning it off moves no pages.
+          sudo swapoff "$device" && echo 1 | sudo tee "$block/reset" > /dev/null || return 1
+          if [[ -n "$algorithm" ]]; then
+            echo "$algorithm" | sudo tee "$block/comp_algorithm" > /dev/null || warn "$device keeps the default compressor"
+          fi
+          echo "${WANTED_GIB}G" | sudo tee "$block/disksize" > /dev/null && sudo mkswap "$device" > /dev/null \
+            && sudo swapon --priority 100 "$device"
+        }
+        if ! grown; then
+          warn "$device could not be grown"
+          # Whatever size the device was left at, it is turned on again if it is off.
+          swapon --show=NAME --noheadings | grep -qx "$device" || sudo swapon "$device" || true
+        fi
+        show
