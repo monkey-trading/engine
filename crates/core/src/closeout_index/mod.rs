@@ -307,6 +307,7 @@ impl Engine {
 
     /// Every account holding a market in `closing`, in account order.
     pub(crate) fn weekend_holders(&self, closing: &BTreeSet<MarketId>) -> Vec<AccountId> {
+        closing.iter().for_each(|market| self.require_decided(*market));
         let holders = &self.hot_indexes.as_ref().expect("apply builds derived indexes").holders;
         let accounts: BTreeSet<AccountId> =
             closing.iter().flat_map(|id| holders.get(id).into_iter().flatten().copied()).collect();

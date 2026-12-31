@@ -15,7 +15,7 @@ use crate::merkle::{
 };
 use crate::notes::NOTES_MARKET;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
-use crate::types::{AccountId, Millis};
+use crate::types::{AccountId, MarketId, Millis};
 use crate::witness::classes::{Class, collection_kind};
 use crate::witness::filled::GivenFilled;
 use crate::witness::view::Keep;
@@ -77,6 +77,7 @@ impl<'a> Builder<'a> {
         let named = keep.entries.iter().filter(|(_, kind, _)| *kind != crate::account::EntryKind::Order);
         let named: Vec<u32> = named.filter_map(|(_, _, key)| u32::try_from(*key).ok()).collect();
         keep.markets.extend(named);
+        keep.markets.extend(keep.decided.iter().copied());
         // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes: those of the levels
         // given, each at a market given.
         let mut entries = std::collections::BTreeMap::new();
@@ -207,14 +208,18 @@ impl<'a> Builder<'a> {
     /// Adds to `keep` what a trial read that would end a step whose witness gave the account in part. The trial gave
     /// each account in `whole` whole, and records of any other account are ignored.
     ///
-    /// - A read of one entry gives that entry.
+    /// - A read of one entry gives that entry. For a position, bet, open time or levels, `witness::entries` then gives
+    ///   every kind of the account's entries at its market.
     /// - A read of every entry of a kind gives the whole account.
     /// - A read of an account's pending markouts gives all of them.
     /// - A read of a market's resting orders gives every account's orders.
+    /// - A query of an index built from the accounts decides every account's entries at the query's market
+    ///   (`hot_indexes::decided`).
     fn name_reads(&self, keep: &mut Keep, whole: &BTreeSet<AccountId>, reads: Vec<ProbedRead>) {
         for read in reads {
             match read {
-                (None, ..) => keep.orders_whole = true,
+                (None, _, Some(market)) => keep.decided.extend(MarketId::try_from(market).ok()),
+                (None, _, None) => keep.orders_whole = true,
                 (Some(account), ..) if !whole.contains(&account) => {}
                 (Some(account), EntryKind::Markout, _) => keep.markouts.extend(self.engine.markouts_of(account)),
                 (Some(account), kind, Some(key)) => drop(keep.entries.insert((account, kind, key))),

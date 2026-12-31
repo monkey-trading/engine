@@ -129,9 +129,9 @@ impl Engine {
     /// market, or of a market whose weekend gap starts, from the holders index.
     pub(crate) fn next_holder(&mut self, site: &Site, after: Option<AccountId>) -> Option<AccountId> {
         self.ensure_hot_indexes();
-        // The holders index takes each market's holders from the accounts given, whose entries at a market a step's
-        // witness gives are each decided only where it gives the market (`witness::entries`): a walk reads the markets
-        // it walks the holders of, so the witness gives them, and a step whose witness left one out ends here.
+        // The holders index takes each market's holders from the accounts given. A walk of a market's holders reads
+        // the market, so the witness gives it, and first checks that every account given in part has its entries
+        // there given or proven absent (`Engine::require_decided`).
         // A walk of every holder reads no market, so its witness need give none. An account that the witness gives in
         // part can still have positions that the witness left out, and the account's leaf counts them. The walk
         // therefore also visits each account in `HotIndexes::positions_left_out`. That set is empty in the live engine,
@@ -143,6 +143,7 @@ impl Engine {
         };
         for market in &walked {
             let _ = self.markets.get(market);
+            self.require_decided(*market);
         }
         let indexes = self.hot_indexes.as_ref().expect("built above");
         let from = after.map_or(Bound::Unbounded, Bound::Excluded);

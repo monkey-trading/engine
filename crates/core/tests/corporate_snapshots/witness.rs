@@ -1,9 +1,13 @@
-//! A step's witness gives each holding of a corporate action a walk reads (`witness`): every unit of a session that
-//! captures a dividend's and a split's holders together, one holder a unit, then pays the dividend and applies the
-//! split at one open, each walking the holdings one a unit and the split checking and scaling a fill's markout still
-//! pending, proves from its witness, and one that leaves out the holding its unit walks is refused; each unit of
-//! `V118`'s activation splitting a snapshot proves from its witness too; and the witness the builder gives at once
-//! reaches every holding a unit writes or removes by key.
+//! A step's witness gives each holding of a corporate action that a unit reads as it goes through the holdings
+//! (`witness`).
+//!
+//! A session captures a dividend's and a split's holders together, one holder per unit. It then pays the dividend and
+//! applies the split at one open, each going through the holdings one per unit. The split also checks and scales a
+//! fill's markout that is still pending. Every unit of the session proves from its witness. A witness that leaves out
+//! the holding its unit reads is rejected. A witness that leaves a holder's position undecided ends the step.
+//!
+//! Each unit of `V118`'s activation that splits a snapshot also proves from its witness. The first witness the builder
+//! gives, before any retry adds a key, reaches every holding that a unit writes or removes by key.
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -39,7 +43,10 @@ fn a_payment_and_a_split_prove_from_witnesses_that_give_each_holding_they_walk()
     tick(&mut h, next_ex_open());
     assert!(h.engine.corporate_actions().is_empty());
     let (mut walked, mut refused, mut markouts, mut reached) = (BTreeSet::new(), 0, 0, 0);
+    let mut undecided = BTreeSet::new();
     let proved = prove_log(&h.log, |unit| {
+        // A capture and a split walk the market's holders, an index built from the accounts given.
+        undecided.extend(crate::common::forge::undecided_forgeries(unit));
         reached += reaches_holdings(unit);
         let reads = &unit.outcome.report.reads.reads;
         markouts += usize::from(reads.iter().any(|read| read.collection == "markouts" && read.mode == ReadMode::Key));
@@ -59,6 +66,7 @@ fn a_payment_and_a_split_prove_from_witnesses_that_give_each_holding_they_walk()
     assert!(proved.sparse > 0 && refused >= 9, "{refused} refused: {proved:?}");
     // Each action's three holders written at the capture and taken at the open.
     assert_eq!(reached, 12, "holdings written or removed by key");
+    assert!(undecided.contains(&AAPL), "a walk of AAPL's holders with a holder's position undecided: {undecided:?}");
 }
 
 #[test]
@@ -72,7 +80,10 @@ fn each_unit_of_the_activation_s_split_proves_from_its_witness() {
     let activation = h.log.last().expect("the activation").seq;
     tick(&mut h, ex_open());
     let (mut walked, mut moved, mut missed) = (0, 0, 0);
+    let mut undecided = BTreeSet::new();
     let proved = prove_log(&h.log, |unit| {
+        // Before `V118` a capture writes its snapshot from the market's holders index.
+        undecided.extend(crate::common::forge::undecided_forgeries(unit));
         if unit.input.sequenced().seq == activation && unit.outcome.report.phase == Phase::Early {
             walked += 1;
             moved += reaches_holdings(unit);
@@ -82,6 +93,7 @@ fn each_unit_of_the_activation_s_split_proves_from_its_witness() {
     });
     // The activation's own unit, then one a holder, each writing that holder's leaf.
     assert_eq!((walked, moved, proved.activation), (4, 3, 0), "{proved:?}");
+    assert!(undecided.contains(&AAPL), "a capture under V117 with a holder's position undecided: {undecided:?}");
     // A builder that left the keys out would leave some off the part's paths, so the check above can see it.
     assert!(missed > 0, "every split's holding is reached without the keys the builder collects");
 }

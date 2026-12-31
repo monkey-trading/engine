@@ -307,6 +307,7 @@ impl Engine {
         if UNCACHED_LEVELS.get() {
             return !self.uncached_holders(market).is_empty();
         }
+        self.require_decided(market);
         let index = &self.hot_indexes.as_ref().expect("built above").levels;
         // The test reads the account of the market's first holder, so a micro-step's witness, which names every
         // account a step reads, names one (`witness`).
@@ -329,6 +330,7 @@ impl Engine {
         if UNCACHED_LEVELS.get() {
             return self.uncached_holders(market);
         }
+        self.require_decided(market);
         let index = &self.hot_indexes.as_ref().expect("built above").levels;
         let mut accounts = index.markets.get(&market).map(|levels| levels.reached(mid)).unwrap_or_default();
         if self.protocol_version >= ProtocolVersion::V96 {
@@ -339,3 +341,6 @@ impl Engine {
         accounts
     }
 }
+
+#[cfg(test)]
+mod decided_tests;
