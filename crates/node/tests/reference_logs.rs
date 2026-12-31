@@ -73,9 +73,9 @@ fn every_node_reference_log_replays_with_its_events() {
                     assert_eq!((checkpoint.signature.as_str(), checkpoint.signer.as_str()), ("0x", "0x"));
                     checkpoints += 1;
                 }
-                // The reference logs predate the log's journal entries and hold none.
-                LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {
-                    panic!("{}: a journal entry", path.display())
+                // The reference logs predate the log's journal entries and rebuilt links, and hold none.
+                LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {
+                    panic!("{}: a journal entry or a rebuilt link", path.display())
                 }
             }
             Ok(())

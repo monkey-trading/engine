@@ -61,19 +61,19 @@ impl Interval {
 }
 
 /// The checkpoint the log in `dir` holds at `seq`, with its interval's points; `None` when the log holds no v3
-/// checkpoint entry at `seq`.
+/// checkpoint at `seq`, as an entry there or as a rebuilt link after it.
 /// Error cases:
 /// - the log cannot be read, or holds no checkpoint entry to start the walk from that is local
 /// - the walk's prefix or points root differs from what the checkpoint entry signs
 pub(crate) fn interval(dir: &Path, manifest: &watch::Receiver<Manifest>, seq: u64) -> anyhow::Result<Option<Interval>> {
-    let Some((parent, v3)) = checkpoint_at(dir, manifest, seq)? else { return Ok(None) };
+    let Some((parent, v3, link)) = checkpoint_at(dir, manifest, seq)? else { return Ok(None) };
     let start = start_for(dir, manifest, parent)?;
     let from = match start {
         Start::Genesis => Offset::start_of(0),
         Start::Checkpoint { seq, .. } => Offset::start_of(seq),
     };
     let reader = LogReader::open(dir, from, manifest.clone()).context("reading the log for the checkpoint's points")?;
-    walk(entries(reader), start, (seq, parent, v3)).map(Some)
+    walk(entries(reader), start, (seq, parent, v3), link).map(Some)
 }
 
 /// The entries of `interval`'s range from point `index`, read from the log in `dir`.
@@ -160,7 +160,8 @@ pub(crate) fn first_missing(
 
 /// Walks `entries`, which begin at `start`, to the checkpoint `target` names: its seq, its parent and the v3 fields
 /// its entry signs. Every command extends the prefix and counts towards the next point, and every checkpoint entry
-/// is a point, as the sequencer counts them.
+/// is a point, as the sequencer counts them. A rebuilt link, `link`, which the log holds after the commands since its
+/// seq, stands right after its command.
 /// Error cases:
 /// - an entry cannot be read or encoded, the walk ends before the checkpoint, or its prefix or points root differs
 ///   from the entry's
@@ -168,6 +169,7 @@ pub(crate) fn walk(
     entries: impl Iterator<Item = anyhow::Result<(Offset, LogEntry)>>,
     start: Start,
     (seq, parent, v3): (u64, CheckpointParent, CheckpointV3),
+    link: bool,
 ) -> anyhow::Result<Interval> {
     let (mut points, mut prefix, after) = match start {
         Start::Genesis => (Points::from_start(), B256::ZERO, None),
@@ -190,17 +192,13 @@ pub(crate) fn walk(
                 if parent.has_checkpoint && at == parent.seq {
                     at_parent = Some(prefix);
                 }
+                if link && at == seq {
+                    return interval_at(&points, (seq, parent, v3), prefix, at_parent);
+                }
             }
             LogEntry::Checkpoint(checkpoint) if after.is_none_or(|after| offset.seq > after) => {
-                if checkpoint.seq == seq {
-                    ensure!(prefix == v3.prefix, "the walk's prefix at the checkpoint differs from the one it signs");
-                    let found =
-                        points.of(parent, seq, prefix, |at| (at == parent.seq).then_some(at_parent).flatten())?;
-                    ensure!(
-                        crate::log::points::root(&found) == v3.points,
-                        "the walk's points root differs from the one the checkpoint signs"
-                    );
-                    return Ok(Interval { seq, parent, v3, points: found });
+                if checkpoint.seq == seq && !link {
+                    return interval_at(&points, (seq, parent, v3), prefix, at_parent);
                 }
                 points.checkpoint(checkpoint.seq, prefix);
             }
@@ -210,26 +208,47 @@ pub(crate) fn walk(
     bail!("the log ends before the checkpoint at seq {seq}")
 }
 
-/// The checkpoint entry's parent and v3 fields at `seq`, if the log holds a v3 one there.
+/// The interval of the checkpoint `(seq, parent, v3)` from the points a walk holds where it stands, at the checkpoint's
+/// seq with the prefix `prefix`, `at_parent` being the prefix the walk passed at the parent's seq.
+/// Error cases:
+/// - the prefix or the points root differs from the checkpoint's, or the points are not held
+fn interval_at(
+    points: &Points,
+    (seq, parent, v3): (u64, CheckpointParent, CheckpointV3),
+    prefix: B256,
+    at_parent: Option<B256>,
+) -> anyhow::Result<Interval> {
+    ensure!(prefix == v3.prefix, "the walk's prefix at the checkpoint differs from the one it signs");
+    let found = points.of(parent, seq, prefix, |at| (at == parent.seq).then_some(at_parent).flatten())?;
+    ensure!(
+        crate::log::points::root(&found) == v3.points,
+        "the walk's points root differs from the one the checkpoint signs"
+    );
+    Ok(Interval { seq, parent, v3, points: found })
+}
+
+/// The parent and v3 fields of the checkpoint at `seq`, if the log holds a v3 one: its entry there, or else a
+/// rebuilt link at `seq`, which the log holds later, where the gate took it (`true`).
 /// Error cases:
 /// - the log cannot be read
 fn checkpoint_at(
     dir: &Path,
     manifest: &watch::Receiver<Manifest>,
     seq: u64,
-) -> anyhow::Result<Option<(CheckpointParent, CheckpointV3)>> {
+) -> anyhow::Result<Option<(CheckpointParent, CheckpointV3, bool)>> {
     let reader = LogReader::open(dir, Offset::start_of(seq), manifest.clone())?;
+    let fields = |checkpoint: crate::log::Checkpoint, link: bool| {
+        let parent = checkpoint.parent.unwrap_or(CheckpointParent { has_checkpoint: false, seq: 0, root: B256::ZERO });
+        checkpoint.v3.map(|v3| (parent, v3, link))
+    };
     for entry in entries(reader) {
         let (offset, entry) = entry?;
-        if offset.seq > seq {
-            break;
-        }
-        if let LogEntry::Checkpoint(checkpoint) = entry
-            && checkpoint.seq == seq
-        {
-            let parent =
-                checkpoint.parent.unwrap_or(CheckpointParent { has_checkpoint: false, seq: 0, root: B256::ZERO });
-            return Ok(checkpoint.v3.map(|v3| (parent, v3)));
+        match entry {
+            LogEntry::Checkpoint(checkpoint) if offset.seq == seq && checkpoint.seq == seq => {
+                return Ok(fields(checkpoint, false));
+            }
+            LogEntry::Link(link) if link.0.checkpoint.seq == seq => return Ok(fields(link.0.checkpoint, true)),
+            _ => {}
         }
     }
     Ok(None)

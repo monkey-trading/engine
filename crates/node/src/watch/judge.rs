@@ -43,6 +43,7 @@ pub(super) enum Open {
     Fields(Judged, &'static str),
     /// A posted checkpoint whose entry a gap the copy took from chain lacks, and the gap's first and last seq.
     Unauthenticated(Judged, u64, u64),
+    Rebuilt(Judged),
     /// The replay refused the operator's log.
     Refused,
 }
@@ -57,6 +58,9 @@ enum Fields {
     /// The copy's gap from the first to the last seq lacks the entry: what the replica holds matches, and the fields
     /// only an entry stands for are unchecked.
     Unauthenticated(u64, u64),
+    /// The log holds the checkpoint as a rebuilt link, logged after its seq: every field matches the link, and its
+    /// root and inputs digest are the link's own, which the copy could not check at a seq it had passed.
+    Rebuilt,
 }
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
@@ -82,6 +86,15 @@ fn fields(
     if let Some(entry) = replica.verified_checkpoint(seq) {
         return match stored.check(entry) {
             Ok(()) => Fields::Match,
+            Err(e) => {
+                let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
+                Fields::Differ(field, format!("{e:#}"))
+            }
+        };
+    }
+    if let Some(link) = replica.rebuilt_link(seq) {
+        return match stored.check(link) {
+            Ok(()) => Fields::Rebuilt,
             Err(e) => {
                 let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
                 Fields::Differ(field, format!("{e:#}"))
@@ -194,6 +207,18 @@ impl<C: WatchChain> Watcher<'_, C> {
                         // passing its window changes neither the field nor the verdict.
                         follower.keep_link_present(seq);
                         open.insert(Open::Fields(what, field));
+                    }
+                    (Verdict::Matches, Some(Fields::Rebuilt)) => {
+                        warn!(
+                            alert = "watch_checkpoint_unauthenticated", seq, posted_root = %root,
+                            "the log holds the checkpoint at seq {seq} as a rebuilt link, logged after the copy had \
+                             passed its seq: its fields match the link, and its root and inputs digest are unchecked"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        if !self.reread.contains(posting) {
+                            self.reread.push_back(*posting);
+                        }
+                        open.insert(Open::Rebuilt(what));
                     }
                     (Verdict::Matches, Some(Fields::Unauthenticated(first, last))) => {
                         warn!(
@@ -364,7 +389,11 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Unauthenticated(Judged::Checkpoint(seq, root), first, last) => {
                     info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, gap_first = *first, gap_last = *last, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
                 }
+                Open::Rebuilt(Judged::Checkpoint(seq, root)) => {
+                    info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
+                }
                 Open::Unchecked(Judged::Checkpoint(..))
+                | Open::Rebuilt(Judged::Head(..))
                 | Open::Forged(Judged::Checkpoint(..))
                 | Open::Fields(Judged::Head(..), _)
                 | Open::Unauthenticated(Judged::Head(..), ..)

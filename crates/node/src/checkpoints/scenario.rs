@@ -349,7 +349,7 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
             LogEntry::Command(command) => command.sequenced.seq < posted_seq,
             LogEntry::Checkpoint(cp) => cp.seq < posted_seq,
             LogEntry::Pq(seal) => seal.seq < posted_seq,
-            LogEntry::Withdrawal(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => true,
+            LogEntry::Withdrawal(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => true,
         })
         .cloned()
         .collect();

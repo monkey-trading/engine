@@ -10,7 +10,8 @@
 //! chain, or one before the anchor, was dropped as dead, and so are those over it. The gate writes the first
 //! checkpoint after a move at once, covering fewer commands than the cap (`Chains::marker_due`); one it could not
 //! write before an interval closed leaves the move reading as a fallback link, which a restart then resumes beside
-//! the chain it left, a case #2192's rebuild closes.
+//! the chain it left, a case the gate's rebuild of the missing links closes (`checkpoints::rebuild`). A rebuilt link
+//! the log holds is outstanding work as a checkpoint entry is (`replay::links`).
 
 use anyhow::ensure;
 use engine_core::types::AccountId;

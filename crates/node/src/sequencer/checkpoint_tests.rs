@@ -363,6 +363,8 @@ mod hold_back;
 
 mod interval;
 
+mod rebuild;
+
 mod fallback;
 
 mod backlog_alert;

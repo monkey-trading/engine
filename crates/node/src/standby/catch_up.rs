@@ -138,14 +138,15 @@ pub(super) fn take_into(
     Ok(copied.head())
 }
 
-/// Whether `entry`, if a checkpoint or a withdrawal, is signed by one of `signers` in `domain`; a command's seal is
+/// Whether `entry`, if a checkpoint, a rebuilt link or a withdrawal, is signed by one of `signers` in `domain`; a command's seal is
 /// the chain's to check.
 /// Error cases:
 /// - a checkpoint's signature does not verify or is by a key `signers` does not hold, or a withdrawal's by none of them
 fn signed_by(entry: &LogEntry, domain: CheckpointDomain, signers: &BTreeSet<AccountId>) -> anyhow::Result<()> {
     match entry {
         LogEntry::Command(_) => Ok(()),
-        LogEntry::Checkpoint(checkpoint) => {
+        LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry(crate::checkpoints::Work { checkpoint, .. })) => {
             crate::checkpoints::signature::verify_domain(checkpoint, domain)?;
             let signer: AccountId = checkpoint.signer.parse().context("the checkpoint's signer")?;
             anyhow::ensure!(

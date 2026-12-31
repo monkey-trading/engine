@@ -41,7 +41,7 @@ impl LogWriter {
             LogEntry::Command(command) => Appended::Command(command.sequenced.seq),
             LogEntry::Checkpoint(checkpoint) => Appended::Checkpoint(checkpoint),
             LogEntry::Mac(_) => Appended::Mac,
-            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => Appended::Other,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) | LogEntry::Link(_) => Appended::Other,
         };
         self.append_line(appended, &line)
     }

@@ -13,7 +13,7 @@ fn a_walk_from_the_start_gives_the_points_the_sequencer_signs() {
     let mut log = Log::default();
     log.commands(0..2500, 0);
     let entries = log.checkpoint(2499, None);
-    let interval = walk(ok(entries), Start::Genesis, log.target(2499, None)).unwrap();
+    let interval = walk(ok(entries), Start::Genesis, log.target(2499, None), false).unwrap();
     assert_eq!(seqs(&interval.points), [0, 999, 1999, 2499]);
     assert_eq!(interval.points[0].prefix, B256::ZERO, "the first point is the prefix before any command");
     assert_eq!(interval.range(0), Some((0, 999)), "the first range starts at seq zero");
@@ -33,7 +33,7 @@ fn a_walk_from_the_parents_entry_counts_from_it_and_a_large_entry_places_a_point
     let parent = Some(10);
     let entries = log.checkpoint(1500, parent);
     let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
-    let interval = walk(ok(entries), start, log.target(1500, parent)).unwrap();
+    let interval = walk(ok(entries), start, log.target(1500, parent), false).unwrap();
     assert_eq!(seqs(&interval.points), [10, 20, 1020, 1500]);
 }
 
@@ -48,7 +48,7 @@ fn an_unheld_parent_takes_the_prefix_at_its_seq_and_the_counter_from_before_it()
     let parent = Some(600);
     let entries = log.checkpoint(1700, parent);
     let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
-    let interval = walk(ok(entries), start, log.target(1700, parent)).unwrap();
+    let interval = walk(ok(entries), start, log.target(1700, parent), false).unwrap();
     assert_eq!(seqs(&interval.points), [600, 1010, 1700]);
     assert_eq!(interval.points[0].prefix, log.prefix(600));
 }
@@ -61,13 +61,13 @@ fn a_walk_that_does_not_reach_the_signed_prefix_or_root_is_refused() {
     let entries = log.checkpoint(29, None);
     let (seq, parent, mut v3) = log.target(29, None);
     v3.points = B256::from([9; 32]);
-    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3), false).unwrap_err();
     assert!(error.to_string().contains("points root"), "{error:#}");
     let (seq, parent, mut v3) = log.target(29, None);
     v3.prefix = B256::from([9; 32]);
-    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3), false).unwrap_err();
     assert!(error.to_string().contains("prefix"), "{error:#}");
-    let error = walk(ok(entries[..20].to_vec()), Start::Genesis, log.target(29, None)).unwrap_err();
+    let error = walk(ok(entries[..20].to_vec()), Start::Genesis, log.target(29, None), false).unwrap_err();
     assert!(error.to_string().contains("ends before"), "{error:#}");
 }
 

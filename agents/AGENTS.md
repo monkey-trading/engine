@@ -1197,10 +1197,18 @@ an index: load only the rule whose hint matches the current action.
   reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
   checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
   taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
-  edge proved, `Replay::hold_to_cap`); the limits #2192 and #2057 close are in `interval.rs`,
-  and the fallback chain's two that #2192 closes, a second checkpoint covering fewer commands than the cap leaving it
-  behind for good and a move onto it that an interval closes before its next checkpoint reading as a fallback link at
-  a restart, in `chains.rs` and `recovery/chains.rs`,
+  edge proved, `Replay::hold_to_cap`); the limit #2057 closes is in `interval.rs`; from #2192 a checkpoint that would
+  pass the cap over the gate's parent and the fallback chain's tip waits under Warning `interval_links_rebuilding`
+  while a thread of its own replays the log from the newest daily snapshot this key signed at or before the parent,
+  or from the start, to the parent's root and, at the attempt's seq, the sequencer's prefix, taking a link every cap
+  after the parent (`sequencer/replay/links.rs`), the gate signing each over the one before, logging each as a `link` entry
+  (`LogEntry::Link`) after the commands since its seq and posting it once durable, and the next checkpoint due at once
+  over the last (`sequencer/checkpoints/rebuild.rs`, Critical `interval_links_rebuild_failed` and a minute's wait for
+  a failed one, the worker taking a checkpoint past the cap as refused for good); every replay checks a link's
+  signature and, while it holds them, its prefix and root, keeps its prefix for the next checkpoint's points and a
+  recovery takes it as outstanding work (`Replay::apply_link`), the availability responder answers a link's range
+  from its entry (`availability/range.rs`), and a watcher warns `watch_checkpoint_unauthenticated` for a posted link
+  (`watch/judge.rs`),
   from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
@@ -2861,7 +2869,10 @@ an index: load only the rule whose hint matches the current action.
   with a 60 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
   one past the cap refused until its checkpoint is no longer young and then paid, each refusal read as of a mined block
   from the authorization's issue time, the payouts read's times checked
-  against the store (`withdrawal_scenario/window.rs`), and guardian
+  against the store (`withdrawal_scenario/window.rs`), a node on a store capped at eight commands stopped between an
+  interval's last command and its checkpoint entry, whose restart withholds its checkpoints past the cap, then
+  rebuilds, logs and posts the missing link and pays a withdrawal approved before the stop
+  (`withdrawal_scenario/interval_links.rs`), and guardian
   pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
   which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the

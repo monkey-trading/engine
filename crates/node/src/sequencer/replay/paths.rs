@@ -243,7 +243,7 @@ fn sealed_after_in_segment(dir: &Path) -> BTreeSet<u64> {
                 LogEntry::Checkpoint(checkpoint) => after = Some(checkpoint.seq),
                 LogEntry::Signer(_) => after = None,
                 LogEntry::Pq(_) => sealed.extend(after.take()),
-                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) => {}
+                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) | LogEntry::Link(_) => {}
             }
         }
     }

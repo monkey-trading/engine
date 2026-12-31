@@ -96,7 +96,15 @@ pub enum LogEntry {
     Mac(JournalMac),
     /// A signer's ML-DSA-65 public key (`journal`).
     Signer(SignerKey),
+    /// A checkpoint at an earlier seq that the chain lacked, rebuilt from the log and logged where the gate took it
+    /// (`sequencer::checkpoints::rebuild`): the signed checkpoint and the custody work at its seq.
+    Link(LinkEntry),
 }
+
+/// A rebuilt interval link as the log holds it: the signed checkpoint and the custody work at its seq.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LinkEntry(pub(crate) crate::checkpoints::Work);
 
 /// A sequenced command and the events applying it produced.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

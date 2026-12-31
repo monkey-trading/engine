@@ -27,6 +27,10 @@ pub(super) struct Rooted {
     /// that lands after its seq was released is still judged on them.
     pub(super) entry_inputs: BTreeMap<u64, B256>,
     pub(super) entry_counters: BTreeMap<u64, Counters>,
+    /// Each rebuilt link the log holds, by its seq and without its signatures, kept for good as `entries` is. The
+    /// replay checked its signature and, where it still held them, its prefix, but not its root: the log holds it
+    /// after the replay passed its seq.
+    pub(super) links: BTreeMap<u64, crate::log::Checkpoint>,
 }
 
 impl LiveReplay {
@@ -120,6 +124,11 @@ impl LiveReplay {
         let entry = self.rooted.entry_counters.get(&seq).copied();
         let taken = entry.or_else(|| self.rooted.taken_counters.get(&seq).copied());
         taken.or_else(|| self.replay.proved(seq).map(|proved| proved.counters))
+    }
+
+    /// The rebuilt link the log holds at `seq`, without its signatures (`LogEntry::Link`).
+    pub(crate) fn rebuilt_link(&self, seq: u64) -> Option<&crate::log::Checkpoint> {
+        self.rooted.links.get(&seq)
     }
 
     /// The first v3 checkpoint entry the replica verified at `seq`, without its signatures.

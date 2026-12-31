@@ -79,6 +79,8 @@ pub(super) struct Gate {
     pub unqueued: std::collections::VecDeque<Work>,
     /// The main chain's safe point and the fallback chain beside it (`chains`).
     pub chains: chains::Chains,
+    /// The interval links the chain lacks, while they are rebuilt and posted (`rebuild`).
+    pub links: rebuild::Links,
 }
 
 /// Why signing is withheld. Each is its own alert episode, keyed by the cause alone: the sequence
@@ -167,6 +169,7 @@ impl Gate {
             times: Default::default(),
             inputs_held: None,
             max_interval: None,
+            links: rebuild::Links::default(),
             unqueued: Default::default(),
             chains: chains::Chains::new(parent),
         }
@@ -252,7 +255,7 @@ impl Sequencer {
     /// the worker what waits in the gate while its queue has room. A held attempt still runs the gate's
     /// withholding checks, so their alerts and the handover's `signing` view stay current; one that
     /// withholds the checkpoint closing an interval leaves the next over the same parent past the
-    /// store's cap (`interval`, #2192). A fallback link and the checkpoint after a move onto another
+    /// store's cap (`interval`), until the gate rebuilds the missing links (`rebuild`). A fallback link and the checkpoint after a move onto another
     /// parent are not held either (`chains`). While a detected log rollback freezes sequencing, every
     /// checkpoint path — scheduled, approval-driven, required — is a logged no-op: what a checkpoint
     /// would attest must not stand as healthy history.
@@ -286,6 +289,17 @@ impl Sequencer {
         let closes_interval = self.gate.as_ref().is_some_and(|gate| gate.closes_interval(seq));
         let fallback = !closes_interval && self.gate.as_ref().is_some_and(|gate| gate.fallback_due(seq));
         let marker = self.gate.as_ref().is_some_and(|gate| gate.chains.marker_due);
+        #[cfg(test)]
+        {
+            use crate::sequencer::withdrawal_scenario::{checkpoints_withheld, hold_before_interval_checkpoint};
+            if closes_interval && crate::sequencer::withdrawal_scenario::interval_armed() {
+                self.flush()?;
+                hold_before_interval_checkpoint(seq)?;
+            }
+            if checkpoints_withheld() {
+                return Ok(());
+            }
+        }
         let paced = paced && !closes_interval && !fallback && !marker;
         if let Some(gate) = &mut self.gate {
             // The vault accepts no checkpoint until a signer is installed, and the one signed then
@@ -342,6 +356,11 @@ impl Sequencer {
         if let Some(gate) = &mut self.gate
             && gate.hold_for_inputs(seq, hold, now)
         {
+            return Ok(());
+        }
+        // A checkpoint past the store's cap over every chain waits for the interval links the chain lacks (`rebuild`),
+        // which are signed only where a checkpoint could be.
+        if self.waits_for_links(seq)? {
             return Ok(());
         }
         if paced
@@ -485,6 +504,7 @@ mod hold_back;
 mod inputs;
 mod interval;
 pub(super) mod publish;
+pub(in crate::sequencer) mod rebuild;
 mod sign;
 mod status;
 mod supersede;

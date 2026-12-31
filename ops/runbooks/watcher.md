@@ -1147,6 +1147,15 @@ The copy has passed the `seq`, so it cannot take the entry any more. The watcher
 record of each warned checkpoint again in turn, within each poll's reads. The alert resolves once a
 read shows that the vault no longer holds the checkpoint.
 
+An alert that names no gap is for a rebuilt link. The trading server wrote no checkpoint at the end
+of an interval. It later rebuilt one there from its log, and logged it as a `link` entry after the
+instructions that follow it. Every field that the vault stores matches that entry.
+
+The copy had passed the `seq` before it read the entry, so the root and the inputs digest are
+unchecked. A replay dispute over the link's interval still decides its root. No action is needed.
+
+For a gap:
+
 1. Find the file of the segment that the operator's manifest lists for the `seq`:
 
    ```shell

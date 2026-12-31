@@ -1,0 +1,113 @@
+//! A checkpoint chain that lacks an interval's link, end to end. The node runs on a vault whose checkpoint store's cap
+//! is a few commands. Its relayer cannot pay while a withdrawal is approved, so nothing it signs posts. The node then
+//! stops between the command that closes an interval and the checkpoint entry there. The restart withholds every
+//! checkpoint, as its wait for its first reconciliation does, until its log is past the interval's end, so the next
+//! passes the cap. The node rebuilds the link from its log, logs it and posts it, the withdrawal pays, and the log
+//! replays.
+
+use std::time::Duration;
+
+use anyhow::{Context, ensure};
+use serde_json::{Value, json};
+use tokio::time::{sleep, timeout};
+
+use crate::checkpoints::store;
+use crate::log::LogEntry;
+use crate::sequencer::withdrawal_scenario::client::User;
+use crate::sequencer::withdrawal_scenario::flows::{entries, last_seq, pay, replay};
+use crate::sequencer::withdrawal_scenario::node::Node;
+use crate::sequencer::withdrawal_scenario::rpc::hasCheckpointAtCall;
+use crate::sequencer::withdrawal_scenario::stamps::wait_posted;
+use crate::test_support::LOADED_WAIT;
+
+/// The checkpoint store's interval cap: a few commands, so the node closes an interval within seconds.
+const CAP: u64 = 8;
+
+/// Runs the leg on a node of its own.
+/// Error cases:
+/// - the node does not stop at an interval's end, its log then holds a checkpoint there, it rebuilds no link or logs
+///   none, the vault does not take the link, the withdrawal does not pay, or the log does not replay
+pub(super) async fn a_missing_link_is_rebuilt() -> anyhow::Result<()> {
+    let (tolerance, window, cap, young, holds, _) =
+        crate::test_support::checkpoint_terms(crate::test_support::DEV_STAMP_TOLERANCE);
+    let mut node = Node::start_with("interval-links", (tolerance, window, cap, young, holds, CAP), |_| Ok(())).await?;
+    let trader = User::new(1)?;
+    node.chain.deposit(trader.address(), 100, false).await?;
+    node.client.declare(&trader).await?;
+    node.client.wait_balance(&trader, "100").await?;
+    node.client.wait_finalised(&trader).await?;
+    node.wait_withdrawals_enabled(last_seq(&node.dir.join("log"))?).await?;
+
+    // From here nothing the node signs posts, and the withdrawal waits for a checkpoint.
+    let relayer = node.chain.relayer;
+    let funded: Value = node.chain.request("eth_getBalance", json!([relayer, "latest"])).await?;
+    let _: Value = node.chain.request("anvil_setBalance", json!([relayer, "0x0"])).await?;
+    let request = node.client.withdrawal(&trader, "10").await?;
+    node.client.request_withdrawal(&request).await?;
+    std::fs::write(node.dir.join("interval.arm"), b"")?;
+    let reached = node.dir.join("interval.reached");
+    let boundary = timeout(LOADED_WAIT, async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&reached)
+                && let Ok(seq) = text.parse::<u64>()
+            {
+                return seq;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("the node did not reach an interval's end")?;
+    node.crash().await?;
+    std::fs::remove_file(node.dir.join("interval.arm"))?;
+    std::fs::remove_file(&reached)?;
+    let log = node.dir.join("log");
+    ensure!(last_seq(&log)? == boundary, "the log goes on past the interval's last command");
+    let checkpointed =
+        |entry: &LogEntry| matches!(entry, LogEntry::Checkpoint(checkpoint) if checkpoint.seq == boundary);
+    ensure!(!entries(&log)?.iter().any(checkpointed), "the log holds the checkpoint at the interval's end");
+    println!("PASS: the node stopped between seq {boundary}, which closes an interval, and its checkpoint entry");
+
+    let _: Value = node.chain.request("anvil_setBalance", json!([relayer, funded])).await?;
+    let withhold = node.dir.join("interval.withhold");
+    std::fs::write(&withhold, b"")?;
+    node.restart().await?;
+    timeout(LOADED_WAIT, async {
+        while last_seq(&log)? <= boundary + 1 {
+            sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("the restarted node sequenced nothing past the interval's end")??;
+    std::fs::remove_file(&withhold)?;
+    let linked = |entry: &LogEntry| matches!(entry, LogEntry::Link(link) if link.0.checkpoint.seq == boundary);
+    timeout(LOADED_WAIT, async {
+        while !entries(&log)?.iter().any(linked) {
+            sleep(Duration::from_millis(100)).await;
+        }
+        anyhow::Ok(())
+    })
+    .await
+    .context("the node logged no rebuilt link at the interval's end")??;
+    wait_posted(&node, boundary).await?;
+    let store = store::address(engine_core::types::AccountId(node.chain.vault.into()));
+    ensure!(
+        node.chain.read(store, hasCheckpointAtCall { seq: boundary }).await?,
+        "the vault holds no checkpoint at the interval's end"
+    );
+    let text = std::fs::read_to_string(node.dir.join("node.log"))?;
+    ensure!(text.contains("interval_links_rebuilding"), "the node paged no interval_links_rebuilding");
+    println!(
+        "PASS: after a restart past the cap, the node rebuilt the link at seq {boundary}, logged it, and it posts"
+    );
+
+    // The stream reads from the log's start, so it finds the authorization whenever it was signed.
+    let mut stream = node.client.stream().await?;
+    let payout = stream.payout(trader.account, 10).await?;
+    pay(&node, &payout).await?;
+    replay(&node)?;
+    node.stop().await?;
+    println!("PASS: the withdrawal approved before the stop pays, and the log with its link replays");
+    Ok(())
+}

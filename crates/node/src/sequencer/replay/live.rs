@@ -228,6 +228,22 @@ impl LiveReplay {
                     self.complete = false;
                 }
             }
+            // A rebuilt link is outstanding work as a checkpoint entry is, at its own seq's stamp, and what a posting at
+            // its seq is compared with; the replay checked its signature above.
+            LogEntry::Link(link) => {
+                let work = &link.0;
+                if let Some(v3) = &work.checkpoint.v3 {
+                    let stamp = Millis::try_from(v3.stamp).unwrap_or(Millis::MAX);
+                    self.checkpoints.entry(work.checkpoint.seq).or_insert((work.clone(), stamp));
+                }
+                let unsigned =
+                    crate::log::Checkpoint { signature: String::new(), pq_signature: None, ..work.checkpoint.clone() };
+                self.rooted.links.entry(work.checkpoint.seq).or_insert(unsigned);
+                if self.checkpoints.len() > RETAINED_CHECKPOINTS {
+                    self.checkpoints.pop_first();
+                    self.complete = false;
+                }
+            }
             LogEntry::Withdrawal(_) => {}
             LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
         }

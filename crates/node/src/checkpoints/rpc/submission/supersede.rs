@@ -192,7 +192,9 @@ impl CheckpointRpc {
 
     /// Whether `block` refuses `cp` for good: its time is past the stamp by more than the store's tolerance and the
     /// checkpoint covers other than exactly the store's interval cap, as the start read it, which the store takes
-    /// however old its stamp, or its signer epoch is past the checkpoint's.
+    /// however old its stamp, or its signer epoch is past the checkpoint's. A checkpoint that covers more than the cap
+    /// is refused for good too: the store never takes it, and the sequencer rebuilds the links its chain lacks
+    /// (`sequencer::checkpoints::rebuild`).
     /// Error cases:
     /// - the block has no time, or a read at it fails
     async fn refuses(&self, cp: &Checkpoint, block: &Block) -> anyhow::Result<bool> {
@@ -207,6 +209,7 @@ impl CheckpointRpc {
         let stale = u128::from(v3.stamp) + u128::from(tolerance) * 1000 < u128::from(block.header.timestamp) * 1000;
         let interval = cp.parent.and_then(|parent| parent.interval_to(cp.seq));
         let full = self.max_interval.is_some_and(|max| interval == Some(max));
-        Ok((stale && !full) || v3.epoch < epoch)
+        let over = self.max_interval.is_some_and(|max| interval.is_some_and(|interval| interval > max));
+        Ok((stale && !full) || over || v3.epoch < epoch)
     }
 }

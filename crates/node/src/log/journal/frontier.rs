@@ -392,7 +392,7 @@ fn walk(lines: &[Line], start: &Start, own: &Own<'_>, anchors: &Anchors) -> anyh
         match &line.entry {
             LogEntry::Command(command) => link = command_link(link, command)?,
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint)?,
-            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
+            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
         match run.take(&line.entry, line.offset, own.signer, |mac| own.macs(mac, line.offset, link)) {
             Some(true) => frontier = Some(index),

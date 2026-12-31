@@ -193,7 +193,8 @@ impl Fold {
                 }
                 Ok(())
             }
-            LogEntry::Command(_) | LogEntry::Mac(_) => Ok(()),
+            // A rebuilt link carries nothing the snapshot's replay state holds: the sequencer's points keep its prefix.
+            LogEntry::Command(_) | LogEntry::Mac(_) | LogEntry::Link(_) => Ok(()),
         };
         self.after_mac = matches!(entry, LogEntry::Mac(_));
         folded
