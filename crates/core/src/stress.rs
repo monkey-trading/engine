@@ -303,12 +303,17 @@ impl Engine {
         ids.into_iter().for_each(|market_id| self.restress_market(market_id, events));
     }
 
-    /// Recomputes `market_id`'s effective stress level, which needs parameters set.
+    /// Recomputes `market_id`'s effective stress level, which needs parameters set. It borrows the market mutably only
+    /// when the level changes. The call therefore adds no unchanged market to those the next root writes.
     pub(crate) fn restress_market(&mut self, market_id: MarketId, events: &mut Events) {
         let Some(params) = &self.params else { return };
         let max_level = params.stress_levels.len() - 1;
         // A knock-out market's floor reads its underlying's too, as the stress reading does.
         let floor = self.floor_held_for(market_id);
+        let stress = &self.markets[&market_id].stress;
+        if effective_level(stress, floor, max_level) == stress.level {
+            return;
+        }
         let market = self.markets.get_mut(&market_id).expect("listed");
         set_stress_level(market_id, market, floor, max_level, events);
     }
@@ -422,9 +427,15 @@ fn set_stress_level(
     events: &mut Events,
 ) {
     let stress = &mut market.stress;
-    let level = stress.auto.max(stress.floor).max(global_floor).min(max_level);
+    let level = effective_level(stress, global_floor, max_level);
     if level != stress.level {
         stress.level = level;
         events.push(Event::StressChanged { market: market_id, level });
     }
+}
+
+/// Returns a market's effective stress level. It is the highest of the market's automatic level, its own floor and
+/// `global_floor`, and at most `max_level`.
+fn effective_level(stress: &StressState, global_floor: usize, max_level: usize) -> usize {
+    stress.auto.max(stress.floor).max(global_floor).min(max_level)
 }

@@ -10,7 +10,11 @@
 //! its closing braces more than its opening; one inside a string leaves it in a string at its end, as the quotes from
 //! a string's last byte on pair off one short; and one at another member leaves out `open`, the first that follows the
 //! quotes, or holds `quotes`. The spec and the quotes then each decode only when exactly what the leaf commits, as a
-//! JSON value has one end; a unit that reads one that does not ends the step with no claim.
+//! JSON value has one end. A unit that decodes one that does not ends the step with no claim.
+//!
+//! A unit may read some of a spec's members without decoding the rest. Each such read gives the spec's own member,
+//! wherever the given length ends the spec, or ends the step. The unit therefore gives the honest claim or no claim
+//! (`market/lazy/members.rs`).
 //!
 //! The bytes: a count, then for each market in increasing id its id, mark, FX mark, client quantity and cost, quote
 //! currency, peaks, the lengths of its spec's and quotes' JSON and its JSON, the integers little-endian, an absent

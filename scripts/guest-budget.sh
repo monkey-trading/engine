@@ -8,8 +8,9 @@
 #        notice on each, and binary strikes up to the engine's cap, which every witness carries. Each part of the
 #        remaining state that has a leaf of its own is filled to its caps;
 #      - `scales/`, the same unit with those parts at a quarter, a half, all and twice the entries their caps allow,
-#        under the latest version and under `V122`, whose remaining-state leaf holds them. These inputs are executed and
-#        never proved;
+#        under the latest version and under `V122`, whose remaining-state leaf holds them. It also holds units of a
+#        `Tick` on the state with those parts at their caps. Every restriction lapses at that `Tick` in `units/`, and
+#        one does in `units-one/`. These inputs are executed and never proved;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
 #        in a unit whose two lists name one family each;

@@ -2661,14 +2661,40 @@ is the one the root commits. It decodes a market's listing and quotes only when 
 them.
 
 A step that needs only part of a listing, such as its trading hours or its price rules, reads that
-part from the JSON without decoding the rest. It reads a part directly only when the given JSON is
-the listing alone. That JSON ends with a closing brace and does not continue into the market's
-quotes. In any other case, the step decodes the whole listing. So it accepts and rejects the same
-witnesses as a step that decodes every listing it reads.
+part from the JSON without decoding the rest. The step reads the part forward from the start of the
+listing.
+
+The read stops at the part the step needs. When the listing leaves that part out, the read stops at
+the next part that the listing writes. When no later part follows, the read stops at the listing's
+closing brace. The read reaches the closing brace only in a listing without sources. A listing
+writes its sources last, so in any other listing the read stops at the sources at the latest. The
+read never parses the listing's sources.
+
+A witness gives the listing's length, which the leaf's hash does not fix. The step accepts a length
+only where the text `,"quotes":` follows it. That text opens the market's quotes. It also appears in
+a listing where a source maps a contract whose code is `quotes`, and in the quotes where a price
+source is named `quotes`.
+
+So the length can end the listing early, inside its sources. The JSON then ends with a contract's
+symbol rather than a closing brace. The step reads no part forward from such JSON. It decodes the
+whole listing instead, and ends with no claim.
+
+The length can also end the listing late, inside the market's quotes. A part read forward is then
+still the listing's own, because the read stops at or before the listing's own closing brace.
+
+The step reads a binary option's terms from the end of the listing's JSON. It reads them only when
+the given JSON is the listing alone. That JSON ends with a closing brace and does not continue into
+the quotes. In any other case, the step decodes the whole listing.
+
+So a witness that ends the listing late can give every part that a step reads forward, though the
+whole listing would not decode at that length. A step that reads only parts forward gives the honest
+claim from such a witness. A step that decodes the whole listing, or reads a binary option's terms,
+ends with no claim. Such a witness therefore gives the honest claim or no claim, and never any other
+claim.
 
 The market's other fields follow the quotes, and the step decodes them at once. They must decode
 as the market's own fields and nothing else, which fixes where the quotes end. A listing or quotes
-taken at any other length is not valid JSON. A step that reads one ends with no claim.
+taken at any other length is not valid JSON. A step that decodes one ends with no claim.
 
 Some records of the operators, the votes and the binary markets have leaves of their own:
 

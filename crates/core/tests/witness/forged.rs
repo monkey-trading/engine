@@ -465,6 +465,12 @@ fn address(account: AccountId) -> String {
 
 /// `markets` with market `id`'s spec length moved to its quotes' second `,"quotes":`, the quotes' end kept.
 fn moved_to_inner_quotes(markets: &[u8], id: u32) -> Vec<u8> {
+    split_at_inner_quotes(markets, id).expect("a source named quotes")
+}
+
+/// Returns `markets` with market `id`'s spec length moved to the first `,"quotes":` inside its quotes, where its quotes
+/// still end. Returns `None` when its quotes contain no `,"quotes":`.
+pub(super) fn split_at_inner_quotes(markets: &[u8], id: u32) -> Option<Vec<u8>> {
     const OPENING: &[u8] = b"{\"spec\":";
     const QUOTES: &[u8] = b",\"quotes\":";
     let word = |at: usize| u64::from_le_bytes(markets[at..at + 8].try_into().unwrap());
@@ -483,14 +489,12 @@ fn moved_to_inner_quotes(markets: &[u8], id: u32) -> Vec<u8> {
             let (spec, quotes) = (usize::try_from(word(at)).unwrap(), usize::try_from(word(at + 8)).unwrap());
             let json = &markets[at + 24..at + 24 + json_len];
             let quotes_at = OPENING.len() + spec + QUOTES.len();
-            let inner =
-                json[quotes_at..].windows(QUOTES.len()).position(|w| w == QUOTES).expect("a source named quotes");
-            let inner = inner + quotes_at;
+            let inner = json[quotes_at..].windows(QUOTES.len()).position(|w| w == QUOTES)? + quotes_at;
             let mut forged = markets.to_vec();
             forged[at..at + 8].copy_from_slice(&((inner - OPENING.len()) as u64).to_le_bytes());
             let end = quotes_at + quotes;
             forged[at + 8..at + 16].copy_from_slice(&((end - inner - QUOTES.len()) as u64).to_le_bytes());
-            return forged;
+            return Some(forged);
         }
         at += 24 + json_len;
     }

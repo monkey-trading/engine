@@ -148,31 +148,35 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
 }
 
 #[test]
-fn json_that_is_not_a_spec_s_alone_ends_the_step_where_a_member_is_read_as_the_whole_spec_does() {
+fn json_that_is_not_a_spec_s_alone_gives_the_spec_s_own_members_or_ends_the_step() {
     use crate::tracked::Missing;
     let h = Harness::new();
-    let btc = serde_json::to_string(&*h.engine.markets[&BTC].spec).expect("a spec encodes");
+    let spec = (*h.engine.markets[&BTC].spec).clone();
+    let btc = serde_json::to_string(&spec).expect("a spec encodes");
+    let caught = |json: &str, read: &dyn Fn(&LazySpec)| {
+        let lazy = encoded(json, QuoteCurrency::Usd);
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("it ends");
+        payload.downcast_ref::<Missing>().copied()
+    };
+    // JSON with no anchor ends the step at every member, as decoding the whole spec does.
+    let none = r#"{"id":1}"#;
+    assert_eq!(caught(none, &|lazy| _ = lazy.schedule()), Some(Missing::Value));
+    assert_eq!(caught(none, &|lazy| _ = lazy.knock_out()), Some(Missing::Value));
+    assert_eq!(caught(none, &|lazy| _ = lazy.binary()), Some(Missing::Value));
     // A witness may split the market's JSON at a quotes source named `quotes` that comes after the spec. The spec's
-    // JSON then continues into its quotes.
+    // JSON then continues into its quotes. A member read forward stops before the quotes, so it is the spec's own. The
+    // binary, read from the JSON's end, ends the step.
     let run_on = format!(r#"{btc},"quotes":{{"v":{{"source":"v","mid":"1","ts":0}}"#);
-    for json in [r#"{"id":1}"#, &run_on] {
-        let caught = |read: &dyn Fn(&LazySpec)| {
-            let lazy = encoded(json, QuoteCurrency::Usd);
-            let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("it ends");
-            payload.downcast_ref::<Missing>().copied()
-        };
-        assert_eq!(caught(&|lazy| _ = lazy.schedule()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.price_rules()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.spread_tiers()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.financing()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.contracts()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.knock_out()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.guaranteed_stop()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.derived_mark()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.option()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.binary_underlying()), Some(Missing::Value), "{json}");
-        assert_eq!(caught(&|lazy| _ = lazy.binary()), Some(Missing::Value), "{json}");
-    }
+    let lazy = encoded(&run_on, QuoteCurrency::Usd);
+    assert_eq!((lazy.schedule(), lazy.price_rules()), (&spec.schedule, &spec.price_rules));
+    assert_eq!((lazy.spread_tiers(), lazy.financing()), (spec.spread_tiers.as_slice(), &spec.financing));
+    assert_eq!((lazy.contracts(), lazy.knock_out()), (spec.contracts.as_slice(), spec.knock_out));
+    assert_eq!((lazy.guaranteed_stop(), lazy.option()), (spec.guaranteed_stop, spec.option.as_ref()));
+    assert_eq!(lazy.derived_mark(), spec.derived_mark());
+    assert!(!lazy.is_decoded(), "each member reads from its JSON alone");
+    assert_eq!(caught(&run_on, &|lazy| _ = lazy.symbol.len()), Some(Missing::Value), "a whole decode ends the step");
+    assert_eq!(caught(&run_on, &|lazy| _ = lazy.binary_underlying()), Some(Missing::Value));
+    assert_eq!(caught(&run_on, &|lazy| _ = lazy.binary()), Some(Missing::Value));
 }
 
 // ── Helpers ──

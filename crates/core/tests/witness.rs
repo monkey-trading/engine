@@ -9,6 +9,8 @@ mod common;
 mod filled;
 #[path = "witness/forged.rs"]
 mod forged;
+#[path = "witness/splits.rs"]
+mod splits;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};

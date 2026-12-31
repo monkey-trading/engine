@@ -13,13 +13,14 @@ use std::sync::{Arc, OnceLock};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::Fixed;
 use crate::binary::BinarySpec;
 use crate::futures::FuturesContract;
 use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::knock_out::KnockOutSpec;
 use crate::lazy::Lazy;
-use crate::market::lazy::members::{BINARY_MEMBER, Read, alone, binary_member, first, last, rfind};
-use crate::market::{FinancingSpec, MarketSpec, PriceRules, QuoteCurrency};
+use crate::market::lazy::members::{BINARY_MEMBER, Read, alone, anchor, binary_member, first, last, rfind};
+use crate::market::{FinancingSpec, MarketSpec, PriceRules, QuoteCurrency, Tier};
 use crate::options::OptionSpec;
 use crate::session::Schedule;
 use crate::spread_tier::SpreadTier;
@@ -43,12 +44,17 @@ pub struct LazySpec {
     members: Members,
 }
 
-/// Stores the members of an encoded spec that were read from its JSON (`members`), and the position of its JSON's
-/// anchor. The anchor is `None` for JSON that is not the spec alone. Each member is read at most once and then stored.
+/// Stores the members of an encoded spec that were read from its JSON (`members`), the position of its JSON's anchor,
+/// and whether the JSON is the spec alone. The anchor is `None` for JSON that does not end with a closing brace or
+/// holds no anchor. Each is read at most once and then stored.
 #[derive(Clone, Default)]
 struct Members {
-    alone: OnceLock<Option<usize>>,
+    anchor: OnceLock<Option<usize>>,
+    alone: OnceLock<bool>,
     schedule: OnceLock<Schedule>,
+    margin_tiers: OnceLock<Vec<Tier>>,
+    house_cap_bps: OnceLock<i64>,
+    house_cap_floor: OnceLock<Fixed>,
     price_rules: OnceLock<PriceRules>,
     spread_tiers: OnceLock<Vec<SpreadTier>>,
     financing: OnceLock<FinancingSpec>,
@@ -185,6 +191,31 @@ impl LazySpec {
         self.member(&self.members.price_rules, read).unwrap_or_else(|| &self.whole().price_rules)
     }
 
+    /// Returns the spec's margin bands (`MarketSpec::margin_tiers`). While the spec is encoded, it reads that member
+    /// alone.
+    pub fn margin_tiers(&self) -> &[Tier] {
+        let read = |json: &[u8], _| first(json, "margin_tiers");
+        self.member(&self.members.margin_tiers, read).unwrap_or_else(|| &self.whole().margin_tiers)
+    }
+
+    /// Returns the spec's house cap (`MarketSpec::house_cap_bps`). While the spec is encoded, it reads that member
+    /// alone.
+    pub fn house_cap_bps(&self) -> i64 {
+        let read = |json: &[u8], _| first(json, "house_cap_bps");
+        self.member(&self.members.house_cap_bps, read).map_or_else(|| self.whole().house_cap_bps, |cap| *cap)
+    }
+
+    /// Returns the spec's house cap floor (`MarketSpec::house_cap_floor`), zero when the spec writes none. While the
+    /// spec is encoded, it reads that member alone.
+    pub fn house_cap_floor(&self) -> Fixed {
+        let read = |json: &[u8], anchor| match last(json, anchor, "house_cap_floor") {
+            Read::Found(floor) => Some(floor),
+            Read::Absent(_) => Some(Fixed::ZERO),
+            Read::Unread => None,
+        };
+        self.member(&self.members.house_cap_floor, read).map_or_else(|| self.whole().house_cap_floor, |floor| *floor)
+    }
+
     /// Returns the spec's spread bands (`MarketSpec::spread_tiers`). While the spec is encoded, it reads that member
     /// alone.
     pub fn spread_tiers(&self) -> &[SpreadTier] {
@@ -260,7 +291,7 @@ impl LazySpec {
         let read = |json: &[u8], anchor| {
             binary_member(json, anchor).map_or(Some(None), |binary| first(binary, "underlying").map(Some))
         };
-        self.member(&self.members.binary_underlying, read)
+        self.member_alone(&self.members.binary_underlying, read)
             .map_or_else(|| self.whole().binary.as_ref().map(|binary| binary.underlying), |underlying| *underlying)
     }
 
@@ -268,7 +299,7 @@ impl LazySpec {
     pub fn binary(&self) -> Option<&BinarySpec> {
         let decode = |binary: &[u8]| serde_json::from_slice::<BinarySpec>(binary).ok().map(Some);
         let read = |json: &[u8], anchor| binary_member(json, anchor).map_or(Some(None), decode);
-        self.member(&self.members.binary, read).map_or_else(|| self.whole().binary.as_ref(), Option::as_ref)
+        self.member_alone(&self.members.binary, read).map_or_else(|| self.whole().binary.as_ref(), Option::as_ref)
     }
 
     /// Returns the whole spec, decoding it the first time, as `Deref` does.
@@ -276,17 +307,33 @@ impl LazySpec {
         self
     }
 
-    /// Returns a member that `read` reads from the spec's JSON and the anchor's position, and stores it in `cell`. It
-    /// reads only while the spec is encoded and the JSON is the spec alone (`members::alone`). Otherwise, or when
-    /// `read` returns nothing, it returns `None`. The caller then decodes the whole spec, which rejects JSON that is
-    /// not a spec.
+    /// Returns a member that `read` reads forward from the spec's JSON and the anchor's position, and stores it in
+    /// `cell`. It reads only while the spec is encoded. The JSON must also end with a closing brace and hold the anchor
+    /// (`members::anchor`). Otherwise, or when `read` returns nothing, it returns `None`. The caller then decodes the
+    /// whole spec, which rejects JSON that is not a spec. A forward read stops before the spec's sources. Any member it
+    /// reads is therefore the spec's own, wherever a witness ends the JSON (`members`).
     fn member<'a, T>(&'a self, cell: &'a OnceLock<T>, read: impl FnOnce(&[u8], usize) -> Option<T>) -> Option<&'a T> {
         let json = self.spec.json().filter(|_| self.spec.get().is_none())?;
-        let anchor = (*self.members.alone.get_or_init(|| alone(json)))?;
+        let anchor = (*self.members.anchor.get_or_init(|| anchor(json)))?;
         if cell.get().is_none() {
             let _ = cell.set(read(json, anchor)?);
         }
         cell.get()
+    }
+
+    /// Returns a member that `read` reads from the spec's JSON and the anchor's position, and stores it in `cell`. It
+    /// reads under the same conditions as `member`, and only while the JSON is also the spec alone (`members::alone`).
+    /// The binary is read from the JSON's end, so it is read only from JSON that ends where the spec ends.
+    fn member_alone<'a, T>(
+        &'a self,
+        cell: &'a OnceLock<T>,
+        read: impl FnOnce(&[u8], usize) -> Option<T>,
+    ) -> Option<&'a T> {
+        let json = self.spec.json().filter(|_| self.spec.get().is_none())?;
+        if !*self.members.alone.get_or_init(|| alone(json)) {
+            return None;
+        }
+        self.member(cell, read)
     }
 
     /// The spec's canonical JSON, while it is unchanged since it was given so.

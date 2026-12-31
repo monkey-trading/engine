@@ -13,8 +13,9 @@
 //!   a posted list's length, so the dispute game's bound on it sets the worst pair of lists, which this input stands
 //!   for until it is set.
 //! - `scales/`: the fixed part with the parts filled to a quarter, a half, all and twice their caps, each under
-//!   `V123` and under `V122`, in which the remaining-state leaf holds the parts. The script runs these inputs for their
-//!   cycles and proves none of them.
+//!   `V123` and under `V122`, in which the remaining-state leaf holds the parts. It also holds the units of a `Tick` on
+//!   the state with the parts at their caps, in which every restriction lapses (`units/`) or one does (`units-one/`).
+//!   The script runs these inputs for their cycles and proves none of them.
 //! - `active/<case>/`: the first unit and the unit that reads the most entries of each kind, of an order, a crash that
 //!   closes an account out and a rollover, for an account that holds a position in every market. They run on the state
 //!   before the fill, since their units read the parts and the fill writes values that no command sets.
@@ -28,6 +29,7 @@
 
 mod common;
 
+use engine_core::command::Command;
 use engine_core::protocol::ProtocolVersion;
 
 #[path = "guest_budget/active.rs"]
@@ -64,6 +66,24 @@ fn the_worst_fixed_part_and_a_pair_of_families() {
     }
     state.h.engine = built;
     active::write_all(&mut state, &first);
+}
+
+/// Writes the units of a `Tick` on the state with each part filled to its caps. It writes the first unit of each kind
+/// of work, and the unit of each kind that reads the most entries. In `units/`, every restriction the fill holds lapses
+/// at the `Tick`, and the timeline unit writes back each restricted market's values. In `units-one/`, one restriction
+/// lapses and the timeline unit compares every other restricted market with its restriction. In both, the timeline unit
+/// also stresses every market again. The unit of the `StressEnd` phase does no work of its own on a `Tick`. Its cycles
+/// therefore approximate the fixed part of a step, the cost that every unit pays. The fixed part varies a little from
+/// unit to unit. The unit of the `StressBegin` phase changes no market. It computes the house's NAV and records the
+/// house's result at that NAV. That work costs little compared with the fixed part.
+#[test]
+#[ignore = "writes the guest's budget inputs: run through scripts/guest-budget.sh"]
+fn the_units_of_a_tick_on_the_filled_state() {
+    let state = state::build();
+    let built = common::witness::copy(&state.h.engine);
+    let engine = filled::filled(&built, 100, ProtocolVersion::LATEST);
+    kinds::units("scales/units-one", filled::lapsing_one(&engine), state.h.ts, Command::Tick);
+    kinds::units("scales/units", engine, state.h.ts, Command::Tick);
 }
 
 /// The first unit and the unit that reads the most entries of each kind of micro-step of the commands that reach the
