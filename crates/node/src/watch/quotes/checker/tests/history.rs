@@ -322,3 +322,29 @@ async fn a_check_kept_while_the_copy_is_unchecked_is_dropped_once_the_rule_set_m
     assert!(suspect.progress.paged, "false under rule set 3: {:?}", suspect.progress);
     assert!(raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()));
 }
+
+#[tokio::test]
+async fn a_check_kept_under_a_rule_set_since_replaced_is_made_again_though_the_quotes_tolerance_did_not_move() {
+    let (_guard, mut alerts, _resolutions) = capture_alerts_and_resolutions();
+    let dir = data_dir("watch-quotes-history-deferred-rechecked");
+    let (_open, held) = tokio::sync::watch::channel(true);
+    let sources = SourcesSection {
+        coinbase: Some(PublicSource { base_url: coinbase_at("100", held).await }),
+        ..Default::default()
+    };
+    let mut checker = checker_reading(&dir, false, &sources);
+    checker.suspects.push(judged(3, false));
+    // Under rule set 2, at 50 bps, the record puts the quote within, while the copy is unchecked.
+    std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
+    let fake = Fake::holding(&[]);
+    *fake.rules.lock().unwrap() = (2, 50);
+    poll(&mut checker, &fake, &[]).await;
+    // Rule set 3 keeps crypto's tolerance, and the copy is checked again: the first check, made again under it, lets
+    // the quote go before the published trades at 100 could put it outside.
+    *fake.rules.lock().unwrap() = (3, 50);
+    mark_checked(&dir.join("copy"));
+    poll_read(&mut checker, &fake).await;
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.suspects.is_empty(), "let go under rule set 3");
+    assert!(!raised(&mut alerts, "alert").contains(&"watch_quote_false".to_owned()), "never paged");
+}

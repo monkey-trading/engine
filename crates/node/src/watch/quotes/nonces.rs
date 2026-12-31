@@ -4,16 +4,17 @@
 //! nonce voted mined at a poll's agreed block has not passed the nonce of one kept, the challenger sends nothing new:
 //! no two of its transactions take one nonce, and only the chain lets one go, never what a read of the vote shows of a
 //! challenge. One every provider refused at its first send holds no nonce and is let go at once. What is done with one
-//! that holds the others back is the checker's (`checker::held`). The file names the deployment it was kept for, and
-//! one kept for another is let go with a warning, as is one another account signed, whose key was changed since.
+//! that holds the others back is the checker's (`checker::held`). The file names the deployment it was kept for, and a
+//! start refuses one that keeps transactions for another; those another account signed, whose key was changed since,
+//! are let go.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use alloy::primitives::{Address, B256};
 use anyhow::Context;
 use engine_core::types::Millis;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
 use crate::watch::prove::account::Sent;
 use crate::watch::quotes::checker::Quoted;
@@ -88,13 +89,17 @@ pub(crate) struct Nonces {
     /// When those that hold the others back were last seen to, by the watcher's clock; none at a start, so the first
     /// poll sees to them.
     tended_ms: Option<Millis>,
+    /// The nonces below the lowest kept one that the chain was last read not to have passed, which nothing kept holds,
+    /// and when, by the watcher's clock, such a gap was first seen.
+    gap: Option<(Range<u64>, Millis)>,
 }
 
 impl Nonces {
-    /// The transactions the data directory `dir` keeps for the deployment of chain `chain_id` and vault `vault`; none
-    /// from a file kept for another, which is let go with a warning.
+    /// The transactions the data directory `dir` keeps for the deployment of chain `chain_id` and vault `vault`. A file
+    /// kept for another deployment that keeps none is taken over.
     /// Error cases:
-    /// - the file cannot be read or does not parse
+    /// - the file cannot be read or does not parse, or keeps transactions for another chain or vault, which may still
+    ///   hold the challenger's nonces there
     pub(crate) fn open(dir: &Path, (chain_id, vault): (u64, Address)) -> anyhow::Result<Self> {
         let path = dir.join(FILE);
         let mut kept = match std::fs::read(&path) {
@@ -103,15 +108,17 @@ impl Nonces {
             Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
         };
         if (kept.chain_id, kept.vault) != (chain_id, vault) {
-            warn!(
-                file = %path.display(),
-                kept_chain_id = kept.chain_id,
-                kept_vault = %kept.vault,
-                "the challenger's kept transactions are another deployment's, and are let go"
+            anyhow::ensure!(
+                kept.sent.is_empty(),
+                "{} keeps the quote challenger's transactions for vault {} on chain {}, which may still hold its \
+                 nonces there: once that chain has passed them, move it aside to watch vault {vault}",
+                path.display(),
+                kept.vault,
+                kept.chain_id
             );
             kept = Kept { chain_id, vault, ..Kept::default() };
         }
-        Ok(Self { path, kept, tended_ms: None })
+        Ok(Self { path, kept, tended_ms: None, gap: None })
     }
 
     /// The transactions kept, oldest first.
@@ -186,6 +193,24 @@ impl Nonces {
             self.tended_ms = Some(now_ms);
         }
         due
+    }
+
+    /// Notes that the chain was read at `now_ms`, by the watcher's clock, to have passed the nonces below `mined`: a
+    /// gap between it and the lowest kept nonce, which nothing kept holds, as after a reorganisation undid a
+    /// transaction let go, is timed from when it was first seen.
+    pub(crate) fn saw_mined(&mut self, mined: u64, now_ms: Millis) {
+        let lowest = self.kept.sent.iter().map(|signed| signed.sent.nonce).min();
+        self.gap = lowest.filter(|lowest| mined < *lowest).map(|lowest| {
+            let since = self.gap.as_ref().map_or(now_ms, |(_, since)| *since);
+            (mined..lowest, since)
+        });
+    }
+
+    /// The gap below the lowest kept nonce, once it has stood `RESEND_MS` by `now_ms`, the watcher's clock: a
+    /// transaction landed and let go that a reorganisation undid, which nothing sends again.
+    pub(crate) fn gap(&self, now_ms: Millis) -> Option<Range<u64>> {
+        let (gap, since) = self.gap.as_ref()?;
+        (now_ms.saturating_sub(*since) >= RESEND_MS).then(|| gap.clone())
     }
 
     /// Notes that a transaction just went out, so those kept are next seen to `RESEND_MS` from `now_ms`.

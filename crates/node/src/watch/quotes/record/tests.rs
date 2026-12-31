@@ -84,6 +84,13 @@ fn the_book_at_a_time_is_the_latest_given_at_or_before_it_whatever_order_the_boo
 }
 
 #[test]
+fn every_mid_read_at_one_time_counts_in_a_windows_range_and_the_last_stands_from_then() {
+    let record = record_of(3_600_000, &[(10_000, "100"), (10_000, "101"), (10_500, "101")]);
+    let seen = record.seen(&key(), Window { from: 10_000, to: 10_900 }, 10_200).unwrap();
+    assert_eq!((seen.lo, seen.hi, seen.at), (mid("100"), mid("101"), Some(mid("101"))));
+}
+
+#[test]
 fn a_series_past_its_most_books_lets_its_oldest_go_and_answers_from_their_seconds() {
     let books: Vec<(Millis, &str)> =
         (0..=MAX_BOOKS as Millis).map(|n| (n, if n == 0 { "99" } else { "100" })).collect();

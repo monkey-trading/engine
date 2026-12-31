@@ -139,6 +139,11 @@ fn a_book_read_after_a_given_stamp_is_raised_to_it_unless_a_closure_lies_between
     assert_eq!(feed.after_given("BTC", quote("100", T + 2_400)), quote("100", T + 2_400));
     feed.standing.given.remove("BTC");
     assert_eq!(feed.after_given("BTC", quote("100", T + 1_500)), quote("100", T + 1_500));
+    // A feed that sends every symbol raises a changed book past a closure its engine's hours hold, as it re-dates the
+    // book before it, but not one from behind.
+    feed.send_held = true;
+    assert_eq!(feed.after_given("AAPL", quote("101", T + 1_500)), quote("101", T + 2_200));
+    assert_eq!(feed.after_given("AAPL", quote("101", T + 500)), quote("101", T + 500), "from behind");
 }
 
 #[test]

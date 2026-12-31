@@ -2,8 +2,9 @@
 //! tolerance and has not yet settled, each with what has become of it (whether it is paged, the checkpoint that covers
 //! it, its challenge, when its published history was last asked for), and each source it does not record that a logged
 //! quote named lately, with the quotes counted under `other` (`unchecked`), so a restart challenges no quote again,
-//! raises again what an earlier run left open and resolves what it no longer finds. A restart still reads the copy's command at a quote's seq again before it pages or
-//! challenges the quote. The checkpoints the judge found are kept apart, in `judged.json` (`judged`).
+//! raises again what an earlier run left open and resolves what it no longer finds. A restart still reads the copy's
+//! command at a quote's seq again before it pages or challenges the quote. The checkpoints the judge found are kept
+//! apart, in `judged.json` (`judged`).
 
 use std::path::{Path, PathBuf};
 

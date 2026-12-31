@@ -65,6 +65,29 @@ impl Checker {
         Ok(Copied::Holds)
     }
 
+    /// What the checked copy holds at `suspect`'s seq, read afresh as `copied` reads it, changing nothing: whether its
+    /// command holds the quote and its listings give the market the suspect's class, none while the copy cannot say,
+    /// else why not.
+    /// Error cases:
+    /// - the copy or its mark cannot be read
+    pub(super) fn copy_says(&self, suspect: &Suspect) -> anyhow::Result<Option<Result<(), String>>> {
+        let (command, generation) = match held_at(&self.copy, suspect.seq)? {
+            Held::Unchecked | Held::Lacks(_) => return Ok(None),
+            Held::Command(command, generation) => (command, generation),
+        };
+        if held(&command, &suspect.named()).is_none() {
+            return Ok(Some(Err(format!("the checked copy's command {} holds no such quote", suspect.seq))));
+        }
+        Ok(match self.tail.class_of(generation, suspect.market, suspect.seq) {
+            None => None,
+            Some(Some(class)) if class == suspect.class => Some(Ok(())),
+            Some(class) => Some(Err(format!(
+                "the checked copy gives market {} the class {class:?} at command {}, not {:?}",
+                suspect.market, suspect.seq, suspect.class
+            ))),
+        })
+    }
+
     /// The fate of `suspect`, its own rule set `rules`, once a check under its class finds it should end as `how`, as
     /// the class the current copy gives its market at its seq allows: ended where the copy gives that class, judged
     /// again under another, and let go as the copy says where it holds no such quote or gives no class. While the class

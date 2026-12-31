@@ -22,7 +22,7 @@ use crate::vote::sources::Window;
 const EXACT_MS: Millis = 600_000;
 /// The most books a series keeps at their exact times: past it, the oldest go, and windows they covered fall back to
 /// their seconds. A feed sends each symbol at most one book every 10 ms after a burst of eight, so two connections at
-/// that pace for `EXACT_MS` stay within it, at about 40 bytes a book, or 5 MiB a series at most.
+/// that pace for `EXACT_MS` stay within it, at about 80 bytes a book, or 10 MiB a series at most.
 const MAX_BOOKS: usize = 1 << 17;
 /// A second of venue time.
 const SECOND_MS: Millis = 1_000;
@@ -43,6 +43,15 @@ struct Bucket {
     hi: Fixed,
 }
 
+/// The books read at one venue time: the last, which stands from then, and the least and greatest of them, which all
+/// count in a window's range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Book {
+    last: Fixed,
+    lo: Fixed,
+    hi: Fixed,
+}
+
 /// One series: its seconds for the retention, and its books at their exact times for the last `EXACT_MS`.
 #[derive(Debug, Default)]
 struct Series {
@@ -50,8 +59,8 @@ struct Series {
     /// Each mid read, by venue time, for the last `EXACT_MS` and the one before, at most `MAX_BOOKS`: so the book at
     /// any time from the first is the latest at or before it, however late a book came in, and a second with no entry
     /// is one the connection read nothing in. A repeated mid is kept too, as a book that comes in later at an earlier
-    /// time would otherwise stand in its place.
-    books: BTreeMap<Millis, Fixed>,
+    /// time would otherwise stand in its place, and so is every mid read at one time, in its range.
+    books: BTreeMap<Millis, Book>,
     /// Whether books older than the first were let go: until they are, the books hold every one the series read.
     pruned: bool,
 }
@@ -89,11 +98,11 @@ impl Series {
         if window.from > window.to {
             return Some(None);
         }
-        let mut mids = self.books.range(window.from..=window.to).map(|(_, mid)| *mid);
-        let Some(earliest) = mids.next() else { return Some(None) };
-        let (lo, hi) = mids.fold((earliest, earliest), |(lo, hi), mid| (lo.min(mid), hi.max(mid)));
+        let mut books = self.books.range(window.from..=window.to).map(|(_, book)| *book);
+        let Some(earliest) = books.next() else { return Some(None) };
+        let (lo, hi) = books.fold((earliest.lo, earliest.hi), |(lo, hi), book| (lo.min(book.lo), hi.max(book.hi)));
         let book = self.books.range(window.from..=at.clamp(window.from, window.to)).next_back();
-        Some(Some(Seen { lo, hi, at: book.map(|(_, mid)| *mid) }))
+        Some(Some(Seen { lo, hi, at: book.map(|(_, book)| book.last) }))
     }
 
     /// What the series' seconds wholly within `window` hold of it, with no book at the quote's time; none when the
@@ -152,7 +161,11 @@ impl Record {
         while series.buckets.first_key_value().is_some_and(|(second, _)| *second < oldest) {
             series.buckets.pop_first();
         }
-        series.books.insert(ts, mid);
+        series
+            .books
+            .entry(ts)
+            .and_modify(|book| *book = Book { last: mid, lo: book.lo.min(mid), hi: book.hi.max(mid) })
+            .or_insert(Book { last: mid, lo: mid, hi: mid });
         let span = EXACT_MS.min(self.retention);
         let cutoff = series.books.keys().next_back().expect("a book was just taken").saturating_sub(span);
         while series.books.keys().nth(1).is_some_and(|ts| *ts <= cutoff) || series.books.len() > MAX_BOOKS {

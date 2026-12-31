@@ -266,6 +266,18 @@ pub(crate) struct Keeper<'a> {
     pub now_ms: Millis,
 }
 
+/// The account that opened challenge `id` on `vote`, at the agreed block `at`.
+/// Error cases:
+/// - the read fails
+pub(crate) async fn challenger_of(
+    chain: &impl AvailabilityChain,
+    at: BlockRef,
+    vote: Address,
+    id: u64,
+) -> anyhow::Result<Address> {
+    Ok(view(chain, at, vote, challengeOfCall { id: U256::from(id) }).await?.opening.challenger)
+}
+
 /// Prepares the challenge of the quote `named` in the checkpoint `checkpoint` from `account`: approves the bond to
 /// `vote` when the allowance falls short, at the nonce voted at the agreed block `at` and the calls `sent` counts as
 /// gone out since, which counts the approval, landed or not, kept by `keeper` before it goes out; then reads that the

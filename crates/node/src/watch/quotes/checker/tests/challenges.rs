@@ -299,15 +299,19 @@ async fn a_rivals_challenge_of_the_same_quote_holds_its_nonce_until_the_agreed_b
     checker.suspects.extend([judged(3, true), judged(7, true)]);
     poll(&mut checker, &fake, &[5, 8]).await;
     assert_eq!(fake.challenged(), [3]);
-    // Another account's challenge of the same quote shows first, while the watcher's may still take its nonce.
+    // Another account's challenge of the same quote shows first, while the watcher's may still take its nonce; the
+    // next challenge needs its bond approved again, which waits too.
     fake.open_of(&judged(3, true));
+    *fake.allowance.lock().unwrap() = U256::ZERO;
     poll(&mut checker, &fake, &[]).await;
     let progress = &checker.suspects[0].progress;
     assert_eq!((progress.taken_since, progress.landed, progress.challenges_before), (Some(NOW), None, None));
-    assert_eq!(fake.challenged(), [3], "the rival's challenge takes the quote, not the nonce");
+    assert_eq!(fake.sent.lock().unwrap().len(), 1, "the rival's challenge takes the quote, not the nonce");
     *fake.unmined.lock().unwrap() = false;
     poll(&mut checker, &fake, &[]).await;
-    assert_eq!(fake.challenged(), [3, 7], "the second goes once the agreed block passes the first's nonce");
+    let sent: Vec<(Address, u64)> = fake.sent.lock().unwrap().iter().map(|(to, nonce, _)| (*to, *nonce)).collect();
+    assert_eq!(sent, [(VOTE, 0), (USDC, 1), (VOTE, 2)], "the approval and the second once the first's nonce is passed");
+    assert_eq!(fake.challenged(), [3, 7]);
 }
 
 #[tokio::test]

@@ -154,11 +154,17 @@ impl Checker {
         suspect: &mut Suspect,
     ) -> anyhow::Result<Option<Fate>> {
         // A check that found it should end stands until the copy gives the class it was made under, or another, while
-        // the rule set it was made under is current; under another, the suspect is judged again.
-        if let Some(deferred) = suspect.progress.ends.take()
-            && deferred.rules == rules.version
-        {
-            return Ok(Some(self.decided(suspect, rules, deferred.how)?));
+        // the rule set it was made under is current; under another, the first check is made again under the current
+        // one, whatever it moved, before anything else.
+        if let Some(deferred) = suspect.progress.ends.take() {
+            if deferred.rules == rules.version {
+                return Ok(Some(self.decided(suspect, rules, deferred.how)?));
+            }
+            let rechecked = check::recheck(&self.record.lock().expect("the record's lock"), suspect, rules);
+            if rechecked == Rebased::Inside {
+                let how = format!("under rule set {} the quote lies within the watcher's record", rules.version);
+                return Ok(Some(self.decided(suspect, rules, how)?));
+            }
         }
         // A challenge that stands is judged by the rule set it recorded, so only one that is gone is judged again.
         if (suspect.progress.taken_since.is_some() || suspect.progress.landed.is_some())
@@ -235,7 +241,7 @@ impl Checker {
         };
         let ids = (suspect.progress.challenge, suspect.progress.challenges_before);
         let shown = challenge::challenged(chain, at, self.vote, (posting.epoch, &suspect.named()), ids).await?;
-        self.count_shown(suspect, shown)?;
+        self.count_shown(chain, at, suspect, shown).await?;
         match shown {
             Challenged::Open(id) => {
                 taken(suspect, (posting.seq, Some(id)), time);
@@ -369,13 +375,23 @@ pub(super) fn taken(suspect: &mut Suspect, (checkpoint, id): (u64, Option<u64>),
 }
 
 impl Checker {
-    /// Counts the watcher's challenge of `suspect` that `shown`, a read of the chain, finds where its broadcast went
-    /// unanswered: a challenge of the quote the vote opened after the count kept before the watcher sent its own.
+    /// Counts the watcher's challenge of `suspect` that `shown`, a read of the chain at the agreed block `at`, finds
+    /// where its broadcast went unanswered: a challenge of the quote the vote opened after the count kept before the
+    /// watcher sent its own, whose challenger is the watcher's account, as another account's may have won the quote.
     /// Error cases:
-    /// - the count cannot be kept (`nonces::Unsaved`)
-    pub(super) fn count_shown(&mut self, suspect: &Suspect, shown: Challenged) -> anyhow::Result<()> {
+    /// - the challenge cannot be read, or the count cannot be kept (`nonces::Unsaved`)
+    pub(super) async fn count_shown(
+        &mut self,
+        chain: &impl AvailabilityChain,
+        at: BlockRef,
+        suspect: &Suspect,
+        shown: Challenged,
+    ) -> anyhow::Result<()> {
         let (Challenged::Open(id) | Challenged::Ended(id, _)) = shown else { return Ok(()) };
-        if suspect.progress.challenges_before.is_some_and(|before| id > before) {
+        let Some(account) = self.challenger.as_ref().map(|account| account.address) else { return Ok(()) };
+        if suspect.progress.challenges_before.is_some_and(|before| id > before)
+            && challenge::challenger_of(chain, at, self.vote, id).await? == account
+        {
             self.count_found(&quoted(suspect))?;
         }
         Ok(())

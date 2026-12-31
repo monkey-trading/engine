@@ -1,17 +1,22 @@
 //! What becomes of the challenger's kept transactions (`nonces`) at each poll. Those whose nonce the chain has passed
-//! are let go, and while any is left nothing new goes out. Every `RESEND_MS` each left is seen to: one a receipt shows
-//! mined waits for the agreed block to pass it; a challenge whose suspect no longer stands, or whose rule set or
-//! checkpoint the latest block no longer holds (`challenge::still_holds`), is replaced at its nonce by a transfer of
-//! nothing to the challenger itself; one whose fee cap the chain's gas price has passed is signed again at its nonce at
-//! fees an eighth higher, or the chain's where those are higher, while the balance pays; and the rest are sent again as
-//! they are. Each replacement is kept before it goes out. A challenge is counted once, as it went out or, after a
-//! broadcast no provider answered, once its own receipt shows it landed or a search finds it. While every provider
-//! refuses a kept transaction's sends, `watch_quote_challenge_refused` stands for its suspect with their reasons, and
-//! once the hold has lasted `LANDING_FOR`, `watch_quote_challenger_held` stands until the chain passes its nonce.
+//! are let go, and while any is left nothing new goes out. Every `RESEND_MS` each left is seen to: a gap below the
+//! lowest kept nonce that has stood that long, as after a reorganisation undid a transaction let go, is filled with
+//! transfers of nothing to the challenger itself; one a receipt shows mined waits for the agreed block to pass it; a
+//! challenge waits while the checked copy cannot say whether its quote still stands, and is replaced at its nonce by a
+//! transfer of nothing once the quote would not be challenged now: its suspect let go, taken, no longer paged false or
+//! covered by its checkpoint, judged under another rule set, held otherwise by the copy, or its rule set or checkpoint
+//! no longer held by the latest block (`challenge::still_holds`); one whose fee cap the chain's gas price has passed
+//! is signed again at its nonce at fees an eighth higher, or the chain's where those are higher, while the balance
+//! pays; and the rest are sent again as they are. Each replacement is kept before it goes out. A challenge is counted
+//! once, as it went out or, after a broadcast no provider answered, once its own receipt shows it landed or a search
+//! finds one the watcher's account opened. While every provider refuses a kept challenge's sends,
+//! `watch_quote_challenge_refused` stands for its suspect, untaken, with their reasons; another kept transaction's
+//! refusals are logged. Once the hold has lasted `LANDING_FOR`, `watch_quote_challenger_held` stands until the chain
+//! passes its nonce.
 
 use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::Context;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::custody::BlockRef;
 use crate::metrics::MarketLabel;
@@ -70,7 +75,9 @@ impl Checker {
                 return Ok(true);
             }
         };
-        for released in self.nonces.release(mined)? {
+        let released = self.nonces.release(mined)?;
+        self.nonces.saw_mined(mined, self.clock.now_ms());
+        for released in released {
             if !released.counted && receipts(chain, &released.challenges).await.1.is_some() {
                 self.metrics.challenges.get_or_create(&MarketLabel { market: released.quote.1 }).inc();
             }
@@ -90,20 +97,25 @@ impl Checker {
     /// - a replacement cannot be kept (`nonces::Unsaved`)
     pub(super) async fn tend(&mut self, chain: &impl VoteChain, at: BlockRef) -> anyhow::Result<()> {
         let Some(account) = self.challenger.as_ref().map(|account| account.address) else { return Ok(()) };
-        let refusals: Vec<(Quoted, String)> = self
+        let refusals: Vec<(Kind, Quoted, String)> = self
             .nonces
             .kept()
             .iter()
-            .filter_map(|signed| signed.refused.clone().map(|why| (signed.quote.clone(), why)))
+            .filter_map(|signed| signed.refused.clone().map(|why| (signed.kind, signed.quote.clone(), why)))
             .collect();
-        for (quote, why) in refusals {
-            let Self { suspects, alerts, .. } = self;
-            if let Some(suspect) = suspects.get_mut(&quote) {
-                alerts.refused(suspect, Refusal::Broadcast(why));
-            }
+        for (kind, quote, why) in refusals {
+            self.refused_as_challenge(kind, &quote, why);
         }
-        if !self.nonces.due(self.clock.now_ms()) {
+        let now_ms = self.clock.now_ms();
+        if !self.nonces.due(now_ms) {
             return Ok(());
+        }
+        for nonce in self.nonces.gap(now_ms).into_iter().flatten() {
+            match self.fill(chain, (at, account), nonce).await {
+                Err(e) if e.is::<Unsaved>() => return Err(e),
+                Err(e) => warn!(nonce, "the challenger's nonce below its kept transactions is not filled: {e:#}"),
+                Ok(()) => {}
+            }
         }
         for signed in self.nonces.kept().to_vec() {
             match self.tend_one(chain, (at, account), signed).await {
@@ -126,6 +138,57 @@ impl Checker {
         };
         self.metrics.challenges.get_or_create(&MarketLabel { market: quote.1 }).inc();
         self.nonces.note(hash, |signed| signed.counted = true)
+    }
+
+    /// Fills `nonce` of `account`, below every kept transaction, which nothing kept holds, with a transfer of nothing
+    /// to the account itself at the chain's fees, kept before it goes out, as the transaction there that a
+    /// reorganisation undid is sent by nothing again; the transfer is kept for the transaction it unblocks.
+    /// Error cases:
+    /// - the fees, a transfer's estimate or the balance cannot be read, or the transfer cannot be kept
+    ///   (`nonces::Unsaved`)
+    async fn fill(
+        &mut self,
+        chain: &impl VoteChain,
+        (at, account): (BlockRef, Address),
+        nonce: u64,
+    ) -> anyhow::Result<()> {
+        let challenger = self.challenger.as_ref().context("the challenger's account")?;
+        let blocked = self.nonces.kept().iter().min_by_key(|signed| signed.sent.nonce).cloned();
+        let blocked = blocked.context("no kept transaction above the nonce")?;
+        let (price, priority) = chain.fees().await?;
+        let estimate = chain.estimate(account, account, Bytes::new()).await?.context("a transfer the chain refuses")?;
+        let gas = Gas::at(price, priority, TRANSFER_GAS.max(estimate.saturating_add(estimate / 4)));
+        if !pays(chain, (at, account), (gas.max_fee, gas.limit)).await? {
+            warn!(nonce, "the challenger's balance pays for no transfer to fill a nonce below its kept transactions");
+            return Ok(());
+        }
+        let sent = challenger.sign(nonce, gas, account, Bytes::new());
+        let hash = sent.hash;
+        let transfer =
+            Signed { sent, kind: Kind::Transfer, challenges: Vec::new(), counted: false, refused: None, ..blocked };
+        warn!(
+            nonce,
+            %hash,
+            "a nonce below the challenger's kept transactions that nothing holds is filled with a transfer of nothing"
+        );
+        self.nonces.keep(account, transfer.clone())?;
+        if let Err(e) = chain.send(&transfer.sent.raw).await {
+            warn!(nonce, %hash, "the transfer that fills a nonce did not go out: {e:#}");
+        }
+        Ok(())
+    }
+
+    /// Marks the suspect of `quote` refused for `why`, every provider's refusal of the kept transaction of `kind` for
+    /// it, where that is a challenge the chain does not show taken: a transfer's or an approval's refusal, or one of a
+    /// quote taken, is no refusal of the quote's challenge, and is left to the log and `watch_quote_challenger_held`.
+    fn refused_as_challenge(&mut self, kind: Kind, quote: &Quoted, why: String) {
+        let Self { suspects, alerts, .. } = self;
+        if kind == Kind::Challenge
+            && let Some(suspect) = suspects.get_mut(quote)
+            && suspect.progress.taken_since.is_none()
+        {
+            alerts.refused(suspect, Refusal::Broadcast(why));
+        }
     }
 
     /// Sees to the kept transaction `signed` of `account` at the agreed block `at`, as `tend` says.
@@ -165,10 +228,7 @@ impl Checker {
                 let why = format!("{e:#}");
                 warn!(nonce, %hash, "every provider refuses the challenger's kept transaction: {why}");
                 self.nonces.note(hash, |kept| kept.refused = Some(why.clone()))?;
-                let Self { suspects, alerts, .. } = self;
-                if let Some(suspect) = suspects.get_mut(&out.quote) {
-                    alerts.refused(suspect, Refusal::Broadcast(why));
-                }
+                self.refused_as_challenge(out.kind, &out.quote, why);
             }
             Err(e) => warn!(nonce, %hash, "the challenger's kept transaction did not go out again: {e:#}"),
         }
@@ -187,9 +247,18 @@ impl Checker {
         let challenger = self.challenger.as_ref().context("the challenger's account")?;
         let kept = Account::gas_of(&signed.sent)?;
         let fees = chain.fees().await?;
-        if signed.kind == Kind::Challenge
-            && let Some(why) = self.no_longer_stands(chain, signed).await?
-        {
+        let standing = match signed.kind {
+            Kind::Challenge => self.standing(chain, signed).await?,
+            Kind::Approval | Kind::Transfer => Standing::Stands,
+        };
+        if matches!(standing, Standing::Waits) {
+            debug!(
+                nonce = signed.sent.nonce,
+                "the challenger's kept challenge waits for the checked copy to say its quote still stands"
+            );
+            return Ok(Next::Nothing);
+        }
+        if let Standing::Gone(why) = standing {
             let estimate =
                 chain.estimate(account, account, Bytes::new()).await?.context("a transfer the chain refuses")?;
             let limit = TRANSFER_GAS.max(estimate.saturating_add(estimate / 4));
@@ -238,20 +307,48 @@ impl Checker {
         Ok(Next::Replaced(Box::new(Signed { sent: resigned, challenges, refused: None, ..signed.clone() })))
     }
 
-    /// Why the kept challenge `signed` may no longer go out, none while it may: its suspect let go or taken by a
-    /// challenge, or the latest block no longer holding the rule set and checkpoint that judged it.
+    /// Whether the kept challenge `signed` may go out again: only while its suspect would be challenged now, kept,
+    /// untaken and paged false, covered by the checkpoint and judged under the rule set that the challenge names, the
+    /// checked copy holding its quote under its class, and the latest block holding that rule set and checkpoint.
     /// Error cases:
     /// - a read fails
-    async fn no_longer_stands(&self, chain: &impl VoteChain, signed: &Signed) -> anyhow::Result<Option<String>> {
+    async fn standing(&self, chain: &impl VoteChain, signed: &Signed) -> anyhow::Result<Standing> {
         let Some(suspect) = self.suspects.get(&signed.quote) else {
-            return Ok(Some("as its quote is let go".to_owned()));
+            return Ok(Standing::Gone("as its quote is let go".to_owned()));
         };
-        if suspect.progress.taken_since.is_some() {
-            return Ok(Some("as the chain shows the quote challenged or decided".to_owned()));
+        let progress = &suspect.progress;
+        let gone = if progress.taken_since.is_some() {
+            Some("as the chain shows the quote challenged or decided".to_owned())
+        } else if !progress.paged {
+            Some("as the quote is no longer paged false".to_owned())
+        } else if progress.covered != Some(signed.checkpoint) {
+            Some(format!("as the checkpoint at {} no longer covers the quote", signed.checkpoint.seq))
+        } else if suspect.rules_version != signed.rules {
+            Some(format!("as rule set {} judges the quote now", suspect.rules_version))
+        } else {
+            None
+        };
+        if let Some(why) = gone {
+            return Ok(Standing::Gone(why));
+        }
+        match self.copy_says(suspect)? {
+            None => return Ok(Standing::Waits),
+            Some(Err(why)) => return Ok(Standing::Gone(format!("as {why}"))),
+            Some(Ok(())) => {}
         }
         let (latest, _) = chain.agreed().await?;
-        challenge::still_holds(chain, latest, self.vote, (signed.checkpoint, signed.rules)).await
+        let held = challenge::still_holds(chain, latest, self.vote, (signed.checkpoint, signed.rules)).await?;
+        Ok(held.map_or(Standing::Stands, Standing::Gone))
     }
+}
+
+/// Whether a kept challenge may go out again (`Checker::standing`).
+enum Standing {
+    Stands,
+    /// Not while the checked copy cannot say.
+    Waits,
+    /// Never: its quote no longer qualifies, as said.
+    Gone(String),
 }
 
 /// The fees a replacement of a transaction that paid `kept` gives at gas limit `limit`, given the chain's gas price

@@ -54,7 +54,7 @@ impl Checker {
         let named = suspect.named();
         let ids = (suspect.progress.challenge, suspect.progress.challenges_before);
         let shown = challenge::challenged(chain, at, self.vote, (posting.epoch, &named), ids).await?;
-        self.count_shown(suspect, shown)?;
+        self.count_shown(chain, at, suspect, shown).await?;
         match shown {
             Challenged::Open(id) => {
                 taken(suspect, (seq, Some(id)), time);

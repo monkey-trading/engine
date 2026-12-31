@@ -147,6 +147,7 @@ impl Watch {
     /// The check `section` describes within `cfg`: its connections opened, what it kept taken back.
     /// Error cases:
     /// - the node config, a key file or a kept file cannot be read, or the history's clients cannot be built
+    /// - `nonces.json` keeps the challenger's transactions for another chain or vault (`Nonces::open`)
     /// - the challenger's key file cannot be read, or names another section's account (`config::account`)
     pub(crate) fn open(cfg: &WatchConfig, section: &QuotesSection) -> anyhow::Result<Self> {
         let challenger = section.challenger.as_ref().map(|c| config::account(cfg, c)).transpose()?;

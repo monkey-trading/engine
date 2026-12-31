@@ -1,8 +1,10 @@
 //! The challenger's kept transactions: one that cannot be saved stops the poll before it goes out; one that holds the
 //! others back is replaced by a transfer of nothing once its challenge no longer stands, and signed again at higher
 //! fees once the chain's gas price passes its fee cap, while the balance pays; a send every provider refuses is paged,
-//! and a hold that lasts too; a challenge whose broadcast went unanswered is counted once a search finds it; and what
-//! another deployment kept is let go.
+//! and a hold that lasts too; a challenge whose broadcast went unanswered is counted once a search finds one the
+//! watcher opened; a kept challenge goes out again only while its quote would be challenged now, and waits while the
+//! copy cannot say; a nonce below the kept ones that nothing holds is filled; and a start refuses what another
+//! deployment kept.
 
 use std::time::Duration;
 
@@ -176,7 +178,7 @@ async fn a_challenge_whose_broadcast_went_unanswered_is_counted_once_a_search_fi
 }
 
 #[tokio::test]
-async fn transactions_kept_for_another_deployment_are_let_go() {
+async fn a_start_refuses_transactions_kept_for_another_deployment() {
     let dir = data_dir("watch-quotes-kept-deployment");
     let fake = Fake::holding(&[5]);
     *fake.drops.lock().unwrap() = true;
@@ -184,6 +186,143 @@ async fn transactions_kept_for_another_deployment_are_let_go() {
     checker.suspects.push(judged(3, true));
     poll(&mut checker, &fake, &[5]).await;
     assert_eq!(Nonces::open(&dir, (31_337, VAULT)).unwrap().kept().len(), 1);
-    assert!(Nonces::open(&dir, (1, VAULT)).unwrap().kept().is_empty(), "another chain's");
-    assert!(Nonces::open(&dir, (31_337, Address::repeat_byte(0x12))).unwrap().kept().is_empty(), "another vault's");
+    for other in [(1, VAULT), (31_337, Address::repeat_byte(0x12))] {
+        let refused = Nonces::open(&dir, other).err().expect("refused").to_string();
+        assert!(refused.contains("nonces.json keeps the quote challenger's transactions"), "{refused}");
+        assert!(refused.contains("once that chain has passed them, move it aside"), "{refused}");
+    }
+    // A file another deployment kept with no transaction in it holds nothing, and is taken over.
+    let empty = data_dir("watch-quotes-kept-deployment-empty");
+    std::fs::write(
+        empty.join("nonces.json"),
+        r#"{"chain_id":1,"vault":"0x1111111111111111111111111111111111111111","account":null,"sent":[]}"#,
+    )
+    .unwrap();
+    assert!(Nonces::open(&empty, (31_337, VAULT)).unwrap().kept().is_empty());
+}
+
+/// A kept challenge, no provider having taken it, of the suspect at 3 in the checkpoint at 5, its resend due.
+async fn kept_challenge(name: &str) -> (PathBuf, Fake, Checker, Arc<TestClock>) {
+    let dir = data_dir(name);
+    let fake = Fake::holding(&[5]);
+    *fake.drops.lock().unwrap() = true;
+    let (mut checker, clock) = clocked(&dir);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(checker.nonces.kept()[0].kind, Kind::Challenge);
+    *fake.drops.lock().unwrap() = false;
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    (dir, fake, checker, clock)
+}
+
+/// Whether the challenger's kept transaction at nonce 0 is a transfer of nothing that went out in place of the
+/// challenge, which did not go out again.
+fn transferred(fake: &Fake, checker: &Checker) -> bool {
+    checker.nonces.kept()[0].kind == Kind::Transfer
+        && fake.challenged().is_empty()
+        && last_sent(fake) == Some((challenger(), 0, 0))
+}
+
+/// The target, nonce and input length of the last transaction `fake` was sent.
+fn last_sent(fake: &Fake) -> Option<(Address, u64, usize)> {
+    fake.sent.lock().unwrap().last().map(|(to, nonce, input)| (*to, *nonce, input.len()))
+}
+
+#[tokio::test]
+async fn a_kept_challenge_of_a_quote_reclassed_gives_its_nonce_to_a_transfer() {
+    let (dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-reclassed").await;
+    let quotes = QUOTES.iter().map(|(seq, mid)| prices(*seq, BTC, &[("coinbase", mid, TS, None)]));
+    let entries: Vec<_> = std::iter::once(listing(1, BTC, AssetClass::Equity)).chain(quotes).collect();
+    write_segment(&dir.join("copy"), 1, &entries);
+    mark_checked(&dir.join("copy"));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(!checker.suspects[0].progress.paged, "judged again under the share's tolerance");
+    assert!(transferred(&fake, &checker));
+}
+
+#[tokio::test]
+async fn a_kept_challenge_whose_checkpoint_the_judge_no_longer_agrees_gives_its_nonce_to_a_transfer() {
+    let (_dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-uncovered").await;
+    // Every provider refuses the transfer: no refusal of the quote's challenge, which the log and the hold tell.
+    *fake.refuses_broadcast.lock().unwrap() = Some("insufficient funds for gas * price + value".into());
+    poll_judged(&mut checker, &fake, NOW, &[((5, root(5)), Judgment::Differs)]).await;
+    assert_eq!(checker.suspects[0].progress.covered, None);
+    let kept = &checker.nonces.kept()[0];
+    assert_eq!(
+        (kept.kind, kept.refused.is_some()),
+        (Kind::Transfer, true),
+        "the transfer kept, every provider refusing it"
+    );
+    assert!(!checker.suspects[0].progress.refused, "a transfer's refusal is no refusal of the challenge");
+    assert!(fake.challenged().is_empty());
+}
+
+#[tokio::test]
+async fn a_kept_challenge_whose_quote_a_replaced_copy_no_longer_holds_gives_its_nonce_to_a_transfer() {
+    let dir = data_dir("watch-quotes-kept-copy");
+    let fake = Fake::holding(&[5]);
+    // The challenge goes out and its landing is not known, so its suspect waits to see it, the copy unread.
+    let quiet = (&fake.receipts_fail, &fake.ignores, &fake.unmined);
+    (*quiet.0.lock().unwrap(), *quiet.1.lock().unwrap(), *quiet.2.lock().unwrap()) = (true, true, true);
+    let (mut checker, clock) = clocked(&dir);
+    checker.suspects.push(judged(3, true));
+    poll(&mut checker, &fake, &[5]).await;
+    assert_eq!(checker.suspects[0].progress.landed, Some(NOW));
+    let entries = [listing(1, BTC, AssetClass::Crypto), prices(3, BTC, &[]), prices(4, BTC, &[]), prices(7, BTC, &[])];
+    write_segment(&dir.join("copy"), 1, &entries);
+    mark_checked(&dir.join("copy"));
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!((checker.nonces.kept()[0].kind, last_sent(&fake)), (Kind::Transfer, Some((challenger(), 0, 0))));
+    assert_eq!(fake.challenged(), [3], "the challenge went out once, and not again");
+}
+
+#[tokio::test]
+async fn a_kept_challenge_waits_while_the_copy_cannot_say_its_quote_still_stands() {
+    let (dir, fake, mut checker, _clock) = kept_challenge("watch-quotes-kept-waits").await;
+    std::fs::remove_file(dir.join("copy").join(crate::standby::backfill::CHECKED)).unwrap();
+    poll(&mut checker, &fake, &[]).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "neither sent again nor replaced");
+    assert_eq!(checker.nonces.kept()[0].kind, Kind::Challenge);
+}
+
+#[tokio::test]
+async fn a_rivals_challenge_of_a_quote_whose_own_broadcast_went_nowhere_is_not_counted_as_the_watchers() {
+    let (_dir, fake, mut checker, clock) = kept_challenge("watch-quotes-kept-rival-count").await;
+    // Another account challenges the quote after the count the watcher kept.
+    fake.open_of(&judged(3, true));
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(counted(&checker), 0, "the rival's challenge is not the watcher's");
+    assert_eq!(checker.nonces.kept()[0].kind, Kind::Transfer, "the quote taken, the kept challenge gives way");
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    assert!(checker.nonces.kept().is_empty());
+    assert_eq!(counted(&checker), 0, "nor once its nonce is passed by the transfer");
+}
+
+#[tokio::test]
+async fn a_nonce_below_the_kept_ones_that_the_chain_passes_no_more_is_filled_with_a_transfer() {
+    let dir = data_dir("watch-quotes-kept-gap");
+    let fake = Fake::holding(&[5, 8]);
+    let (mut checker, clock) = clocked(&dir);
+    checker.suspects.extend([judged(3, true), judged(7, true)]);
+    poll(&mut checker, &fake, &[5, 8]).await;
+    // The challenge at nonce 0 lands and is let go; the next, at 1, goes nowhere and is kept.
+    *fake.drops.lock().unwrap() = true;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(checker.nonces.kept().iter().map(|kept| kept.sent.nonce).collect::<Vec<_>>(), [1]);
+    // A reorganisation undoes the first: the agreed block shows nonce 0 unused, and nothing holds it.
+    (*fake.unmined.lock().unwrap(), *fake.mined.lock().unwrap()) = (true, 0);
+    *fake.drops.lock().unwrap() = false;
+    poll(&mut checker, &fake, &[]).await;
+    assert_eq!(fake.sent.lock().unwrap().len(), 1, "not filled before the gap has stood a resend period");
+    clock.advance(Duration::from_millis(RESEND_MS as u64));
+    poll(&mut checker, &fake, &[]).await;
+    let filled =
+        fake.sent.lock().unwrap().iter().any(|(to, nonce, input)| (*to, *nonce, input.len()) == (challenger(), 0, 0));
+    assert!(filled, "a transfer of nothing takes nonce 0");
+    let mut kept: Vec<(u64, Kind)> = checker.nonces.kept().iter().map(|kept| (kept.sent.nonce, kept.kind)).collect();
+    kept.sort_by_key(|(nonce, _)| *nonce);
+    assert_eq!(kept, [(0, Kind::Transfer), (1, Kind::Challenge)]);
+    assert_eq!(fake.challenged(), [3, 7], "and the kept challenge goes out again above it");
 }

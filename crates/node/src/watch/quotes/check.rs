@@ -245,6 +245,14 @@ pub(crate) fn rebase(record: &Record, suspect: &mut Suspect, rules: &Rules) -> R
     rejudge(record, suspect, (window, tolerance_bps))
 }
 
+/// Judges `suspect` again on `record` under `rules`, its window and tolerance rebuilt by its class whether or not they
+/// moved, as a check made under another rule set no longer stands; judged as a suspect `rebase` moves is.
+pub(crate) fn recheck(record: &Record, suspect: &mut Suspect, rules: &Rules) -> Rebased {
+    let ts = Millis::try_from(suspect.ts).unwrap_or(Millis::MAX);
+    suspect.rules_version = rules.version;
+    rejudge(record, suspect, (rules.window(ts), rules.tolerance(suspect.class)))
+}
+
 /// Moves `suspect` onto `class`, the asset class the checked copy that holds its quote now gives its market at its seq:
 /// its tolerance rebuilt by `rules`, its own rule set's, and judged again as a suspect `rebase` moves is.
 pub(crate) fn reclass(record: &Record, suspect: &mut Suspect, rules: &Rules, class: AssetClass) -> Rebased {

@@ -59,6 +59,8 @@ pub(super) struct Fake {
     pub(super) sent: Mutex<Vec<(Address, u64, Bytes)>>,
     /// The calls the agreed block counts, those sent before the poll.
     pub(super) mined: Mutex<u64>,
+    /// The account that opened each challenge, by its id.
+    pub(super) challengers: Mutex<BTreeMap<u64, Address>>,
     /// The chain's gas price and priority fee, and the challenger's ether.
     pub(super) fees: Mutex<(u128, u128)>,
     pub(super) balance: Mutex<U256>,
@@ -97,6 +99,7 @@ impl Default for Fake {
             refuses_broadcast: Mutex::new(None),
             sent: Mutex::new(Vec::new()),
             mined: Mutex::new(0),
+            challengers: Mutex::new(BTreeMap::new()),
             fees: Mutex::new((10, 1)),
             balance: Mutex::new(U256::from(10).pow(U256::from(18))),
         }
@@ -161,6 +164,7 @@ impl Fake {
         let mut ids = self.ids.lock().unwrap();
         *ids += 1;
         self.open.lock().unwrap().insert(Self::subject_of(suspect), *ids);
+        self.challengers.lock().unwrap().insert(*ids, RIVAL);
         *ids
     }
 
@@ -239,10 +243,12 @@ impl AvailabilityChain for Fake {
         } else if let Ok(call) = openChallengeCall::abi_decode(&data) {
             U256::from(self.open.lock().unwrap().get(&call.subject).copied().unwrap_or(0)).abi_encode()
         } else if let Ok(call) = challengeOfCall::abi_decode(&data) {
-            let ended = self.ended.lock().unwrap().get(&call.id.to::<u64>()).copied();
+            let id = call.id.to::<u64>();
+            let ended = self.ended.lock().unwrap().get(&id).copied();
             let (subject, status) = ended.unwrap_or_default();
+            let challenger = self.challengers.lock().unwrap().get(&id).copied().unwrap_or_default();
             challengeOfCall::abi_encode_returns(&Challenge {
-                opening: Opening { subject, status, ..Opening::default() },
+                opening: Opening { subject, status, challenger, ..Opening::default() },
                 ..Challenge::default()
             })
         } else if let Ok(call) = decidedCall::abi_decode(&data) {
@@ -302,6 +308,9 @@ impl AvailabilityChain for Fake {
             let mut ids = self.ids.lock().unwrap();
             *ids += 1;
             self.open.lock().unwrap().insert(Self::subject(epoch, &call.quote), *ids);
+            // Every challenge the check sends is signed with `KEY`.
+            let watcher = Account::from_key(SigningKey::from_slice(&KEY).unwrap(), 31_337).address;
+            self.challengers.lock().unwrap().insert(*ids, watcher);
         }
         self.sent.lock().unwrap().push((to, nonce, input));
         anyhow::ensure!(!*self.broadcast_fails.lock().unwrap(), "no provider answered the broadcast in time");
@@ -331,6 +340,9 @@ impl VoteChain for Fake {
         unreachable!("the quote check reads no committers")
     }
 }
+
+/// Another account, which challenges a quote first.
+pub(super) const RIVAL: Address = Address::repeat_byte(0xaa);
 
 /// The vault's checkpoint store.
 pub(super) fn vault_store() -> Address {
