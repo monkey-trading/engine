@@ -1087,6 +1087,10 @@ Critical. The alert fires in two cases:
 A key of an ended epoch may have posted a checkpoint that has no entry, as a promotion leaves the
 outgoing key's last checkpoint. That is logged at warning level, and pages nothing.
 
+While the alert is open, the watcher reads the store's record for the `seq` again in turn, within
+each poll's reads. The alert resolves once a read shows fields that match the copy, or no checkpoint
+at the `seq`.
+
 The alert names the `seq` and the `field`. The value of `field` says what differs:
 
 - `prefix`, `seal link`, `points root` or `epoch`: that field of the checkpoint;
