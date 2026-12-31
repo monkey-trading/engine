@@ -57,7 +57,7 @@ async fn a_challenge_the_estimate_refuses_under_a_new_rule_set_is_judged_again_n
 }
 
 #[tokio::test]
-async fn a_challenge_the_estimate_refuses_for_a_risen_bond_is_judged_again_not_paged_refused() {
+async fn a_challenge_the_estimate_refuses_for_a_risen_bond_approves_the_higher_bond_and_challenges_again_unrefused() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-guard-estimate-bond");
     let fake = Fake::holding(&[5]);
@@ -105,7 +105,7 @@ async fn a_challenge_that_reverts_as_a_new_rule_set_landed_first_is_judged_again
 }
 
 #[tokio::test]
-async fn a_challenge_that_reverts_as_the_bond_rose_first_is_judged_again_not_paged_refused() {
+async fn a_challenge_that_reverts_as_the_bond_rose_first_approves_the_higher_bond_and_challenges_again_unrefused() {
     let (_guard, mut alerts, _) = capture_alerts_and_resolutions();
     let dir = data_dir("watch-quotes-guard-reverted-bond");
     let fake = Fake::holding(&[5]);
