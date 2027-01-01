@@ -1,3 +1,5 @@
+"""Tests the share grid builders of `gstops.shares`: split and dividend adjustment, the session of an earnings release and the committed grid."""
+
 from datetime import UTC, date, datetime
 
 import numpy as np
@@ -6,8 +8,8 @@ from gstops import shares
 
 
 def test_a_split_that_the_series_did_not_adjust_is_taken_out_of_the_gap():
-    assert np.isclose(shares.adjust_split(np.log(0.25) + 0.01, 4, 1), 0.01)  # 4-for-1, raw prices
-    assert np.isclose(shares.adjust_split(0.012, 4, 1), 0.012)               # already adjusted
+    assert np.isclose(shares.adjust_split(np.log(0.25) + 0.01, 4, 1), 0.01)  # A 4-for-1 split, in raw prices.
+    assert np.isclose(shares.adjust_split(0.012, 4, 1), 0.012)               # The gap is already split-adjusted.
 
 
 def test_a_dividend_is_not_a_gap():
@@ -24,9 +26,9 @@ def test_a_raw_split_in_the_bars_is_taken_out_of_the_gap():
 
 def test_a_release_gaps_into_the_first_session_that_opens_after_it_was_accepted():
     sessions = [date(2025, 1, 29), date(2025, 1, 30), date(2025, 1, 31), date(2025, 2, 3)]
-    after_close = datetime(2025, 1, 30, 21, 5, tzinfo=UTC)          # 16:05 New York
-    before_open = datetime(2025, 1, 30, 12, 0, tzinfo=UTC)          # 07:00 New York
-    during = datetime(2025, 1, 30, 16, 0, tzinfo=UTC)               # 11:00 New York
+    after_close = datetime(2025, 1, 30, 21, 5, tzinfo=UTC)          # This is 16:05 in New York.
+    before_open = datetime(2025, 1, 30, 12, 0, tzinfo=UTC)          # This is 07:00 in New York.
+    during = datetime(2025, 1, 30, 16, 0, tzinfo=UTC)               # This is 11:00 in New York.
     friday_evening = datetime(2025, 1, 31, 22, 0, tzinfo=UTC)
     assert shares.release_session(after_close, sessions) == date(2025, 1, 31)
     assert shares.release_session(before_open, sessions) == date(2025, 1, 30)

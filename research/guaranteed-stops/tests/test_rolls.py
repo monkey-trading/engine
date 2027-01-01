@@ -1,3 +1,5 @@
+"""Tests the roll rules of `gstops.rolls`: the roll days, business days, the last trade of WTI and the artefact window."""
+
 from datetime import date, datetime
 
 from gstops import common, rolls
@@ -19,14 +21,14 @@ def test_index_rolls_eight_days_before_the_third_friday():
 
 
 def test_business_days_skip_weekends_and_holidays():
-    assert rolls.shift_business(date(2026, 12, 28), -2) == date(2026, 12, 23)  # Christmas observed on Friday the 25th
-    assert rolls.shift_business(date(2026, 4, 6), -1) == date(2026, 4, 2)      # Good Friday, April 3, is a holiday
-    assert not rolls.is_business_day(date(2026, 7, 3))                          # July 4 on a Saturday is observed on Friday
+    assert rolls.shift_business(date(2026, 12, 28), -2) == date(2026, 12, 23)  # Friday 25 December is a holiday, so the two business days before Monday 28 December are 24 and 23 December.
+    assert rolls.shift_business(date(2026, 4, 6), -1) == date(2026, 4, 2)      # Good Friday, 3 April, is a holiday.
+    assert not rolls.is_business_day(date(2026, 7, 3))                          # 4 July falls on a Saturday, so the holiday is observed on Friday 3 July.
 
 
 def test_wti_last_trade_counts_back_one_more_day_when_the_25th_is_not_a_business_day():
-    assert rolls.last_trade(2026, 11) == date(2026, 10, 20)  # October 25, 2026 is a Sunday
-    assert rolls.last_trade(2026, 9) == date(2026, 8, 20)    # August 25, 2026 is a Tuesday: 3 business days before
+    assert rolls.last_trade(2026, 11) == date(2026, 10, 20)  # 25 October 2026 is a Sunday.
+    assert rolls.last_trade(2026, 9) == date(2026, 8, 20)    # 25 August 2026 is a Tuesday, so the last trade is 3 business days before it.
 
 
 def test_roll_window_runs_from_the_roll_through_the_artefact_end():

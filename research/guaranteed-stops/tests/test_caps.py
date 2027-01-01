@@ -1,3 +1,5 @@
+"""Tests the shortfall, weekly and total-cap arithmetic of `gstops.caps`, and the tail ratio and rounding helpers that the caps use."""
+
 from datetime import date
 
 import numpy as np

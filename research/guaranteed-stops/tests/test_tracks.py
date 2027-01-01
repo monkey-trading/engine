@@ -1,27 +1,29 @@
+"""Tests `gstops.tracks`: closure kinds, gaps, roll flags and replacement, gap shifts and the dividend add-back."""
+
 from datetime import datetime, timezone
 
 import numpy as np
 
 from gstops.tracks import CLOSED, build, closure_kind, flag_rolls, replace_flagged, shift_gaps
 
-ORIGIN = datetime(2025, 1, 10, 21, tzinfo=timezone.utc)  # the Friday evening a weekend closure starts after
+ORIGIN = datetime(2025, 1, 10, 21, tzinfo=timezone.utc)  # The Friday evening after which a weekend closure starts.
 
 
 def bars(rows):
-    """Rows of (gap, high, low, close) in log units, or None for a closed step."""
+    """Returns the bar array for rows of (gap, high, low, close) in log units, with `None` for a closed step."""
     return np.array([[CLOSED] * 4 if r is None else [round(v * 1e6) for v in r] for r in rows], dtype=np.int32)
 
 
 def test_closure_kinds_follow_hours_and_whether_a_saturday_is_inside():
     assert closure_kind(1, False) == "break"
     assert closure_kind(17.5, False) == "overnight"
-    assert closure_kind(41.5, False) == "holiday"   # Thanksgiving: Wednesday's close to Friday's open
+    assert closure_kind(41.5, False) == "holiday"   # Thanksgiving: the closure runs from Wednesday's close to Friday's open.
     assert closure_kind(65.5, True) == "weekend"
     assert closure_kind(89.5, True) == "long_weekend"
 
 
 def test_a_gap_is_the_reopening_open_against_the_last_close():
-    # Friday 21:00 open hour, then Saturday and Sunday closed, then Monday 0:00 UTC opens 1% lower
+    # There is an open hour at 21:00 on Friday, then Saturday and Sunday are closed, then Monday 00:00 UTC opens 1% lower.
     rows = [(0, 0.001, -0.001, 0.0005)] + [None] * 50 + [(-0.01, 0.0, -0.002, -0.001)]
     t = build("X", "fx", bars(rows), 1 / 24, 1.0, ORIGIN)
     k = int(np.flatnonzero(t.reopen >= 0)[0])
@@ -38,7 +40,7 @@ def test_consecutive_sessions_of_a_day_grid_are_each_an_overnight_closure():
 
 
 def test_friday_to_monday_on_a_day_grid_is_a_weekend():
-    rows = [None] * 4 + [(0.0, 0.0, 0.0, 0.0)] + [None, None] + [(0.01, 0.0, 0.0, 0.0)]  # Fri 2025-01-10 .. Mon 2025-01-13
+    rows = [None] * 4 + [(0.0, 0.0, 0.0, 0.0)] + [None, None] + [(0.01, 0.0, 0.0, 0.0)]  # The closure runs from Friday 2025-01-10 to Monday 2025-01-13.
     t = build("S", "equity", bars(rows), 1.0, 6.5, datetime(2025, 1, 6))
     assert t.kind[7] == "weekend"
 
@@ -54,13 +56,13 @@ def test_a_flagged_gap_takes_the_gap_of_the_nearest_earlier_unflagged_closure_of
     t.flagged[ks[1]] = True
     replace_flagged(t)
     assert np.isclose(t.open[ks[1]] - t.close[t.reopen[ks[1]]], 0.004)
-    assert np.isclose(t.open[ks[2]] - t.close[t.reopen[ks[2]]], -0.002)  # the later gap is unchanged
+    assert np.isclose(t.open[ks[2]] - t.close[t.reopen[ks[2]]], -0.002)  # The later gap is unchanged.
 
 
 def test_flag_rolls_marks_closures_a_roll_window_touches():
     from gstops import rolls
 
-    roll = rolls.roll_days("index", range(2025, 2026))[0]  # 2025-03-06
+    roll = rolls.roll_days("index", range(2025, 2026))[0]  # This is 2025-03-06.
     origin = datetime(roll.year, roll.month, roll.day, 21, tzinfo=timezone.utc)
     rows = [(0, 0.001, -0.001, 0.0)] + [None] * 50 + [(-0.01, 0.0, 0.0, 0.0)] + [(0.0, 0.0, 0.0, 0.0)] * 4 + [None] * 50 + [(0.002, 0.0, 0.0, 0.0)]
     t = build("US500", "index", bars(rows), 1 / 24, 1.0, origin)

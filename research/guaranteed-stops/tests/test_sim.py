@@ -1,3 +1,5 @@
+"""Tests `gstops.sim`: each way that a step triggers a stop, the entries of each mode, and the holds and limits of a stop."""
+
 from datetime import datetime
 
 import numpy as np
@@ -14,7 +16,7 @@ def day_track(rows, origin=ORIGIN):
 
 
 def run(track, side, d, last=2):
-    """The stop opened at the first close and watched to step `last`."""
+    """Returns the result for a stop that is opened at the first close and watched to step `last`."""
     return sim.simulate(track, np.array([0]), np.array([last]), side, np.array([d]))
 
 
