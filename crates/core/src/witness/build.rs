@@ -14,6 +14,7 @@ use crate::merkle::{
     Relaid, corporate_holding_key, exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key,
 };
 use crate::notes::NOTES_MARKET;
+use crate::protocol::ProtocolVersion;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
 use crate::types::{AccountId, MarketId, Millis};
 use crate::witness::classes::{Class, collection_kind};
@@ -61,7 +62,7 @@ impl<'a> Builder<'a> {
         // A listed key's leaf, which the step needs decided whether or not the unit reads it.
         for listed in lists.iter().flatten() {
             if let Listed::Key { collection, key } = listed {
-                point(&mut keep, collection, key);
+                point(&mut keep, collection, key, engine.protocol_version);
             }
         }
         // The step tells a position from a bet by its market's spec, so the witness gives the market of each position
@@ -297,7 +298,7 @@ pub fn honest_lists(engine: &Engine, now: Millis, reads: &UnitReads) -> (Vec<Lis
                         accounts.insert(account);
                     }
                 } else {
-                    point(&mut keep, read.collection, key);
+                    point(&mut keep, read.collection, key, engine.protocol_version);
                     let walked = matches!(mode, ReadMode::First | ReadMode::Last | ReadMode::Iteration);
                     // A group's read names its group, no leaf, and lists nothing (`Class::CountedGroup`).
                     let names_leaf = crate::witness::reads::leaf_key(read.collection, key).is_some();
@@ -395,8 +396,8 @@ fn queue_reads(engine: &Engine, now: Millis, mode: ReadMode, keep: &mut Keep) {
     }
 }
 
-/// Gives the entry a unit read by `key` of a set it looks entries up in.
-fn point(keep: &mut Keep, collection: &str, key: &str) {
+/// Gives the entry a unit read by `key` of a set it looks entries up in, under the rules of protocol `version`.
+fn point(keep: &mut Keep, collection: &str, key: &str, version: ProtocolVersion) {
     let text = || serde_json::from_str::<String>(key).ok();
     let number = || serde_json::from_str::<u64>(key).ok();
     match collection {
@@ -412,7 +413,16 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
             }
             Err(_) => keep.corporate_holdings.extend(text()),
         },
-        "deposits" => keep.deposits.extend(text()),
+        // A read by key may change the receipt. A root writes the held and pending deposit leaves at a changed receipt's
+        // reference again (`Engine::deposit_leaf_references`). This applies in `ProtocolVersion::DEPOSIT_RECEIPTS_FROM`
+        // and later. The witness therefore gives the held and pending deposits at each receipt the unit reads by key.
+        "deposits" => {
+            keep.deposits.extend(text());
+            if version.checks_deposit_receipts() {
+                keep.held_deposits.extend(text());
+                keep.pending_deposits.extend(text());
+            }
+        }
         "deposit_transactions" => keep.deposit_transactions.extend(text()),
         "legacy_deposits" => keep.legacy_deposits.extend(text()),
         // A held or pending deposit's leaf depends on whether its receipt is recorded, so the receipt goes with it.

@@ -332,6 +332,8 @@ impl Witness {
     /// - in protocol version `V119` and later, exit terms that the witness does not give or that the part does not
     ///   hold (`terms`)
     /// - a changed pending or held deposit whose receipt the witness does not prove present or absent
+    /// - in `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later, a changed receipt at whose reference the witness does
+    ///   not prove the held or the pending deposit present or absent
     /// - in protocol versions up to `V118`, a unit that changes custody state or the finalised frontier, or that starts
     ///   the custody indexes
     /// - a part of the touched accounts' trees that does not hash to the root the continuation commits for its set
@@ -415,10 +417,11 @@ impl Witness {
         let changes = engine
             .witness_changes(|account| checked.closure.contains(&account), terms.as_ref(), notes_mark)
             .map_err(state::unwritten)?;
-        // A changed pending or held deposit's leaf depends on whether its receipt is recorded, so the witness must
-        // prove the receipt present or absent.
-        for receipt in changes.receipts {
-            state::decided(&self.part, &checked.leaves, receipt)?;
+        // A changed pending or held deposit's leaf depends on whether its receipt is recorded. In
+        // `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later, the root also writes again the leaf of a held or pending
+        // deposit at a changed receipt's reference. The witness must prove each of those leaves present or absent.
+        for key in changes.to_decide {
+            state::decided(&self.part, &checked.leaves, key)?;
         }
         let mut part = self.part;
         let mut written = Vec::with_capacity(changes.writes.len());

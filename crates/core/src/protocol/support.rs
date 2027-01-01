@@ -4,7 +4,7 @@ use crate::protocol::ProtocolVersion;
 
 impl ProtocolVersion {
     /// The newest version this build implements.
-    pub const LATEST: ProtocolVersion = ProtocolVersion::V124;
+    pub const LATEST: ProtocolVersion = ProtocolVersion::V125;
 
     /// Whether access screening applies; the standalone legacy V25 rules predate access.
     pub fn supports_access(self) -> bool {
@@ -23,6 +23,34 @@ impl ProtocolVersion {
         self >= Self::V124
     }
 
+    /// The protocol version of the deposit receipts rule (`deposits::receipts_required`). An activation that crosses it
+    /// checks whether a recorded receipt backs each held and pending deposit of a log that records
+    /// `RequireDepositReceipts`. On every log, the activation also checks whether the receipt recorded under a held or
+    /// pending deposit's reference backs it. In this version and later, each root also writes the held and pending
+    /// deposit leaves at a changed receipt's reference again (`Engine::deposit_leaf_references`). In this version and
+    /// later, the engine also rejects a retry of a pending deposit under the reference of a recorded receipt that does
+    /// not back it. This applies on every log.
+    ///
+    /// The rule's code, tests and messages read this constant and `BEFORE_DEPOSIT_RECEIPTS`. These also name the
+    /// version:
+    /// - the version list and `LATEST`;
+    /// - the reference session's part and its proposal id;
+    /// - the reference logs `v125.jsonl` and `v125-vault.jsonl`, and the late record's message in the node's
+    ///   `v125.jsonl`;
+    /// - `docs/security-model.md`.
+    pub const DEPOSIT_RECEIPTS_FROM: ProtocolVersion = ProtocolVersion::V125;
+
+    /// The protocol version one below `DEPOSIT_RECEIPTS_FROM`.
+    pub const BEFORE_DEPOSIT_RECEIPTS: ProtocolVersion = ProtocolVersion::V124;
+
+    /// Returns whether this version is `DEPOSIT_RECEIPTS_FROM` or a later one. In those versions, a log cannot start to
+    /// record `RequireDepositReceipts` (`deposits::receipts_required`). Each root also writes the held and pending
+    /// deposit leaves at a changed receipt's reference again. A retry of a pending deposit under the reference of a
+    /// receipt that does not back it is rejected on every log.
+    pub fn checks_deposit_receipts(self) -> bool {
+        self >= Self::DEPOSIT_RECEIPTS_FROM
+    }
+
     /// Whether this rule set credits exact receipts with withdrawal principal locks.
     pub fn supports_deposit_finality(self) -> bool {
         self >= ProtocolVersion::V20
@@ -31,5 +59,16 @@ impl ProtocolVersion {
     /// Whether this is `V2`, which engine state leaves out of its encoding.
     pub fn is_v2(&self) -> bool {
         *self == ProtocolVersion::V2
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_before_the_deposit_receipts_rule_is_the_one_just_below_it() {
+        let (before, from) = (ProtocolVersion::BEFORE_DEPOSIT_RECEIPTS, ProtocolVersion::DEPOSIT_RECEIPTS_FROM);
+        assert_eq!(before as u32 + 1, from as u32);
     }
 }

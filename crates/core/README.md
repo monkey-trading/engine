@@ -143,6 +143,38 @@ that the engine emits. Every earlier version's reference log must still replay u
    cargo run -p engine-node --example reference_log -- \
      crates/core/tests/reference/v<N>-carried.jsonl crates/node/tests/reference/v<N>-carried.jsonl
    ```
+
+   A trading server runs under vault custody, where the vault contract holds deposits, or under mock
+   custody for development. Under vault custody, each deposit reaches the engine as a custody
+   receipt, the vault's record of the deposit. Under vault custody, the trading server also records
+   a command, `RequireDepositReceipts`, in the log. From that command on, the log accepts deposits
+   only as custody receipts.
+
+   A version that changes the rules of a log that records it also has a vault reference log. That
+   log starts afresh, records `RequireDepositReceipts` and activates version `<N>` over custody
+   receipts. For such a version, run these commands in place of the first block of this step:
+
+   ```shell
+   cargo run -p engine-core --example reference_log -- \
+     crates/core/tests/reference/v<N>.jsonl --vault crates/core/tests/reference/v<N>-vault.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>-vault.jsonl crates/node/tests/reference/v<N>-vault.jsonl
+   ```
+
+   For a version that has both a carried log and a vault log, run these commands instead:
+
+   ```shell
+   cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl \
+     crates/core/tests/reference/v<N>-carried.jsonl --vault crates/core/tests/reference/v<N>-vault.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>-carried.jsonl crates/node/tests/reference/v<N>-carried.jsonl
+   cargo run -p engine-node --example reference_log -- \
+     crates/core/tests/reference/v<N>-vault.jsonl crates/node/tests/reference/v<N>-vault.jsonl
+   ```
 4. Commit every file that step 3 wrote. The replay tests and CI find them with no other change.
 
 ## License

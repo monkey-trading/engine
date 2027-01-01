@@ -20,6 +20,12 @@ pub enum MigrationStep {
     /// is eight bytes long.
     EightByteHolds,
     EightBytePending,
+    /// An activation that crosses `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` reads every held deposit, then every pending
+    /// deposit. It looks for one that no recorded receipt backs, in either of these cases:
+    /// - the log requires custody receipts for deposits;
+    /// - a receipt is recorded under the deposit's reference.
+    UnbackedHolds,
+    UnbackedPending,
     /// From `V31`, the payout capacity less the distributions already allocated.
     DistributionCash,
     /// From `V90`, the total staked, summed over each account's stake.
@@ -111,7 +117,7 @@ pub(super) enum Walks {
 
 impl MigrationStep {
     /// Every step, in the order they run, each at its own discriminant.
-    pub(super) const ORDER: [MigrationStep; 50] = {
+    pub(super) const ORDER: [MigrationStep; 52] = {
         use MigrationStep as S;
         [
             S::LegacyCredits,
@@ -120,6 +126,8 @@ impl MigrationStep {
             S::TerminalConflicts,
             S::EightByteHolds,
             S::EightBytePending,
+            S::UnbackedHolds,
+            S::UnbackedPending,
             S::DistributionCash,
             S::StakedTotal,
             S::LegacyLocks,
@@ -180,6 +188,7 @@ impl MigrationStep {
             S::LegacyCredits => (Walks::References, V::V20),
             S::TerminalHolds | S::TerminalConflicts => (Walks::References, V::V26),
             S::EightByteHolds | S::EightBytePending => (Walks::References, V::V124),
+            S::UnbackedHolds | S::UnbackedPending => (Walks::References, V::DEPOSIT_RECEIPTS_FROM),
             S::ExitCredits | S::ExitHolds => (Walks::References, V::V77),
             S::PendingRecords | S::HeldRecords => (Walks::References, V::V91),
             S::StakedTotal => (Walks::Accounts, V::V90),

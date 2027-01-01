@@ -78,16 +78,16 @@ impl RetryAlert {
 /// Restarts with the authoritative pending set from replay; only the fair scan position is transient.
 /// Error cases:
 /// - the sequencer stops or its durable submission fails
-pub(super) async fn run(access: Option<&AccessClient>, tx: mpsc::Sender<Request>) -> anyhow::Result<()> {
+pub(super) async fn run(access: Option<&AccessClient>, tx: mpsc::Sender<Request>, vault: bool) -> anyhow::Result<()> {
     let (mut after, mut undeclared_after) = (None, None);
     let (mut wait, mut turns) = (RETRY_INTERVAL, 0u32);
     let mut alert = RetryAlert::default();
     loop {
         sleep(wait).await;
-        let turn = retry_batch(access, &tx, &mut after).await?;
+        let turn = retry_batch(access, &tx, &mut after, vault).await?;
         turns = turns.wrapping_add(1);
         if turns % UNDECLARED_EVERY == 0 {
-            rescreen_undeclared(access, &tx, &mut undeclared_after).await?;
+            rescreen_undeclared(access, &tx, &mut undeclared_after, vault).await?;
         }
         wait = next_wait(wait, !turn.unsettled);
         alert.note(turn.failing);
@@ -100,7 +100,10 @@ pub(super) fn next_wait(wait: Duration, settled: bool) -> Duration {
 }
 
 /// Screens at most one bounded page per turn, without holding the ingestion cursor, skipping
-/// deposits whose account has not declared yet (`rescreen_undeclared` covers those). A failed or
+/// deposits whose account has not declared yet (`rescreen_undeclared` covers those). Under vault
+/// custody (`vault`), it also passes over a pending deposit that no receipt backs
+/// (`Engine::unbacked_pending`), on any log. A retry with clear evidence would credit an amount
+/// that no vault deposit backs. The cursor moves past the deposit, so the page stays bounded. A failed or
 /// unverifiable screening, or one that still cannot classify a subject, changes nothing, so it is
 /// not sequenced. The turn ends once a sequenced retry
 /// leaves its deposit pending, so the caller backs off.
@@ -110,12 +113,23 @@ pub(crate) async fn retry_batch(
     access: Option<&AccessClient>,
     tx: &mpsc::Sender<Request>,
     after: &mut Option<String>,
+    vault: bool,
 ) -> anyhow::Result<RetryTurn> {
     let pivot = after.clone().unwrap_or_default();
-    let batch = query(tx, move |engine| engine.retryable_pending(&pivot, RETRY_BATCH)).await?;
+    let batch = query(tx, move |engine| {
+        let pending = engine.retryable_pending(&pivot, RETRY_BATCH).into_iter();
+        pending
+            .map(|(reference, deposit)| (vault && engine.unbacked_pending(&reference), reference, deposit))
+            .collect::<Vec<_>>()
+    })
+    .await?;
     let mut turn = RetryTurn { unsettled: false, failing: false };
-    for (reference, deposit) in batch {
+    for (unbacked, reference, deposit) in batch {
         *after = Some(reference.clone());
+        if unbacked {
+            debug!(id = %reference, "no recorded custody receipt backs the pending deposit; not retried");
+            continue;
+        }
         let span = info_span!("deposit_screening_retry", id = %reference);
         let attempt = async {
             let evidence = screen_pending(access, tx, &deposit).await?;
@@ -192,10 +206,11 @@ pub(super) async fn rescreen_undeclared(
     access: Option<&AccessClient>,
     tx: &mpsc::Sender<Request>,
     after: &mut Option<String>,
+    vault: bool,
 ) -> anyhow::Result<()> {
     let pivot = after.clone().unwrap_or_default();
     let (batch, last) =
-        query(tx, move |engine| undeclared_page(engine, &pivot, UNDECLARED_SCAN, UNDECLARED_BATCH)).await?;
+        query(tx, move |engine| undeclared_page(engine, &pivot, UNDECLARED_SCAN, UNDECLARED_BATCH, vault)).await?;
     if last.is_some() {
         *after = last;
     }
@@ -230,6 +245,7 @@ pub(super) fn undeclared_page(
     after: &str,
     scan: usize,
     batch: usize,
+    vault: bool,
 ) -> (Vec<(String, AccessDeposit)>, Option<String>) {
     let pending = engine.pending_deposits();
     let (mut found, mut last) = (Vec::new(), None);
@@ -238,7 +254,10 @@ pub(super) fn undeclared_page(
         .chain(pending.range::<str, _>((Bound::Unbounded, Bound::Included(after))));
     for (reference, deposit) in order.take(scan) {
         last = Some(reference.clone());
-        if deposit.account.is_some_and(|account| engine.eligibility(account).is_none()) {
+        // Under vault custody, the page leaves out a pending deposit that no custody receipt backs
+        // (`Engine::unbacked_pending`).
+        let undeclared = deposit.account.is_some_and(|account| engine.eligibility(account).is_none());
+        if undeclared && !(vault && engine.unbacked_pending(reference)) {
             found.push((reference.clone(), deposit.clone()));
             if found.len() == batch {
                 break;

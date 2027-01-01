@@ -234,6 +234,7 @@ pub(super) async fn serve_node(
             governance: cfg.governance()?,
             fault_proof: cfg.fault_proof()?,
             sub_account_factory: cfg.sub_account_factory(),
+            vault_custody: cfg.custody.provider == crate::config::CustodyProvider::Evm,
             governance_record: governance_record.as_ref().map(watch::Sender::subscribe),
             inputs: crate::sequencer::InputHold::new(checkpoint_setup.as_ref().and_then(|setup| setup.input_lag)),
         };

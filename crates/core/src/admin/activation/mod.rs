@@ -271,6 +271,8 @@ impl Engine {
             | S::TerminalConflicts
             | S::EightByteHolds
             | S::EightBytePending
+            | S::UnbackedHolds
+            | S::UnbackedPending
             | S::DistributionCash
             | S::StakedTotal
             | S::LegacyLocks => self.check_step(migration, cmd),

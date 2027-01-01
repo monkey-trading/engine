@@ -4,6 +4,11 @@
 //!
 //! An activation from protocol version `V123` or earlier to `V124` or later also checks the references of the held
 //! and pending deposits.
+//!
+//! An activation that crosses `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` also checks that a recorded receipt backs a held
+//! or pending deposit, in either of these cases:
+//! - the log requires custody receipts for deposits;
+//! - a receipt is recorded under the deposit's reference.
 
 use crate::admin::activation::{Member, Migration, MigrationStep, StepFlow, activation_command};
 use crate::command::{AdminCommand, Command};
@@ -26,6 +31,8 @@ impl Engine {
             MigrationStep::TerminalConflicts => self.terminal_conflicts(migration),
             MigrationStep::EightByteHolds => self.eight_byte_references(migration, false),
             MigrationStep::EightBytePending => self.eight_byte_references(migration, true),
+            MigrationStep::UnbackedHolds => self.unbacked_deposits(migration, false),
+            MigrationStep::UnbackedPending => self.unbacked_deposits(migration, true),
             MigrationStep::DistributionCash => refused_or_next(self.distribution_cash(migration)),
             MigrationStep::StakedTotal => self.staked_total(migration),
             MigrationStep::LegacyLocks => match activation_command(cmd) {
@@ -131,6 +138,50 @@ impl Engine {
             return StepFlow::Refused(format!(
                 "a {kind} deposit's custody reference is {QUEUED_SEQ_BYTES} bytes, the length of a queued withdrawal's seq"
             ));
+        }
+        migration.member = Some(Member::Reference(reference.clone()));
+        StepFlow::More
+    }
+
+    /// Reads the next deposit after the walk's cursor. It reads one deposit in each unit. When `pending` is false, it
+    /// reads the held deposits. When `pending` is true, it reads the pending deposits. It does nothing unless the
+    /// activation crosses `ProtocolVersion::DEPOSIT_RECEIPTS_FROM`. It rejects the activation at a deposit that no
+    /// recorded receipt backs (`Engine::receipt_backs`), in either of these cases:
+    /// - the log records `RequireDepositReceipts`;
+    /// - a receipt is recorded under the deposit's reference.
+    ///
+    /// On a log that records `RequireDepositReceipts`, a recorded receipt backs every held and pending deposit in
+    /// `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later versions (`deposits::receipts_required`). Any other deposit
+    /// carries a reference that no deposit the vault received backs. If it stayed held, the vault's exit would set its
+    /// amount aside permanently. If it stayed pending, it could never be credited, but the exit would also set its
+    /// amount aside. A log that has such a deposit needs the owner's decision rather than a guessed repair.
+    ///
+    /// On any log, a held or pending deposit under a receipt's reference that the receipt does not back is not the
+    /// receipt's deposit. A command that carries its own reference recorded the deposit. Its leaf still reads the
+    /// receipt under its reference, which is another deposit's. Such a log also needs the owner's decision.
+    fn unbacked_deposits(&self, migration: &mut Migration, pending: bool) -> StepFlow {
+        if !migration.crosses(ProtocolVersion::DEPOSIT_RECEIPTS_FROM) {
+            return StepFlow::Next;
+        }
+        let next = if pending {
+            self.pending_deposits.next_after(migration.reference())
+        } else {
+            self.held_deposits.next_after(migration.reference()).map(|(reference, held)| (reference, &held.deposit))
+        };
+        let Some((reference, deposit)) = next else { return StepFlow::Next };
+        // `receipt_backs` reads the deposit's receipt, so the step's witness carries the receipt beside the deposit.
+        if !self.receipt_backs(reference, deposit, !pending) {
+            let kind = if pending { "pending" } else { "held" };
+            if self.deposit_receipts_required {
+                return StepFlow::Refused(format!(
+                    "no custody receipt backs a {kind} deposit, and the log requires one"
+                ));
+            }
+            if self.deposits.contains_key(reference) {
+                return StepFlow::Refused(format!(
+                    "a {kind} deposit carries the reference of a custody receipt that does not back it"
+                ));
+            }
         }
         migration.member = Some(Member::Reference(reference.clone()));
         StepFlow::More

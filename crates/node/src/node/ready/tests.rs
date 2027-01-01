@@ -340,6 +340,7 @@ async fn write_member_log(cfg: &mut NodeConfig) -> u64 {
     let seq_cfg = crate::sequencer::SequencerConfig {
         genesis: crate::sequencer::genesis_commands(&cfg.genesis),
         clock: clock.clone(),
+        vault_custody: cfg.custody.provider == crate::config::CustodyProvider::Evm,
         ..crate::test_support::sequencer_config(&cfg.node.log_dir, manifest)
     };
     let (stream, withdrawals) = (tokio::sync::broadcast::channel(16).0, tokio::sync::mpsc::unbounded_channel().0);
@@ -399,6 +400,7 @@ async fn write_log(cfg: &NodeConfig) {
     let (manifest, _) = tokio::sync::watch::channel(crate::log::Manifest::default());
     let seq_cfg = crate::sequencer::SequencerConfig {
         genesis: crate::sequencer::genesis_commands(&cfg.genesis),
+        vault_custody: cfg.custody.provider == crate::config::CustodyProvider::Evm,
         ..crate::test_support::sequencer_config(&cfg.node.log_dir, manifest)
     };
     let (stream, withdrawals) = (tokio::sync::broadcast::channel(16).0, tokio::sync::mpsc::unbounded_channel().0);

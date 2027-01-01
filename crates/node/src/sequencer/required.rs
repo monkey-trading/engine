@@ -26,6 +26,7 @@ pub(crate) const SUB_ACCOUNTS_FROM: ProtocolVersion = ProtocolVersion::V98;
 
 mod hybrid;
 use hybrid::BEFORE_HYBRID;
+mod receipts;
 mod rollback;
 pub(crate) use hybrid::latest_for;
 pub(in crate::sequencer) use rollback::refusal;
@@ -371,7 +372,11 @@ impl Sequencer {
             let mut stamped = false;
             let mut cmds = cmds.into_iter();
             while let Some(cmd) = cmds.next() {
-                let activation = cmd.is_dated_rate_activation() || runs_alone(&cmd);
+                // An activation passes the hold, as it runs no catch-up. An activation that follows the record of
+                // custody receipts waits behind the hold, because the record runs a catch-up that would pay the due
+                // rollover.
+                let activation =
+                    (cmd.is_dated_rate_activation() && !self.sends_receipts_record(&cmd)) || runs_alone(&cmd);
                 if self.benchmark_sync && self.engine.next_rollover().is_some_and(|next| next <= ts) && !activation {
                     self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
                     self.required.extend(queued);
@@ -399,6 +404,15 @@ impl Sequencer {
                     info!(seq = self.next_seq, ?version, "the sub-account factory waits for its version");
                     continue;
                 }
+                // Under vault custody an activation of `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` or later goes right
+                // after the record it reads.
+                if let Command::Admin(admin) = &cmd
+                    && !self.record_receipts_before(ts, admin)?
+                {
+                    self.required.push((what, std::iter::once(cmd).chain(cmds).collect()));
+                    self.required.extend(queued);
+                    return Ok(());
+                }
                 let Some(events) = self.stamp(ts, cmd.clone())? else {
                     // Frozen or fenced mid-request: this command and the rest wait, like stamps the
                     // clock refuses, for the fence to open or a restart.
@@ -419,11 +433,15 @@ impl Sequencer {
     }
 }
 
-/// Refuses a log that records another vote contract, fault proof contract or sub-account factory than `cfg`
-/// names, before anything is written under it.
+/// Rejects a log that records another vote contract, fault proof contract or sub-account factory than `cfg`
+/// specifies, before anything is written under it. Also rejects a log whose record of custody receipts does not match
+/// the config's custody.
 /// Error cases:
 /// - the log records a vote contract, a fault proof contract and penalty, or a sub-account factory other than
 ///   the config's
+/// - the log requires custody receipts for deposits, but the config's custody is the mock
+/// - the log runs `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` or a later version without that record, but the config's
+///   custody is the vault's, because such a log may have deposits that no custody receipt backs
 pub(super) fn refuse_other_contracts(
     engine: &Engine,
     cfg: &crate::sequencer::SequencerConfig<'_>,
@@ -436,6 +454,17 @@ pub(super) fn refuse_other_contracts(
     }
     if let Some(recorded) = engine.sub_account_factory().filter(|recorded| cfg.sub_account_factory != Some(*recorded)) {
         bail!("the log records sub-account factory {recorded:?}, but the config names {:?}", cfg.sub_account_factory);
+    }
+    let recorded = engine.records_deposit_receipts_required();
+    if recorded && !cfg.vault_custody {
+        bail!("the log requires custody receipts for deposits, but the config's custody is the mock");
+    }
+    if !recorded && cfg.vault_custody && engine.protocol_version().checks_deposit_receipts() {
+        bail!(
+            "the log runs protocol {:?} without requiring custody receipts for deposits, but the config's custody is \
+             the vault's",
+            engine.protocol_version()
+        );
     }
     Ok(())
 }

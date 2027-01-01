@@ -46,7 +46,7 @@ async fn poll_twice(
                     intercepted = true;
                     let update = match interference {
                         Interference::Retry(_) => {
-                            retry_batch(Some(&client), &real_tx, &mut None).await.unwrap();
+                            retry_batch(Some(&client), &real_tx, &mut None, true).await.unwrap();
                             update
                         }
                         Interference::RefuseUnchanged => {
