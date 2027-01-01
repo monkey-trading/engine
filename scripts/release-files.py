@@ -46,7 +46,7 @@ With `--staging`, for a pre-release, the script writes only the configurations o
 manifests that pin them. It never writes `release.toml`. It still reads production's configuration, so that it can
 hold a staging configuration on production's vault to production's CPU models. With `--final`, it rejects a marker in
 a staging configuration's own file under `config/release/`. It ignores the markers in production's file and in the
-appended files.
+appended files, which every configuration shares.
 
 `crates/node/tests/release_files.rs` runs the script and loads what it writes. The script needs Python 3.11 or later,
 for `tomllib`.

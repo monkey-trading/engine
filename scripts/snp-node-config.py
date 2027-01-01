@@ -1,7 +1,7 @@
 """Writes the `node.toml` of an SEV-SNP guest from `config/anvil.toml`, for `scripts/snp-local-chain.sh`.
 
 The script takes `config/anvil.toml` and replaces these settings:
-- The TEE provider becomes `configfs_tsm` with the given processor, for real attestation. Its keys are sealed under
+- The TEE provider becomes `configfs_tsm` with the given processor, for real attestation. The node seals its keys under
   `/data/keys`, and the operator delivers secrets on a listener at `0.0.0.0:9472`.
 - The CPU model that a peer guest's quote may come from is Siena, under the given product name. Its minimum TCB
   values are all zero.
@@ -49,8 +49,8 @@ for literal, replacement in {
     '"http://127.0.0.1:8546"': '"https://%s:%s"' % (host, ports[1]),
     '"http://127.0.0.1:8547"': '"https://%s:%s"' % (host, ports[2]),
     'url_env = "ENGINE_ALERTS_CRITICAL_URL"': 'url_secret = "alerts_critical_url"',
-    # The node credits a deposit once its block is `confirmations` blocks below the finality tag, and a production
-    # build requires the tag `latest`.
+    # The node credits a deposit once its block is `confirmations` blocks below the finality tag. A node whose TEE
+    # provider is not the mock rejects any tag other than `latest`.
     'finality_tag = "safe"': 'finality_tag = "latest"',
     '[metrics]\nlisten = "127.0.0.1:9464"': '[metrics]\nlisten = "0.0.0.0:9464"',
 }.items():

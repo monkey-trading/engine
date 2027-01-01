@@ -15,7 +15,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# The CPUID leaf 8000001Fh of an EPYC 8024P with SEV-SNP enabled, as AMDESE/AMDSEV issue 246 reports it:
+# This is the CPUID leaf 8000001Fh of an EPYC 8024P with SEV-SNP enabled. AMDESE/AMDSEV issue 246 reports it.
 #   - EAX sets the bits for SME, SEV, SEV-ES, SEV-SNP, VMPL, Secure TSC and later features.
 #   - EBX holds a C-bit position of 51, 6 bits of physical address reduction and 4 VMPLs.
 #   - ECX holds 1006 encrypted guests.

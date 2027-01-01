@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# This script runs the weekend margin's dev scenario, which applies in protocol version `V60` and later.
+# This script runs the weekend margin's dev scenario. The weekend margin applies in protocol version `V60` and later.
 #
 # The scenario runs a dev node on deterministic time, with isolated temporary state. It sends signed orders and
 # withdrawals, reads the market and account endpoints, and calls the admin route over TLS. It checks these cases:

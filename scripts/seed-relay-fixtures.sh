@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # This script regenerates `contracts/test/fixtures/seed-relay/<network>.json`. That file holds the recorded data that
-# the SeedRelay tests prove against. The script reads it from a named epoch of Ethereum mainnet or Sepolia:
+# the SeedRelay tests prove against. The script builds the fixture from a named epoch of Ethereum mainnet or Sepolia:
 #
 #     scripts/seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]
 #
@@ -10,8 +10,8 @@
 # The script downloads the finalized state, in SSZ, from a checkpoint-sync server. The state is about 340 MB on mainnet
 # and 4 MB on Sepolia. The server must name the state a Fulu or a Gloas state. The script builds the witnesses with the
 # seed relayer's own code, `crates/node/examples/seed_witness.rs`, in the layout of that fork. It then checks every mix
-# in two ways that do not use the relayer's code: the beacon API's randao for the epoch, and the `prevRandao` of the
-# first execution block after the epoch.
+# in two ways that do not use the relayer's code. One is the beacon API's randao for the epoch. The other is the
+# `prevRandao` of the first execution block after the epoch.
 #
 # The script also records an epoch whose next epoch's first slot was missed. It uses the epoch named by `missed-epoch`.
 # When none is named, it searches downward from two epochs before the state, for up to 5,000 epochs. It records the last

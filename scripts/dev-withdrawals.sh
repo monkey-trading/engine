@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# This script runs the withdrawal dev scenario against real components on one machine: the TLS API and stream, the EVM
-# custody quorum, the checkpoint poster and the Vault contract on Anvil.
+# This script runs the withdrawal dev scenario against real components on one machine. They are the TLS API and
+# stream, the EVM custody quorum, the checkpoint poster and the Vault contract on Anvil.
 #
 # The scenario checks these cases:
 #   - The node is killed with SIGKILL at two points: before it logs an approval, and after it durably delivers an
@@ -9,8 +9,8 @@
 #     block time. The store rejects it, both while the node holds its next checkpoint queued and after that
 #     checkpoint is submitted. The node's next checkpoint posts each time. Every field that the store keeps of the
 #     vault's latest checkpoint matches the log's entry.
-#   - On a vault with a 60 s challenge window and a cap of a tenth of its USDC, a withdrawal is rejected inside its
-#     checkpoint's window and paid after the window. A withdrawal past the cap is rejected until its checkpoint is no
+#   - The vault has a 60 s challenge window and a cap of a tenth of its USDC. A withdrawal is rejected inside its
+#     checkpoint's window, and paid after the window. A withdrawal past the cap is rejected until its checkpoint is no
 #     longer young, and is then paid. The payouts endpoint names both times.
 #   - When the vault rejects a checkpoint of the node's own for good, the node supersedes it. The next checkpoint is
 #     signed over the rejected checkpoint's parent.

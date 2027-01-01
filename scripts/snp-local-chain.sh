@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# This script sets up the deployment of one SEV-SNP guest on a local Anvil chain, in the way that a first deployment
-# sets it up on a real chain (`ops/runbooks/sev-snp-host.md`, `ops/runbooks/deploy-and-rollback.md`). It has two
-# commands.
+# This script sets up the deployment of one SEV-SNP guest on a local Anvil chain. It sets the deployment up in the way
+# that a first deployment does on a real chain (`ops/runbooks/sev-snp-host.md`, `ops/runbooks/deploy-and-rollback.md`).
+# The script has two commands.
 #
 # `prepare` does these things:
 #   - It deploys a mock USDC, a timelock with a one-second delay, the Keccak-f[1600] helper, the ML-DSA-65 verifier,
-#     its key store and `PqVerifier`, the exit verifier's blueprint, a vault whose signer pair is a placeholder, and the
-#     MONKEY minter.
+#     its key store and `PqVerifier`. It also deploys the exit verifier's blueprint, a vault whose signer pair is a
+#     placeholder, and the MONKEY minter.
 #   - It writes the guest's `node.toml` from `config/anvil.toml`, with real attestation, paths under `/data` and the
 #     chain reached over TLS at <rpc-host> (`scripts/snp-node-config.py`).
 #   - It has the timelock name the release, which is the image's launch digest and the config's SHA-256.
