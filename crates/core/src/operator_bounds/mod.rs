@@ -90,9 +90,10 @@ pub struct OperatorBounds {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub global_floor_set_at: Option<Millis>,
     /// From `V49`, each listed market's pending listing notice: a markup, and from `V52` its spread
-    /// and margin bands.
+    /// and margin bands. In protocol version `ProtocolVersion::NOTICE_LEAVES` and later, each notice
+    /// has a leaf of its own (`merkle::Lodging::ListingNotice`).
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
-    pub markups: TrackedMap<MarketId, ListingNotice>,
+    pub markups: TrackedMap<MarketId, Lodged<ListingNotice>>,
     /// From `V52`, each listed market's launch bands, which bound what a listing notice may name.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub launch_bands: TrackedMap<MarketId, LaunchBands>,
@@ -271,7 +272,7 @@ impl Engine {
             return Err("financing.markup_bps must be within ±10000".into());
         }
         self.check_notice_time("a markup notice", at)?;
-        self.operator_bounds.markups.insert(market, ListingNotice::markup(markup_bps, at));
+        self.operator_bounds.markups.insert(market, Lodged::new(ListingNotice::markup(markup_bps, at)));
         self.record_relaid(Relaid::MarketBounds(market));
         self.copy_notice_to_knock_outs(market);
         Ok(())

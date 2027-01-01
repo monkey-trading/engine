@@ -110,7 +110,7 @@ pub(in crate::merkle::state) struct OperatorBoundsRest<'a> {
     global_floor_set_at: Option<Millis>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "bounds", schemars(skip))]
-    markups: BTreeMap<MarketId, &'a ListingNotice>,
+    markups: BTreeMap<MarketId, &'a Lodged<ListingNotice>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[cfg_attr(feature = "bounds", schemars(skip))]
     launch_bands: BTreeMap<MarketId, &'a LaunchBands>,

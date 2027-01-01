@@ -260,8 +260,9 @@ an index: load only the rule whose hint matches the current action.
   the last moved in its own collection (`merkle/relayout.rs`, `RelayoutCursor`); a restriction or relisting merging a
   market's margin bands past 16 refused (`Engine::check_restricted_bands`);
   `tests/size_caps.rs` and `tests/size_caps/`),
-  the largest parts of the remaining state in leaves of their own (`merkle/lodged.rs`, `lodged.rs`,
-  `merkle/state/rest/lodged.rs`, `merkle/lodging.rs`, `tests/binaries/lodged.rs`),
+  the largest parts of the remaining state and each market's pending listing notice in leaves of their own
+  (`merkle/lodged.rs`, `lodged.rs`, `merkle/state/rest/lodged.rs`, `merkle/lodging.rs`, `merkle/relaid.rs`,
+  `tests/binaries/lodged.rs`, `tests/binaries/notices.rs`),
   from `V78` the operator's status notice (`notice.rs`: one 1 to 280 character plain-text message, no markup or link, set and cleared by the operator's signed `SetNotice` and `ClearNotice` whether or not votes govern, held in state with the time it was set, `tests/notice.rs`),
   from `V113` the listing cap (`market::MAX_LISTED_MARKETS`, 256, in `admin/listing.rs`: a listing of a new market that
   would take the listed markets that are not binary strikes past it is refused, through `UpsertMarket` as through a

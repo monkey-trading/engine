@@ -124,7 +124,8 @@ impl Engine {
 
     /// The writes a root takes for `touched`, with the remaining-state leaf, from `V119` the custody state leaf, and
     /// the notes' market leaf. In protocol version `V123` and later, they include each part with a leaf of its own that
-    /// the witness gives.
+    /// the witness gives. A listing notice's leaf is written only with its market's bounds leaf, which the root writes
+    /// when the unit records a change to the market's bounds.
     fn witness_writes(&self, touched: &Touched, notes_mark: Option<Fixed>) -> Vec<(B256, Option<B256>)> {
         let mut updates: Vec<LeafUpdate> = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));

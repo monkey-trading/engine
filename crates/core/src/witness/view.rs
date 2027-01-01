@@ -204,10 +204,13 @@ impl CustodyIndexes {
 
 impl Engine {
     /// Returns the parts with leaves of their own that a witness giving `keep` leaves out. These are the parts whose
-    /// holder the state holds and that `keep` does not list.
+    /// holder the state holds and that `keep` does not list. A listing notice of a market whose bounds `keep` does not
+    /// name is not among them, since the witness leaves out the market's bounds and its notice together
+    /// (`Given::bounds_left`).
     pub(crate) fn lodged_left_out(&self, keep: &Keep) -> BTreeSet<Lodging> {
         let held = self.lodged_parts().into_iter().filter(|(part, value)| value.is_some() && self.is_lodged(part));
-        held.map(|(part, _)| part).filter(|part| !keep.lodged.contains(part)).collect()
+        let bounded = |part: &Lodging| !matches!(part, Lodging::ListingNotice(market) if !keep.bounds.contains(market));
+        held.map(|(part, _)| part).filter(|part| !keep.lodged.contains(part) && bounded(part)).collect()
     }
 
     /// The witness's encoding of this engine: the entries `keep` names. Its markets are given apart (`markets`), and
@@ -454,6 +457,7 @@ fn take_out(engine: &mut serde_json::Map<String, serde_json::Value>, part: &Lodg
         Lodging::Windows(market) => (&["binaries", "windows"], market.to_string()),
         Lodging::Level(market) => (&["binaries", "levels"], market.to_string()),
         Lodging::History(name) => (&["benchmark_history"], name.clone()),
+        Lodging::ListingNotice(market) => (&["operator_bounds", "markups"], market.to_string()),
     };
     let (first, rest) = path.split_first().expect("each path names a field");
     let mut holder = engine.get_mut(*first);

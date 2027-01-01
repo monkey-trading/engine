@@ -1,6 +1,7 @@
 //! Which of a window's breaches the runner's storage explains (`decide`), and the windows it excuses (`excuse`) and
 //! covers (`covered`): by the stalls the probe saw it make on its own, through the log's holds, or, for the order
-//! median and tails alone, by the window's slow pace, through the node's own median and tails.
+//! median and tails alone, by the window's slow pace, through the node's own median and tails; or, for a tail, by the
+//! longest hold of any of the log's syncs in a window the node wrote no more in than a passing run.
 
 use std::time::Duration;
 
@@ -20,6 +21,11 @@ const SLOW_IO: Duration = Duration::from_micros(500);
 /// most any window of 23 passing runs wrote, 3,303, rounded up. The windows that broke the order median on slow disks
 /// wrote 1,383 to 2,274, so the node wrote no more there, and a node writing more than a passing run is not excused.
 const NODE_BYTES_PER_COMMAND: f64 = 3_400.0;
+/// The most bytes the node may write for each command in a window whose tail the log's longest sync may excuse
+/// (`Pace::quiet`): the most any ten-times window of three runs on 2027-01-01 wrote, 3,525, rounded up. A ten-times
+/// window writes more for each command than a launch-flow one, 3,465 in a window whose disks waited 0.07 ms for each
+/// I/O, so the bound of a slow pace would refuse a healthy window.
+const SYNC_NODE_BYTES_PER_COMMAND: f64 = 3_700.0;
 
 /// What a window's slow pace (`Pace::slow`) may excuse its order median by: the median hold of every sync of the log
 /// over the window's time, `hold`, and either the generator's median lateness in handing its orders out, `lateness`, or
@@ -53,6 +59,9 @@ pub(in crate::load_scenario) struct Excuse {
 pub(in crate::load_scenario) enum Rule {
     /// A stall the probe saw the storage make on its own, through the log's holds (`explained`).
     Stall,
+    /// A tail within the longest hold of any of the log's syncs (`synced`), in a window the node wrote no more in than
+    /// a passing run (`Pace::quiet`), with no stall the probe saw.
+    Sync,
     /// The window's slow pace, through the log's median hold and the generator's lateness (`Slow::bound_us`).
     Lateness,
     /// The window's slow pace, through the node's own median (`Slow::node_bound_us`), or for an order tail in a window
@@ -63,8 +72,15 @@ pub(in crate::load_scenario) enum Rule {
 }
 
 impl Pace {
-    /// Whether the window's disks served each I/O slowly, `SLOW_IO` or more, while the node wrote no more for each
-    /// command than in a passing run, `NODE_BYTES_PER_COMMAND`: the storage, not the node, set the window's pace.
+    /// Whether the node wrote no more for each command than in a passing run at ten times launch flow,
+    /// `SYNC_NODE_BYTES_PER_COMMAND`, so a sync of the log that ran long did so on the storage's time and not on the
+    /// node's own writes.
+    pub(in crate::load_scenario) fn quiet(&self) -> bool {
+        self.bytes_per_command.is_some_and(|bytes| bytes <= SYNC_NODE_BYTES_PER_COMMAND)
+    }
+
+    /// Whether the window's disks served each I/O slowly, `SLOW_IO` or more, while the node wrote no more for each command than in a passing run, `NODE_BYTES_PER_COMMAND`: the storage,
+    /// not the node, set the window's pace.
     pub(in crate::load_scenario) fn slow(&self) -> bool {
         self.io_wait_per_io.is_some_and(|wait| wait >= SLOW_IO)
             && self.bytes_per_command.is_some_and(|bytes| bytes <= NODE_BYTES_PER_COMMAND)
@@ -102,6 +118,7 @@ impl Rule {
     fn name(self) -> &'static str {
         match self {
             Rule::Stall => "stall",
+            Rule::Sync => "sync",
             Rule::Lateness => "lateness",
             Rule::Node => "node",
             Rule::Unexplained => "none",
@@ -113,17 +130,22 @@ impl Rule {
 /// the log's syncs, `held` (`syncs::LogSyncs::take`), held a command at least `STALLED` (`explained`); else, for the
 /// order median and tails alone, the window's slow pace, `slow`, given only for a window whose pace is slow
 /// (`Pace::slow`): the median by the log's median hold and the generator's lateness, or else by the node's own median,
-/// and a tail, in a window with such a stall, by the node's own tail (`slowed`); else nothing.
+/// and a tail, in a window with such a stall, by the node's own tail (`slowed`); else, for a tail in a window whose
+/// node was quiet (`Pace::quiet`, given as `synced_by`, the window's `Slow`), the longest hold of any sync of the log
+/// (`synced`); else nothing.
 pub(in crate::load_scenario) fn decide(
     breaches: &[Breach],
     storage: Option<&Storage>,
     held: &Held,
     slow: Option<&Slow>,
+    synced_by: Option<&Slow>,
 ) -> Vec<Rule> {
     let stall = storage.and_then(|storage| stalled(storage, held)).is_some();
     let rule = |breach: &Breach| {
         if stall && explained(breach, held) {
             Rule::Stall
+        } else if synced_by.is_some_and(|slow| synced(breach, held, slow)) {
+            Rule::Sync
         } else {
             slow.and_then(|slow| slowed(breach, slow, stall.then_some(held.longest))).unwrap_or(Rule::Unexplained)
         }
@@ -137,8 +159,9 @@ pub(in crate::load_scenario) fn excuse(
     storage: &Storage,
     held: &Held,
     slow: Option<&Slow>,
+    synced_by: Option<&Slow>,
 ) -> Option<Excuse> {
-    let rules = decide(breaches, Some(storage), held, slow);
+    let rules = decide(breaches, Some(storage), held, slow, synced_by);
     if breaches.is_empty() || rules.contains(&Rule::Unexplained) {
         return None;
     }
@@ -158,6 +181,13 @@ pub(in crate::load_scenario) fn excuse(
             during.ops,
             window.ops,
             held.longest.as_secs_f64() * 1e3
+        ));
+    }
+    if by(Rule::Sync).next().is_some() {
+        reasons.push(format!(
+            "the node wrote no more for each command than in a passing run, and the log's longest sync held a command \
+             {:.0} ms, and the order and frame tails stood within their bars and that hold",
+            ms(held.longest_any)
         ));
     }
     if let Some(slow) = slow.filter(|_| rules.iter().any(|rule| matches!(rule, Rule::Lateness | Rule::Node))) {
@@ -226,6 +256,24 @@ fn explained(breach: &Breach, held: &Held) -> bool {
         && unit(held.median) >= breach.bar
         && breach.figure <= breach.bar + unit(held.median);
     tail || median
+}
+
+/// Whether the longest hold of any of the log's syncs over a window, `held`, explains `breach`: an order-to-fill or
+/// stream-lag tail over its bar by no more than that hold, which must itself be at least `STALLED`, since a sync that
+/// ran shorter is no stall of the storage's, and, for an order tail, whose node's own tail, from admission to reply,
+/// stands within the bar and that hold too (`Slow::node_tail_within`), so the time is inside the node's timed path as
+/// the hold is. It bounds what the log's syncs held a command whatever the probe saw, so it is given only where the
+/// node wrote no more than a passing run (`Pace::quiet`), which a sync drawn out by the node's own writes would not
+/// show; a median is never excused by it.
+fn synced(breach: &Breach, held: &Held, slow: &Slow) -> bool {
+    let longest = held.longest_any;
+    let unit = longest.as_micros() as f64 / if breach.budget.ends_with("_ms") { 1e3 } else { 1.0 };
+    let node = match (breach.budget, breach.quantile) {
+        ("order_to_fill_us", "p99") => slow.node_tail_within(0.99, breach.bar, longest),
+        ("order_to_fill_us", "p999") => slow.node_tail_within(0.999, breach.bar, longest),
+        _ => true,
+    };
+    held_by_a_stall(breach) && longest >= STALLED && breach.figure <= breach.bar + unit && node
 }
 
 /// How a window's slow pace, `slow`, explains `breach`, if it does: an order-to-fill median within its bar, the log's

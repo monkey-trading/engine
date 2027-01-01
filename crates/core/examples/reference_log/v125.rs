@@ -77,6 +77,11 @@ const PAYER: AccountId = AccountId([0xab; 20]);
 /// own. In protocol version `request_limits::LOGGED_REFUSALS` and later, the log then records the client's compact
 /// record of an order (`v126::vault_refusal`). The record's nonce is one past the client's next nonce. The engine
 /// rejects it with `Reject::InvalidNonce`. A retry with clear evidence still credits the pending receipt.
+///
+/// In protocol version `ProtocolVersion::NOTICE_LEAVES` and later, the log also leaves a notice of BTC's markup pending
+/// before the activation (`v127::vault_notice`). The activation moves the notice into a leaf of its own. Once the
+/// notice is due, the log relists BTC at the noticed markup, and the relisting spends the notice
+/// (`v127::vault_relisting`).
 pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
     assert!(version.checks_deposit_receipts(), "{version:?} reads the record");
     let mut h = Harness::v8(ClientAuth::Unsigned);
@@ -95,6 +100,9 @@ pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
     credit(&mut h, &pending, PAYER, SanctionsStatus::Unknown);
     assert_eq!((h.engine.held_deposits().len(), h.engine.pending_deposits().len()), (1, 1));
 
+    if version >= ProtocolVersion::NOTICE_LEAVES {
+        crate::v127::vault_notice(&mut h);
+    }
     h.admin(AdminCommand::RequireDepositReceipts);
     h.admin(AdminCommand::ActivateProtocol { version });
     assert_eq!(h.engine.protocol_version(), version);
@@ -136,6 +144,9 @@ pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
     let events = h.cmd(Command::RetryDepositScreening { chain_ref: pending.reference(), evidence });
     assert!(events.iter().any(|e| matches!(e, Event::CustodyDepositChanged { .. })), "{events:?}");
     assert_eq!(h.balance(client.account), f("140"));
+    if version >= ProtocolVersion::NOTICE_LEAVES {
+        crate::v127::vault_relisting(&mut h);
+    }
     h.log
 }
 

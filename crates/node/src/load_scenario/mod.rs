@@ -361,8 +361,9 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 let lateness = Duration::from_micros(figures.order_lateness_us.p50);
                 let slow = storage::Slow { hold: held.median_any, lateness, node: delta.market_order.clone() };
                 let given = pace.slow().then_some(&slow);
-                let decided = storage::decide(&breaches, reading, &held, given);
-                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held, given));
+                let quiet = pace.quiet().then_some(&slow);
+                let decided = storage::decide(&breaches, reading, &held, given, quiet);
+                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held, given, quiet));
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \

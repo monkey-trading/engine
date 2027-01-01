@@ -10,7 +10,10 @@
 #      - `scales/`, the same unit with those parts at a quarter, a half, all and twice the entries their caps allow,
 #        under the latest version and under `V122`, whose remaining-state leaf holds them. It also holds units of a
 #        `Tick` on the state with those parts at their caps. Every restriction lapses at that `Tick` in `units/`, and
-#        one does in `units-one/`. These inputs are executed and never proved;
+#        one does in `units-one/`. The same units are in `units-v126/` under `V126`, whose bounds leaves hold the
+#        pending listing notices. They are also in `units-without-notices/`, under the latest version with no pending
+#        notice. The units of three commands that read a market's bounds but not its pending notice are in
+#        `bounds-*/`, under the latest version and `V126`. These inputs are executed and never proved;
 #      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
 #        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
 #        in a unit whose two lists name one family each;

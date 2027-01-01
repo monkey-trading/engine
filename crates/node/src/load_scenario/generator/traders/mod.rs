@@ -258,7 +258,7 @@ impl Trader {
 
     /// Takes what a reply says: the nonce moves on for a request the log took, or to the one a
     /// conflict names; orders rest, cancel and fill, and positions open and close. Returns the fills
-    /// the reply holds for this account, and the kind of the first rejection it holds, if any.
+    /// the reply holds for this account, and the kind of the first rejection it holds, if any, or `screening_capacity` for one that names that reason.
     fn take(&mut self, status: u16, reply: &Value) -> (u64, Option<String>) {
         match status {
             200 => self.nonce += 1,
@@ -315,7 +315,14 @@ impl Trader {
                     if rejected.is_none() && !std::mem::replace(&mut self.rejection_said, true) {
                         eprintln!("load generator: {} had an order rejected: {event}", self.account);
                     }
-                    rejected = rejected.or_else(|| event["reason"]["kind"].as_str().map(str::to_owned));
+                    // A rejection for want of a screening slot is named by its reason, as a 429 is by its status,
+                    // since the report tolerates it as it does a 429 (`report::unmeasured`).
+                    let reason = &event["reason"];
+                    let label = match reason["reason"].as_str() {
+                        Some("screening_capacity") => Some("screening_capacity"),
+                        _ => reason["kind"].as_str(),
+                    };
+                    rejected = rejected.or_else(|| label.map(str::to_owned));
                 }
                 _ => {}
             }

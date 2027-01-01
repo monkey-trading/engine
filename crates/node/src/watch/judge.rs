@@ -229,6 +229,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                         // A posting compared on the copy's link keeps it while the episode is open, so the replica
                         // passing its window changes neither the field nor the verdict.
                         follower.keep_link_present(seq);
+                        // What the store keeps is read again, so a strike or a replacement that leaves nothing to differ
+                        // resolves the page.
+                        read_again(&mut self.reread, *posting);
                         open.insert(Open::Fields(what, field));
                     }
                     (Verdict::Matches, Some(Fields::Unauthenticated(first, last))) => {
@@ -294,6 +297,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                         warn!(alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint", "{why}");
                         self.quotes.judged(*posting, Judgment::Held, time);
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        // What the store keeps is read again, so a strike takes the posting's set time away and only a
+                        // stall pages it.
+                        read_again(&mut self.reread, *posting);
                         open.insert(Open::Missing(what));
                     }
                     (Verdict::Waiting | Verdict::Unretained, _) => self.quotes.judged(*posting, Judgment::Held, time),

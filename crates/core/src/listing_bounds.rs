@@ -37,6 +37,7 @@ use crate::engine::Engine;
 use crate::futures::FuturesContract;
 use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::levels::check_level_distance_range;
+use crate::lodged::Lodged;
 use crate::market::{ListedSource, MarketSpec, PriceRules, Tier, validate_tiers};
 use crate::merkle::Relaid;
 use crate::operator_bounds::NOTICE_MS;
@@ -278,7 +279,7 @@ impl Engine {
         }
         self.check_sources_notice(notice, &noticed)?;
         self.check_notice_time("a listing notice", notice.effective_at)?;
-        self.operator_bounds.markups.insert(market, notice.clone());
+        self.operator_bounds.markups.insert(market, Lodged::new(notice.clone()));
         self.record_relaid(Relaid::MarketBounds(market));
         self.copy_notice_to_knock_outs(market);
         Ok(())
@@ -329,7 +330,7 @@ impl Engine {
             .launch_bands
             .get(&spec.id)
             .expect("V52's activation records every market listed then, and each first listing after it");
-        let notice = self.operator_bounds.markups.get(&spec.id);
+        let notice = self.operator_bounds.markups.get(&spec.id).map(|notice| &**notice);
         if spec.spread_tiers != listed.spread_tiers {
             self.check_tiered_listing(spec.id, &spec.spread_tiers)?;
             if voted {

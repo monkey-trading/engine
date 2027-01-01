@@ -56,6 +56,8 @@ pub(super) struct Checked {
 /// - waiting elections out of their epochs' order, which their leaves, keyed by epoch, do not bind; or two records in
 ///   leaves of their own under one key, of which only one would be bound while both counted
 /// - a part left out that is not in a leaf of its own, has no holder, or is also given (`Engine::leave_out_lodged`)
+/// - a market's listing notice left out on its own while the witness also leaves out the market's bounds
+///   (`Engine::leave_out_lodged`)
 pub(super) fn sparse_engine(
     encoding: &[u8],
     markets: &Arc<[u8]>,
