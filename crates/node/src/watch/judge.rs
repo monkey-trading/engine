@@ -275,6 +275,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                         };
                         warn!(alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint", "{why}");
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        // What the store keeps is read again, so a strike takes the posting's set time away and only a
+                        // stall pages it.
+                        read_again(&mut self.reread, *posting);
                         open.insert(Open::Missing(what));
                     }
                     (Verdict::Waiting | Verdict::Unretained, _) => {}
