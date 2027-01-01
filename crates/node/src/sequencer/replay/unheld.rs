@@ -55,10 +55,11 @@ impl Replay {
         }
     }
 
-    /// Whether `cp`, which `signer` signed, is a superseded key's copy of `accepted`, the checkpoint the vault took at
-    /// its seq from another key: the same root, signed again by a later key, as a promoted key's rebuild of a link the
+    /// Returns whether `cp`, which `signer` signed, is a superseded key's copy of `accepted`. `accepted` is the
+    /// checkpoint the vault took at the seq from another key, and `cp` has the same root. The vault has moved past
+    /// `signer` (`superseded`). Such a copy stays in a promoted key's log when the promoted key rebuilt a link that the
     /// outgoing key logged and never posted. A checkpoint at the seq with another root conflicts with the vault's
-    /// record, whoever signed it, and is no such copy.
+    /// record, whoever signed it, so it is no such copy.
     pub(super) fn replaced(
         &self,
         accepted: &crate::checkpoints::AcceptedCheckpoint,
