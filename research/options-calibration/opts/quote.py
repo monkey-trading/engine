@@ -37,8 +37,8 @@ def remaining_factor(cum, start, end):
 
     The argument `cum` is what `cumulative_squares` returns for the history. The time `start` is in hours of that
     history and may fall inside an hour. The time `end` is a whole hour of the history, later than `start`. When the
-    time left is inside one hour, the result
-    is that hour's factor. Over whole days, it is the day's root mean square, which is 1.
+    time left is inside one hour, the result is that hour's factor. Over whole days, it is the day's root mean
+    square, which is 1.
     """
     start = np.asarray(start, float)
     b = np.floor(start).astype(int)

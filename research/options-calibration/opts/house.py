@@ -94,8 +94,7 @@ def draw_book(rng, states, mix: Mix, paths: int) -> Book:
 
     The argument `states` is an array of shape (N, 6) of historical `(atm_w, skew_w, curv_w, atm_m, skew_m, curv_m)`,
     the parameters of the weekly and monthly classes. The strikes are relative to the spot at the start, which is 1.
-    They
-    include the drift of the forward since each expiry was listed.
+    They include the drift of the forward since each expiry was listed.
     """
     st = states[rng.integers(0, len(states), paths)]
     t_w1 = rng.uniform(*mix.t_weekly_days, paths)
