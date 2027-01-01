@@ -93,7 +93,7 @@ struct Inner {
     /// The seq of the last marker or rewrite that the store tried. The next one falls due `MARK_EVERY` commands later.
     marked: Option<u64>,
     file: Option<File>,
-    /// The tag of the last line the file holds, which the next line binds.
+    /// The tag that the next line written binds.
     last: [u8; TAG],
     /// Whether the file could not be read or written since the last write that succeeded. The store then appends
     /// nothing until a rewrite succeeds, so no later line binds the line before the lost one. Warning
