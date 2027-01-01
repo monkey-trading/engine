@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# The Certificate Transparency watcher against a mock dev node and a loopback stand-in log. The log
-# holds three entries: a certificate for the node's attested TLS key, one for an unrelated domain,
-# and one for the dev domain with a foreign key. A webhook stand-in records the watcher's pages.
-#   1. exactly one unattested_certificate page arrives, for the foreign key;
-#   2. after a node restart (a new attested key), a new entry for the new key raises nothing;
-#   3. stopping the stand-in log raises ct_log_unreachable.
-# Needs python3, OpenSSL 3, curl and jq. No public network, funded account, or live environment is
-# used. API_PORT, LOG_PORT, HOOK_PORT, METRICS_PORT and WATCH_METRICS_PORT override the loopback ports;
-# SCENARIO_ARTIFACTS keeps logs and the watcher's state.
+# Runs the Certificate Transparency watcher against a mock dev node and a loopback stand-in log.
+#
+# The stand-in log holds three entries: a certificate for the node's attested TLS key, a certificate for an
+# unrelated domain, and a certificate for the dev domain with a foreign key. A webhook stand-in records the pages
+# that the watcher sends. The scenario checks these outcomes:
+#   1. Exactly one `unattested_certificate` page arrives, for the foreign key.
+#   2. After a node restart, which gives the node a new attested key, a new log entry for the new key raises nothing.
+#   3. Stopping the stand-in log raises `ct_log_unreachable`.
+#
+# Needs python3, OpenSSL 3, curl and jq. The scenario uses no public network, funded account or live environment.
+# `API_PORT`, `LOG_PORT`, `HOOK_PORT`, `METRICS_PORT` and `WATCH_METRICS_PORT` override the loopback ports.
+# `SCENARIO_ARTIFACTS` names a directory that keeps the logs and the watcher's state.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -39,7 +42,7 @@ fail() { echo "FAIL: $*" >&2; tail -n 30 "$work"/*.log >&2 || true; exit 1; }
 step() { echo "==> $*"; }
 
 pages() { if [[ -f "$work/pages.jsonl" ]]; then wc -l < "$work/pages.jsonl" | tr -d ' '; else echo 0; fi; }
-# Waits up to 60 seconds for $1 pages.
+# Waits up to 60 seconds until at least $1 pages have arrived.
 wait_for_pages() {
   for _ in $(seq 1 300); do
     kill -0 "$watch_pid" 2>/dev/null || fail "the watcher exited"
@@ -48,7 +51,7 @@ wait_for_pages() {
   done
   fail "no page number $1 arrived: $(cat "$work/pages.jsonl" 2>/dev/null || true)"
 }
-# Waits up to 30 seconds for jq filter $1 to hold over the watcher's state file.
+# Waits up to 30 seconds until the jq filter $1 succeeds on the watcher's state file.
 wait_for_state() {
   for _ in $(seq 1 150); do
     kill -0 "$watch_pid" 2>/dev/null || fail "the watcher exited"
@@ -57,7 +60,7 @@ wait_for_state() {
   done
   fail "the watcher state never satisfied $1: $(cat "$work/watch/state.json" 2>/dev/null || true)"
 }
-# Waits up to 30 seconds for the stand-in at URL $1 to answer, with any status.
+# Waits up to 30 seconds until the stand-in at the URL $1 answers with any status.
 wait_listening() {
   for _ in $(seq 1 150); do
     curl -s -o /dev/null --max-time 2 "$1" && return 0
@@ -77,12 +80,13 @@ start_node() {
   done
   fail "the node never served its attestation"
 }
-# Writes the node's TLS public key to $1, as served on its listener.
+# Writes the TLS public key that the node's listener serves to the file $1.
 node_public_key() {
   openssl s_client -connect "127.0.0.1:$api_port" -tls1_3 < /dev/null 2> /dev/null \
     | openssl x509 -pubkey -noout > "$1"
 }
-# A certificate for $2 (a DNS name) carrying the public key in $1, issued by a dev issuer, to $3.
+# Issues a certificate for the DNS name $2 that carries the public key in the file $1. A dev issuer signs the
+# certificate, and the function writes it to the file $3.
 issue() {
   printf 'subjectAltName=DNS:%s\n' "$2" > "$work/san.cnf"
   openssl x509 -new -force_pubkey "$1" -subj "/CN=$2" -CA "$work/issuer.pem" -CAkey "$work/issuer.key" \
@@ -231,7 +235,8 @@ node_public_key "$work/node-second.pub"
 issue "$work/node-second.pub" "$domain" "$work/rotated.pem"
 add_leaf 3 "$work/rotated.pem"
 wait_for_state '(.logs | to_entries[0].value.next_index) == 4 and (.attested | length) == 2'
-# Past its grace, the rotated certificate has neither alerted nor been held.
+# The script waits 12 seconds, which is longer than the watcher's 10-second `grace`. A certificate for the new key that
+# the watcher did not recognise would have raised a finding or a page by then. The next lines check that it did neither.
 sleep 12
 wait_for_state '(.findings | length) == 1'
 [[ "$(pages)" == 1 ]] || fail "the rotation raised a page: $(cat "$work/pages.jsonl")"

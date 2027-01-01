@@ -1,55 +1,75 @@
 #!/usr/bin/env bash
-# Runs the daily rotation scenario on two isolated Anvil chains, with time warped by the chains and
-# the node's test clock together. On the custody chain, whose finalized block trails its head by two
-# blocks, A (the operator in effect's candidate), B and C register with their handover endpoints and
-# API hostnames and delegate 50, 30 and 20 thousand MONKEY, and an election close adopts them as a
-# rotation set. B and C follow A's signed stream from boot into live replicas, as each member follows
-# the operator in effect between its turns, while a load generator places and cancels BTC-USD orders
-# on the node holding the turn. The other chain stands in for Ethereum: the node's own relayer relays
-# each turn's RANDAO seed from a stand-in beacon node to the seed receiver. Eight days on the set takes
-# effect, and five turns are drawn from relayed seeds, each at its draw deadline. At each boundary the
-# turn's member takes the keys and only the tail past its replica's tip from the incumbent, unless it
-# holds the turn on, and starts from the replica; the incumbent then follows it.
-# It checks, at each boundary: that the turn's pair, its admin key and the ML-DSA-65 key its set named,
-# is the log's operator, that an admin command signed by the turn's pair applies and the previous
-# turn's key is refused; that the handover completes while the vault's finalized view
-# still names the incumbent's release; that only the tail's bytes move and no whole-log replay runs
-# in the switch, whose window, the wall time from the incumbent's last command to the member's
-# TurnTaken, it prints and holds to a budget; that the member's first command is TurnTaken and the
-# time in office follows it; and that /v1/operator shows the rotation sets, today's and tomorrow's
-# turns, and every assignment with its TurnTaken. The holders post checkpoints. A withdrawal
-# approved during A's turn pays through the vault within that turn, with no handover, once a member
-# verifies the log through the checkpoint that covers it; a second, approved during B's turn with A
-# and C stopped, waits for the check of the checkpoint that covers it, though the vault holds that
-# checkpoint, and a verification from B's own release is refused; at the boundary B holds on through
-# the check moves to B's new checkpoint and, with A first in the turn's order and down, stays due
-# until C follows again and verifies it, releasing the withdrawal with no handover. A stream client
-# follows each holder at its hostname, resuming from its seq against the same enclave address, and
-# the last member's log replays to its roots. Last, governance turns rotation off and, once the last turn ends, installs that turn's
-# own candidate under another release, after which the finalized schedule names no turn. It runs no
-# ACME; tls::acme::tests::sealed checks that a member's next turn reuses its certificate.
-# Then the successor-fallback leg (#596), on its own Anvil chain with a two-slot take window: with B
-# stopped, the holder A trades through the window and the members' callers skip the turn to C, whose
-# head latches it; B taking the keys late from C latches nothing once a skip names D, passing over C,
-# whose release signed the newest head, and D's head latches within a slot; across a paused chain no skip or promotion is due
-# in the first resumed block; and with A refusing every successor, A stops by its own clock before the
-# promotion past it, which lands within the bound, and A's checkpoint is refused; for the turn after,
-# which no relay seeded, the members' fallback fixers fix its fallback to a block made from its draw deadline.
-# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Runs the daily rotation scenario on two isolated Anvil chains.
+#
+# The chains' time and the node's test clock are warped together. The scenario has two legs, and the script runs each
+# leg as a test.
+#
+# The first leg runs the daily turns.
+#   - The custody chain is one of the two chains. Its finalized block trails its head by two blocks. On it, A (the
+#     candidate of the operator in effect), B and C register with their handover endpoints and API hostnames. They
+#     delegate 50, 30 and 20 thousand MONKEY, and an election close adopts them as a rotation set.
+#   - B and C follow A's signed stream from boot into live replicas, in the way that each member follows the operator
+#     in effect between its turns. A load generator places and cancels BTC-USD orders on the node that holds the turn.
+#   - The other chain stands in for Ethereum. The node's own relayer relays each turn's RANDAO seed from a stand-in
+#     beacon node to the seed receiver.
+#   - Eight days later the set takes effect, and five turns are drawn from relayed seeds, each at its draw deadline.
+#   - At each boundary, the turn's member takes the keys from the incumbent, and takes only the tail past its replica's
+#     tip, unless it holds the turn on. It then starts from the replica, and the incumbent follows it.
+#
+# At each boundary the scenario checks these outcomes:
+#   - The turn's pair is the log's operator. The pair is the admin key and the ML-DSA-65 key that the set named. An
+#     admin command that the pair signs applies, and the previous turn's key is rejected.
+#   - The handover completes while the vault's finalized view still names the incumbent's release.
+#   - Only the tail's bytes move, and no whole-log replay runs in the switch. The scenario prints the switch's window,
+#     which is the wall time from the incumbent's last command to the member's `TurnTaken`, and holds it to a budget.
+#   - The member's first command is `TurnTaken`, and the time in office follows it.
+#   - `/v1/operator` shows the rotation sets, today's and tomorrow's turns, and every assignment with its
+#     `TurnTaken`.
+#
+# The scenario also checks these outcomes:
+#   - The holders post checkpoints.
+#   - A withdrawal approved during A's turn pays through the vault within that turn, with no handover. It pays once a
+#     member verifies the log through the checkpoint that covers it.
+#   - A second withdrawal is approved during B's turn, while A and C are stopped. It waits for the check of the
+#     checkpoint that covers it, although the vault holds that checkpoint. A verification from B's own release is
+#     rejected. At the boundary that B holds on through, the check moves to B's new checkpoint. A is first in the
+#     turn's order and is down, so the check stays due until C follows again and verifies it. That releases the
+#     withdrawal with no handover.
+#   - A stream client follows each holder at its hostname. It resumes from its sequence number against the same
+#     enclave address.
+#   - The last member's log replays to its roots.
+#   - Governance turns rotation off. Once the last turn ends, governance installs that turn's own candidate under
+#     another release, and the finalized schedule then names no turn.
+#   - The scenario runs no ACME. The test `tls::acme::tests::sealed` checks that a member's next turn reuses its
+#     certificate.
+#
+# The second leg is the successor-fallback leg. It runs on its own Anvil chain, with a take window of two slots.
+#   - B is stopped. The holder A trades through the window, and the members' callers skip the turn to C, whose head
+#     latches it.
+#   - B then takes the keys late from C. Its head latches nothing once a skip names D, which passes over C, because
+#     C's release signed the newest head. D's head latches within a slot.
+#   - Across a paused chain, no skip or promotion is due in the first block after the chain resumes.
+#   - A refuses every successor. A stops by its own clock before the promotion past it, and that promotion lands
+#     within the bound. A's checkpoint is rejected.
+#   - No relay seeded the turn after that. The members' fallback fixers fix its fallback to a block that is made from
+#     its draw deadline.
+#
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. It uses no external RPC or keys.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
 
-# A failed test keeps its scratch directories, and each child node's `node.log` is in one, which a CI
-# runner discards. With SCENARIO_LOG_DIR set they go there, where the job uploads them.
+# A failed test keeps its scratch directories. Each child node's `node.log` is in one of them, and a CI runner discards
+# the directories. When `SCENARIO_LOG_DIR` is set, the directories go there, and the CI job uploads them from there.
 if [[ -n "${SCENARIO_LOG_DIR:-}" ]]; then
   mkdir -p "$SCENARIO_LOG_DIR"
   export TMPDIR="$SCENARIO_LOG_DIR"
 fi
 
-# Each test is bounded well under the CI job's 60 minutes (the longest passes in about 12), so a hang
-# fails that test by name, with the output it had printed, where the job's own timeout keeps none. The
-# tests are built first, so the bound covers the run and not the compile.
+# Each test has a time limit, `ROTATION_TEST_SECS`, which defaults to 1,200 seconds. The limit applies only where the
+# `timeout` command exists. It is well under the CI job's limit of 60 minutes, and the longest test passes in about 12
+# minutes. A hang therefore fails that test by name, with the output that the test had printed. The job's own timeout
+# keeps no output. The tests are built first, so the limit covers the run and not the compile.
 CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib --no-run
 bound="${ROTATION_TEST_SECS:-1200}"
 bounded_test() {

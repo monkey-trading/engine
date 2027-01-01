@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Dev scenario for the browser-origin allowlist, on a node with config/dev.toml's mocks and
-# `api.allowed_origins = ["http://localhost:3000"]`, checked with curl:
-#   1. a preflight and a GET /v1/markets from the listed origin carry that exact origin back;
-#   2. the same from http://evil.test carry no CORS headers;
-#   3. a stream upgrade from the evil origin gets 403, and from the listed origin 101;
-#   4. /v1/admin gets no CORS headers and no successful preflight, even from the listed origin;
-#   5. a request the rate limiter refuses with 429 still carries the listed origin, and once the
-#      burst is spent and the next token taken, a preflight from the listed origin is refused with
-#      429 too, unless a stall of a second or more, measured since the last refusal, let the bucket
-#      refill.
+# Runs the browser-origin allowlist scenario against a dev node, and checks it with curl.
 #
-# Needs curl, jq and python3, and the public Roughtime servers config/dev.toml names. API_PORT and
-# METRICS_PORT override 18380 and 19764; SCENARIO_ARTIFACTS keeps the node log.
+# The node uses the mocks of `config/dev.toml` and sets `api.allowed_origins = ["http://localhost:3000"]`. The
+# scenario checks these outcomes:
+#   1. A preflight request and a `GET /v1/markets` from the listed origin carry that exact origin back.
+#   2. The same requests from `http://evil.test` carry no CORS headers.
+#   3. A stream upgrade from the evil origin gets status 403, and from the listed origin it gets 101.
+#   4. `/v1/admin` gets no CORS headers and no successful preflight, even from the listed origin.
+#   5. A request that the rate limiter rejects with status 429 still carries the listed origin. Once the burst is
+#      spent and the next token is taken, a preflight from the listed origin is also rejected with 429. The one
+#      exception is a stall of a second or more, measured since the last rejection, which lets the bucket refill.
+#
+# Needs curl, jq and python3, and the public Roughtime servers that `config/dev.toml` lists. `API_PORT` and
+# `METRICS_PORT` override the default ports 18380 and 19764. `SCENARIO_ARTIFACTS` names a directory that keeps the
+# node's log.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -64,15 +66,16 @@ for _ in $(seq 1 $(( sample_within * 5 ))); do
 done
 grep -q 'first trusted time sample: sequencing started' "$work/node.log" || fail "the node never started sequencing"
 
-# The response header $1 (case-insensitive) of a curl call, empty when absent. The arguments after
-# $1 are the request's.
+# Prints the value of the response header $1 of a curl call, matched without regard to case. It prints nothing when the
+# header is absent. The arguments after $1 are the curl request's arguments.
 header() {
   local name="$1"; shift
   curl -sk -D - -o /dev/null "$@" | tr -d '\r' | awk -F': ' -v n="$(tr 'A-Z' 'a-z' <<< "$name")" 'tolower($1) == n { print $2 }'
 }
 status() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
 expect() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
-# A WebSocket upgrade with Origin $1, which curl cuts off after the status line.
+# Requests a WebSocket upgrade with the Origin header $1 and prints the status code. curl cuts the connection off after
+# the status line.
 upgrade_status() {
   curl -sk -o /dev/null -w '%{http_code}' --max-time 3 -H "Origin: $1" -H 'Connection: Upgrade' \
     -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
@@ -103,11 +106,11 @@ expect "admin preflight origin" "$(header Access-Control-Allow-Origin -X OPTIONS
 expect "admin post origin" "$(header Access-Control-Allow-Origin -X POST -H "Origin: $listed" -H 'Content-Type: application/json' -d '{}' "$base/v1/admin")" ""
 
 step "a rate-limited refusal still carries the listed origin"
-# The bucket refills a token each second, the slowest the config allows, and a refusal leaves it
-# anywhere below one token, so a preflight right after one may find the token it needed. A served
-# request that follows a refusal takes that token: the bucket then holds less than the time since
-# the refusal, in seconds, so a preflight less than a second after the refusal must be refused too.
-# Only a measured stall of a second or more may excuse a served one, which a new probe then repeats.
+# The bucket refills one token each second, which is the slowest rate that the config allows. A rejection leaves the
+# bucket anywhere below one token, so a preflight right after a rejection may find the token that it needs. A served
+# request that follows a rejection takes that token. The bucket then holds less than the time since the rejection, in
+# seconds. A preflight less than a second after the rejection must therefore be rejected too. Only a measured stall of
+# a second or more may excuse a preflight that is served. A new probe then repeats the check.
 refill_ms=1000
 now_ms() { python3 -c 'import time; print(time.time_ns() // 1000000)'; }
 preflight() { status -X OPTIONS -H "Origin: $listed" -H 'Access-Control-Request-Method: POST' "$base/v1/orders"; }
@@ -116,15 +119,15 @@ after_refusal=""
 for _attempt in 1 2 3 4 5; do
   limited=""
   for _ in $(seq 1 80); do
-    # The time before the request is never after the server's check of it, so the span measured from
-    # it is never short.
+    # The time before the request is never later than the server's check of the request. A span that is measured from
+    # this time is therefore never too short.
     sent_at="$(now_ms)"
     response="$(probe)"
     if [[ "$(head -n 1 <<< "$response")" == *" 429"* ]]; then limited="$response"; limited_at="$sent_at"; break; fi
   done
   [[ -n "$limited" ]] || fail "the rate limiter never answered 429"
   grep -qix "access-control-allow-origin: $listed" <<< "$limited" || fail "the 429 carries no allowed origin: $limited"
-  # Spend the token that refills next, keeping the latest refusal before it.
+  # Spend the token that refills next. Keep the time of the latest rejection before that token was spent.
   served=""
   for _ in $(seq 1 80); do
     sent_at="$(now_ms)"
