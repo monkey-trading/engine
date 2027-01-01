@@ -9,9 +9,9 @@
 # 1. Two client addresses behind the forwarder have separate request limits. A client that spends its limit does not
 #    affect the other client, which is still served.
 # 2. An account declares from an address that the source places in the United States. The declaration is rejected in the
-# public log. The account then declares from an allowed address, and the declaration is admitted. An order from the US
-# address is rejected, and an order from the allowed address fills. The `X-Forwarded-For` header has no effect on any
-# of this.
+#    public log. The account then declares from an allowed address, and the declaration is admitted. An order from the US
+#    address is rejected, and an order from the allowed address fills. The `X-Forwarded-For` header has no effect on any
+#    of this.
 # 3. A connection from the forwarder that opens with a LOCAL header, as a health check does, is served as the proxy's
 #    own connection.
 # 4. A connection from outside the trusted range that sends a header is closed. So is a connection from the forwarder
@@ -290,7 +290,7 @@ for payload in (header, b"PROXY TCP4 %s 192.0.2.1 40000 443\r\n" % client.encode
             data = conn.recv(4096)
         except ConnectionResetError:
             data = b""
-        # The node may raise an alert. The client ends the stream, or tolerates a reset. The node never sends a
+        # The node may raise an alert, and then it closes the connection or resets it. The node never sends a
         # response.
         assert b"HTTP/" not in data, data
         conn.settimeout(5)

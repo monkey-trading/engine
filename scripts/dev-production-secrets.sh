@@ -8,9 +8,9 @@
 # the following:
 #
 # 1. With nothing sealed, the node holds and serves only its delivery listener.
-# 2. Deliveries are rejected when the bundle is for another release or config, when the operator did not sign it, or
-#    when the operator signed it with the ECDSA half of its key alone. The last is rejected because the config also
-#    contains the operator's ML-DSA-65 key.
+# 2. Three kinds of delivery are rejected. The first bundle is for another release or config. The operator did not sign
+#    the second. The operator signed the third with the ECDSA half of its key alone, and the delivery is rejected because
+#    the config also contains the operator's ML-DSA-65 key.
 # 3. The bundle is encrypted to the node's attested one-time key and delivered. The node goes on starting. A deposit
 #    credits through the keyed providers, and the webhook receives a page.
 # 4. A restart opens the sealed bundle with no delivery. The keyed providers and the webhook are in use again.

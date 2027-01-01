@@ -28,8 +28,8 @@
 #
 # 1. A withdrawal is paid before any turn runs.
 # 2. A liveness promotion makes the standby key of a member the signer of epoch 2, and the node runs under that key.
-# 3. A thief who holds that key posts a checkpoint over another history, at a sequence number that the node's log has
-#    already sealed.
+# 3. A thief who holds that key posts a checkpoint over another history, at a sequence number where the node's log
+#    seals a different command.
 # 4. A withdrawal against that checkpoint is rejected inside its window.
 # 5. A proof that carries only an ECDSA signature strikes epoch 2 and pays nothing. The strike rejects the checkpoints
 #    of the epoch and moves the vault's latest checkpoint back. It retires the signer, pauses payments, and promotes

@@ -57,8 +57,8 @@
 #    opens past 20x gross, and each band holds its tier's floor.
 # 3. A withdraws up to its portfolio initial requirement, and is rejected when it asks for one dollar more.
 # 4. A previews closing its winning BTC-USD leg alone. The preview is rejected for margin. The order is rejected in the
-# same way, and the close in the signed quote says the same. The selling side of the quote offers a partial close that
-# fits, and each step agrees with the preview of its own size. A close-all of both legs fills both legs.
+#    same way, and the close in the signed quote says the same. The selling side of the quote offers a partial close that
+#    fits, and each step agrees with the preview of its own size. A close-all of both legs fills both legs.
 # 5. A reopens half of the pair. ETH-USD's quotes go stale. An order that adds to BTC-USD is checked against the pair at
 #    per-position margin and is rejected, as its preview says.
 # 6. C is below its initial requirement and above its close-out level. C previews ETH-USD hedges between two signed
