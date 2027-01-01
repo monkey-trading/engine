@@ -52,8 +52,9 @@ pub(crate) struct LiveReplay {
     checked: Option<crate::log_check::answer::CheckedHeads>,
     /// Where each command's derived rows are written as the replica applies it (`store_rows_in`).
     rows: Option<Arc<RowsStore>>,
-    /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took.
-    rooted: rooted::Rooted,
+    /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took. It is boxed,
+    /// as a member's futures hold a replica by value across their awaits, several times over, on a thread's stack.
+    rooted: Box<rooted::Rooted>,
     /// The checkpoint of the daily snapshot the replica went on from, before which it read no entry.
     resumed_at: Option<u64>,
 }
@@ -78,7 +79,7 @@ impl LiveReplay {
             retained: Retained::default(),
             checked: None,
             rows: None,
-            rooted: rooted::Rooted::default(),
+            rooted: Box::default(),
             resumed_at: None,
         }
     }

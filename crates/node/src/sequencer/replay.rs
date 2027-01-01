@@ -126,8 +126,9 @@ pub(super) struct Replay {
     range: Option<ranges::Refs>,
     /// The spans of the log that hold only commands published on chain (`gaps`).
     gaps: gaps::Gaps,
-    /// The interval links the replay takes as it passes their boundaries, for a rebuild (`links`).
-    taking: Option<links::Taking>,
+    /// The interval links the replay takes as it passes their boundaries, for a rebuild (`links`). It is boxed, as a
+    /// member's futures hold a replay by value across their awaits, several times over, on a thread's stack.
+    taking: Option<Box<links::Taking>>,
 }
 
 impl Replay {

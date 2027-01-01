@@ -82,6 +82,20 @@ pub(crate) fn interval(
     walk(entries(reader), start, (seq, parent, v3), link).map(Some)
 }
 
+/// Returns whether the log in `dir` holds a v3 checkpoint at `seq` whose points root is `points`. It is `None` when the
+/// log holds no v3 checkpoint at `seq`, and `Some(false)` when it holds only others there. A copy that trails may log
+/// the one with `points` later, as a rebuilt link after the commands since its seq.
+/// Error cases:
+/// - the log cannot be read
+pub(crate) fn holds(
+    dir: &Path,
+    manifest: &watch::Receiver<Manifest>,
+    seq: u64,
+    points: B256,
+) -> anyhow::Result<Option<bool>> {
+    Ok(checkpoint_at(dir, manifest, seq, Some(points))?.map(|(_, v3, _)| v3.points == points))
+}
+
 /// The entries of `interval`'s range from point `index`, read from the log in `dir`.
 /// Error cases:
 /// - the index names no range, the log cannot be read, or it lacks a command of the range

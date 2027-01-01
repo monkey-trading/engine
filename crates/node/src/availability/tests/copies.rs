@@ -217,6 +217,48 @@ async fn a_copy_sends_nothing_more_once_its_log_changes() {
     assert_eq!(shared.0.lock().unwrap().attempts[&COPY], 2, "no call once the log changed");
 }
 
+/// A copy that holds another checkpoint at a challenged seq judges the challenge again at each poll. It answers once it
+/// logs the rebuilt link there whose points root the challenge names, with the same log handed to it.
+#[tokio::test]
+async fn a_copy_answers_a_link_it_logs_after_another_checkpoint_at_its_seq() {
+    let dir = crate::test_support::scratch_dir("availability-copy-link-later");
+    let mut log = crate::availability::range::tests_support::Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2200, 0);
+    log.checkpoint(2199, None);
+    log.commands(2200..2500, 0);
+    log.write(&dir);
+    log.link(2199, Some(1199));
+    let (_, link) = log.entries.last().unwrap().clone();
+    let crate::log::LogEntry::Link(linked) = &link else { panic!("the link is the last entry") };
+    let points = linked.work.checkpoint.v3.as_ref().unwrap().points;
+    let view = || crate::log::SegmentedLog::open(&dir, |_| Ok(())).unwrap().manifest_view();
+    let (manifest, fed) = tokio::sync::watch::channel(view());
+    let template = OwnLog::write("availability-copy-link-later-template").challenge(0);
+    let shared = Shared::default();
+    shared.open(Challenge { seq: 2199, points: FixedBytes::from(points.0), ..template });
+    shared.0.lock().unwrap().time += DEADLINE / 3;
+    let mut copy = responder(&shared, COPY, LogSource::copy(dir.clone(), fed.clone()));
+    copy.step().await.unwrap();
+    assert!(!shared.0.lock().unwrap().challenges[0].bounded, "another checkpoint at the seq answers nothing");
+
+    // The copy logs the link, and its manifest moves on, with no other log handed to the responder.
+    let written = crate::log::SegmentedLog::open(&dir, |_| Ok(())).unwrap();
+    let mut writer = written.into_writer(500, tokio::sync::watch::channel(Default::default()).0).unwrap();
+    writer.append(&link).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    manifest.send_replace(view());
+    copy.step().await.unwrap();
+    assert!(shared.0.lock().unwrap().challenges[0].bounded, "the link's range is bounded");
+    copy.step().await.unwrap();
+    let interval = crate::availability::range::interval(&dir, &fed, 2199, Some(points)).unwrap().unwrap();
+    let expected = crate::availability::range::entries_of(&dir, &fed, &interval, 0).unwrap();
+    let expected: Vec<Vec<u8>> = expected.into_iter().map(|entry| entry.bytes).collect();
+    assert_eq!(shared.published(COPY), expected, "the copy publishes the link's range");
+}
+
 #[tokio::test]
 async fn a_poster_answers_at_once() {
     let own = OwnLog::write("availability-poster-at-once");

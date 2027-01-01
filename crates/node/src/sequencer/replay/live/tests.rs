@@ -392,3 +392,15 @@ fn writer(dir: &std::path::Path) -> LogWriter {
     let (manifest, _) = watch::channel(Manifest::default());
     SegmentedLog::open(dir, |_| Ok(())).unwrap().into_writer(SEGMENT_COMMANDS, manifest).unwrap()
 }
+
+/// The most bytes a replica may take. A member's futures hold one by value across their awaits, several times over.
+/// The scenarios run a member on a test thread of 2 MiB. So the link state a replica keeps is boxed, and a replica takes
+/// about 16.6 KiB.
+const REPLICA_MOST: usize = 17 * 1024;
+
+#[test]
+fn a_replica_takes_little_of_the_futures_that_hold_it() {
+    let size = std::mem::size_of::<LiveReplay>();
+    println!("a replica takes {size} bytes");
+    assert!(size <= REPLICA_MOST, "a replica takes {size} bytes, more than {REPLICA_MOST}");
+}

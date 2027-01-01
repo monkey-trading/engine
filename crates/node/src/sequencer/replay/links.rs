@@ -131,12 +131,12 @@ impl Replay {
         if taking.anchored && plan.anchor.has_checkpoint {
             self.points.keep(plan.anchor.seq, B256::from(self.command_prefix));
         }
-        self.taking = Some(taking);
+        self.taking = Some(Box::new(taking));
     }
 
     /// Whether the replay has taken every link of its plan, so the log after the last need not be read.
     pub(in crate::sequencer) fn links_taken(&self) -> bool {
-        self.taking.as_ref().is_some_and(Taking::done)
+        self.taking.as_deref().is_some_and(Taking::done)
     }
 
     /// Whether the replay has applied the plan's last command, through which the rebuild reads.
