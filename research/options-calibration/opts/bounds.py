@@ -1,6 +1,6 @@
-"""This module computes the statistics behind the smile's bounds on level, step and staleness.
+"""This module computes the statistics behind the smile's limits on level, step and staleness.
 
-It also computes how often each bound would have been reached. The functions work on arrays of observations, such as
+It also computes how often each limit would have been reached. The functions work on arrays of observations, such as
 quantiles, changes over a window, gaps and fitted parameters. They are pure.
 
 This module does not read data or write results. `opts.stage_bounds` reads the data, calls these functions and writes

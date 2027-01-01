@@ -37,8 +37,8 @@ EXPIRY_W = np.array([0.45, 0.25, 0.30])
 STRIKE_W = np.array([0.15, 0.20, 0.30, 0.35, 0.35, 0.30, 0.20, 0.15])
 LIST_DAYS = (14.0, 14.0, 45.0)
 CLASS_OF = (0, 0, 1)  # weekly, weekly, monthly
-# The smile is held flat beyond this many standard deviations. The fit uses only trades within `FIT_RANGE` of 2.5
-# standard deviations, so no trade has fitted the quadratic wing beyond it.
+# The smile is held flat beyond this many standard deviations. The fit in `opts.smile` uses only trades within
+# `FIT_RANGE`, which is 2.5 standard deviations.
 M_CLAMP = 3.0
 _erf = np.vectorize(math.erf, otypes=[float])
 
@@ -51,8 +51,8 @@ def ncdf(x):
 def price(spot, atm, skew, curv, t_years, strike, is_call):
     """Returns Black-76 prices on the smile, with the arrays broadcast against each other.
 
-    The volatility is read from the smile at the moneyness clipped to plus or minus `M_CLAMP`, and it is at least 5 vol
-    points. An option that has expired, with `t_years` of zero or less, is worth its payoff.
+    The volatility is read from the smile at the moneyness clipped to plus or minus `M_CLAMP`, and it is at least 5
+    vol points. An option that has expired, with `t_years` of zero or less, is worth its payoff.
     """
     t = np.maximum(t_years, 1e-9)
     m = np.clip(np.log(strike / spot) / (atm / 100.0 * np.sqrt(t)), -M_CLAMP, M_CLAMP)
@@ -129,8 +129,8 @@ def draw_book(rng, states, mix: Mix, paths: int) -> Book:
 def value(book: Book, spot, atm, skew, curv, dt_years=0.0, qty=None):
     """Returns the value of the house's book for each path, in units of the starting spot.
 
-    The smile parameters are per expiry, each of shape (P, 3). The argument `dt_years` is the time that has passed, and
-    `qty` replaces the book's positions when it is given.
+    The smile parameters are per expiry, each of shape (P, 3). The argument `dt_years` is the time that has passed,
+    and `qty` replaces the book's positions when it is given.
     """
     ex = lambda a: np.repeat(a, 8, axis=1)  # noqa: E731
     p = price(np.reshape(spot, (-1, 1)), ex(atm), ex(skew), ex(curv), book.t - dt_years, book.strike, book.is_call)

@@ -63,10 +63,11 @@ def hour_series(cur: str, only_cap_hours: bool = False):
     """Returns the hourly log returns and the volatility index at each hour's start, on one grid.
 
     The cap study's bars, read in place, cover 102 weeks. Unless `only_cap_hours` is set, Coinbase's hourly candles
-    extend the grid back to the first hour of the volatility index. The function returns `(hours, returns, dvol)`.
-    The hours are in milliseconds. A return is the change of the log price from the previous hour's close to the
-    hour's close. For the cap study's hours, it is the bar's gap plus the bar's close against its own open. A missing return or index value is NaN. The array `dvol` has one more entry than the hours. The last
-    entry is the index at the end of the last hour.
+    extend the grid back to the first hour of the volatility index. The function returns `(hours, returns, dvol)`. The
+    hours are in milliseconds. A return is the change of the log price from the previous hour's close to the hour's
+    close. For the cap study's hours, it is the bar's gap plus the bar's close against its own open. A missing return
+    or index value is NaN. The array `dvol` has one more entry than the hours. The last entry is the index at the end
+    of the last hour.
     """
     from opts.common import CAP_BARS, HISTORY_START, HOUR_MS, ms
 

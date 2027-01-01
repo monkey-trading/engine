@@ -22,8 +22,8 @@ LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
 # The settlement window of the options' series, in minutes. Daily and weekly bets use the same window.
 OPTION_WINDOW_MIN = 30
-# A settlement window may be at most this share of a bet's life. A window of this share removes two thirds of that
-# share, which is one ninth, of the average's variance.
+# A settlement window may be at most this share of a bet's life. A window of this share cuts the variance of the
+# settlement average by one ninth of the variance of the bet's whole life.
 MAX_WINDOW_SHARE = 1 / 6
 # The push that a payout ceiling is priced at, as a share of a rung's spacing. This is an assumption. An attacker
 # beside a strike needs a smaller push.
@@ -66,9 +66,9 @@ def pick_window(kind, spacing_bps):
     """Returns the settlement window of a bet of `kind`, in minutes.
 
     Daily and weekly bets settle over the option series' window. An hourly bet takes the shortest window that meets
-    two conditions. The window is at most `MAX_WINDOW_SHARE` of the bet's life. Under it, a bad quote moves the average
-    by at most `REACH` of a rung's spacing. The argument `spacing_bps` is that spacing in basis points of the index. When no window
-    qualifies, the function returns the longest window that the share allows.
+    two conditions. The window is at most `MAX_WINDOW_SHARE` of the bet's life. Under it, a bad quote moves the
+    average by at most `REACH` of a rung's spacing. The argument `spacing_bps` is that spacing in basis points of the
+    index. When no window qualifies, the function returns the longest window that the share allows.
     """
     if kind != "hourly":
         return OPTION_WINDOW_MIN

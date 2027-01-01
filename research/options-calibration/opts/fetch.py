@@ -29,7 +29,7 @@ def get(url: str, params: dict):
     """Returns the parsed JSON of a GET of `url` with `params`, at most one call each `PACE_S` seconds.
 
     The function retries an `OSError` or a body that is not JSON, up to eight attempts in all. The wait before
-    each retry is `2 ** attempt` seconds, at most 60. After the last attempt, it raises a `RuntimeError` that names
+    each retry is `2 ** attempt` seconds, at most 60. After the last attempt, it raises a `RuntimeError` that includes
     the URL. Each call times out after 60 seconds.
     """
     full = url + "?" + urllib.parse.urlencode(params)
@@ -147,8 +147,9 @@ def stage_trades(cur: str, first: datetime, last: datetime, windows_only: bool =
 
 
 def stage_index(symbol: str, first: datetime, last: datetime):
-    """Pulls Coinbase's one-minute candles for `symbol` between `first` and `last`, one file a month, unless it is on
-    disk.
+    """Pulls Coinbase's one-minute candles for `symbol` between `first` and `last`.
+
+    The stage writes one file a month and skips a month whose file is on disk.
 
     A Coinbase call returns at most 300 candles. Each row is `[ts_s, low, high, open, close]`, where `ts_s` is the
     candle's open time in seconds. The first and last months' files cover only the part of the month between `first`
@@ -173,8 +174,9 @@ def stage_index(symbol: str, first: datetime, last: datetime):
 
 
 def stage_hours(symbol: str, first: datetime, last: datetime):
-    """Pulls Coinbase's hourly candles for `symbol` from `first` up to but not including `last`, unless the file is on
-    disk.
+    """Pulls Coinbase's hourly candles for `symbol` from `first` up to but not including `last`.
+
+    The stage skips the pull when the file is on disk.
 
     A Coinbase call returns at most 300 candles. The rows have the same fields as those of `stage_index`. The file
     holds the whole range.
@@ -200,8 +202,8 @@ SHORT_FIRST = datetime(2023, 1, 1, tzinfo=timezone.utc)
 def stage_short(cur: str, first: datetime, last: datetime):
     """Pulls a currency's trades in the six hours before each day's 08:00 UTC expiry, from 02:00 to 08:00, for each day.
 
-    These hours are the last ones of the daily series. The stage keeps only the trades whose expiry is the day's own or
-    the next day's, which drops the long-dated trades that the other stages read. A day whose file is on disk is
+    These hours are the last ones of the daily series. The stage keeps only the trades whose expiry is the day's own
+    or the next day's, which drops the long-dated trades that the other stages read. A day whose file is on disk is
     skipped.
     """
     from opts.smile import parse

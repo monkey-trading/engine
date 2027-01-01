@@ -53,7 +53,7 @@ def fit_group(arr):
 def daily(cur: str):
     """Returns one fit for each day and expiry class, as dicts, from the trades from 12:00 to 14:00 UTC.
 
-    The field `t_days` is the mean days to expiry of the fitted trades. The field `spot` is their median index.
+    The field `t_days` is the mean days to expiry of the group's trades. The field `spot` is the group's median index.
     The field `n` is the number of trades that the fit used. A group that `fit_group` cannot fit has no row.
     """
     out = []
