@@ -761,8 +761,8 @@ window whose instructions the copy lacks and no published range holds. It does s
 checkpoint, or the copy receives the instructions too slowly to hold them in time.
 
 The watcher waits `grace`, 5 minutes by default, from the checkpoint's posting and from the poll
-that first found the copy short. The wait ends no later than 3 minutes and two poll intervals before
-the challenge window closes. A copy found short late, as after a restart, is therefore still
+that first found the copy short. The wait ends no later than 3 minutes before the challenge window
+closes, less a poll interval and the longer of a poll interval and the last measured poll cycle. A copy found short late, as after a restart, is therefore still
 challenged in time. The watcher challenges the first range the copy lacks, and never one its copy
 holds.
 

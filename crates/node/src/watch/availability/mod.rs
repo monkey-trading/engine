@@ -12,7 +12,8 @@
 //! too slowly to hold them in time.
 //!
 //! The watcher then waits `[availability] grace`, from both the posting and the poll that first found the copy short.
-//! The wait ends no later than `CHALLENGE_MARGIN` and two poll intervals before the window closes. The checkpoint is
+//! The wait ends no later than `CHALLENGE_MARGIN`, a poll interval and the longer of a poll interval and the last
+//! measured poll cycle before the window closes. The checkpoint is
 //! then challenged at the first range the copy lacks, counted as the sequencer places the points after the parent the
 //! vault records. A range the copy holds is never challenged.
 //!
@@ -95,7 +96,8 @@ pub struct AvailabilityWatch {
     pub contract: Address,
     /// How long the copy may lack a posted checkpoint's commands, from its posting and from the poll that first found
     /// the copy short, before a challenge; shorter than the vault's challenge window. The wait ends no later than
-    /// `CHALLENGE_MARGIN` and two poll intervals before the window closes.
+    /// `CHALLENGE_MARGIN`, a poll interval and the longer of a poll interval and the last measured poll cycle before
+    /// the window closes.
     #[serde(with = "humantime_serde", default = "default_grace")]
     pub grace: Duration,
     pub challenger: Option<ChallengerSection>,
