@@ -62,8 +62,8 @@ def tona(path):
     """Returns a dictionary from date to rate for the Bank of Japan's file.
 
     The file begins with rows of metadata, followed by rows that hold a date and the series' value. The function
-    skips every row with fewer than two cells, every row whose first cell is not a date in the form
-    `year/month/day`, and every row whose value is in `MISSING`.
+    skips every row with fewer than two cells. It skips every row whose first cell is not a date in the form
+    `year/month/day`. It also skips every row whose value is in `MISSING`.
     """
     observations = {}
     for row in rows(path):
