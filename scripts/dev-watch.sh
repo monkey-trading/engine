@@ -88,7 +88,8 @@ mock_enclave="0x5975c152fE58cDcB7E25586A3c9b994A16dbB615"
 false_root="0x6666666666666666666666666666666666666666666666666666666666666666"
 trader_keys=("$(key 7)" "$(key 8)" "$(key 9)")
 usdc_units=1000000
-# The scenario's watcher polls every 250 ms. Leg 3 bounds the delay of its page by this interval.
+# The scenario's watcher polls every 250 ms. Leg 3 allows the page to come as late as one poll interval after the
+# first block that follows the posting.
 watch_poll_ms=250
 export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-20466}"
 load_pids=()
@@ -589,8 +590,8 @@ echo "PASS: leg 2b (the short config): the deployment read from its release, the
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
 # The vault's checkpoint store. It accepts and stores the vault's checkpoints.
 store="$(cast call "$vault" "checkpointStore()(address)" --rpc-url "$rpc")"
-# The store's checkpoint tuple has these fields in order: seq, root, hasParent, parentSeq, parentRoot, prefix, stamp
-# (the timestamp), inputs, epoch, turn, position, release, generation, sealLink and points.
+# The store's checkpoint tuple has these fields in order: seq, root, hasParent, parentSeq, parentRoot, prefix, stamp,
+# inputs, epoch, turn, position, release, generation, sealLink and points. The field `stamp` is the timestamp.
 checkpoint_type="(uint64,bytes32,bool,uint64,bytes32,bytes32,uint64,bytes32,uint64,uint64,uint16,bytes32,uint64,bytes32,bytes32)"
 zero_word="0x0000000000000000000000000000000000000000000000000000000000000000"
 # Prints the false checkpoint as a tuple. Its seq is `$1`, and its parent is the seq `$2` with the root `$3`. Its

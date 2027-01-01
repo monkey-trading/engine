@@ -55,7 +55,8 @@ rpc_b_port="${RPC_B_PORT:-18546}"
 rpc_c_port="${RPC_C_PORT:-18547}"
 
 # Fails when the node log holds an alert that is not in `$1`, a list whose names are separated by `|`. One kind of
-# alert is excepted: a Warning that a retry clears, such as an RPC provider or a deposit read that has not caught up.
+# alert is excepted. It is a Warning that a retry clears, such as an RPC provider or a deposit read that has not
+# caught up.
 # The function tolerates such a Warning and logs it when it resolves within ALERT_CLEAR_SECONDS. It fails when the
 # Warning lasts longer or never resolves. A wrong outcome fails the scenario's own checks in any case. `$2` names
 # the phase for the failure message.
@@ -216,8 +217,8 @@ deploy_pq_stack "$(key 6)"
 # The vault's guardian is the trader, who is also the timelock's proposer, in the same way as the deployment's
 # multisig. The exit period, the claim window and the deposit staleness are thirty days each, which is longer than
 # anything that this scenario waits for. The trader stands in for the signer, under the placeholder PQ key id. This
-# config posts no checkpoints, so the signer never signs. The vault creates its exit verifier from the blueprint
-# that the previous command deployed.
+# config posts no checkpoints, so the signer never signs. The vault creates its exit verifier from the blueprint that
+# `deploy_exit_verifier_blueprint` deploys below.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" "$exit_verifier_blueprint" \
   "$governance" "$trader" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"

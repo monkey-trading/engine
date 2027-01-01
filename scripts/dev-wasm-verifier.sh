@@ -32,8 +32,8 @@
 #   3. A mock attestation reads only through the development entry point, which says that it is a mock.
 #
 # Every verdict and message of the package must match the CLI's. The script ends with
-# `PASS: wasm and native verdicts match on N fixtures`. It does not build or test the production package, which
-# `scripts/build-wasm-verifier.sh` builds.
+# `PASS: wasm and native verdicts match on N fixtures`. Unless the caller gives a package, the script builds a
+# development package with `scripts/build-wasm-verifier.sh --dev`. It does not test the production package.
 #
 # The script needs Cargo with the wasm32-unknown-unknown target, wasm-bindgen-cli at the version that
 # `scripts/build-wasm-verifier.sh` pins, and Node 18 or later. It needs no hardware, no vendor account and no network.

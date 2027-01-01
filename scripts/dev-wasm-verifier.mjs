@@ -197,8 +197,8 @@ connection('connection: an unattested ML-DSA key', valid(vectors.connections), a
 response('v2 response: an unattested signer', valid(vectors.responses_v2), unattested, attestedPq);
 connection('v2 connection: an unattested ML-DSA key', valid(vectors.connections_v2), attested, unattestedPq);
 
-// 3. The development entry point reads a mock attestation and says that it is a mock. The entry point reads nothing
-// else.
+// 3. The development entry point reads a mock attestation and says that it is a mock. A hardware quote does not
+// read through this entry point.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));
 if (!mock.ok?.mock || mock.ok.enclaveAddress !== attested || mock.ok.pqPublicKey !== attestedPq
   || mock.ok.releaseName !== undefined) {

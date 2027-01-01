@@ -17,7 +17,7 @@
 #
 # It needs Anvil, Forge, Cast, jq, Python 3 and installed Soldeer dependencies (`forge soldeer install` in
 # contracts/). It needs no external RPC endpoint and no keys. It signs with Anvil's first published development key.
-# It runs no node and does not test the engine. The verifier's unit tests are in `contracts/test/sp1/`.
+# The unit tests of the verifier are in `contracts/test/sp1/`.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/contracts"

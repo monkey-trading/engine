@@ -9,7 +9,7 @@
 #   2. The wallet's next request, and the ten signed orders after it, get a 429 answer that names tier 0's rate of
 #      2 requests a second.
 #   3. A wallet that has reached tier 2 sends the same requests, and they are accepted. The wallet rests 30 orders.
-#   4. Thirty days later the second wallet's tier falls. Its 30 orders stay, and a new order is rejected at tier 0's
+#   4. Thirty days later the tier of the tier 2 wallet falls. Its 30 orders stay, and a new order is rejected at tier 0's
 #      limit of 25.
 #   5. The public log replays to the same state, and a restart recovers that state.
 set -euo pipefail
