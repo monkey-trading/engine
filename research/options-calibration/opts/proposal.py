@@ -1,6 +1,6 @@
 """This module turns the studies' figures into the options proposal: the smile's bounds, the caps and the spread.
 
-It rounds the figures outward into the values proposed, and it writes them in the genesis file's format.
+It rounds the figures outward into the values proposed, and it formats them as the genesis file's section.
 
 This module does not run the studies. `opts.stage_bounds` and `opts.stage_house` produce the figures that it reads.
 """
@@ -17,7 +17,8 @@ SPREAD_HORIZON_H = 1
 
 
 def bps(points: float) -> int:
-    """Returns `points` volatility points, or percent, as basis points of 1.0. For example, 25 points is 2,500 basis points."""
+    """Returns `points` volatility points, or percent, as basis points of 1.0. For example, 25 points is 2,500 basis
+    points."""
     return int(round(points * 100))
 
 
@@ -28,6 +29,7 @@ def tenth_bps(share: float) -> int:
 
 def pick(bounds: dict, house: dict) -> dict:
     """Returns the values to propose for each currency, by rounding the figures of the studies outward.
+    The caps are the exception, because `tenth_bps` rounds them down, which makes them tighter.
 
     The argument `bounds` is the result of `opts.stage_bounds` and `house` is the result of `opts.stage_house`. The
     level floor is rounded down, and the level ceiling, the steps and the spread are rounded up. The ceiling is 1.1

@@ -3,21 +3,23 @@
 One factor is the ratio that belongs to the life the bet has left. The other is the factor of the hours that it has
 left. The ratios and factors come from the short-dated study, `opts.stage_short`.
 
-This module does not price a bet. `opts.binary` and `opts.binhouse` use the quoted level to do that.
+This module does not price a bet. Its callers, such as `opts.binhouse`, pass the quoted level to `opts.binary.price`.
 """
 
 import numpy as np
 
 from opts import io
 
-# A daily or weekly bet ends in the hour from 07:00 to 08:00 UTC, so the hour factor at index 7 applies to its last hour.
+# A daily or weekly bet ends in the hour from 07:00 to 08:00 UTC, so the hour factor at index 7 applies to its last
+# hour.
 EXPIRY_HOUR = 8
 # The lives, in hours, that the hourly, daily and weekly ratios belong to.
 LIFE_KNOTS_H = (1.0, 24.0, 168.0)
 
 
 def profile_rms(profile):
-    """Returns the root mean square of the hour factors over the day. It is 1 for the factors that the proposal states."""
+    """Returns the root mean square of the hour factors over the day. It is 1 for the factors that the proposal
+    states."""
     return float(np.sqrt(np.mean(np.square(profile))))
 
 
@@ -33,8 +35,9 @@ def cumulative_squares(profile, hod):
 def remaining_factor(cum, start, end):
     """Returns the root mean square of the hour factor over the time from `start` to `end`, in hours.
 
-    Both are boundaries of the history that `cum` was built on, which `cumulative_squares` returns. The time `start`
-    may fall inside an hour, and `end` is a whole hour after it. When the time left is inside one hour, the result
+    The argument `cum` is what `cumulative_squares` returns for the history. The time `start` is in hours of that
+    history and may fall inside an hour. The time `end` is a whole hour of the history, later than `start`. When the
+    time left is inside one hour, the result
     is that hour's factor. Over whole days, it is the day's root mean square, which is 1.
     """
     start = np.asarray(start, float)
@@ -49,16 +52,17 @@ def ratio_at(ratios, hours_left):
 
     The ratio is the hourly ratio at one hour, the daily ratio at a day and the weekly ratio at a week. Between two
     of these lives, it follows a straight line in the logarithm of the life, so that a quote moves smoothly as the
-    life runs out. Outside them, it keeps the value at the nearest end.
+    life runs out. Outside them, it takes the value at the nearest end.
     """
     return np.interp(np.log(np.asarray(hours_left, float)), np.log(LIFE_KNOTS_H), [ratios["hourly"], ratios["daily"], ratios["weekly"]])
 
 
 def all_ratios(short):
-    """Returns the largest multiple of the volatility index at which a bet of each kind is quoted, as a list for the kinds hourly, daily and weekly.
+    """Returns the largest multiple of the volatility index at which a bet of each kind is quoted, as a list for the
+    kinds hourly, daily and weekly.
 
-    An hourly bet takes the factor of the busiest hour. A daily or weekly bet takes the day's root mean square of 1,
-    which the study assumes is the most that the factors of its hours reach.
+    An hourly bet takes the factor of the busiest hour. A daily or weekly bet takes the day's root mean square, which
+    is 1.
     """
     r = short["ratios"]
     return [r["hourly"] * max(short["hour_profile"]), r["daily"], r["weekly"]]

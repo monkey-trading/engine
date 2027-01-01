@@ -2,6 +2,8 @@
 
 The paths are the study's directory, its raw data, its results and the cap study's hourly bars. The constants are the
 currencies, the time units, the start of the volatility index's history and the venue's addresses and request pace.
+
+This module does not read or write any data. The stages do.
 """
 
 from datetime import datetime, timezone
@@ -15,12 +17,14 @@ CURRENCIES = ("BTC", "ETH")
 DAY_MS = 86_400_000
 HOUR_MS = 3_600_000
 YEAR_DAYS = 365.0
-# The first day of the venue's hourly volatility index, which is 10 April 2021. Its one-minute history goes back only a few months.
+# The first day of the venue's hourly volatility index, which is 10 April 2021. The venue keeps its one-minute history
+# for months.
 HISTORY_START = datetime(2021, 4, 10, tzinfo=timezone.utc)
 # The venue's public API, and its mirror of the trades of expired instruments.
 LIVE = "https://www.deribit.com/api/v2/public"
 HISTORY = "https://history.deribit.com/api/v2/public"
-# The pause between calls, in seconds. It gives about three calls a second, far under the venue's documented limit of 20 a second.
+# The pause between calls, in seconds. It gives about three calls a second, far under the venue's documented limit of
+# 20 a second.
 PACE_S = 0.3
 
 

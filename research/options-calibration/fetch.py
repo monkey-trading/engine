@@ -7,7 +7,8 @@ A stage skips the files that are already on disk, except `depth`, which adds sna
         Pulls the volatility index, hourly since April 2021 and per minute for the last months.
     python -I fetch.py trades --currency BTC|ETH [--from YYYY-MM-DD] [--windows-only]
         Pulls option trades with their implied volatilities. Each day has two hours of trades, and every seventh day
-        is whole. The optional `--from` starts at a later day. The option `--windows-only` pulls the two hours alone.
+        is whole, counted from the first day pulled. The optional `--from` starts at a later day. The flag
+        `--windows-only` pulls the two hours alone.
     python -I fetch.py index
         Pulls Coinbase's one-minute candles for BTC-USD and ETH-USD over the hours of the cap study's bars.
     python -I fetch.py hours
@@ -16,6 +17,8 @@ A stage skips the files that are already on disk, except `depth`, which adds sna
         Pulls the six hours before each day's 08:00 UTC expiry, from January 2023.
     python -I fetch.py depth [--snapshots N] [--every S]
         Pulls the order books of both venues, N snapshots (24 by default) S seconds apart (900 by default).
+
+This command does not read the files that it pulls. `run.py` and the modules of `opts/` read them.
 """
 
 import argparse

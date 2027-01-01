@@ -1,4 +1,5 @@
-"""This module models the house's option book against client flow: its Greeks, its loss with no hedging and the caps that bound it.
+"""This module models the house's option book against client flow: its Greeks, its loss with no hedging and the caps
+that bound it.
 
 Prices are Black-76 on the spot, with no carry, under the house's smile (`opts.smile`). They are in units of the spot
 at the start. The Greeks are bumped through the same pricing function that the shocks reprice with. A Greek and the
@@ -21,8 +22,8 @@ The caller scales the book until the first of three caps binds. That book is the
 under the caps. Its loss over a horizon with no hedging comes from a random historical window of the spot's move and
 the volatility index's move, plus residual shocks to each smile parameter.
 
-This module does not scale the book or choose the caps' scale. `opts.stage_house` does that, with `size_caps` for the
-caps' relative sizes.
+This module does not choose the stress move or scale the book to the caps. `opts.stage_house` does both, and uses
+`size_caps` for the per-unit caps.
 """
 
 import math
@@ -30,7 +31,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-M_GRID = np.array([-1.6, -1.2, -0.8, -0.4, 0.4, 0.8, 1.2, 1.6])  # The strikes in standard deviations, puts first and then calls.
+# The strikes in standard deviations, puts first and then calls.
+M_GRID = np.array([-1.6, -1.2, -0.8, -0.4, 0.4, 0.8, 1.2, 1.6])
 EXPIRY_W = np.array([0.45, 0.25, 0.30])
 STRIKE_W = np.array([0.15, 0.20, 0.30, 0.35, 0.35, 0.30, 0.20, 0.15])
 LIST_DAYS = (14.0, 14.0, 45.0)
@@ -75,21 +77,24 @@ class Mix:
 
 @dataclass
 class Book:
-    """The book of every path: 24 contracts each, with their strikes, years left, call flags, classes and the house's positions."""
+    """The book of every path: 24 contracts each, with their strikes, years left, call flags, classes and the house's
+    positions."""
     strike: np.ndarray
     t: np.ndarray
     is_call: np.ndarray
     cls: np.ndarray
     qty: np.ndarray  # The house's position in each contract. It is negative when the house is short.
     gross: np.ndarray  # The contracts that clients traded, in absolute size.
-    state: dict = field(default_factory=dict)  # The smile parameters `atm`, `skew` and `curv` of each expiry, each of shape (P, 3).
+    # The smile parameters `atm`, `skew` and `curv` of each expiry, each of shape (P, 3).
+    state: dict = field(default_factory=dict)
 
 
 def draw_book(rng, states, mix: Mix, paths: int) -> Book:
     """Returns `paths` random books, each from a state drawn at random from `states`.
 
     The argument `states` is an array of shape (N, 6) of historical `(atm_w, skew_w, curv_w, atm_m, skew_m, curv_m)`,
-    the parameters of the weekly and monthly classes. The strikes are relative to the spot at the start, which is 1. They
+    the parameters of the weekly and monthly classes. The strikes are relative to the spot at the start, which is 1.
+    They
     include the drift of the forward since each expiry was listed.
     """
     st = states[rng.integers(0, len(states), paths)]
@@ -174,7 +179,8 @@ def pnl(book: Book, spot_ret, d_atm, d_skew, d_curv, horizon_years):
 
 
 def windows(hours_ret, dvol_open, h):
-    """Returns the sum of the log returns over every window of `h` hours that has no gap, and the change of the index over it.
+    """Returns the sum of the log returns over every window of `h` hours that has no gap, and the change of the index
+    over it.
 
     A window has a gap when any of its returns is missing or the change of the index is not finite. The argument
     `dvol_open` has one more entry than `hours_ret`.

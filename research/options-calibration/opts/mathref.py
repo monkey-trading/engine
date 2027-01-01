@@ -1,4 +1,5 @@
-"""This module computes reference values of exp, ln, the normal CDF and Black-Scholes prices, to check the engine's fixed-point maths.
+"""This module computes reference values of exp, ln, the normal CDF and Black-Scholes prices, to check the engine's
+fixed-point maths.
 
 The reference is mpmath at 60 digits, with `mpmath.exp`, `mpmath.log` and `mpmath.erfc`. Every value is therefore
 correct to far more digits than the nine decimals of the engine's `Fixed` values.

@@ -80,8 +80,8 @@ def floor_at(z, floors):
     """Returns the up and down floors at the distance `z`, using the absolute value of `z`.
 
     The table `floors` is `{"up": [(k, floor)], "down": [(k, floor)]}`, with `k` ascending. The floor is a
-    straight line between the table's points. Beyond the first and last point, the floor keeps the value of that
-    point.
+    straight line between the table's points. Inside the first `k`, the floor holds the first point's value, so that a
+    price never rises with the strike. Beyond the last point, it holds the last point's value.
     """
     k = np.abs(np.asarray(z, float))
     return (np.interp(k, [a for a, _ in floors["up"]], [b for _, b in floors["up"]]),
@@ -100,9 +100,9 @@ def apply_floors(p, z, up, dn):
 def floored(p, z, floors):
     """Clamps a probability to the tail floors at the strike's distance.
 
-    Each floor is meant as the share of history that moved at least that far in the direction that pays the side.
-    The argument `z` is the strike's signed distance from the index, positive above it. The argument `floors` is
-    the table that `floor_at` reads.
+    No side is worth less than the share of history that moved that far in the direction that pays it. The argument
+    `z` is the strike's signed distance from the index, positive above it. The argument `floors` is the table that
+    `floor_at` reads.
     """
     up, dn = floor_at(z, floors)
     return apply_floors(np.asarray(p, float), z, up, dn)
@@ -120,8 +120,10 @@ def life_weights(hours_left):
     """
     lt = np.log(np.clip(np.asarray(hours_left, float), LIFE_KNOTS_H[0], LIFE_KNOTS_H[-1]))
     k = np.log(LIFE_KNOTS_H)
-    below = np.clip((k[1] - lt) / (k[1] - k[0]), 0.0, 1.0)  # The hourly table's weight. It is 1 at an hour and 0 at a day.
-    above = np.clip((lt - k[1]) / (k[2] - k[1]), 0.0, 1.0)  # The weekly table's weight. It is 0 at a day and 1 at a week.
+    # The hourly table's weight. It is 1 at an hour and 0 at a day.
+    below = np.clip((k[1] - lt) / (k[1] - k[0]), 0.0, 1.0)
+    # The weekly table's weight. It is 0 at a day and 1 at a week.
+    above = np.clip((lt - k[1]) / (k[2] - k[1]), 0.0, 1.0)
     return below, 1.0 - below - above, above
 
 

@@ -23,7 +23,8 @@ def average_and_print(close, ts_s, idx, window=30):
 
     For a settlement minute index `i`, the single print is the close of the minute before `i`. The average is the mean
     of the closes of the `window` minutes that end there. The function skips a settlement when the window has a gap or
-    reaches before the start of the data. It returns three arrays, each with one entry for each settlement that it keeps.
+    reaches before the start of the data. It returns three arrays, each with one entry for each settlement that it
+    keeps.
     """
     out_print, out_avg, keep = [], [], []
     for i in idx:
@@ -63,7 +64,7 @@ def bad_quote_shift(error, sources, duration_s, window_s=1800):
     """Returns how far one source's bad quote moves the index, at a single print and as an average over the window.
 
     The quote is wrong by the relative size `error` and is held for `duration_s` seconds. The index is the mean of the
-    quotes of `sources` sources. The average is time-weighted over `window_s` seconds. The function returns
+    quotes of the `sources` sources. The average is time-weighted over `window_s` seconds. The function returns
     `(shift at a single print, shift of the average)`.
     """
     single = error / sources

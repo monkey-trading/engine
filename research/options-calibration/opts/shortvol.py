@@ -21,7 +21,8 @@ KS = (0.25, 0.5, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0
 
 
 def bucket_of(tte_h):
-    """Returns the index of the bucket from `BUCKETS_H[i]` up to but not including `BUCKETS_H[i + 1]` that holds `tte_h` hours, or -1 outside them."""
+    """Returns the index of the bucket from `BUCKETS_H[i]` up to but not including `BUCKETS_H[i + 1]` that holds
+    `tte_h` hours, or -1 outside them."""
     i = int(np.searchsorted(BUCKETS_H, tte_h, side="right")) - 1
     return i if 0 <= i < len(BUCKETS_H) - 1 else -1
 
@@ -90,7 +91,8 @@ def tail_table(z, ks=KS):
 
 
 def vol_multiplier(z, q):
-    """Returns the factor on the quoted volatility at which a normal's two-sided `q` quantile of the absolute move matches history's."""
+    """Returns the factor on the quoted volatility at which a normal's two-sided `q` quantile of the absolute move
+    matches history's."""
     z = np.abs(np.asarray(z, float))
     target = math.sqrt(2.0) * _erfinv(q)
     return float(np.quantile(z, q) / target)
@@ -124,7 +126,8 @@ def tail_floors(rows, side, margin=1.0, tick=0.001):
 
 
 def windows_sum(ret, h):
-    """Returns the sums of every `h` consecutive returns that have no missing value, and the start index of each window."""
+    """Returns the sums of every `h` consecutive returns that have no missing value, and the start index of each
+    window."""
     r = np.asarray(ret, float)
     n = len(r) - h + 1
     cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(r, nan=0.0))])

@@ -37,7 +37,8 @@ def trades_days(cur: str):
 
 
 def trades(path):
-    """Returns the columns `(ts_ms, instrument, iv, index, amount)` of a day's file, without the trades that have no IV."""
+    """Returns the columns `(ts_ms, instrument, iv, index, amount)` of a day's file, without the trades that have no
+    IV."""
     rows = [r for r in read_rows(path) if r[2] not in ("", "None")]
     if not rows:
         return np.zeros(0, np.int64), [], np.zeros(0), np.zeros(0), np.zeros(0)
@@ -47,7 +48,8 @@ def trades(path):
 
 
 def index_minutes(symbol: str):
-    """Returns `(ts_s, high, low, close)` of Coinbase's one-minute candles of `symbol`, in time order, with one row for each time."""
+    """Returns `(ts_s, high, low, close)` of Coinbase's one-minute candles of `symbol`, in time order, with one row
+    for each time."""
     rows = []
     for p in sorted((RAW / "index" / symbol).glob("*.csv.gz")):
         rows += read_rows(p)

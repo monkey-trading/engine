@@ -147,7 +147,8 @@ def stage_trades(cur: str, first: datetime, last: datetime, windows_only: bool =
 
 
 def stage_index(symbol: str, first: datetime, last: datetime):
-    """Pulls Coinbase's one-minute candles for `symbol` between `first` and `last`, one file a month, unless it is on disk.
+    """Pulls Coinbase's one-minute candles for `symbol` between `first` and `last`, one file a month, unless it is on
+    disk.
 
     A Coinbase call returns at most 300 candles. Each row is `[ts_s, low, high, open, close]`, where `ts_s` is the
     candle's open time in seconds. The first and last months' files cover only the part of the month between `first`
@@ -172,7 +173,8 @@ def stage_index(symbol: str, first: datetime, last: datetime):
 
 
 def stage_hours(symbol: str, first: datetime, last: datetime):
-    """Pulls Coinbase's hourly candles for `symbol` from `first` up to but not including `last`, unless the file is on disk.
+    """Pulls Coinbase's hourly candles for `symbol` from `first` up to but not including `last`, unless the file is on
+    disk.
 
     A Coinbase call returns at most 300 candles. The rows have the same fields as those of `stage_index`. The file
     holds the whole range.
@@ -191,7 +193,7 @@ def stage_hours(symbol: str, first: datetime, last: datetime):
     write_gz(path, ["ts_s", "low", "high", "open", "close"], sorted(rows.values()))
 
 
-# The first day that the `short` stage pulls, when the command line gives no other.
+# The first day that the `short` stage pulls.
 SHORT_FIRST = datetime(2023, 1, 1, tzinfo=timezone.utc)
 
 
@@ -222,7 +224,7 @@ KRAKEN_PAIR = {"BTC-USD": "XBTUSD", "ETH-USD": "ETHUSD"}
 
 
 def book_snapshot(venue: str, symbol: str):
-    """Returns one public order book as `(bids, asks)`, each a list of `(price, size)` in the order that the venue returns."""
+    """Returns one public order book as `(bids, asks)`, each a list of `(price, size)`, best first."""
     url, params = BOOKS[venue]
     if venue == "coinbase":
         d = get(url.format(sym=symbol), params)

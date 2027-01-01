@@ -1,7 +1,7 @@
-"""This module holds the rules that turn the binary stages' tables into the proposal's values, and writes the proposal.
+"""This module holds the rules that turn the binary stages' tables into the proposal's values, and formats the proposal.
 
 The rules are small pure functions, such as the settlement window, the cut-off, the base spread and the payout
-ceilings. The proposal is written in the genesis file's format.
+ceilings. The proposal is formatted as the genesis file's section.
 
 This module does not read the stages' tables or write any file. `opts.stage_binproposal` reads the tables, calls these
 rules and writes the results.
@@ -21,7 +21,8 @@ LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
 # The settlement window of the options' series, in minutes. Daily and weekly bets use the same window.
 OPTION_WINDOW_MIN = 30
-# A window of this share of a bet's life removes two thirds of that share, one ninth, of the average's variance.
+# A settlement window may be at most this share of a bet's life. A window of this share removes two thirds of that
+# share, which is one ninth, of the average's variance.
 MAX_WINDOW_SHARE = 1 / 6
 # The push that a payout ceiling is priced at, as a share of a rung's spacing. This is an assumption. An attacker
 # beside a strike needs a smaller push.
@@ -132,7 +133,7 @@ def daily_strikes_in_reach(push_usd, daily_rung_usd, offset_share=WEEKLY_OFFSET_
 def weekly_ceiling_net_of_daily(weekly_gross_ceiling_usdc, daily_ceiling_usdc, push_usd, daily_rung_usd, compatible=True):
     """Returns the weekly strike's ceiling less the payouts of the daily strikes that the same push can reach.
 
-    Each daily strike counts at the daily ceiling. The result keeps the payout of everything that one push flips
+    Each daily strike counts at the daily ceiling. The result holds the payout of everything that one push flips
     within what the push costs. It is never below zero, and it has two significant figures.
     """
     n = daily_strikes_in_reach(push_usd, daily_rung_usd, compatible=compatible)
@@ -142,9 +143,10 @@ def weekly_ceiling_net_of_daily(weekly_gross_ceiling_usdc, daily_ceiling_usdc, p
 def payout_ceiling(cost_usd, window_min=1):
     """Returns the most that one strike may pay, in USDC, rounded down to two significant figures.
 
-    The value is `cost_usd`, the cost of the cheapest push that moves the settlement by `REACH` of a rung, for each
-    minute of the window, `window_min`, that the push must be held through. The push must be held each minute
-    because the book refills at least that often. The function returns 0 when that product is not positive.
+    The result is `cost_usd` times `window_min`. The argument `cost_usd` is the cost of the cheapest push that moves
+    the settlement by `REACH` of a rung, and `window_min` is the number of minutes of the window. The push must be
+    held through each minute, because the book refills at least that often. The function returns 0 when the
+    product is not positive.
     """
     x = cost_usd * window_min
     if x <= 0:
