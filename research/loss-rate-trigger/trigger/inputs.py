@@ -1,14 +1,17 @@
-"""The sibling studies this one reads, and the owner's values it runs at.
+"""This module reads the inputs of the sibling studies and sets the values that this study runs at.
 
-- `research/cap-calibration` (#111, #134): the hourly bars, the client flow and its target-flow
-  reshaping, through `research/spread-calibration`'s `calib.target`;
-- `research/rogue-operator` (#549): the 50 ms trade grids of the sampled hours and their year weights;
-- `research/spread-calibration` (#623, #697): the fee function on the engine's table (`calib.fee`)
-  and the attack classes' measured takes at the owner's values (`results/owner_*.json`).
+The study reads three sibling studies in place:
 
-Both sibling studies name their code `model`, so a process imports one of them, as
-`calib.common.use` enforces; this study's code is `trigger`.
-"""
+- `research/cap-calibration` provides the hourly bars, the client flow and its reshaping to the target flow, which
+  goes through `calib.target` of `research/spread-calibration`.
+- `research/rogue-operator` provides the 50 ms trade grids of the sampled hours and their weights for a year.
+- `research/spread-calibration` provides the fee function on the engine's table (`calib.fee`). It also provides the
+  measured takes of the attack classes, at the fee curve that this study uses (`results/owner_*.json`).
+
+The cap-calibration and rogue-operator studies both name their code `model`, so a process imports only one of them.
+`calib.common.use` enforces this. This study's own code is named `trigger`.
+
+This module does not simulate any flow. `trigger/honest.py` does that."""
 
 import sys
 import tomllib
@@ -22,15 +25,17 @@ GENESIS = RESEARCH.parent / "config" / "production-genesis.toml"
 if str(SPREAD) not in sys.path:
     sys.path.insert(1, str(SPREAD))
 
-# The owner's values (#614, 2026-11-13): the full fee to 10 s, falling to the base at 15 minutes; the
-# base 10% less the tier's discount past the curve (#614, D7). Honest flow pays tier 3's fee, the
-# least any tier pays, as #697's honest share does.
+# The hold curve as two holds in seconds. The full fee applies up to the first hold, and the fee falls to the base at
+# the second hold, which is 15 minutes. Past the curve, the fee is the base of 10% less the tier's discount. Honest flow
+# pays tier 3's fee, which is the least that any tier pays. The honest share of the spread-calibration study does the same.
 CURVE = (10.0, 900.0)
 HONEST_TIER = 3
-DISCOUNT = None  # the share off every margin band that honest accounts post margin on, when a run sets one (0 included): close-outs then read
-# the market's own bands, and the buffer is the balance less half that requirement; None keeps the buffer at half the balance
+# The share that a run takes off every margin band that honest accounts post margin on. A run may set it to zero. When
+# a run sets it, close-outs read the market's own bands, and the buffer is the balance less half of that requirement.
+# When it is `None`, the buffer is half the balance.
+DISCOUNT = None
 LAUNCH_CAPS = RESEARCH / "launch-caps"
-STEADY_DAYS = 7  # the cap study's steady state: the mean of the reference venue's last seven full days
+STEADY_DAYS = 7  # The number of days that define the cap study's steady state, which is the mean of the reference venue's last seven full days.
 
 
 def genesis() -> dict:
@@ -39,7 +44,9 @@ def genesis() -> dict:
 
 
 def fee_fn(tier: int = HONEST_TIER, base: float = 0.10, curve: tuple = CURVE):
-    """The fee share a tier's winning close pays at a hold, under D7's function on the engine's table."""
+    """Returns a function from a hold in seconds to the fee share that a winning close at that hold pays at `tier`.
+
+    The fee is `max(base x (1 - discount), C(hold))`, where `C` is the hold curve `curve` as the engine's table."""
     from calib import fee
 
     points = fee.curve_points(*curve)
@@ -48,13 +55,19 @@ def fee_fn(tier: int = HONEST_TIER, base: float = 0.10, curve: tuple = CURVE):
 
 
 def spread_tiers(spec: dict) -> list:
-    """A market's size-spread bands as (up_to USD, rate), in the genesis's tenths of a bp (`V52`)."""
+    """Returns a market's size-spread bands as pairs of an upper limit in US dollars and a rate as a fraction.
+
+    The genesis gives the rates in tenths of a basis point, which protocol version `V52` and later uses. The last band
+    has an infinite limit."""
     return [(float(t.get("up_to", "inf")), t["tenth_bps"] / 1e5) for t in spec["spread_tiers"]]
 
 
 def cap_flow(target: bool):
-    """The cap study's bars and flow on the genesis's markets: (symbols, bars, flow, mix, open hours
-    a week, specs). `target` reshapes the flow to the owner's target client (`calib.target`)."""
+    """Returns the cap study's bars and flow on the genesis's markets.
+
+    The result is a tuple of the symbols, the bars, the flow, the market mix, the open hours a week of each market, and
+    the genesis's specs. When `target` is true, the flow is reshaped to the target client (`calib.target`). The
+    function raises `ValueError` when a genesis market has no hourly bars."""
     import csv
 
     import numpy as np
@@ -86,8 +99,7 @@ def cap_flow(target: bool):
 
 
 def discounted_flow(flow, specs: list, derived):
-    """`flow` with the profiles of every market's bands `DISCOUNT` lower, as the launch caps study builds them
-    (`caps.pricing.with_discount`)."""
+    """Returns `flow` with the profiles of every market's bands lowered by `DISCOUNT`, as the launch caps study builds them (`caps.pricing.with_discount`)."""
     import csv
 
     if str(LAUNCH_CAPS) not in sys.path:
@@ -104,7 +116,7 @@ def discounted_flow(flow, specs: list, derived):
 
 
 def initial_bands(spec: dict) -> list:
-    """The bands a market's accounts post margin on: the genesis's, less `DISCOUNT`."""
+    """Returns the bands that a market's accounts post margin on, which are the genesis's bands lowered by `DISCOUNT`."""
     if not DISCOUNT:
         return spec["margin_tiers"]
     if str(LAUNCH_CAPS) not in sys.path:
@@ -115,7 +127,9 @@ def initial_bands(spec: dict) -> list:
 
 
 def market_flows(symbols, flow, mix, open_hours, specs, daily_margin: float) -> dict:
-    """Each market's `MarketFlow` at `daily_margin` of opened margin a day."""
+    """Returns each market's `MarketFlow` when accounts open `daily_margin` of margin a day across all markets.
+
+    A market receives its share of the margin from `mix`. The margin is spread over the market's open seconds."""
     import numpy as np
     from model.flow import schedule_key
 
@@ -148,9 +162,11 @@ ROGUE_DATA = RESEARCH / "rogue-operator" / "data" / "derived"
 
 
 def grid_hours():
-    """The rogue study's sampled hours (#549) as `(market, hour, stratum, log index on its 50 ms grid,
-    grid step in seconds, steps before the hour)`, read as its `model.paths.load_hours` reads them,
-    without importing its `model`, which a process sharing the cap study's cannot."""
+    """Returns the sampled hours of the rogue-operator study as tuples of market, hour, stratum, log index, grid step and lead.
+
+    The log index is on the study's 50 ms grid. The grid step is in seconds. The lead is the number of steps before the
+    hour. The function reads the data in the way that `model.paths.load_hours` of that study reads it. It does not import
+    that study's `model`, because a process that shares the cap study's `model` cannot import both."""
     import json
 
     import numpy as np
@@ -164,7 +180,7 @@ def grid_hours():
 
 
 def grid_weights() -> dict:
-    """(market, stratum) -> the year's hours each sampled hour of that stratum stands for."""
+    """Returns a dictionary from a market and a stratum to the number of hours in a year that each sampled hour of that stratum stands for."""
     import json
 
     sample = json.loads((ROGUE_DATA / "sample.json").read_text())

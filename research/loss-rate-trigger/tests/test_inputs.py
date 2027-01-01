@@ -5,7 +5,10 @@ import pytest
 
 @pytest.fixture
 def isolated_imports():
-    """The cap study's `model` and `run` replace this study's names on the path while its flow loads: put them back."""
+    """Restores the import path and the imported modules after a test.
+
+    While the cap study's flow loads, its `model` and `run` replace this study's names on the path. The fixture puts this
+    study's names back."""
     from trigger import inputs  # noqa: F401  # puts the spread study on the path first, which stays there
     modules, path = set(sys.modules), list(sys.path)
     yield
@@ -15,7 +18,7 @@ def isolated_imports():
 
 
 def test_accounts_post_margin_on_the_bands_less_the_discount(monkeypatch, isolated_imports):
-    from trigger import inputs  # not at module level: it puts the spread study, which has a `run`, ahead of this one's on the path
+    from trigger import inputs  # The import is not at module level, because it puts the spread study, which has a `run`, ahead of this study's `run` on the path.
 
     spec = {"margin_tiers": [{"up_to": "5000000", "bps": 50}, {"bps": 300}]}
     assert inputs.initial_bands(spec) == spec["margin_tiers"]
@@ -43,7 +46,7 @@ def test_a_run_reads_the_markets_own_bands_for_close_outs_only_when_it_sets_a_di
 
     symbols, bars, flow, mix, open_hours, specs = inputs.cap_flow(target=False)
     default = inputs.market_flows(symbols[:1], flow, mix[:1], open_hours[:1], specs[:1], 1e8)
-    assert default[symbols[0]].closeout_tiers is None  # the committed results' rule: half the balance
+    assert default[symbols[0]].closeout_tiers is None  # This is the rule of the committed results, which is half the balance.
     monkeypatch.setattr(inputs, "DISCOUNT", 0.0)
     zero = inputs.market_flows(symbols[:1], flow, mix[:1], open_hours[:1], specs[:1], 1e8)[symbols[0]]
     assert zero.closeout_tiers == specs[0]["margin_tiers"] and zero.margin_tiers == specs[0]["margin_tiers"]

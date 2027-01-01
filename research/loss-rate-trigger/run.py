@@ -1,4 +1,6 @@
-"""The house loss-rate trigger (#698): its measure, threshold and window, and the bound it gives.
+"""This module runs the stages of the house loss-rate trigger study, which sets the trigger's measure, threshold and window.
+
+The study also gives the limit that the trigger puts on an attacker's loss.
 
 Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py honest --flow current|target       honest flow's loss over each window, per market and house-wide
@@ -8,11 +10,14 @@ Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py recommend                          the proposed trigger and its alternative at their thresholds
     python -I run.py share --paths 1000 [--workers 2]   the honest share on the corrected income model at the 10 s curve
     python -I run.py report                             results/report.md and results/criterion.json
-    (`--discount 0.3` runs honest, stress and recommend with every account posting margin 30% under the market's bands, as
-    #1589's tier 3 would, the pairs' margin and the close-out buffer following; results in `results/discount_30/`)
+    (`--discount 0.3` runs honest, stress and recommend with every account posting margin 30% under the market's bands,
+    as a tier with a margin discount of 30% would. The pairs' margin and the close-out buffer follow the discount. The
+    results go to `results/discount_30/`.)
 
-Each stage reads only committed data and earlier stages' results, and is deterministic.
-"""
+Each stage reads only committed data and the results of earlier stages, and each stage is deterministic.
+
+This module does not define the study's simulations. `trigger/honest.py` draws the honest flow, `trigger/pairs.py`
+runs the unpriced pairs, and `trigger/windows.py` computes the trigger's reading."""
 
 import argparse
 import json
@@ -22,24 +27,26 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 BASE_RESULTS = RESULTS = HERE / "results"
-DATA = HERE / "data"  # gitignored: the per-bin series later stages read
+DATA = HERE / "data"  # The directory of the per-bin series that later stages read. Git ignores it.
 
 
 def compact(obj) -> str:
-    """A large result as one line of JSON: `results/report.md` is where it is read."""
+    """Returns a large result as one line of JSON. A reader finds the result in `results/report.md`."""
     return json.dumps(obj, separators=(",", ":")) + "\n"
 
 
-# The income runs at the 10 s curve, as #697's `owner_income` runs them at D3's: tier 3's fee (the
-# least any tier pays past the curve) with the least fee churn's hold moments allow.
+# The income runs use the 10-second curve. The `owner_income` stage of the spread-calibration study runs the income
+# model in the same way, with tier 3's fee, which is the least that any tier pays past the curve. The churn holds are
+# those that give the least fee that the hold moments allow.
 SHARE_RUNS = ("current", "target")
-SHARE_FLOORS = slice(6, 9)  # the retained grid's floors either side of $107M, as #697
+SHARE_FLOORS = slice(6, 9)  # The floors of the retained grid on either side of $107M, as in the spread-calibration study.
 
 
 def stage_share(args):
-    """#134's retained NAV and the operator's honest share (20% of distributions) on #697's corrected
-    income model, with the hold curve held at the full fee to 10 s (#614, 2026-11-13). A run already
-    in `share.json` is kept."""
+    """Computes the retained NAV and the operator's honest share, which is 20% of distributions.
+
+    The computation uses the corrected income model of the spread-calibration study and the retained-NAV method of the cap
+    study. The hold curve keeps the full fee up to 10 seconds. A run that `share.json` already holds is kept."""
     import csv
 
     from trigger import inputs
@@ -81,24 +88,27 @@ def stage_share(args):
         print(name, answer["retained_nav"], out["runs"][name]["operator_share_per_day"], flush=True)
 
 
-# The reading's windows (the issue asks one to sixty minutes; six hours and a day show the trend), the
-# measures, and the honest fire rates (share of open hours with a firing) each candidate threshold is
-# set at.
+# The reading's windows, in minutes. A loss-rate trigger reads windows of one to sixty minutes. The windows of six
+# hours and a day show the trend. The measures follow. Then come the honest fire rates that each candidate threshold is
+# set at. A fire rate is the share of open hours that have a firing.
 WINDOWS_MIN = (1, 5, 15, 30, 60, 360, 1440)
 MEASURES = ("realised", "marked", "bad_debt")
 FIRE_RATES = (0.05, 0.02, 0.01, 0.005, 0.001)
-RAISED_WINDOWS_MIN = (60, 360, 1440)  # the windows whose time raised later stages read
-TAIL_HOURS = 96  # the path's last hours are left out: positions still open at its end never settle
+RAISED_WINDOWS_MIN = (60, 360, 1440)  # The windows, in minutes, whose raised time later stages read.
+TAIL_HOURS = 96  # The number of the path's last hours that are left out, because positions that are still open at its end never settle.
 CRYPTO = ("BTC-USD", "ETH-USD", "SOL-USD")
-SAVED = ("BTC-USD", "ETH-USD")  # per-bin series kept for the attack stage, with the house-wide sum
-REFERENCE_NAV = 107_374_182.40  # #134's retained NAV, where the caps are measured
+SAVED = ("BTC-USD", "ETH-USD")  # The markets whose per-bin series are kept for the attack stage, with the house-wide sum.
+REFERENCE_NAV = 107_374_182.40  # The retained NAV of the cap study in US dollars, at which the caps are measured.
 SEED = 698
 
 
 def honest_summary(series, w: int, hours_open, strata: dict, day_bins: int, raise_level: bool) -> dict:
-    """One reading's honest distribution and each candidate threshold's fire rate, the room it leaves
-    an attacker a day, and with `raise_level` the time it holds the level raised, overall and by each
-    crypto market's volatility stratum (`strata`, market -> each hour's stratum)."""
+    """Returns the summary of one reading of honest flow over a window of `w` bins.
+
+    The summary holds the honest distribution of the reading. For each candidate threshold, it holds the fire rate and the
+    room that the threshold leaves an attacker in a day. When `raise_level` is true, it also holds the time that the
+    threshold keeps the level raised, overall and for each volatility stratum of each crypto market. `strata` maps a
+    market to the stratum of each of its hours."""
     import numpy as np
 
     from trigger import windows
@@ -133,9 +143,10 @@ def honest_summary(series, w: int, hours_open, strata: dict, day_bins: int, rais
 
 
 def stage_honest(args):
-    """Honest flow on every genesis market over the cap study's 102 weeks of hourly bars, settled
-    position by position on 10 s paths: per market and house-wide, each measure's loss over each
-    window, with candidate thresholds at stated honest fire rates."""
+    """Settles honest flow on every genesis market over the cap study's 102 weeks of hourly bars, position by position, on paths of 10-second bins.
+
+    The stage reports, per market and for the house as a whole, each measure's loss over each window. It also reports the
+    candidate thresholds at the stated honest fire rates."""
     from datetime import datetime
 
     import numpy as np
@@ -193,14 +204,16 @@ def stage_honest(args):
 
 
 GRID_WINDOWS_MIN = (1, 5, 15, 30, 60)
-GRID_PRE_HOURS = 96  # the synthetic history before a sampled hour, longer than all but 0.07% of holds
+GRID_PRE_HOURS = 96  # The hours of synthetic history before a sampled hour. It is longer than all but 0.07% of holds.
 
 
 def grid_paths():
-    """The rogue study's sampled crypto hours, each on 10 s bins after `GRID_PRE_HOURS` of synthetic
-    history at the market's median hourly volatility, so positions enter the hour as they would on an
-    ordinary day: (market, hour, stratum, its `Path`, the bin its hour starts at, its year weight in
-    hours; zero for the stress day's)."""
+    """Returns the sampled crypto hours of the rogue-operator study, each on a path of 10-second bins.
+
+    Each path starts with `GRID_PRE_HOURS` of synthetic history at the market's median hourly volatility, so that positions
+    enter the hour as they would on an ordinary day. The result holds tuples of the market, the hour, the stratum, the
+    path, the bin at which the hour starts, and the hour's weight for a year, in hours. The weight is zero for the hours of
+    the stress day."""
     import numpy as np
 
     from trigger import inputs, paths
@@ -225,9 +238,10 @@ def grid_paths():
 
 
 def stage_grid(args):
-    """Honest flow on the rogue study's sampled crypto hours (#549), on their recorded trades: per
-    hour, each measure's highest reading over each window, with the hour's year weight. Bad debt
-    needs these: on bridged hourly bars no price jumps past a closed-out position's balance."""
+    """Settles honest flow on the sampled crypto hours of the rogue-operator study, on their recorded trades.
+
+    The stage reports, for each hour, each measure's highest reading over each window, with the hour's weight for a year.
+    Bad debt needs these hours, because on bridged hourly bars no price jumps past the balance of a closed-out position."""
     import numpy as np
 
     from trigger import honest, inputs, windows
@@ -258,15 +272,16 @@ def stage_grid(args):
 
 
 STRESS_DAY = "2025-10-10"
-STRESS_MARKETS = ("BTC-USD", "ETH-USD")  # SOL-USD's 10% margin leaves its pairs nothing (#549)
+STRESS_MARKETS = ("BTC-USD", "ETH-USD")  # The margin of 10% on SOL-USD leaves its pairs nothing, as the rogue-operator study finds.
 STRESS_WINDOWS_MIN = (5, 15, 60, 360, 1440)
 BAD_DEBT_THRESHOLDS = (1e3, 1e4, 2.5e4, 5e4, 1e5, 2.5e5)
 
 
 def stress_background(flow_name: str, day0, days: int) -> dict:
-    """Honest flow's loss per bin over `days` from `day0`, per measure, house-wide and on each stress
-    market: the honest stage's series on bridged bars, with the stress markets' bad debt on the stress
-    day's recorded hours from honest flow on those hours' trades, as the grid stage settles it."""
+    """Returns honest flow's loss in each bin over `days` days from `day0`, for each measure, house-wide and on each stress market.
+
+    The series are those of the honest stage, on bridged bars. The bad debt of the stress markets on the recorded hours of
+    the stress day is the exception. It comes from honest flow on the trades of those hours, as the grid stage settles it."""
     from datetime import datetime, timezone
 
     import numpy as np
@@ -297,15 +312,22 @@ def stress_background(flow_name: str, day0, days: int) -> dict:
 
 def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, threshold: float | None, run_raised: bool,
                day_from: int, fresh: bool = True, pre_opened: bool = True) -> dict:
-    """The stress day's unpriced pairs under one trigger, bin by bin: the reading over the trailing `w`
-    bins of honest loss in `scope` ("house" or a market, whose `hours` the caller passes) and of the
-    spells' loss, the level it drives, and each spell the causal rule starts. `threshold` None is no
-    loss trigger. With `run_raised` the operator still runs spells while the level is raised, at its
-    target for level 2's costs; otherwise it waits for the level to fall. With `fresh` a spell's move
-    counts from no earlier than the market's last repricing (`pairs.run_spell`); without it, as #697.
-    With `pre_opened` each spell's pair was opened ahead at level 0; without it, before the spell at
-    the level then, as #697. The level is re-read after every loss, as the engine reads it on every
-    command."""
+    """Runs the stress day's unpriced pairs under one trigger, bin by bin.
+
+    The function tracks the reading over the trailing `w` bins of honest loss in `scope` and of the spells' loss. `scope`
+    is "house" or a market, and the caller passes that scope's `hours`. It also tracks the level that the reading drives, and
+    each spell that the causal rule starts. A `threshold` of `None` means that there is no loss trigger.
+
+    With `run_raised`, the operator still runs spells while the level is raised, at its target for the costs of level 2.
+    Otherwise, it waits for the level to fall.
+
+    With `fresh`, a spell's move counts from the market's last repricing at the earliest (`pairs.run_spell`). Without it,
+    the move counts in the way of the rogue-operator study's rule.
+
+    With `pre_opened`, each spell's pair was opened ahead at level 0. Without it, the pair opens before the spell at the
+    level of that time.
+
+    The function reads the level again after every loss, as the engine reads it on every command."""
     import numpy as np
 
     from trigger import pairs, windows
@@ -330,7 +352,7 @@ def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, 
     for h in hours:
         for i in h["fired"]:
             by_bin.setdefault(h["bin0"] + int((i - h["lead"]) * h["step_s"] // BIN_S), []).append((h, int(i)))
-    busy = {}  # per recorded hour: the grid step its last spell priced again at
+    busy = {}  # For each recorded hour, the grid step at which its last spell priced the market again.
     spells = []
     for b in range(n):
         reading += honest[b] + attack[b]
@@ -348,12 +370,13 @@ def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, 
             sp = pairs.run_spell(h["x"], i, h["step_s"], h["s1"], open_level, forced, last if fresh and last >= 0 else None)
             busy[key] = sp.stop
             stop_bin = h["bin0"] + int((sp.stop - h["lead"]) * h["step_s"] // BIN_S)
-            # The reading sees the house's loss as it is marked, its bad debt, or what it realises
-            # when the operator closes the losing leg and keeps the winning one open.
+            # The reading sees the house's loss in one of three forms. The first is the loss as it is marked. The second is
+            # the bad debt. The third is the loss that the house realises when the operator closes the losing leg and keeps
+            # the winning leg open.
             loss = {"marked": sp.payoff, "bad_debt": sp.bad_debt, "realised": -pairs.MARGIN}[measure] * pairs.NOTIONAL
             if stop_bin < n:
                 attack[stop_bin] += loss
-                if stop_bin == b:  # priced again within this bin: the reading has already summed it
+                if stop_bin == b:  # The spell ends in this bin, and the reading has already added the bin's attack loss, so this loss is added directly.
                     reading += loss
                     level(b)
             spells.append({"market": m, "bin": b, "payoff": sp.payoff, "raised": forced is not None})
@@ -365,14 +388,16 @@ def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, 
             "raised_minutes": raised_bins * BIN_S / 60, "run_raised": run_raised}
 
 
-OPERATOR_KEEPS = 0.8  # of its own accounts' take: the house it shares in pays the rest (#549)
+OPERATOR_KEEPS = 0.8  # The share of its own accounts' take that the operator keeps. The house, in which the operator shares, pays the rest.
 STRESS_FIRE_RATES = (0.5, 0.25, 0.1, 0.05, 0.02, 0.01, 0.005, 0.001)
 
 
 def honest_threshold(series, w: int, rate: float | None, threshold: float | None = None) -> tuple[float, float, float, float]:
-    """The threshold at which honest flow's reading over `w` bins fires in `rate` of hours (or the
-    given `threshold`), the shares of hours it fires in and of time it holds the level raised, and
-    the most the threshold less honest flow's loss over one window ever leaves an attacker."""
+    """Returns four values for honest flow's reading over `w` bins.
+
+    The first is the threshold at which the reading fires in a share `rate` of hours, or the given `threshold`. The second
+    is the share of hours in which the threshold fires. The third is the share of time for which it holds the level raised.
+    The fourth is the most that the threshold less honest flow's loss over one window ever leaves an attacker."""
     import numpy as np
 
     from trigger import windows
@@ -386,8 +411,11 @@ def honest_threshold(series, w: int, rate: float | None, threshold: float | None
 
 
 def stress_best(hours, background, measure, scope, w, threshold, day_from) -> dict:
-    """The operator's better policy while the level is raised, for pairs opened ahead (`pre_opened`)
-    and for one pair reopened before each spell, as #549's operator does (`per_spell`)."""
+    """Returns the operator's better policy while the level is raised, for each of two ways to open pairs.
+
+    The first way, `pre_opened`, opens the pairs ahead. The second way, `per_spell`, reopens one pair before each spell,
+    as the rogue-operator study's operator does. For each way, the function runs both policies of `run_raised` and keeps
+    the one with the larger house loss."""
     out = {}
     for name, pre in (("pre_opened", True), ("per_spell", False)):
         runs = [stress_run(hours, background, measure, scope, w, threshold, run, day_from, pre_opened=pre) for run in (False, True)]
@@ -396,14 +424,16 @@ def stress_best(hours, background, measure, scope, w, threshold, day_from) -> di
 
 
 def merge(split: list) -> dict:
-    """Per-market readings' runs, one per stress market, added up for each attacker."""
+    """Adds up the runs of the per-market readings, one run for each stress market, for each attacker."""
     return {name: {"house_loss": sum(r[name]["house_loss"] for r in split), "spells": sum(r[name]["spells"] for r in split),
                    "largest_spell": max(r[name]["largest_spell"] for r in split)} for name in split[0]}
 
 
 def stress_day(flow_name: str):
-    """The stress day's recorded hours on BTC-USD and ETH-USD, ready for `stress_run`; honest flow's
-    loss over that day and the day before; and the bin the stress day starts at."""
+    """Returns the inputs of `stress_run` for the stress day.
+
+    The result has three parts. The first is the stress day's recorded hours on BTC-USD and ETH-USD. The second is honest
+    flow's loss over that day and the day before. The third is the bin at which the stress day starts."""
     from datetime import datetime, timedelta, timezone
 
     from trigger import inputs, pairs
@@ -422,10 +452,11 @@ def stress_day(flow_name: str):
 
 
 def stage_stress(args):
-    """2025-10-10's unpriced pairs at 1% margin (#614, D4) under each candidate trigger, on the
-    recorded trades of the day's four most volatile hours, against honest flow's loss over the same day
-    and the day before (a window reaches back up to a day). Marked and realised readings are tried at
-    thresholds set by honest flow's fire rate over the whole history, bad debt at fixed thresholds."""
+    """Runs the unpriced pairs of 2025-10-10 at 1% margin under each candidate trigger.
+
+    The pairs run on the recorded trades of the day's four most volatile hours. They run against honest flow's loss over the
+    same day and the day before, because a window reaches back up to a day. The marked and realised readings are tried at
+    thresholds that honest flow's fire rate sets over the whole history. The bad-debt reading is tried at fixed thresholds."""
     import numpy as np
 
     from trigger import pairs
@@ -433,8 +464,9 @@ def stage_stress(args):
     hours, background, day_from = stress_day(args.flow)
     z = np.load(DATA / f"honest_{args.flow}.npz")
     out = {"flow": args.flow, "notional": pairs.NOTIONAL, "fee": pairs.FEE, "margin": pairs.MARGIN, "untriggered": {}, "candidates": []}
-    # Without a loss trigger, each way of counting: pairs opened ahead or per spell, moves from the last
-    # repricing or as #549's rule counts them, and #697's own spreads (the level's minimum alone).
+    # Without a loss trigger, the stage tries each way of counting. The pairs open ahead or for each spell. The moves count
+    # from the last repricing, or as the rogue-operator study's rule counts them. The last way uses the spreads of the
+    # spread-calibration study, which add only the level's minimum.
     for pre in (True, False):
         for fresh in (True, False):
             key = f"{'pre-opened' if pre else 'per spell'}, {'from the last repricing' if fresh else 'as #549'}"
@@ -446,8 +478,8 @@ def stage_stress(args):
                                                                              fresh=False, pre_opened=False)
     finally:
         pairs.LEVELS = levels
-    # The levers outside the trigger, on pairs opened ahead: 2% margin on BTC-USD and ETH-USD (#614,
-    # D4's alternative), and unpriced spells cut short (#623's proposal 5).
+    # The levers outside the trigger, on pairs opened ahead, are a margin of 2% on BTC-USD and ETH-USD, and unpriced spells
+    # that are cut short.
     for key, margin, spell_s in (("2% margin", 0.02, pairs.SPELL_S), ("spells of at most 60 s", pairs.MARGIN, 60.0),
                                  ("spells of at most 30 s", pairs.MARGIN, 30.0)):
         saved = (pairs.MARGIN, pairs.SPELL_S)
@@ -472,8 +504,8 @@ def stage_stress(args):
                 if measure == "bad_debt":
                     house = best(hours, measure, "house", w, t)
                     split = [best([h for h in hours if h["market"] == m], measure, m, w, t) for m in STRESS_MARKETS]
-                    # Honest bad debt on the bridged bars: gaps at reopenings; the crypto markets' jumps
-                    # inside an hour are the grid stage's.
+                    # This is honest bad debt on the bridged bars, which comes from the gaps at reopenings. The grid stage
+                    # measures the jumps of the crypto markets inside an hour.
                     _, fire, raised, _ = honest_threshold(z["house/bad_debt"].astype(np.float64), w, None, t)
                     row.update(threshold=t, honest_fire_share={"house": fire}, honest_raised_share={"house": raised}, house=house,
                                market=merge(split))
@@ -490,17 +522,19 @@ def stage_stress(args):
     (RESULTS / f"stress_{args.flow}.json").write_text(compact(out))
 
 
-# The recommended trigger and its faster alternative: (name, window in minutes, threshold in bps of the
-# total exposure cap). Zero needs no scale; 22.5 bps of the total cap at #134's retained NAV is target
-# flow's 60-minute threshold at 1% of hours.
+# The recommended trigger and its faster alternative, each as a name, a window in minutes and a threshold in basis points
+# of the total exposure cap. A threshold of zero needs no scale. At the cap study's retained NAV, 22.5 basis points of
+# the total cap is the threshold of the target flow's 60-minute window at 1% of hours.
 RECOMMENDED = (("a day, zero", 1440, 0.0), ("60 minutes, 22.5 bps of the total cap", 60, 22.5))
 
 
 def stage_recommend(args):
-    """The recommended trigger and its alternative at their exact thresholds: the house-wide marked loss
-    over the window, on both flows, with honest flow's fire rate, time raised and its periods, the room
-    it leaves an attacker a day and in its worst window, the latency classes it leaves (as `latency`
-    measures them), and 2025-10-10's pairs under it."""
+    """Measures the recommended trigger and its alternative at their exact thresholds.
+
+    The reading is the house-wide marked loss over the window, on both flows. For each trigger, the stage reports honest
+    flow's fire rate, the time that the level is raised, and its periods. It reports the room that the trigger leaves an
+    attacker in a day and in the worst window. It also reports the latency classes that remain, as the `latency` stage measures them,
+    and the pairs of 2025-10-10 under the trigger."""
     import numpy as np
 
     from trigger import inputs, windows
@@ -523,7 +557,7 @@ def stage_recommend(args):
             hm = windows.hourly_max(reading, BINS_PER_HOUR)
             days = len(series) // (24 * BINS_PER_HOUR)
             room = windows.disjoint_room(series[: days * 24 * BINS_PER_HOUR], w, t).reshape(days, -1).sum(axis=1)
-            # Each latency class sits out the raised time: crypto by volatility stratum, FX and indices overall.
+            # Each latency class sits out the raised time. Crypto sits it out by volatility stratum, and FX and indices sit it out overall.
             n_hours = len(up) // BINS_PER_HOUR
             takes = {}
             for lag, who in ((3.0, "operator"), (0.25, "fastest")):
@@ -550,7 +584,7 @@ def stage_recommend(args):
 
 
 def spread_study():
-    """`research/spread-calibration/run.py` as a module of its own name, for its latency helpers."""
+    """Returns `research/spread-calibration/run.py` loaded as a module under its own name, for its latency helpers."""
     import importlib.util
 
     from trigger import inputs
@@ -562,16 +596,20 @@ def spread_study():
 
 
 LATENCY_WINDOWS_MIN = (60, 360, 1440)
-EXTRA_SPREADS_BPS = tuple(round(0.5 * k, 1) for k in range(41))  # 0 to 20 bps in halves
-FLAT_FEES = tuple(round(0.05 * k, 2) for k in range(2, 21))  # 10% to 100%
+EXTRA_SPREADS_BPS = tuple(round(0.5 * k, 1) for k in range(41))  # The extra spreads from 0 to 20 basis points, in steps of half a basis point.
+FLAT_FEES = tuple(round(0.05 * k, 2) for k in range(2, 21))  # The flat fees from 10% to 100%, in steps of 5%.
 
 
 def stage_latency(args):
-    """Latency arbitrage (the operator's 3 s view) and the fastest honest client (an honest node's
-    0.25 s) at the 10 s curve, as #697 measures them, and what a trigger leaves them: each sits out
-    the time the level is raised, so a market's take falls by the share of it earned in raised time,
-    from honest flow's raised time in each volatility stratum. Also what would bring the fastest client
-    to zero without the trigger: a wider spread on every fill, or a higher fee at its holds."""
+    """Measures latency arbitrage and the fastest honest client at the 10-second curve, and what a trigger leaves them.
+
+    Latency arbitrage is the operator's view with a lag of 3 seconds. The fastest honest client is an honest node with a
+    lag of 0.25 seconds. The spread-calibration study measures both in the same way. Each sits out the time that the level is
+    raised, so a market's take falls by the share of it that was earned in raised time. The share comes from honest flow's
+    raised time in each volatility stratum.
+
+    The stage also measures what would bring the fastest client to zero without the trigger. That is a wider spread on every
+    fill, or a higher fee at the client's holds."""
     import numpy as np
 
     sr = spread_study()
@@ -584,7 +622,7 @@ def stage_latency(args):
     markets = sr.crypto_markets()
     years = {(lag, m): sr.latency_market_year(lag, m) for lag in (0.25, 3.0) for m in CRYPTO}
     takes = sr.owner_latency_takes(tier_fee, years, markets)
-    # Each strategy's year sums by stratum, weighted as `latency_market_year` weighs the hours.
+    # Each strategy's year is summed by stratum. The hours are weighted as `latency_market_year` weights them.
     from model.paths import population
 
     pop = population()
@@ -631,8 +669,8 @@ def stage_latency(args):
                             keep = OPERATOR_KEEPS if who == "operator" else 1.0
                             res[who] = {"crypto": crypto * keep, "fx_indices": fxs * keep}
                         out["triggers"].append(res)
-    # What reaches the fastest client without a trigger: an extra cost on each of its fills (the
-    # linear bound `carrot.best_responses` uses), or a floor under the fee at every hold.
+    # What reaches the fastest client without a trigger is one of two things. The first is an extra cost on each of its
+    # fills, which is the linear limit that `carrot.best_responses` uses. The second is a floor under the fee at every hold.
     fastest = {}
     for m in CRYPTO:
         y = years[(0.25, m)]
@@ -646,8 +684,8 @@ def stage_latency(args):
         fastest[m] = {"spread": {str(c): best(c / 1e4, 0.0) for c in EXTRA_SPREADS_BPS},
                       "fee_floor": {str(f): best(0.0, f) for f in FLAT_FEES}}
     out["fastest_without_trigger"] = fastest
-    # What a fee floor costs the target client (holds of 15 minutes or more): the extra fee as a share
-    # of its gross profit on the reference venue's holding profile (`calib.fee.honest_cost`).
+    # This is what a fee floor costs the target client, for holds of 15 minutes or more. It is the extra fee as a share of
+    # the client's gross profit, on the reference venue's holding profile (`calib.fee.honest_cost`).
     import csv
 
     with (inputs.CAP / "data" / "derived" / "papertrade_holding.csv").open() as fh:
@@ -676,11 +714,11 @@ def main():
     ap.add_argument("--flow", default="current")
     ap.add_argument("--discount", type=float, default=None, help="the share off every margin band that honest accounts and pairs post margin on")
     args = ap.parse_args()
-    if args.discount is not None:  # 0 runs the market's own bands into `results/discount_0/`, with the same close-out rule
+    if args.discount is not None:  # A discount of 0 runs the market's own bands into `results/discount_0/`, with the same close-out rule.
         from trigger import inputs, pairs
 
         global RESULTS, DATA
-        tag = f"discount_{round(100 * args.discount, 6):g}"  # exact: 0.05 is discount_5 and 0.101 is discount_10.1
+        tag = f"discount_{round(100 * args.discount, 6):g}"  # The discount in per cent, rounded to six decimal places: 0.05 gives discount_5, and 0.101 gives discount_10.1.
         RESULTS, DATA = BASE_RESULTS / tag, DATA / tag
         inputs.DISCOUNT = args.discount
         pairs.MARGIN = pairs.MARGIN * (1 - args.discount)

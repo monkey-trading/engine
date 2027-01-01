@@ -1,38 +1,47 @@
-"""Paired positions across unpriced spells (#549), under a loss-rate trigger.
+"""This module measures paired positions across unpriced spells, under a loss-rate trigger.
 
-#549's causal rule (`research/rogue-operator/model/unprice.py`): an operator holding a pair, long in
-one account and short the same notional in another, unprices the market once the venues have moved
-`TRIGGER` in the last 5 s, counting from the engine's index `LAG_S` earlier, and prices it again as
-soon as the move pays its target or after `SPELL_S`. The losing leg is then closed out past its
-balance, and the loss beyond the balance is bad debt; the winning leg closes for its gain less the
-fee. Per unit of notional a side, with margin `m`, fee `f`, each fill's spread `s` and the opening
-fills' cost `c`:
+The causal rule is that of the rogue-operator study (`research/rogue-operator/model/unprice.py`). An operator holds a
+pair, which is a long in one account and a short of the same notional in another. The operator unprices the market once
+the venues have moved by `TRIGGER` in the last 5 seconds. The move counts from the engine's index, which is `LAG_S`
+earlier. The operator prices the market again as soon as the move pays its target, or after `SPELL_S`.
+
+The losing leg is then closed out past its balance, and the loss beyond the balance is bad debt. The winning leg closes
+for its profit less the fee. Per unit of notional on each side, let `m` be the margin, `f` the fee, `s` the spread of
+each fill, and `c` the cost of the opening fills. The payoff is:
 
     payoff = (1 - f) * (J - s) - min(J + s, m) - c
 
-#697 ran it at the calibrated first tiers, each fill paying its market's first tier `s1` (the pair
-split across accounts within each one's first band), tier 3's 8% fee and $50M a side, opening a
-pair before each spell at the level then. Here every fill pays the engine's spread at its stress
-level, `min_spread + multiplier * s1` (`execution/mod.rs`), where #697 added the level's minimum
-alone; the level is the fast-move trigger's (`stress.rs`, at genesis), or level 2 while the loss
-trigger is raised. The operator may open its pairs ahead, at level 0, so a crash's raised levels
-reach only the closes. At a raised level it re-derives the rule's target from that level's costs,
-so a spell still runs when the venues move far enough.
-"""
+The spread-calibration study (`research/spread-calibration/calib/unprice.py`) ran the rule at the calibrated first
+tiers. Each fill paid its market's first tier `s1`, and the pair was split across accounts that each stayed within
+their first band. It used tier 3's fee of 8% and $50M on each side. It opened a pair before each spell, at the stress
+level of that time.
+
+This module differs in three ways. First, every fill pays the engine's spread at its stress level, which is
+`min_spread + multiplier * s1` (`crates/core/src/execution/mod.rs`). The spread-calibration study added only the level's
+minimum. The level is that of the fast-move trigger (`stress.rs`, with the genesis's values), or level 2 while the loss
+trigger is raised.
+
+Second, the operator may open its pairs ahead, at level 0. A crash's raised levels then reach only the closes.
+
+Third, at a raised level the operator derives the rule's target again from the costs of that level. A spell therefore
+still runs when the venues move far enough.
+
+This module does not compute the loss trigger's reading. `trigger/windows.py` does that."""
 
 from dataclasses import dataclass
 
 import numpy as np
 
-TRIGGER = 0.004  # 40 bps in 5 s
+TRIGGER = 0.004  # The move that unprices the market, which is 40 basis points in 5 seconds.
 TRIGGER_WINDOW_S = 5.0
 SPELL_S = 300.0
 LAG_S = 3.0
 TARGET_OVER_BREAKEVEN = 0.003
-MARGIN = 0.01  # BTC-USD and ETH-USD at 1% (#614, D4)
-FEE = 0.08  # tier 3's fee past the curve, the least a pair's winning leg pays (#697)
-NOTIONAL = 50e6  # a side (#549)
-# Genesis stress levels: (minimum spread, size multiplier); fast-move triggers in bps over the window.
+MARGIN = 0.01  # The margin of BTC-USD and ETH-USD, which is 1%.
+FEE = 0.08  # Tier 3's fee past the curve, which is the least that a pair's winning leg pays.
+NOTIONAL = 50e6  # The notional in US dollars on each side of a pair, as the rogue-operator study sizes it.
+# The genesis's stress levels, each as a pair of the minimum spread and the size multiplier. `MOVE_BPS` holds the
+# fast-move triggers of levels 1 and 2, in basis points over the window.
 LEVELS = ((0.0, 1.0), (2e-4, 2.0), (10e-4, 4.0))
 MOVE_BPS = (75, 200)
 MOVE_WINDOW_S = 63.0
@@ -40,12 +49,13 @@ COOLDOWN_S = 300.0
 
 
 def spread(level: int, s1: float) -> float:
+    """Returns the spread of one fill at stress `level`, for a slice in the first band `s1`."""
     lo, mult = LEVELS[level]
     return lo + mult * s1
 
 
 def move_levels(x: np.ndarray, step_s: float) -> np.ndarray:
-    """The fast-move trigger's level each second, as `research/rogue-operator/model/stress.py`."""
+    """Returns the level of the fast-move trigger at each second, computed in the way of `research/rogue-operator/model/stress.py`."""
     every = int(round(1.0 / step_s))
     p = x[::every]
     w = int(MOVE_WINDOW_S)
@@ -66,17 +76,19 @@ def move_levels(x: np.ndarray, step_s: float) -> np.ndarray:
 
 @dataclass
 class Spell:
-    start: int  # grid step it unprices at
-    stop: int  # grid step it prices again at
-    move: float
-    payoff: float  # per unit of notional a side
-    bad_debt: float  # per unit of notional a side
-    level: int  # the level its fills paid
+    start: int  # The grid step at which the spell unprices the market.
+    stop: int  # The grid step at which the spell prices the market again.
+    move: float  # The move, as a fraction, at the grid step where the market prices again.
+    payoff: float  # The pair's payoff, per unit of notional on each side.
+    bad_debt: float  # The house's bad debt, per unit of notional on each side.
+    level: int  # The highest stress level that the spell's fills paid.
 
 
 def breakeven(open_level: int, close_level: int, s1: float, fee: float = FEE, margin: float | None = None) -> float:
-    """The move a spell needs to pay when its pair opened at `open_level`'s spreads and closes at
-    `close_level`'s, at `margin` (the module's `MARGIN` when not given)."""
+    """Returns the move that a spell needs in order to pay.
+
+    The pair opens at the spreads of `open_level` and closes at the spreads of `close_level`. The margin is `margin`, or
+    the module's `MARGIN` when it is not given."""
     margin = MARGIN if margin is None else margin
     s = spread(close_level, s1)
     return (margin + 2 * spread(open_level, s1)) / (1 - fee) + s
@@ -84,12 +96,16 @@ def breakeven(open_level: int, close_level: int, s1: float, fee: float = FEE, ma
 
 def run_spell(x: np.ndarray, i: int, step_s: float, s1: float, open_level: int, forced: int | None, priced_at: int | None = None,
               fee: float = FEE, margin: float | None = None) -> Spell:
-    """One spell from step `i`: the pair opens at `open_level`'s spreads, and the operator prices
-    again at its target or after `SPELL_S`. `forced` is the loss trigger's level, which the closes
-    pay at least; without it they pay the level the move itself reads as (#697). The move counts
-    from the engine's index `LAG_S` earlier, as #549's rule has it, or, given `priced_at`, the step
-    the market last priced again, from no earlier than then: a spell that starts within `LAG_S` of
-    the last one's end cannot count a move the index already showed."""
+    """Returns the spell that starts at step `i`. The pair opens at the spreads of `open_level`.
+
+    The operator prices the market again at its target, or after `SPELL_S`. `forced` is the loss trigger's level, and
+    the closes pay at least that level. Without it, the closes pay the level that the move itself reads as, as the
+    spread-calibration study does.
+
+    The move counts from the engine's index, which is `LAG_S` earlier, as the rogue-operator study's rule has it. When
+    `priced_at` is given, it is the step at which the market last priced again, and the move counts from that step at the
+    earliest. A spell that starts within `LAG_S` of the end of the last spell therefore cannot count a move that the index
+    already showed."""
     margin = MARGIN if margin is None else margin
     lag = int(round(LAG_S / step_s))
     base = x[i - lag if priced_at is None else max(i - lag, priced_at)]
@@ -110,5 +126,6 @@ def run_spell(x: np.ndarray, i: int, step_s: float, s1: float, open_level: int, 
 
 
 def fired_steps(x: np.ndarray, start: int, stop: int, step_s: float) -> np.ndarray:
+    """Returns the steps in [start, stop) at which the move over the last `TRIGGER_WINDOW_S` seconds reaches `TRIGGER`."""
     w = int(round(TRIGGER_WINDOW_S / step_s))
     return np.flatnonzero(np.abs(np.expm1(x[start:stop] - x[start - w : stop - w])) >= TRIGGER) + start

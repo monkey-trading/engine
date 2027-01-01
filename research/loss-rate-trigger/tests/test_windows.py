@@ -17,10 +17,10 @@ def test_hourly_max_takes_each_whole_hour():
 def test_the_level_rises_at_once_and_falls_only_after_the_cooldown_once_below():
     reading = np.array([0, 0, 5, 0, 0, 0, 0, 0, 0, 0], dtype=float)
     assert windows.raised(reading, 5.0, 3).astype(int).tolist() == [0, 0, 1, 1, 1, 0, 0, 0, 0, 0]
-    # Still over the threshold when the cooldown ends: it stays raised until the reading falls.
+    # The reading is still over the threshold when the cooldown ends, so the level stays raised until the reading falls.
     reading = np.array([0, 5, 5, 5, 5, 5, 0, 0, 5, 0], dtype=float)
     assert windows.raised(reading, 5.0, 2).astype(int).tolist() == [0, 1, 1, 1, 1, 1, 0, 0, 1, 1]
-    # A dip under the threshold inside the cooldown does not lower it.
+    # A dip under the threshold inside the cooldown does not lower the level.
     reading = np.array([5, 0, 5, 0, 0, 0], dtype=float)
     assert windows.raised(reading, 5.0, 3).astype(int).tolist() == [1, 1, 1, 0, 0, 0]
 
