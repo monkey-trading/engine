@@ -1520,9 +1520,10 @@ copy back. It cuts it to the outgoing signer's last `pq` seal that no command se
 command it names.
 
 - **What the cut keeps.** A log head, a member's confirmation and the promotion's own head stand
-  only at such a seal. The cut therefore keeps every command that a member confirmed. Every run of
-  commands in the log then ends on its signer's seal, or on a rebuilt link right after the run's last
-  command. Both halves of that link's signature are by a key the replay holds to an identity.
+  only where a run of commands ends clean. That is at such a seal, or at a rebuilt link right after
+  the run's last command. Both halves of that link's signature are by a key the replay holds to an
+  identity. The cut keeps every command that a member confirmed at such a seal. Every run of commands
+  in the log then ends on its signer's seal, or on such a link.
 - **What the cut drops.** It drops the failed operator's commands after that seal. Under flow,
   that is up to about 5 seconds of them, since the operator puts such a seal in place at least that
   often. When the log is quiet, it is about a second of them.

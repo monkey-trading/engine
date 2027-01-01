@@ -207,8 +207,8 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
 /// before it is the last one at the seq and root its successor names as its parent. A challenge of those links' ranges
 /// may still ask about them. The lines come in order of seq.
 ///
-/// A link off that chain is left out. A link an outgoing key logged and never posted, before a promoted key signed it
-/// again, is such a link, since the vault's record at its seq names the other signer. A last line a crash cut short,
+/// A link off that chain is left out. One such link is a copy an outgoing key logged and never posted. A promoted key
+/// signed it again later, and the vault's record at its seq names the promoted key. A last line a crash cut short,
 /// which has no newline, counts for nothing.
 /// Error cases:
 /// - the log's segments cannot be listed or read, or a complete line does not parse
