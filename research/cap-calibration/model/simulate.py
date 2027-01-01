@@ -544,7 +544,8 @@ def gap_pair_units(prep: Prepared, markets: Markets, t0: int, t1: int, hours: in
     """Returns, per unit of each leg's notional, the settlement of pairs held through a closure.
 
     The pairs have the maximum leverage. Each opens at an hour in [t0, t1) that is the last open hour before a
-    closure of three hours or more, and closes at the open when the market reopens. This is the stress that
+    closure, where the market reopens at least 3 hours after the start of that hour. The pair closes at the open
+    when the market reopens. This is the stress that
     `gap_pair_share` sets. The result is zero where the hour does not start such a closure. The last element of
     the result is the mask of hours that start one.
     """
@@ -609,9 +610,9 @@ def run_batch(
 
     `capital`, shaped (lanes,), is the house's opening cash, which the simulation deposits in the vault at hour 0.
     With `scenario.sweep_epoch_h`, `capital` is also the retained NAV. At the end of every that many hours, the
-    house pays out the smaller of its NAV and its cash above the capital. This models an epoch close, which
-    distributes the excess over the liquidity floor (`staking.rs`, `excess_over`). The engine also makes deductions
-    that this model leaves out. They only keep more in the house.
+    house pays out the amount by which the smaller of its NAV and its cash exceeds the capital. This models an epoch
+    close, which distributes the excess over the liquidity floor (`staking.rs`, `excess_over`). The engine also makes
+    deductions that this model leaves out. They only keep more in the house.
     """
     rng = np.random.default_rng(seed)
     prep = prepare(scenario, markets, bars, flow, rng, n_paths)
