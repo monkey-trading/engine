@@ -12,12 +12,10 @@
 //!   compares the statement with it. That file holds the statement that a side computed natively.
 //! - `prove <elf> <input> <proof> --program <hash>` proves a step, compressed, verifies the proof, and saves it. It
 //!   also saves the statement's bytes beside the proof at `<proof>.statement`. The `--program` hash is the one that
-//!   the release record (the `ReleasePrograms` contract) stores for the input's release.
-//!   - `prove` rejects a guest whose program hash differs from `--program`. It does so before any prover starts.
-//!   - With `--release`, `prove` also rejects an input whose binding specifies another release. It does so before any
-//!     prover starts.
-//!   - `prove` uses SP1's CPU prover, or with `--gpu` SP1's CUDA prover. The CPU prover reads its worker settings
-//!     from the environment (`SP1_WORKER_*`).
+//!   the release record (the `ReleasePrograms` contract) stores for the input's release. Before any prover starts,
+//!   `prove` rejects a guest whose program hash differs from `--program`. With `--release`, it also rejects, before
+//!   any prover starts, an input whose binding specifies another release. `prove` uses SP1's CPU prover, or with
+//!   `--gpu` SP1's CUDA prover. The CPU prover reads its worker settings from the environment (`SP1_WORKER_*`).
 //! - `verify <elf> <proof> --program <hash>` verifies a proof under the guest whose program hash the release records,
 //!   and prints the statement. It rejects an ELF with another hash. With `--release`, it also requires the statement
 //!   to name the checkpoint's release. With `--statement`, it also requires the statement to equal one that was
