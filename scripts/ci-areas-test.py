@@ -980,9 +980,9 @@ class RepositoryTest(unittest.TestCase):
 
     def test_every_file_a_member_reads_from_outside_its_directory_runs_its_lane(self):
         # This test checks each file that a member's compiled files name outside the member's directory. These are
-        # the paths in `include_str!`, `include_bytes!` and `#[path]`, the paths joined to `CARGO_MANIFEST_DIR`, and
-        # every string that names a tracked file or directory, as a test that reads from the root names it. Each file
-        # must lead into the code of a member that this member depends on, or must match the member's inputs.
+        # the paths in `include_str!`, `include_bytes!` and `#[path]`. They also include the paths joined to
+        # `CARGO_MANIFEST_DIR`, and every string that names a tracked file or directory, as a test that reads from the
+        # root names it. Each file must lead into the code of a member that this member depends on, or must match the member's inputs.
         for member in self.workspace.dirs:
             directory = self.workspace.dirs[member]
             spec = self.table.members.get(member, {})
@@ -1161,9 +1161,9 @@ class RepositoryTest(unittest.TestCase):
 
     def test_every_test_only_file_and_input_an_ignored_named_test_reaches_runs_its_job(self):
         # An ignored test runs only in the job that names it. A change to a file that the test reaches must therefore
-        # run that job too. The files are a test-only helper that the test reaches through `crate::` and `super::` paths
-        # and the modules beside it, and a file that the test reads from outside the crates or from a crate's test
-        # directories. A helper that is code belongs to the module families. A committed reference log never changes,
+        # run that job too. One kind of file is a test-only helper that the test reaches through `crate::` and `super::`
+        # paths and the modules beside it. The other kind is a file that the test reads from outside the crates or from a
+        # crate's test directories. A helper that is code belongs to the module families. A committed reference log never changes,
         # as the `reference-logs-frozen` job checks.
         for source, areas, name, start in self.ignored_tests():
             for helper in self.tree.reach_test_only(start):
@@ -1221,8 +1221,8 @@ class RepositoryTest(unittest.TestCase):
     def defining_files(self, name):
         """Returns the tracked files that the test name `name` selects, as cargo's filter matches them.
 
-        A module path selects the file of the module that it names, or the file of the deepest module that defines a
-        function that the path's last segment names or begins. A bare name selects every file of the node or the engine
+        A module path selects the file of the module that it names. Otherwise it selects the file of the deepest module
+        that defines a function that the path's last segment names or begins. A bare name selects every file of the node or the engine
         that defines such a function.
         """
         segments = name.split("::")
@@ -1305,8 +1305,8 @@ class RepositoryTest(unittest.TestCase):
                         self.assert_runs(file, areas, route=route, **context)
 
     def test_every_route_a_scenario_requests_runs_that_scenario(self):
-        # The requests come from a scenario script and the scripts that it runs or sources, and from the file of an
-        # ignored named test and the test-only helpers that the file reaches.
+        # The requests come from a scenario script and the scripts that it runs or sources. They also come from the
+        # file of an ignored named test and the test-only helpers that the file reaches.
         routes = self.routes()
         self.assertTrue(routes)
         for script, areas, text in self.scenario_scripts():

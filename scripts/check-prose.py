@@ -9,9 +9,9 @@ A page joins the check through its first line, the comment `<!-- prose-check -->
 not show that comment. The first line must hold the marker alone, followed by a line feed or by a
 carriage return and a line feed.
 
-The check finds the marked pages among the Markdown files that git tracks. Finding them needs git and a
-checkout. A pull request that rewrites a page therefore touches only that page. A first line that tries
-to be the marker and is not, such as `<!--prose-check-->`, is reported when the check finds its pages.
+The check finds the marked pages among the Markdown files that git tracks. The marker sits on the page's own
+first line, so a pull request that rewrites a page touches only that page. Finding the pages needs git and a
+checkout. A first line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported when the check finds its pages.
 That happens with `--list`, and with no page named.
 
 A page's prose is everything that GitHub shows as text. It excludes the front matter, code blocks,
@@ -27,8 +27,8 @@ The check reports each of the following, with the file and line:
 - a code fence that the page leaves open.
 
 A commit hash is a string of 7 to 40 hexadecimal digits that follows the word "commit". Outside a code
-span or a link, a hash is also any word of 7 to 40 hexadecimal digits that is in one case and mixes
-digits with the letters a to f.
+span or a link, a hash is also any word of 7 to 40 hexadecimal digits. Such a word must be in one case, and it
+must mix digits with the letters a to f.
 
 The check exits 1 when it reports anything. It exits 2 when git cannot list the pages. It also exits 2
 when a page cannot be read, or tries to be marked and is not, after it has reported the pages that it

@@ -722,9 +722,12 @@ workflow_case "test-rest tests every crate but engine-core in a full run" \
 workflow_case "the test-core matrix runs every group of scripts/test-core.sh" \
   "$(yq '.jobs."test-core".strategy.matrix.include[].group' "$wf" | xargs)" "$("$root/scripts/test-core.sh" groups)"
 # The check of the groups, with a stub cargo that lists the test binaries that the case names. The check passes for one
-# binary in each group, and for one binary that two patterns of one group name. It fails, and says which case it is,
-# for any of these: no binary, a binary that no group's patterns name, a binary that two groups' patterns name, or a
-# group with no binary.
+# binary in each group, and for one binary that two patterns of one group name. It fails, and says which case it is, in
+# four cases:
+# - no binary;
+# - a binary that no group's patterns name;
+# - a binary that two groups' patterns name;
+# - a group with no binary.
 mkdir "$tmp/cargo"
 cat > "$tmp/cargo/cargo" <<'EOF'
 #!/usr/bin/env bash

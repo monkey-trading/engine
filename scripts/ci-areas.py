@@ -26,8 +26,8 @@ clippy checks the lists inside doc comments. Such a path runs none of the member
 
 Three kinds of path are not cut down to the short set:
 
-- A path that a member's `build-inputs` or `test-inputs` lists adds that member's lane to the short set, because a test
-  may read the file as text and assert on its comments.
+- A path that a member's `build-inputs` or `test-inputs` lists adds that member's lane to the short set. A test may
+  read the file as text and assert on its comments.
 - A path outside every member that no rule matches keeps every job. Such paths include a workflow, the table and the
   classifier. A path whose rule sets `@all` also keeps every job.
 - A Rust file outside every member keeps its usual areas.
