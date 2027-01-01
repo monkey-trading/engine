@@ -1,4 +1,17 @@
-"""Replays each fixture through the cap and writes every move it would have refused to results/."""
+"""Replays each benchmark's published rates through the engine's cap and writes the results.
+
+The engine rejects a signed benchmark rate that moves more than 300 basis points a day from the last rate
+that it applied. This script answers whether that cap would ever have rejected a rate that a publisher
+actually published. It applies the cap to each file in `fixtures/` in date order and writes `results/refused.csv`,
+which lists every rate the cap rejects, and `results/summary.md`, which holds the study's figures.
+
+The script reimplements the rule of `engine_core::benchmark::split_by_cap` in Python. The engine's test
+`crates/core/tests/benchmark_cap_history.rs` requires the engine to reject exactly the rates in
+`results/refused.csv`, so the two implementations must agree.
+
+The script does not download or parse publisher files. `fetch.py` downloads them, and `derive.py` reduces them to
+`fixtures/`.
+"""
 
 import csv
 from datetime import date
@@ -13,15 +26,26 @@ CAP_BPS_PER_DAY = Decimal(300)
 
 
 def load(name):
-    """A benchmark's observations in date order."""
+    """Returns the benchmark's `(date, rate)` observations from its fixture, in the fixture's date order.
+
+    Each rate is a `Decimal` percent a year.
+    """
     with open(FIXTURES / f"{name}.csv", newline="") as file:
         return [(date.fromisoformat(day), Decimal(rate)) for day, rate in csv.reader(file)]
 
 
 def replay(observations):
-    """The cap as the engine applies it to a benchmark's rates in date order: each is measured from
-    the last applied, and a refused rate changes nothing, so the next is measured from the same one
-    over a wider gap."""
+    """Applies the cap to a benchmark's observations in date order and returns the rates it rejects.
+
+    The first observation is applied without a check. The cap measures each later rate from the last applied
+    rate. The allowed move is 300 basis points multiplied by the calendar days between the two dates.
+
+    A rejected rate is not applied. The next rate is then measured from the same applied rate, over a longer
+    gap, so its allowed move is larger.
+
+    Each result is a tuple of the rejected rate's date and rate, the applied rate's date and rate, the gap in
+    days, the move in basis points and the allowed move in basis points.
+    """
     refused = []
     last_day, last_rate = observations[0]
     for day, rate in observations[1:]:
@@ -35,7 +59,12 @@ def replay(observations):
 
 
 def published_moves(observations):
-    """Consecutive published moves past the cap, as if the last published rate had always applied."""
+    """Returns the published moves that exceed the cap, each measured from the rate published just before it.
+
+    This count treats every published rate as if the engine had applied it. It therefore differs from
+    `replay`, which measures from the last applied rate. Each result is a tuple of the later date and rate,
+    the earlier date and rate, and the gap in days.
+    """
     return [
         (b, y, a, x, (b - a).days)
         for (a, x), (b, y) in zip(observations, observations[1:])
@@ -44,13 +73,22 @@ def published_moves(observations):
 
 
 def closest(observations):
-    """The published move nearest the cap, as a share of its limit, after 10 June 1988."""
+    """Returns the pair of consecutive observations whose move is the largest share of its allowed move.
+
+    Only pairs whose earlier date is after 10 June 1988 are considered. The rejected AONIA rates all come
+    before that date, so this finds how near the cap each benchmark has come since then.
+    """
     pairs = [pair for pair in zip(observations, observations[1:]) if pair[0][0] > date(1988, 6, 10)]
     return max(pairs, key=lambda p: abs(p[1][1] - p[0][1]) * 100 / (CAP_BPS_PER_DAY * (p[1][0] - p[0][0]).days))
 
 
 def main():
-    """Writes refused.csv, the rates a replay refuses, and summary.md, the study's figures."""
+    """Writes `results/refused.csv` and `results/summary.md`, and prints the summary table.
+
+    `refused.csv` lists each rate that the replay rejects. `summary.md` gives, for each benchmark, the number of
+    observations, the replay's rejections, the published moves past the cap, and the closest move after
+    10 June 1988.
+    """
     RESULTS.mkdir(exist_ok=True)
     with open(RESULTS / "refused.csv", "w", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")

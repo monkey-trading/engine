@@ -1,4 +1,11 @@
-"""Downloads each launch benchmark's published history into data/raw/, one file per source."""
+"""Downloads each launch benchmark's published history into `data/raw/`, one file for each source.
+
+The study needs the whole published history of each of the five launch benchmarks. The operator's worker
+reads the same publishers' endpoints, except for the AONIA workbook, which holds the years before the
+worker's endpoint starts.
+
+The script does not parse the files, which `derive.py` does. It overwrites a file that is already present.
+"""
 
 import sys
 import urllib.request
@@ -18,7 +25,11 @@ SOURCES = {
 
 
 def main() -> int:
-    """Fetches every source, naming each one that fails rather than stopping at the first."""
+    """Downloads every source and returns the process exit code.
+
+    The function continues after a failed download and prints the name and URL of each source that failed. It
+    returns 1 when any source failed, and 0 otherwise.
+    """
     RAW.mkdir(parents=True, exist_ok=True)
     failed = []
     for name, url in SOURCES.items():
