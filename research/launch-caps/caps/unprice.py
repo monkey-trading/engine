@@ -59,7 +59,7 @@ OPENS = ("trigger", "standing")
 CLOSES = ("engine", "move")
 MARGIN = 0.01  # The margin of 1% on BTC-USD and ETH-USD.
 MARKETS = ("BTC-USD", "ETH-USD")
-SPELL_S, TRIGGER = 300, 0.004  # The rule that the rogue-operator and spread-calibration studies report: unpriced for up to 300 seconds once the venues move 40 basis points in 5 seconds.
+SPELL_S, TRIGGER = 300, 0.004  # The rule that the rogue-operator and spread-calibration studies report. The market is unpriced for up to 300 seconds once the venues move 40 basis points in 5 seconds.
 
 
 def stress_terms(params: dict) -> dict:
