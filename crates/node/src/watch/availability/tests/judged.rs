@@ -133,9 +133,10 @@ async fn a_copy_that_catches_up_fast_and_then_trickles_is_challenged_inside_the_
     assert_eq!(found, Found { missing: Some(POSTED + 2_700), challenged: Some(POSTED + 3_000) });
 }
 
-/// This test restarts the watcher of the same copy 49 minutes on, after the judgment and before the challenge. The
-/// restarted watcher has no wait and no time found short in memory. At 50 minutes, the time by which the copy must hold the
-/// checkpoint, the copy is judged missing at once. The challenge follows five minutes later, inside the window.
+/// This test restarts the watcher of the same copy 49 minutes on, after the judgment and before the challenge.
+/// The restarted watcher has no wait and no time found short in memory. At 50 minutes, the time by which the copy
+/// must hold the checkpoint, the copy is judged missing at once. The challenge follows five minutes later, inside the
+/// window.
 #[tokio::test]
 async fn a_watcher_restarted_between_the_judgment_and_the_challenge_still_challenges_inside_the_window() {
     let found = poll_window("watch-judged-restart", catching_up_then_trickling, 0, Some(2_940)).await;
@@ -143,8 +144,8 @@ async fn a_watcher_restarted_between_the_judgment_and_the_challenge_still_challe
 }
 
 /// This test starts a watcher of the same copy 55 minutes on, after the time by which the copy must hold the
-/// checkpoint. The copy is judged missing at once. The full grace would end as the window closes. The challenger's grace
-/// therefore ends `CHALLENGE_MARGIN` before the window closes, at 57 minutes. The challenge goes out then.
+/// checkpoint. The copy is judged missing at once. The full grace would end as the window closes. The challenger's
+/// grace therefore ends `CHALLENGE_MARGIN` before the window closes, at 57 minutes. The challenge goes out then.
 #[tokio::test]
 async fn a_watcher_started_late_in_the_window_challenges_before_it_closes() {
     let found = poll_window("watch-judged-late", catching_up_then_trickling, 3_300, None).await;

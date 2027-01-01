@@ -1474,34 +1474,14 @@ too slowly.
    be listed yet.
 3. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
    the watcher is failing to follow the operator's stream. Look for `watch_follow_failed`.
-4. If the copy is slow, first check the load on the watcher's host, its CPU included. A replay that
-   falls behind, as after a restart, also slows the copy. Then time a download of the listed segment
-   that holds `$FROM`:
-
-   ```shell
-   f=$(curl -sf $OPERATOR/v1/archive/manifest.jsonl \
-     | jq -r --argjson from $FROM 'select(.last_seq >= $from) | .file' | head -n 1)
-   [ -n "$f" ] && curl -sfL -o /dev/null \
-     -w '%{http_code} %{size_download} bytes %{time_total} s\n' $OPERATOR/v1/archive/$f
-   ```
-
-   The output gives the answer's status, its size in bytes and the download's time in seconds, such
-   as `200 300000 bytes 0.9 s`. No output means that no listed segment holds the range. A status
-   other than `200` means that the download failed. Treat either as an operator that does not serve
-   the range, as step 5 says.
-
-   The time alone does not show which side is slow. Run the same commands from another host, and
-   compare the times:
-
-   - Fast from both hosts: the operator serves its archive quickly, but its stream slowly. Treat
-     that as step 5 says.
-   - Fast from the other host only: the watcher's host or network is slow.
-   - Slow from both hosts: the operator serves its archive slowly too. Treat that as step 5 says.
-
-   A challenge from a slow watcher costs the operator the gas to publish the range, and costs the
-   challenger its bond.
-5. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
-   can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
+4. If the copy is slow, check the load on the watcher's host, including its CPU and its disk. A
+   watcher whose replay falls behind, as after a restart, receives commands slowly however fast the
+   operator serves them. While the host stays loaded, the watcher may be the slow side. A challenge
+   from a slow watcher costs the operator the gas to publish the range, and costs the challenger its
+   bond.
+5. If the operator does not serve the range, tell the owner. Tell the owner too when the copy stays
+   slow while the watcher's host is not loaded. A checkpoint over commands that nobody can read
+   cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
    The operator must then publish it on chain, or the checkpoint is struck.
 
 The copy must hold a checkpoint's commands before a set time, which comes before the checkpoint's
