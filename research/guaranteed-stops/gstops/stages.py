@@ -95,7 +95,8 @@ def pooled_curve(index: dict, mode: str, group: str, sigma: float, spread: float
     """Returns a market's premium curve in bps and its trigger chance, over the distance grid.
 
     Both come from the pooled curve of the market's group, which is in units of the members' closure-gap sigma.
-    At a distance `d`, the cost is `sigma x E[shortfall | trigger]` read at `d / sigma`, plus the closing spread.
+    At a distance `d`, the cost is `sigma` times the larger `boot90_bps` of the two sides, read at `d / sigma`, plus the closing spread.
+    The value `boot90_bps` is the 90th percentile of `E[shortfall | trigger]` over resamples of the weeks.
     The function interpolates in log distance. A distance outside the pooled grid has an unpriced cost and a
     chance of 0. The cost is also unpriced where fewer than two priced points of the pooled grid surround
     `d / sigma`.
@@ -255,7 +256,9 @@ HOLDS = (1.0, 2.0, 10.0)   # The numbers of days, besides the proposal's five, t
 
 
 def stage_hold() -> None:
-    """Writes `premium_hold.csv`, the premium and minimum distance with random entries held for other numbers of days.
+    """Writes `premium_hold.csv`, the premium and minimum distance for several holds of random entries.
+
+    The holds are the proposal's hold, `sim.HOLD_DAYS`, and each number of days in `HOLDS`.
 
     The gap-timed costs end at a reopening, so they do not depend on the hold. The function reuses the pooled
     rows of `stops.csv`. It sets `sim.HOLD_DAYS` for each hold and restores it afterwards.
@@ -283,7 +286,7 @@ def stage_hold() -> None:
     io.write_rows("premium_hold.csv", rows)
 
 
-STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # The quantile of open-step ranges that stands for each stress level. The launch-caps study finds that level 1 fires in under 2% of open hours, and level 2 in fewer.
+STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # The quantile of open-step ranges that stands for each stress level. The launch-caps study chooses level 1's trigger so that its flow-weighted fire rate is under 2% of open hours. Level 2's utilisation trigger in the launch genesis is higher than level 1's.
 
 
 def stress_mask(quantile: float):
@@ -333,9 +336,10 @@ def refused(priced: bool, widened: float, top: float) -> bool:
 def stage_stress() -> None:
     """Writes `stress_widening_markets.csv` and `stress_widening.csv`, the widening of the minimum distance at stress levels.
 
-    The widened minimum distance is the smallest one whose premium stays within its share of the distance, when the
-    market's cost per trigger is its cost after the hours in which the engine's stress levels act. That cost is
-    the loaded curve, with its shortfall part multiplied by the stressed-to-normal ratio. The ratio is at least 1.
+    The widened minimum distance is the smallest distance whose premium is within its share of the distance. The
+    distance is also at or above the market's minimum level distance. The premium used is the loaded curve, with its
+    shortfall part multiplied by the stressed-to-normal ratio. The ratio comes from the hours in which the engine's
+    stress levels act, and it is at least 1.
     """
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
     top = proposed_maxima()

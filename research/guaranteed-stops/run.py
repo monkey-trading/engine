@@ -32,7 +32,7 @@ sys.path.insert(0, str(HERE))
 
 
 def main():
-    """Runs the stage that the command line names."""
+    """Runs the stage that the command line specifies."""
     p = argparse.ArgumentParser()
     p.add_argument("stage", choices=["fetch", "derive", *STAGES, "all"])
     args = p.parse_args()

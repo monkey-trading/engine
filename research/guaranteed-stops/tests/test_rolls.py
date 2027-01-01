@@ -1,4 +1,4 @@
-"""Tests the roll rules of `gstops.rolls`: the roll days, business days, the last trade of WTI and the artefact window."""
+"""Tests the roll rules of `gstops.rolls`. The tests cover the roll days, business days, the last trade of WTI and the artefact window."""
 
 from datetime import date, datetime
 

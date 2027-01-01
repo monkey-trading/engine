@@ -1,4 +1,4 @@
-"""Tests `gstops.sim`: each way that a step triggers a stop, the entries of each mode, and the holds and limits of a stop."""
+"""Tests `gstops.sim`. The tests cover each way that a step triggers a stop, the entries of each mode, and the holds and limits of a stop."""
 
 from datetime import datetime
 

@@ -1,4 +1,4 @@
-"""Tests the shortfall, weekly and total-cap arithmetic of `gstops.caps`, and the tail ratio and rounding helpers that the caps use."""
+"""Tests the shortfall and weekly arithmetic of `gstops.caps`, the tail ratio of `gstops.gaps` and the rounding helpers of `gstops.proposal`."""
 
 from datetime import date
 

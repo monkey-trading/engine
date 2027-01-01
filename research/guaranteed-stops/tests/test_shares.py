@@ -1,4 +1,4 @@
-"""Tests the share grid builders of `gstops.shares`: split and dividend adjustment, the session of an earnings release and the committed grid."""
+"""Tests the share grid builders of `gstops.shares`. The tests cover split and dividend adjustment, the session of an earnings release and the committed grid."""
 
 from datetime import UTC, date, datetime
 

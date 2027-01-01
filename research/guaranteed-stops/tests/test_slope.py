@@ -1,4 +1,4 @@
-"""Tests `gstops.slope`: the fitted slope, the maximum distance, the rounding of the premium, and the slope stage on a small fixture."""
+"""Tests `gstops.slope`. The tests cover the fitted slope, the maximum distance, the rounding of the premium, and the slope stage on a small fixture."""
 
 import numpy as np
 
@@ -13,7 +13,7 @@ def loaded_from(costs: list[float]) -> np.ndarray:
 
 
 def covered(loaded, at, top, base, milli) -> bool:
-    """Returns whether every priced distance above `dmin` and up to `top` has a premium times 1.25 at or above its cost.
+    """Returns whether every priced distance above the distance at index `at` and up to `top` has a premium times 1.25 at or above its cost.
 
     The premium here is the continuous one, which is not rounded to a tenth of a bp.
     """
@@ -52,7 +52,7 @@ def test_slope_rounds_up_to_an_integer_and_floors_at_one():
 
 def test_premium_arithmetic_is_the_proposed_engine_form():
     assert slope.premium_tenth(8.1, 2127, 30, 30) == 81
-    assert slope.premium_tenth(8.1, 2127, 130, 30) == 81 + 213  # The slope term is 212.7, which rounds up to 213.
+    assert slope.premium_tenth(8.1, 2127, 130, 30) == 81 + 213  # The slope term is 212.7 tenths of a bp, which rounds up to 213.
     assert slope.premium_tenth(8.1, 1, 31, 30) == 82            # Any rise in distance rounds up to a tenth of a bp.
 
 
@@ -79,7 +79,7 @@ def test_max_distance_stops_at_the_premium_ceiling():
     f = slope.fit(grid, loaded, 0, 5.0, share=10.0, ceiling=7.0)
     assert grid[f["top"]] == 500 and f["premium_tenth"] / 10 <= 7.0
     f = slope.fit(grid, np.array([5.0, 6, 7, 3000, 9]), 0, 5.0, share=10.0)
-    assert grid[f["top"]] == 1000  # The ceiling of 1,000 bps ends the search before 2,000 bps.
+    assert grid[f["top"]] == 1000  # At 2,000 bps the cost needs a premium of 2,400 bps, which is above the premium ceiling of 1,000 bps, so the search ends at 1,000 bps.
 
 
 def test_fallback_is_the_minimum_distance_with_slope_one():

@@ -1,4 +1,4 @@
-"""Tests the stress stage on fake markets: the maxima that it reads, its rejection rule and the proposed multiples of each class."""
+"""Tests the stress stage on fake markets. The tests cover the maxima that it reads, its rejection rule and the proposed multiples of each class."""
 
 from types import SimpleNamespace
 

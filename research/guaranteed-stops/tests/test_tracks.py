@@ -1,4 +1,4 @@
-"""Tests `gstops.tracks`: closure kinds, gaps, roll flags and replacement, gap shifts and the dividend add-back."""
+"""Tests `gstops.tracks`. The tests cover closure kinds, gaps, roll flags and replacement, gap shifts and the dividend add-back."""
 
 from datetime import datetime, timezone
 
@@ -23,7 +23,8 @@ def test_closure_kinds_follow_hours_and_whether_a_saturday_is_inside():
 
 
 def test_a_gap_is_the_reopening_open_against_the_last_close():
-    # There is an open hour at 21:00 on Friday, then Saturday and Sunday are closed, then Monday 00:00 UTC opens 1% lower.
+    # There is an open hour at 21:00 on Friday. The next 50 hours, from Friday 22:00 to Sunday 23:00, are closed.
+    # Monday 00:00 UTC then opens 1% lower.
     rows = [(0, 0.001, -0.001, 0.0005)] + [None] * 50 + [(-0.01, 0.0, -0.002, -0.001)]
     t = build("X", "fx", bars(rows), 1 / 24, 1.0, ORIGIN)
     k = int(np.flatnonzero(t.reopen >= 0)[0])
@@ -40,7 +41,7 @@ def test_consecutive_sessions_of_a_day_grid_are_each_an_overnight_closure():
 
 
 def test_friday_to_monday_on_a_day_grid_is_a_weekend():
-    rows = [None] * 4 + [(0.0, 0.0, 0.0, 0.0)] + [None, None] + [(0.01, 0.0, 0.0, 0.0)]  # The closure runs from Friday 2025-01-10 to Monday 2025-01-13.
+    rows = [None] * 4 + [(0.0, 0.0, 0.0, 0.0)] + [None, None] + [(0.01, 0.0, 0.0, 0.0)]  # The sessions are on Friday 2025-01-10 and Monday 2025-01-13, with Saturday and Sunday closed between them.
     t = build("S", "equity", bars(rows), 1.0, 6.5, datetime(2025, 1, 6))
     assert t.kind[7] == "weekend"
 
@@ -62,7 +63,7 @@ def test_a_flagged_gap_takes_the_gap_of_the_nearest_earlier_unflagged_closure_of
 def test_flag_rolls_marks_closures_a_roll_window_touches():
     from gstops import rolls
 
-    roll = rolls.roll_days("index", range(2025, 2026))[0]  # This is 2025-03-06.
+    roll = rolls.roll_days("index", range(2025, 2026))[0]  # The roll is on 2025-03-13, which is 8 days before the third Friday, 2025-03-21.
     origin = datetime(roll.year, roll.month, roll.day, 21, tzinfo=timezone.utc)
     rows = [(0, 0.001, -0.001, 0.0)] + [None] * 50 + [(-0.01, 0.0, 0.0, 0.0)] + [(0.0, 0.0, 0.0, 0.0)] * 4 + [None] * 50 + [(0.002, 0.0, 0.0, 0.0)]
     t = build("US500", "index", bars(rows), 1 / 24, 1.0, origin)

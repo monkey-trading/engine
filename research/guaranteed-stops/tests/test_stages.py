@@ -1,4 +1,4 @@
-"""Tests the helpers of `gstops.stages`: pooled curves, loading, the premium row of a market, the stress mask and the removal of a gap."""
+"""Tests the helpers of `gstops.stages`. The tests cover pooled curves, loading, the premium row of a market, the stress mask and the removal of a gap."""
 
 import numpy as np
 

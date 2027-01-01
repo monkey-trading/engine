@@ -67,8 +67,8 @@ def closure_kind(hours_closed: float, saturday: bool) -> str:
     The argument `saturday` says whether a Saturday lies inside the closure.
 
     The kinds are `break` (under `BREAK_HOURS`), `overnight` (under `WEEKEND_HOURS`), and `holiday` (longer, with
-    no Saturday inside). A closure with a Saturday inside is a `weekend`, or a `long_weekend` from
-    `LONG_WEEKEND_HOURS`.
+    no Saturday inside). A closure of at least `WEEKEND_HOURS` hours with a Saturday inside is a `weekend`, or a
+    `long_weekend` from `LONG_WEEKEND_HOURS`.
     """
     if hours_closed < BREAK_HOURS:
         return "break"
