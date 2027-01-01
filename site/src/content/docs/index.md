@@ -8,4 +8,7 @@ hero:
     - text: What it is
       link: /introduction/what-it-is/
       icon: right-arrow
+    - text: Quick start
+      link: /introduction/quick-start/
+      variant: minimal
 ---
