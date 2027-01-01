@@ -11,8 +11,10 @@ use crate::protocol::ProtocolVersion;
 
 impl Engine {
     /// Moves a live receipt's transaction-local deposit to its canonical replacement in one step:
-    /// the orphan is reversed and the replacement credited, or reinstated, so cash and the principal
-    /// lock net out and no close-out runs. Redelivery after the move is a no-op.
+    /// the orphan is reversed and the replacement recorded. Before `V26` the
+    /// two changes carry opposite principal amounts, so they net out. From `V26` the replacement is screened again
+    /// and cash moves only where whether the receipt is credited changes; a close-out runs only when a credited
+    /// orphan's replacement is not credited. Redelivery after the move is a no-op.
     /// Error cases:
     /// - the orphan is unknown, or not live at the observed revision
     /// - the replacement is invalid, at or below the finalised frontier, or not the same

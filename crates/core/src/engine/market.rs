@@ -196,8 +196,9 @@ impl MarketState {
         self.spec.quote_currency().to_usd(amount, self.fx_mark, rounding)
     }
 
-    /// Clients' unrealised PnL at the mark on `client_qty` held at `client_cost`, in USD rounded up, as
-    /// `Engine::house_nav` counts this market's: `None` before its first mark.
+    /// Clients' unrealised PnL at the mark on `client_qty` held at `client_cost`, in USD, as `Engine::house_nav`
+    /// counts this market's: the mark times the quantity, truncated, less the cost, whose conversion to USD rounds
+    /// up. `None` before its first mark.
     pub(crate) fn clients_upnl_at_mark(&self, client_qty: Fixed, client_cost: Fixed) -> Option<Fixed> {
         self.mark.map(|mark| self.usd_at_mark(mark.mul(client_qty) - client_cost, Rounding::Up))
     }

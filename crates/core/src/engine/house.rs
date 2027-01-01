@@ -16,8 +16,9 @@ impl Engine {
         self.house_cash
     }
 
-    /// House cash minus clients' unrealised PnL at current marks, in USD. Clients' PnL rounds up, so
-    /// NAV, and every cap set from it, rounds down.
+    /// House cash minus clients' unrealised PnL at current marks, in USD. Each market's PnL in its quote
+    /// currency is the mark times the quantity, truncated, less the cost. Only its conversion to USD rounds, up,
+    /// so NAV, and every cap set from it, rounds down there; a USD market's PnL is not rounded further.
     pub fn house_nav(&self) -> Fixed {
         let client_upnl: Fixed = self
             .markets

@@ -3864,6 +3864,8 @@ stored before it.
 The replays that run at once are the server's cores less two, at most four and at least one: two on the
 production guest's four vCPUs. The follower's pass, and the claims a game computes inside an opening
 or an answer, take a place among them too.
+An opening also takes a place among the openings that hold an engine, the same number, before it
+loads its engine. A game waiting for a place holds no engine.
 
 The states take at most 2 GiB, compressed. Past that, the state
 stored or read longest ago goes first. Spare states are treated the same as any other state. So the
@@ -3902,9 +3904,17 @@ a state tree, and then builds the tree of its copy for its claims. The bench's o
 With every opening inside one instruction, the openings of sixteen games took from 81 to 199 seconds,
 so the openings do not share their work.
 
-The peak resident memory of the bench process, sampled while each group ran, was 8.0 GiB for one
-game, 12.8 GiB for four and 29.7 GiB for sixteen. An opening's engine is held while it waits for its
-place among the replays, so the memory of many games at once is not bounded by that limit.
+An opening takes a place among the openings before it loads its engine, and as many openings
+as replays can hold one at once. So the memory of an opening is held by at most two openings on the
+production guest, whatever the number of open games. Each running opening held about 2.9 GiB: its
+engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
+openings held an engine than the replays' limit.
+
+The bench measured the peak resident memory of its process, sampled while a group ran, with the host
+limited to four cores. One game peaked at 6.2 GiB and two at 9.1 GiB. Sixteen games peaked at
+16.8 GiB, where the same bench before the bound measured 29.7 GiB. The growth past two games is not
+engines: with `MALLOC_ARENA_MAX=2` sixteen games peaked at 11.2 GiB. Each blocking thread that ran
+an opening keeps the memory it freed in an arena of its own.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
