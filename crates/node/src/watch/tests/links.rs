@@ -22,7 +22,7 @@ use crate::watch::links::LinkRoots;
 
 /// The operator's log after `count` ticks, a copy of it cut after its first checkpoint entry, and that entry's seq and
 /// root.
-async fn operator_and_copy(label: &str, count: usize) -> (PathBuf, PathBuf, (u64, B256)) {
+pub(super) async fn operator_and_copy(label: &str, count: usize) -> (PathBuf, PathBuf, (u64, B256)) {
     let operator = scratch_dir(&format!("{label}-operator"));
     ticks(&operator, count).await;
     let first = checkpoints(&operator)[0];

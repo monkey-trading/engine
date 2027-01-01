@@ -19,5 +19,6 @@ mod operator_key;
 mod poll;
 mod prove;
 mod short;
+mod store_cap;
 mod stored;
 mod stream_frames;
