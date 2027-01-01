@@ -35,7 +35,7 @@ pub(super) trait Evidence: Serialize + DeserializeOwned + Clone + PartialEq {
         self == other
     }
     /// Whether the item comes from a client, whose items may take only a share of the places held.
-    fn from_client(&self) -> bool {
+    fn is_from_client(&self) -> bool {
         false
     }
 }
@@ -54,7 +54,7 @@ impl Evidence for Signed {
     fn key(&self) -> (u64, u64) {
         (self.epoch, self.seq)
     }
-    fn from_client(&self) -> bool {
+    fn is_from_client(&self) -> bool {
         self.source == Source::Client
     }
     /// A v2 answer or frame proves what any other naming the same history does, the same turn assignment included, as
@@ -125,7 +125,7 @@ impl<T: Evidence> Holding<T> {
         if let Some(covering) = at.iter().position(|held| held.covers(&item)) {
             // The stream's item replaces a client's that covers it, so that the client's share, not the stream's
             // places, is what a flood of public frames uses up.
-            if at[covering].from_client() && !item.from_client() {
+            if at[covering].is_from_client() && !item.is_from_client() {
                 at[covering] = item;
                 if let Some(place) = self.from_clients.iter().position(|held| *held == key) {
                     self.from_clients.remove(place);
@@ -133,7 +133,7 @@ impl<T: Evidence> Holding<T> {
             }
             return false;
         }
-        let from_client = item.from_client();
+        let from_client = item.is_from_client();
         at.push(item);
         self.order.push_back(key);
         self.fresh.insert(key);
@@ -148,12 +148,10 @@ impl<T: Evidence> Holding<T> {
         }
         if self.order.len() > HELD
             && let Some(oldest) = self.order.pop_front()
+            && self.let_go_first(oldest) == Some(true)
+            && let Some(at) = self.from_clients.iter().position(|held| *held == oldest)
         {
-            if self.let_go_first(oldest) == Some(true)
-                && let Some(at) = self.from_clients.iter().position(|held| *held == oldest)
-            {
-                self.from_clients.remove(at);
-            }
+            self.from_clients.remove(at);
         }
         true
     }
@@ -162,7 +160,7 @@ impl<T: Evidence> Holding<T> {
     /// also lets go its place in the order.
     fn let_go(&mut self, key: (u64, u64), client: bool) {
         let Some(at) = self.held.get_mut(&key) else { return };
-        let Some(position) = at.iter().position(|held| held.from_client() == client) else { return };
+        let Some(position) = at.iter().position(|held| held.is_from_client() == client) else { return };
         at.remove(position);
         if at.is_empty() {
             self.held.remove(&key);
@@ -177,7 +175,7 @@ impl<T: Evidence> Holding<T> {
     /// a client, or none when no item is held at `key`.
     fn let_go_first(&mut self, key: (u64, u64)) -> Option<bool> {
         let at = self.held.get_mut(&key)?;
-        let gone = at.remove(0).from_client();
+        let gone = at.remove(0).is_from_client();
         if at.is_empty() {
             self.held.remove(&key);
             // A key let go is fresh no more, so the fresh keys stay as few as the held ones however long nothing
