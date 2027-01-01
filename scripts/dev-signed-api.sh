@@ -17,8 +17,9 @@
 #      first frame is an ML-DSA chain point. The check fails in each of these cases:
 #      - the same frames with one removed, which fails at the gap;
 #      - the same frames checked as the answer to a request from another start.
-#   4. A live signed stream on the quiet log delivers a heartbeat that verifies and is a chain point, with
-#      no more than two seconds between frames. Two variants fail:
+#   4. A live signed stream on the quiet log delivers verifying heartbeats that are chain points. The node
+#      sends one at least every interval, which is one second. The script allows two seconds between
+#      arrivals, which is the interval plus a second for a loaded machine. Two variants fail:
 #      - The same heartbeats with their points removed after the first fail at the first heartbeat that
 #        arrives more than the interval plus 2 s after the oldest unconfirmed frame.
 #      - The same heartbeats with one point swapped from another heartbeat fail at that heartbeat at once.

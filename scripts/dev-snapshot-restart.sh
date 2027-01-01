@@ -169,7 +169,7 @@ PY
 }
 # Prints the signed request for `$2`, the unsigned body of a request of kind `$1`. It signs with the account's
 # key, at the account's next nonce. The API answers a nonce request only once it serves reads, so the function
-# retries for at least ten seconds.
+# retries the request.
 sign() {
   local nonce="" expires_at
   for _ in $(seq 1 200); do

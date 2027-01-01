@@ -3,7 +3,7 @@
 #
 # The test writes a long log of launch flow through a node's sequencer on the launch book of 100,000 accounts,
 # which uses the 34 markets of the production genesis. The log holds 30 days of launch flow, then 3 days of
-# ten times that flow. The sequencer runs on accelerated timestamps. Each market is priced at its live rate
+# ten times that flow. The sequencer's timestamps are accelerated. Each market is priced at its live rate
 # while its venue is open, and each trader orders only in open markets. The test then times each way that a
 # node comes back on the log.
 #
