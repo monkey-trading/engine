@@ -1,52 +1,61 @@
 #!/usr/bin/env bash
-# Dev scenario for `engine watch`, on a local Anvil chain with a node on a config derived from
-# config/anvil.toml and a watcher on a config derived from config/watch.toml:
-#   1. follows: the node trades under a steady load of signed orders from three funded accounts (market orders,
-#      limits through the book, and limits that rest and are cancelled, through the API) and posts a checkpoint
-#      every 50 commands and its log heads; the watcher backfills its copy from the node's archive, follows the
-#      signed stream, replays, matches every checkpoint the vault accepts and every head LogHeads holds, and raises
-#      no alert;
-#   2. a restart with nothing kept, under the load: the watcher's copy is rebuilt from the node's archive, replayed,
-#      and followed on, and it matches the checkpoints the vault goes on to accept;
-#   2b. a second watcher, from the short config that a release's watcher image starts from. The short config gives
-#      three providers and the alert routes. The watcher reads the deployment from the node's own configuration, as it
-#      reads a release's. It reads the operators' ML-DSA-65 key id from the vault, which must be the id of the node's
-#      attested key. It builds its copy from the archive and matches the vault's checkpoints with no alert;
-#   3. a false checkpoint, mid-load: a v3 checkpoint extending the vault's latest with a false root, signed with the
-#      mock TEE's published test key, is posted to the vault's checkpoint store at a seq the copy has passed with no
-#      checkpoint entry; the watcher restarted in leg 2 raises Critical `watch_root_mismatch` naming the seq and the
-#      posted root, and that the copy holds no checkpoint there, no later than the first block after the posting's
-#      block plus its poll interval, measured against the blocks' timestamps;
-#   4. the node refuses the foreign checkpoint and stops (`checkpoint_conflict`), which ends the load; a restart of
-#      the watcher that keeps its copy raises the page again;
-#   5. a watcher that starts after the node has refused the foreign checkpoint and stopped reads the archive's bucket
-#      alone (`scripts/dev-watch-late.sh`, an engine-node lib test on the in-process bucket stand-in, as
-#      `dev-log-tail.sh` is): it matches the node's checkpoints, and the false checkpoint, which extends the vault's
-#      latest and so sits over commands no tail holds, raises `watch_log_missing` naming them;
-#   6. a watcher configured to prove runs on a chain of its own with rotation on and members bonded
-#      (`scripts/dev-watch-proves.sh`, an engine-node lib test on the strike scenario's Anvil stage). A thief forges a
-#      checkpoint with epoch 2's key at a seq the node's log seals otherwise. In the next block, the watcher commits to
-#      a proof of the forged checkpoint against the head that the node posted to LogHeads. The watcher strikes in the
-#      block after that. The vault then strikes epoch 2 and pauses. A copier of the submitted proof is paid nothing.
-#      The fault proof holds half of the member's self-bond for the member's appeal. Once the challenge window passes,
-#      the watcher's recipient holds the other half.
+# This script is the dev scenario of `engine watch`, the log watcher. It runs a node on a local Anvil chain, with a
+# config derived from `config/anvil.toml`, and a watcher with a config derived from `config/watch.toml`.
 #
-# Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
-# timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.
+# The scenario has six legs:
+#   1. Follows. The node trades under a steady load of signed orders from three funded accounts. The load has market
+#      orders, limit orders that go through the book, and limit orders that rest and are cancelled, all through the
+#      API. The node posts a checkpoint every 50 commands, and it posts its log heads. The watcher fills its copy of
+#      the log from the node's archive, follows the signed stream and replays. It matches every checkpoint that the
+#      vault accepts and every head that `LogHeads` holds, and it raises no alert.
+#   2. Restart from the archive. The watcher restarts with nothing kept, under the load. It rebuilds its copy from
+#      the node's archive, replays, follows on, and matches the checkpoints that the vault goes on to accept.
+#   2b. The short config. A second watcher starts from the short config that a release's watcher image starts from.
+#      The short config gives three providers and the alert routes. The watcher reads the deployment from the node's
+#      own configuration, in the way that it reads a release's. It reads the operators' ML-DSA-65 key id from the
+#      vault, and that id must be the id of the node's attested key. The watcher builds its copy from the archive and
+#      matches the vault's checkpoints with no alert.
+#   3. A false checkpoint, in the middle of the load. The scenario posts a v3 checkpoint to the vault's checkpoint
+#      store. The checkpoint extends the vault's latest checkpoint and has a false root. It is signed with the
+#      published test key of the mock TEE, at a seq that the copy has passed and that has no checkpoint entry. The
+#      watcher that restarted in leg 2 raises the Critical alert `watch_root_mismatch`. The alert names the seq and
+#      the posted root, and it says that the copy holds no checkpoint there. The alert must come no later than the
+#      first block after the block of the posting, plus the watcher's poll interval. The scenario measures the time
+#      against the timestamps of the blocks.
+#   4. Restart after the false checkpoint. The node rejects the foreign checkpoint and stops with the alert
+#      `checkpoint_conflict`, which ends the load. A restart of the watcher that keeps its copy raises the alert
+#      again.
+#   5. A late start. `scripts/dev-watch-late.sh` runs an `engine-node` library test on the in-process stand-in for
+#      the bucket, in the same way as `dev-log-tail.sh`. In that test, a watcher that starts after the node has
+#      stopped reads the archive's bucket alone. It matches the node's checkpoints. The false checkpoint extends the
+#      vault's latest checkpoint, so it covers commands that no tail holds. The watcher raises `watch_log_missing`
+#      and names those commands.
+#   6. The proof. `scripts/dev-watch-proves.sh` runs an `engine-node` library test on the Anvil stage of the strike
+#      scenario. The test uses a chain of its own, with rotation on and bonded members. A watcher that is configured
+#      to prove runs on that chain. A thief forges a checkpoint with the key of epoch 2 at a seq that the node's log
+#      seals differently. In the next block, the watcher commits to a proof of the forged checkpoint against the head
+#      that the node posted to `LogHeads`. The watcher strikes in the block after that. The vault then strikes
+#      epoch 2 and pauses. A copier of the submitted proof is paid nothing. The fault proof holds half of the member's
+#      self-bond for the member's appeal. Once the challenge window has passed, the watcher's recipient holds the
+#      other half.
 #
-# The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
-# ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
-# passes both of the checkpoint store's signature checks: the scenario plays the thief that holds the signing key,
-# both halves of it. The store checks the ML-DSA half through the vault's ML-DSA-65 stack (`scripts/dev-pq-stack.sh`),
-# and the false checkpoint's half is signed under the mock enclave's published seed
-# (`crates/node/examples/mock_pq_sign.rs`).
+# Anvil mines a block every second, as a live chain does, so the block after a posting arrives on its own. A block's
+# timestamp is the second in which it was mined, so the bound in leg 3 allows the whole second of the next block.
 #
-# Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
-# in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo
-# build, and the access tools' (`dev-access-fixture.sh`), as CI's scenario lane does; WATCH_SKIP_LATE and
-# WATCH_SKIP_PROVES skip legs 5 and 6, which compile the node's lib tests. ANVIL_PORT, RPC_{A,B,C}_PORT,
-# API_PORT, METRICS_PORT, WATCH_METRICS_PORT, ACCESS_SOURCE_PORT and SHORT_METRICS_PORT override 20545, 20546-20548,
-# 20443, 20464, 20465, 20466 and 20467. SCENARIO_LOG_DIR keeps the logs.
+# The vault is deployed with the pair of the published mock enclave identity as its checkpoint signer. The address of
+# that identity is 0x5975c1…, and `config/test-keys.toml` publishes its key. The pair also includes the id of the
+# identity's ML-DSA-65 key. The node's mock TEE signs with this identity. The false checkpoint therefore passes both
+# signature checks of the checkpoint store, because the scenario plays a thief that holds both halves of the signing
+# key. The store checks the ML-DSA half through the vault's ML-DSA-65 stack (`scripts/dev-pq-stack.sh`). The false
+# checkpoint's ML-DSA half is signed under the mock enclave's published seed (`crates/node/examples/mock_pq_sign.rs`).
+#
+# The script needs anvil, forge, cast, cargo, curl, jq and python3. It also needs the contract dependencies
+# (`forge soldeer install` in contracts/) and the public Roughtime servers that `config/anvil.toml` names. Setting
+# ENGINE_PREBUILT=1 skips the cargo build and the build of the access tools (`dev-access-fixture.sh`), as the
+# scenario lane of CI does. Setting WATCH_SKIP_LATE or WATCH_SKIP_PROVES skips leg 5 or leg 6, which compile the
+# node's library tests. The variables ANVIL_PORT, RPC_A_PORT, RPC_B_PORT, RPC_C_PORT, API_PORT, METRICS_PORT,
+# WATCH_METRICS_PORT, ACCESS_SOURCE_PORT and SHORT_METRICS_PORT replace the default ports 20545, 20546, 20547, 20548,
+# 20443, 20464, 20465, 20466 and 20467. SCENARIO_LOG_DIR names a directory in which to keep the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -61,9 +70,9 @@ rpc_b_port="${RPC_B_PORT:-20547}"
 rpc_c_port="${RPC_C_PORT:-20548}"
 rpc="http://127.0.0.1:$anvil_port"
 api="https://127.0.0.1:$api_port"
-# Anvil's default test mnemonic: account 0 deploys, 2 deploys the timelock, 3 relays checkpoints, 4 relays log
-# heads, 5 relays the false checkpoint, 6 deploys the ML-DSA-65 stack, the mock enclave's key blob and the exit
-# verifier's blueprint, and 7 to 9 trade.
+# Anvil's default test mnemonic. Account 0 deploys the contracts, and account 2 deploys the timelock. Account 3
+# relays checkpoints, account 4 relays log heads, and account 5 relays the false checkpoint. Account 6 deploys the
+# ML-DSA-65 stack, the blob of the mock enclave's key and the exit verifier's blueprint. Accounts 7 to 9 trade.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
@@ -72,14 +81,14 @@ house_key="$(key 2)"
 checkpoint_relayer="0x90F79bf6EB2c4f870365E785982E1f101E93b906"
 heads_relayer="0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65"
 thief_relayer_key="$(key 5)"
-# The published mock enclave identity (32 bytes of 0x43, config/test-keys.toml): the vault's checkpoint signer.
+# The published mock enclave identity, whose key is 32 bytes of 0x43 and is listed in `config/test-keys.toml`. It is
+# the vault's checkpoint signer.
 mock_key="0x4343434343434343434343434343434343434343434343434343434343434343"
 mock_enclave="0x5975c152fE58cDcB7E25586A3c9b994A16dbB615"
 false_root="0x6666666666666666666666666666666666666666666666666666666666666666"
 trader_keys=("$(key 7)" "$(key 8)" "$(key 9)")
 usdc_units=1000000
-# The scenario's watcher polls every 250 ms. It reads the chain at a poll's start and judges what it read at the
-# poll's end, so it pages a posting within two polls and a read of the posting's block.
+# The scenario's watcher polls every 250 ms. Leg 3 bounds the delay of its page by this interval.
 watch_poll_ms=250
 export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-20466}"
 load_pids=()
@@ -89,7 +98,7 @@ watch_pid=""
 short_pid=""
 proxy_pids=()
 
-# A closed local port stands in for the Critical and Warning routes; the alert-routing scenario tests delivery.
+# A closed local port stands in for the Critical and Warning alert routes. The alert-routing scenario tests delivery.
 export ENGINE_ALERTS_CRITICAL_URL="http://127.0.0.1:9/alerts"
 export ENGINE_WATCH_CRITICAL_URL="http://127.0.0.1:9/alerts"
 export ENGINE_WATCH_WARNING_URL="http://127.0.0.1:9/alerts"
@@ -138,11 +147,13 @@ if [ -z "${ENGINE_PREBUILT:-}" ]; then
   cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
   cargo build -q --locked -p engine-node --example mock_pq_sign --manifest-path "$root/Cargo.toml"
 fi
-# Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
+# The target directory may not be the default one, because `CARGO_TARGET_DIR` or `build.target-dir` can move it.
+# This command finds the directory that Cargo used.
 target="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)"
 engine="$target/debug/engine"
 mock_pq_sign="$target/debug/examples/mock_pq_sign"
-# The synthetic access source the node screens requests with, and the request signer the load uses.
+# This sources the fixture that provides the synthetic access source, with which the node screens requests, and the
+# request signer that the load uses.
 source "$root/scripts/dev-access-fixture.sh"
 build_access_tools
 
@@ -159,31 +170,33 @@ done
 
 step "Deploy the mock USDC, the ML-DSA-65 stack, the vault (signer: the mock enclave's pair), the MONKEY minter, and LogHeads"
 cd "$root/contracts"
-# `--constructor-args` takes every argument after it, so the contract and its arguments go last.
+# `--constructor-args` takes every argument after it, so the contract comes first and its arguments come last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
 usdc="$(create test/mocks/MockUSDC.sol:MockUSDC)"
-# A separate local deployer preserves the token, vault and minter addresses at account 0's nonces 0 to 2, exactly
-# as scripts/dev-vault-deposits.sh deploys them, so config/anvil.toml's addresses still hold.
+# The timelock is deployed from account 2, not account 0. Account 0's nonces 0 to 2 therefore stay for the token, the
+# vault and the minter, in the same way as `scripts/dev-vault-deposits.sh` deploys them. The addresses in
+# `config/anvil.toml` then still hold.
 governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadcast --json \
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[0x70997970C51812dc3A010C7d01b50e0d17dc79C8]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
-# The ML-DSA-65 stack, from a deployer of its own for the same reason, and the mock enclave's key blob, which the
-# vault checks each checkpoint's ML-DSA half against.
+# The ML-DSA-65 stack is deployed from a separate account, for the same reason. The mock enclave's key blob is
+# deployed there too. The vault checks the ML-DSA half of each checkpoint against that blob.
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
 mock_pq_id="$(deploy_pq_key "$(key 6)" "$(mock_enclave_pq_key)")" || fail "deploying the mock enclave's key blob failed"
-# The blueprint the vault creates its exit verifier from.
+# The vault creates its exit verifier from this blueprint.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$mock_enclave" "$mock_pq_id" "$pq_verifier" "$exit_verifier_blueprint" \
   "$governance" 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
-# The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are development values.
+# The MONKEY period budget is 1 MONKEY, and the emission schedule starts at the chain's current time. Both are
+# development values.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 logheads="$(create src/LogHeads.sol:LogHeads --constructor-args "$vault")"
 cd "$root"
-# The node reads the vault at the finalized tag, which trails Anvil's head by two blocks with one slot per epoch:
-# advance past the deployments so the tag names a block that holds their code.
+# The node reads the vault at the finalized tag. With one slot per epoch, that tag trails Anvil's head by two blocks.
+# Mining these blocks advances the tag past the deployments, so that the tag names a block that holds their code.
 mine 16
 grep -qi "vault = \"$vault\"" config/anvil.toml || fail "vault deployed at $vault, not the address config/anvil.toml names"
 grep -qi "usdc = \"$usdc\"" config/anvil.toml || fail "USDC deployed at $usdc, not the address config/anvil.toml names"
@@ -205,11 +218,12 @@ for port in "$rpc_a_port" "$rpc_b_port" "$rpc_c_port"; do
 done
 
 step "Write the node's config: anvil.toml's rewrites plus [checkpoints] and [log_heads]"
-# Rewrite original config tokens once so destination ports cannot cascade into later matches. A checkpoint every
-# 50 commands, and segments of 100 commands, give the watcher many checkpoints and listed segments to backfill.
-# The trading load and both watchers of leg 2b reach the API from one address. In production, each would normally have
-# an address of its own. The node's `per_ip` and `per_ip_connections` rates are therefore ten times anvil.toml's. At
-# anvil.toml's rates, a watcher's backfill can be rejected with 429.
+# The script replaces each token of the original config in a single pass. A replaced port therefore cannot match a
+# later replacement. A checkpoint every 50 commands, and segments of 100 commands, give the watcher many checkpoints
+# and listed segments to backfill.
+# The trading load and both watchers of leg 2b reach the API from one address. In production, each would normally
+# have an address of its own. The node's `per_ip` and `per_ip_connections` rates are therefore ten times the rates in
+# `config/anvil.toml`. At the rates of `config/anvil.toml`, the API can reject a watcher's backfill with a 429 answer.
 python3 - "$root/config/anvil.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" >"$work/anvil.toml" <<'PY_CONFIG'
 import re
 import sys
@@ -264,7 +278,8 @@ done
 curl -skf "$api/v1/health" >/dev/null || fail "node did not come up"
 
 step "Fund the house and three traders through the vault, and start the trading load"
-# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+# A mined receipt makes `cast send` exit with status 0 whether the call took effect or reverted. The script therefore
+# checks the receipt's status.
 send() {
   local out
   out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
@@ -283,7 +298,7 @@ for trader_key in "${trader_keys[@]}"; do
   send "$usdc" "approve(address,uint256)" "$vault" $((10000 * usdc_units)) --private-key "$trader_key"
   send "$vault" "deposit(uint256)" $((10000 * usdc_units)) --private-key "$trader_key"
 done
-# A trader's deposit credits once it is final and the trader has declared its eligibility.
+# A trader's deposit is credited once the deposit is final and the trader has declared its eligibility.
 for trader_key in "${trader_keys[@]}"; do access_attest "$trader_key"; done
 for trader in "${traders[@]}"; do
   credited=""
@@ -295,12 +310,14 @@ for trader in "${traders[@]}"; do
 done
 [[ "$(curl -sk "$api/v1/house" | jq -r .nav)" == 5000000 ]] || fail "the house's deposit was not credited"
 
-# The load: each trader, on a loop of its own, rests a buy limit at half the mark and cancels it, sends a market order,
-# and sends a limit 5% through the book, sides alternating each round, every request signed with its next nonce.
-# Each outcome is a line of load.log, a refusal with its reason; the load goes on past a refusal.
+# This is the load. Each trader runs a loop of its own. In each round, the trader rests a buy limit order at half the
+# mark and cancels it, sends a market order, and sends a limit order 5% through the book. The sides of the market and
+# limit orders alternate each round. Every request is signed with the trader's next nonce. Each outcome is a line of
+# load.log. A rejected request is logged with its reason, and the load goes on after a rejection.
 next_nonce() { curl --max-time 5 -skf "$api/v1/accounts/$1/nonce" | jq -er .next_nonce; }
-# Posts the request `$5` of kind `$4` to route `$3`, signed by `$1` for account `$2`, and prints the answer. The API
-# reads nonces from a copy that takes each batch once it is durable, so it waits for the copy to pass this one.
+# Posts the request `$5` of kind `$4` to the route `$3`, signed by the key `$1` for the account `$2`, and prints the
+# answer. The API reads nonces from a copy of the engine that applies each batch only once the batch is durable. The
+# function therefore waits for the copy to pass this request's nonce.
 load_request() {
   local key="$1" account="$2" route="$3" kind="$4" body="$5" nonce expires signed raw answer
   nonce="$(next_nonce "$account")" \
@@ -308,7 +325,7 @@ load_request() {
   expires=$(($(date +%s) * 1000 + 60000))
   signed="$(SIGNER_KEY="${key#0x}" "$access_signer" 31337 "$vault" "$nonce" "$expires" "$kind" "$body" 2>&1)" \
     || { echo "unsigned: $signed"; return; }
-  # An answer with no body is logged by its status and time.
+  # An answer with no body is logged as its status and time.
   raw="$(curl --max-time 10 -sk -w '\n%{http_code} %{time_total}s' "$api$route" -H 'content-type: application/json' \
     -d "$signed")"
   answer="${raw%$'\n'*}"
@@ -319,8 +336,8 @@ load_request() {
   done
   echo "$answer"
 }
-# The outcome of an answer for load.log: `$1`, a kind and a trader's index, when it holds an event of type `$2`, else
-# `refused`, the label, and why.
+# Prints the outcome of the answer `$3` for load.log. When the answer holds an event of type `$2`, the outcome is `$1`,
+# which is a kind and a trader's index. Otherwise, the outcome is `refused`, the label `$1` and the reason.
 outcome() {
   if jq -e --arg type "$2" 'any(.[]?; .type == $type)' <<<"$3" >/dev/null 2>&1; then
     echo "$1"
@@ -331,7 +348,7 @@ outcome() {
     echo "refused $1: ${why:-$(tr -d '\n' <<<"${3:-no answer}")}" | cut -c1-160
   fi
 }
-# One trader's loop: `$1` indexes `trader_keys` and `traders`.
+# Runs one trader's loop. The argument `$1` is the trader's index in `trader_keys` and `traders`.
 run_load() {
   set +e
   local round=0 side key="${trader_keys[$1]}" account="${traders[$1]}" mark answer order_id kind through label
@@ -353,10 +370,11 @@ run_load() {
       answer="$(load_request "$key" "$account" /v1/orders/cancel cancel "{\"account\":\"$account\",\"order_id\":$order_id}")"
       outcome "cancelled $1" order_cancelled "$answer"
     fi
-    # The mark again, as the rest and cancel took a while: a market order quotes the mark it expects to fill near.
+    # This reads the mark again, because the resting order and its cancel took some time. A market order quotes the
+    # mark that it expects to fill near.
     mark="$(curl --max-time 5 -skf "$api/v1/markets" | jq -er '.[] | select(.id == 1) | .mark')" || mark=""
     [[ -n "$mark" ]] || { echo "failed $1"; sleep 1; continue; }
-    # Assigned apart: bash 3.2 ends a command substitution at a quoted `)` inside a `for` list.
+    # This is assigned separately, because bash 3.2 ends a command substitution at a quoted `)` inside a `for` list.
     through="$(awk -v mark="$mark" -v side="$side" 'BEGIN { printf "{\"kind\":\"limit\",\"price\":\"%.2f\"}", mark * (side == "buy" ? 1.05 : 0.95) }')"
     for kind in "{\"kind\":\"market\",\"quoted\":\"$mark\"}" "$through"; do
       label="market $1"
@@ -372,25 +390,26 @@ for index in "${!trader_keys[@]}"; do
   run_load "$index" >>"$work/load.log" 2>/dev/null &
   load_pids+=("$!")
 done
-# The load's bookkeeping, held to crafted logs by scripts/dev-watch-load-test.sh.
+# The bookkeeping of the load. `scripts/dev-watch-load-test.sh` tests it against crafted logs.
 load_log="$work/load.log"
 load_traders=${#trader_keys[@]}
 source "$root/scripts/dev-watch-load.sh"
-# Fails, naming `$1`, unless every trader's loop is alive.
+# Fails unless every trader's loop is alive. The failure message names the phase `$1`.
 load_alive() {
   local pid
   for pid in "${load_pids[@]}"; do
     kill -0 "$pid" 2>/dev/null || fail "a trader's load stopped $1: $(load_summary)"
   done
 }
-# Fails, naming leg `$2`, unless every trader's loop is alive and each trader has cancelled an order and filled a
-# market order and a limit since the counts `$1`.
+# Fails unless every trader's loop is alive and each trader has cancelled an order, filled a market order and filled
+# a limit order since the counts `$1`. The failure message names the leg `$2`.
 load_moved() {
   load_alive "during $2"
   load_grew "$1" || fail "a trader did not cancel, fill a market order and fill a limit during $2: $(load_summary)"
 }
-# `load_moved`, once every trader has had up to a minute since the counts `$1` to go round its loop: one trader's
-# round of four signed requests, each waiting for its nonce, can outlast a short leg.
+# This is `load_moved`, but it first gives every trader up to a minute, counted from the counts `$1`, to go round its
+# loop. One trader's round of four signed requests, each of which waits for its nonce, can last longer than a short
+# leg.
 load_through() {
   local _
   for _ in $(seq 1 120); do
@@ -411,9 +430,9 @@ echo "the load is running: $(load_summary)"
 vault_has_checkpoint() { [[ "$(cast call "$vault" "hasCheckpoint()(bool)" --rpc-url "$rpc")" == true ]]; }
 vault_latest_seq() { cast call "$vault" "latestSeq()(uint64)" --rpc-url "$rpc" | awk '{print $1}'; }
 vault_latest_root() { cast call "$vault" "latestRoot()(bytes32)" --rpc-url "$rpc"; }
-# The greatest seq the node's log on disk holds.
+# Prints the greatest seq that the node's log on disk holds.
 last_log_seq() { jq -s 'map(select(.seq != null) | .seq) | max' "$work"/log/[0-9]*.jsonl; }
-# The greatest seq the watcher's copy holds.
+# Prints the greatest seq that the watcher's copy holds.
 copy_seq() { jq -s 'map(select(.seq != null) | .seq) | max' "$work"/watch/copy/[0-9]*.jsonl 2>/dev/null || echo null; }
 step "Wait for the node to post a few checkpoints"
 posted=""
@@ -463,7 +482,8 @@ stop_watch() {
   wait "$watch_pid" 2>/dev/null || true
   watch_pid=""
 }
-# The seq of the first `watch_root_mismatch` the watcher's log shows after line $1, else empty.
+# Prints the first `watch_root_mismatch` line that the watcher's log shows after line `$1`. It prints nothing when
+# there is no such line.
 mismatch_line() { tail -n +"$(($1 + 1))" "$work/watch.log" | grep 'alert="watch_root_mismatch"' | head -n 1 || true; }
 log_lines() { wc -l <"$work/watch.log" | tr -d ' '; }
 
@@ -480,7 +500,7 @@ for _ in $(seq 1 240); do
   sleep 0.5
 done
 [[ -n "$caught" ]] || fail "the watcher's copy (seq $(copy_seq)) did not catch up with the node's log (seq $(last_log_seq))"
-# Several checkpoints are posted and matched while it follows.
+# The node posts several checkpoints while the watcher follows, and the watcher matches them.
 matched=""
 for _ in $(seq 1 120); do
   [[ "$(grep -c 'the vault.s checkpoint matches the replay' "$work/watch.log" || true)" -ge 3 ]] && matched=yes && break
@@ -517,8 +537,8 @@ load_through "$leg_counts" "leg 2"
 echo "PASS: leg 2 (restart from the archive): the copy opened from the archive at ${opened##*tip=} and the vault's checkpoints match; under load"
 
 step "Leg 2b (the short config): a watcher from three providers and an alert route, the deployment read from its release"
-# The release's configuration of this deployment is the node's own, naming the API's origin as a release names its
-# public domain.
+# The release's configuration of this deployment is the node's own configuration. It names the API's origin in the
+# way that a release names its public domain.
 mkdir -p "$work/release"
 cp "$work/anvil.toml" "$work/release/anvil.toml"
 printf '\n[api.tls.acme]\ndomain = "127.0.0.1:%s"\ndirectory_url = "https://acme.invalid/directory"\ncontact = "mailto:acme@example.com"\n' \
@@ -567,17 +587,19 @@ short_pid=""
 echo "PASS: leg 2b (the short config): the deployment read from its release, the key id from the vault, and the vault's checkpoints match"
 
 step "Leg 3 (a false checkpoint, mid-load): the signer's key posts a root the log does not reach; the watcher pages"
-# The vault's checkpoint store, which takes and keeps its checkpoints.
+# The vault's checkpoint store. It accepts and stores the vault's checkpoints.
 store="$(cast call "$vault" "checkpointStore()(address)" --rpc-url "$rpc")"
-# The store's checkpoint tuple: seq, root, hasParent, parentSeq, parentRoot, prefix, stamp, inputs, epoch, turn,
-# position, release, generation, sealLink, points.
+# The store's checkpoint tuple has these fields in order: seq, root, hasParent, parentSeq, parentRoot, prefix, stamp
+# (the timestamp), inputs, epoch, turn, position, release, generation, sealLink and points.
 checkpoint_type="(uint64,bytes32,bool,uint64,bytes32,bytes32,uint64,bytes32,uint64,uint64,uint16,bytes32,uint64,bytes32,bytes32)"
 zero_word="0x0000000000000000000000000000000000000000000000000000000000000000"
-# The false checkpoint at seq `$1` over parent `$2`, `$3`, stamped `$4` ms under signer epoch `$5`, as a tuple: its
-# prefix, inputs, seal link and points are zero, and so is its assignment, as no turn runs.
+# Prints the false checkpoint as a tuple. Its seq is `$1`, and its parent is the seq `$2` with the root `$3`. Its
+# timestamp is `$4` ms, and its signer epoch is `$5`. Its prefix, inputs, seal link and points are zero. Its assignment
+# is zero too, because no turn runs.
 false_checkpoint() { echo "($1,$false_root,true,$2,$3,$zero_word,$4,$zero_word,$5,0,0,$zero_word,0,$zero_word,$zero_word)"; }
-# The bytes `CheckpointStore.checkpointDigest` hashes for `false_checkpoint "$@"`: abi.encodePacked of
-# "engine.checkpoint.v3", the chain id, the vault's address (not the store's) and every field in order, 323 bytes.
+# Prints the bytes that `CheckpointStore.checkpointDigest` hashes for `false_checkpoint "$@"`. They are the
+# `abi.encodePacked` encoding of "engine.checkpoint.v3", the chain id, the vault's address, which is not the store's
+# address, and every field in order. They are 323 bytes long.
 checkpoint_preimage() {
   python3 - "$vault" "$false_root" "$zero_word" "$@" <<'PY_DIGEST'
 import sys
@@ -592,23 +614,25 @@ assert len(data) == 323, len(data)
 sys.stdout.write("0x" + data.hex())
 PY_DIGEST
 }
-# The stamp checkpoint `$1` keeps in the store, in ms: the tenth word of its record.
+# Prints the timestamp, in milliseconds, that the store holds for the checkpoint `$1`. It is the tenth word of the
+# checkpoint's record.
 stored_stamp() {
   local record
   record="$(cast call "$store" "checkpointAt(uint64)" "$1" --rpc-url "$rpc")"
   cast to-dec "0x${record:$((2 + 9 * 64)):64}"
 }
 before="$(log_lines)"
-# Posted while the load is filling and cancelling orders.
+# The false checkpoint is posted while the load is filling and cancelling orders.
 leg_counts="$(load_counts)"
 load_through "$leg_counts" "leg 3, before the post"
-# Why `postCheckpoint` of the false checkpoint `$1`, signed `$2` and `$3`, reverts now, as `cast call` reports it;
-# empty when it would not revert.
+# Prints why `postCheckpoint` would revert now for the false checkpoint `$1`, with the signatures `$2` and `$3`, as
+# `cast call` reports it. It prints nothing when the call would not revert.
 post_reverts() {
   cast call "$store" "postCheckpoint($checkpoint_type,bytes,bytes)" "$1" "$2" "$3" --gas-limit 3000000 \
     --from "$(cast wallet address --private-key "$thief_relayer_key")" --rpc-url "$rpc" 2>&1 >/dev/null || true
 }
-# Whether the revert `$1` is the vault's latest having moved: another post extended it first.
+# Returns success when the revert message `$1` shows that the vault's latest checkpoint has moved, because another
+# post extended it first.
 stale_parent() {
   local error
   for error in 'CheckpointParentMismatch()' 'CheckpointNotExtended()'; do
@@ -620,10 +644,12 @@ false_seq=""
 for attempt in 1 2 3 4 5 6 7 8; do
   parent_seq="$(vault_latest_seq)"
   parent_root="$(vault_latest_root)"
-  # A command the log holds with no checkpoint of its own: the next one after the vault's latest.
+  # This is a command that the log holds and that has no checkpoint of its own. It is the command after the vault's
+  # latest checkpoint.
   false_seq=$((parent_seq + 1))
-  # Stamped at the latest block's time, which the store holds a stamp to, or at the parent's stamp if that is later,
-  # as no stamp may precede its parent's; signed under the vault's signer epoch in force.
+  # The checkpoint's timestamp is the time of the latest block, to which the store holds a timestamp. When the parent's
+  # timestamp is later, the checkpoint takes that one, because no timestamp may precede its parent's. The checkpoint
+  # is signed under the vault's current signer epoch.
   stamp=$(($(cast block latest --field timestamp --rpc-url "$rpc") * 1000))
   parent_stamp="$(stored_stamp "$parent_seq")"
   if ((parent_stamp > stamp)); then stamp="$parent_stamp"; fi
@@ -634,9 +660,10 @@ for attempt in 1 2 3 4 5 6 7 8; do
     || fail "the scenario's v3 digest is not the checkpoint store's"
   signature="$(cast wallet sign --no-hash --private-key "$mock_key" "$digest")"
   [[ "$signature" =~ ^0x[0-9a-f]{130}$ ]] || fail "no 65-byte signature for the false checkpoint"
-  # Its ML-DSA half, over `engine.hybrid.v1 ‖ digest` as the enclave signs it.
+  # This is the checkpoint's ML-DSA half. It is a signature over `engine.hybrid.v1 ‖ digest`, in the way that the enclave
+  # signs.
   pq_signature="$("$mock_pq_sign" "$digest")" || fail "no ML-DSA half for the false checkpoint"
-  # The store's ML-DSA check is real: the same checkpoint with a junk half is refused.
+  # The store's ML-DSA check is real. The store rejects the same checkpoint when its ML-DSA half is junk.
   why="$(post_reverts "$checkpoint" "$signature" 0x00)"
   if stale_parent "$why"; then
     echo "the vault's latest moved (attempt $attempt); reading it again"
@@ -645,8 +672,8 @@ for attempt in 1 2 3 4 5 6 7 8; do
   fi
   [[ "$why" == *"$(cast sig 'InvalidPqSignature()')"* || "$why" == *InvalidPqSignature* ]] \
     || fail "the checkpoint store did not refuse a junk ML-DSA half: ${why:-it took it}"
-  # cast exits zero on a mined receipt that reverted, so the receipt's status decides whether the post landed. The
-  # store's ML-DSA check costs about 1.6M gas.
+  # `cast` exits with status 0 for a mined receipt that reverted, so the receipt's status decides whether the post
+  # landed. The store's ML-DSA check costs about 1.6 million gas.
   out="$(cast send "$store" "postCheckpoint($checkpoint_type,bytes,bytes)" "$checkpoint" "$signature" "$pq_signature" \
     --gas-limit 3000000 --private-key "$thief_relayer_key" --rpc-url "$rpc" --json)" ||
     fail "the false post failed (cast's error is above)"
@@ -654,7 +681,8 @@ for attempt in 1 2 3 4 5 6 7 8; do
     received_ms="$(python3 -c 'import time; print(int(time.time() * 1000))')"
     break
   fi
-  # Only the node's own post landing between the read and the send (a stale parent) is retried.
+  # The script retries only when the node's own post landed between the read and the send, which leaves a stale
+  # parent.
   why="$(post_reverts "$checkpoint" "$signature" "$pq_signature")"
   stale_parent "$why" || fail "the false post reverted: ${why:-and replays without a revert}"
   echo "the false post reverted on a stale parent (attempt $attempt); reading the vault's latest again"
@@ -671,8 +699,9 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [[ -n "$paged" ]] || fail "the watcher raised no watch_root_mismatch within 30s of the false post"
-# The bound, on the chain: the page lands no later than the first block after the posting's block, plus the poll
-# interval. Block timestamps are whole seconds, so that block existed by the end of its timestamp's second.
+# This checks the bound against the chain. The page must come no later than the first block after the posting's block,
+# plus the poll interval. Block timestamps are whole seconds, so that block existed by the end of the second of its
+# timestamp.
 posted_block=$(($(jq -r .blockNumber <<<"$out")))
 posted_ts="$(cast block "$posted_block" --field timestamp --rpc-url "$rpc")"
 for _ in $(seq 1 50); do
@@ -681,7 +710,7 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 [[ "$next_ts" =~ ^[0-9]+$ ]] || fail "no block followed the posting's block $posted_block"
-# A chain stamping ahead of the wall clock would loosen the bound.
+# A chain whose timestamps are ahead of the wall clock would loosen the bound.
 ((posted_ts * 1000 <= received_ms + 1000)) || fail "block $posted_block's timestamp $posted_ts is ahead of the receipt at ${received_ms} ms"
 paged_ms="$(python3 -c 'import sys, datetime; print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00")).timestamp() * 1000))' "${paged%% *}")"
 deadline_ms=$(((next_ts + 1) * 1000 + watch_poll_ms))
@@ -725,19 +754,22 @@ grep -qF "$false_root" <<<"$paged" || fail "the restarted page does not name the
 echo "PASS: leg 4 (restart): the page names seq $false_seq and the posted root"
 
 step "Leg 5 (a late start): a watcher that starts after the node has stopped reads the bucket alone"
-# CI's prebuilt lane has no compiled lib tests, and `dev-scenario-tests` runs the same test on its cached build.
+# The prebuilt lane of CI has no compiled library tests, and the job `dev-scenario-tests` runs the same test on its
+# cached build.
 if [[ -n "${WATCH_SKIP_LATE:-}" ]]; then
   echo "SKIP: leg 5 (late start): WATCH_SKIP_LATE is set; scripts/dev-watch-late.sh runs it"
 else
-  # The in-process legs: a real sequencer uploads to the loopback bucket stand-in under a stand-in vault, a false
-  # checkpoint is posted, the node stops, and a watcher with nothing kept reads the bucket (scripts/dev-watch-late.sh).
+  # In the test, a real sequencer uploads to the loopback stand-in for the bucket under a stand-in vault, and a false
+  # checkpoint is posted. The node then stops, and a watcher with nothing kept reads the bucket
+  # (`scripts/dev-watch-late.sh`).
   "$root/scripts/dev-watch-late.sh" >"$work/late.log" 2>&1 || { tail -n 30 "$work/late.log" >&2; fail "the late-start test failed"; }
   grep -q '^PASS: a late watcher reads the bucket alone' "$work/late.log" || fail "the late-start test did not pass"
   echo "PASS: leg 5 (late start): $(grep '^PASS: a late watcher' "$work/late.log")"
 fi
 
 step "Leg 6 (proves and is paid): a watcher proves a forged checkpoint on chain and collects the struck member's bond"
-# CI's prebuilt lane has no compiled lib tests; `dev-daily-rotation` runs the same test beside the strike scenario.
+# The prebuilt lane of CI has no compiled library tests. The job `dev-daily-rotation` runs the same test beside the
+# strike scenario.
 if [[ -n "${WATCH_SKIP_PROVES:-}" ]]; then
   echo "SKIP: leg 6 (proves and is paid): WATCH_SKIP_PROVES is set; scripts/dev-watch-proves.sh runs it"
 else

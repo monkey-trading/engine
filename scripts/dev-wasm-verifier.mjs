@@ -1,9 +1,10 @@
-// The browser verifier's dev scenario harness, run by scripts/dev-wasm-verifier.sh: checks each
-// attestation fixture and each engine-wire vector with the WebAssembly package and with the
-// `engine` CLI, and fails unless every verdict and message matches and each ends as recorded. A
-// response and a connection's frames verify under the attested hybrid identity, its address and
-// ML-DSA-65 key, the frames each at its recorded arrival. A v2 vector, which names the history it
-// comes from, is checked as a client that asked for v2 checks it.
+// This file is the harness of the browser verifier's dev scenario, which `scripts/dev-wasm-verifier.sh` runs. It checks
+// each attestation fixture and each `engine-wire` vector with the WebAssembly package and with the `engine` CLI. It
+// fails unless every verdict and message matches, and unless each case ends as its fixture or vector records.
+//
+// A response and the frames of a connection verify under the attested hybrid identity, which is an address and an
+// ML-DSA-65 key. Each frame is checked at its recorded arrival. A v2 vector names the history that it comes from. The
+// harness checks such a vector in the way that a client that asked for v2 checks it.
 //
 // Usage: node dev-wasm-verifier.mjs <package-dir> <engine binary> <fixtures-dir> <vectors.json> <work-dir>
 
@@ -22,11 +23,12 @@ const failures = [];
 
 const text = (dir, name) => readFileSync(join(dir, name), 'utf8');
 
-// A verdict as both sides report it: `{ ok: <the CLI's success line> }` or `{ err: <message> }`.
+// Compares two verdicts. Each side reports a verdict as `{ ok: <the CLI's success line> }` or `{ err: <message> }`.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-// Runs the CLI. Its error is anyhow's report, `Error: a` then each cause; joined with ": " it
-// reads as the `{:#}` chain the package throws.
+// Runs the CLI and returns its verdict. The CLI's error is the report of the `anyhow` crate, which is `Error: a`
+// followed by each cause. This function joins the parts with ": ". The result reads in the same way as the `{:#}`
+// chain that the package throws.
 function cli(args) {
   const run = spawnSync(engine, args, { encoding: 'utf8' });
   if (run.status === 0) return { ok: run.stdout.trim().split('\n').pop() };
@@ -43,7 +45,7 @@ function wasmVerdict(run) {
   }
 }
 
-// Records a comparison; `expected` is whether the case must verify.
+// Records a comparison. The argument `expected` says whether the case must verify.
 function check(name, native, browser, expected) {
   compared += 1;
   const verified = 'ok' in browser;
@@ -74,8 +76,9 @@ for (const c of cases) {
     }
     return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ML-DSA key ${v.pqKeyId}, config ${v.configName}`;
   });
-  // The CLI takes one release: with several, the first it verifies against is the one to name.
-  // A case where the CLI refuses every release of several has no CLI message to compare.
+  // The CLI accepts one release. When a case lists several, the CLI runs once for each release, and the verdict to
+  // compare is the first that verifies. A case in which the CLI rejects every one of several releases has no CLI
+  // message to compare, so the harness records that as a failure.
   const runs = c.releases.map((release) =>
     cli(['verify-attestation', '--attestation', join(fixtures, c.attestation), '--release', join(fixtures, release),
       '--processor', processor, '--root', join(fixtures, root), '--collateral', join(fixtures, c.collateral)]));
@@ -87,7 +90,7 @@ for (const c of cases) {
   check(`attestation: ${c.name}`, native, verdict, c.verifies);
 }
 
-// 2. Signed answers, under the identity the attestation verified to.
+// 2. Signed answers, under the identity that the attestation verified.
 const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8'));
 if (attested !== vectors.signer.toLowerCase() || attestedPq !== vectors.pq_public_key) {
   failures.push(`the attested enclave ${attested} and its ML-DSA key are not the vectors' signer ${vectors.signer}`);
@@ -96,15 +99,16 @@ const bytes = (s) => new TextEncoder().encode(s);
 const answerArgs = (signer, v) =>
   ['--signer', signer, '--chain-id', String(v.chain_id), '--vault', v.vault, '--challenge', v.challenge];
 const unattested = '0x' + '11'.repeat(20);
-// An ML-DSA-65 key nothing signed with: 1,952 bytes of 0x5e, the attestation fixtures' stand-in.
+// An ML-DSA-65 key that nothing signed with. It is 1,952 bytes of 0x5e, the stand-in key of the attestation fixtures.
 const unattestedPq = Buffer.alloc(1952, 0x5e).toString('base64');
 
-// The history a v2 answer or frame names and its inner hash, as the CLI prints them.
+// Formats the history that a v2 answer or frame names, and its inner hash, in the way that the CLI prints them.
 const history = (h, inner) =>
   `signer epoch ${h.epoch}, turn ${h.turn} position ${h.position}, prefix ${h.prefix} at seq ${h.seq}, inner ${inner}`;
 const versionArgs = (v) => (v.head || v.path_and_query.includes('version=2') ? ['--answer-version', '2'] : []);
 
-// Checks response vector `v` under `signer` and the ML-DSA key `pq`, a v2 vector as a v2 client.
+// Checks the response vector `v` under the address `signer` and the ML-DSA key `pq`. A v2 vector is checked in the way
+// that a v2 client checks it.
 function response(name, v, signer, pq) {
   const dir = join(work, `response-${compared}`);
   mkdirSync(dir, { recursive: true });
@@ -134,13 +138,14 @@ function response(name, v, signer, pq) {
   check(name, native, browser, signer === attested && pq === attestedPq && v.error === null);
 }
 
-// Checks connection vector `v` under `signer` and the ML-DSA key `pq`, each frame at its recorded arrival from a
-// server of the vector's heartbeat interval.
+// Checks the connection vector `v` under the address `signer` and the ML-DSA key `pq`. Each frame is checked at its
+// recorded arrival, as if the server had the vector's heartbeat interval.
 function connection(name, v, signer, pq) {
   const dir = join(work, `connection-${compared}`);
   mkdirSync(dir, { recursive: true });
   const lines = v.frames.map((frame) => JSON.stringify(frame));
-  // A bare chain point, as the server's trusted time halts, follows the frames on its own line.
+  // A bare chain point follows the frames on a line of its own. The server sends such a point when its trusted time
+  // halts.
   const point = v.point ? [JSON.stringify(v.point)] : [];
   const arrivals = v.point ? [...v.arrivals, v.point_arrival] : v.arrivals;
   writeFileSync(join(dir, 'frames'), [...lines, ...point].join('\n') + '\n');
@@ -192,7 +197,8 @@ connection('connection: an unattested ML-DSA key', valid(vectors.connections), a
 response('v2 response: an unattested signer', valid(vectors.responses_v2), unattested, attestedPq);
 connection('v2 connection: an unattested ML-DSA key', valid(vectors.connections_v2), attested, unattestedPq);
 
-// 3. The development entry point reads a mock attestation and says so; nothing else reads through it.
+// 3. The development entry point reads a mock attestation and says that it is a mock. The entry point reads nothing
+// else.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));
 if (!mock.ok?.mock || mock.ok.enclaveAddress !== attested || mock.ok.pqPublicKey !== attestedPq
   || mock.ok.releaseName !== undefined) {

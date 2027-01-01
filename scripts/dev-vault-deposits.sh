@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# Dev scenario for vault deposits, on a local Anvil chain with a node on config/anvil.toml:
-#   1. start Anvil and deploy a mock USDC and the vault;
-#   2. run a node with custody.provider = "evm" against them, after a first boot that never gets
-#      trusted time records no custody progress before the log's first command;
-#   3. deposit as a trader, for the trader from another account, and as the house, restart the
-#      node mid-way (once with a forged forward host cursor), and deposit again;
-#   4. reorg a deposit away before it is final, then include the same transaction again.
-# Passes when every deposit is credited once, only after the configured confirmations, house NAV
-# equals the house deposits, and the node's log replays.
+# This script is the dev scenario of vault deposits. It runs a node on `config/anvil.toml` against a local Anvil chain
+# and checks that the node credits each deposit exactly once.
 #
-# Needs anvil, forge, cast, curl, jq, and python3, and the contract dependencies
-# (`forge soldeer install` in contracts/). ANVIL_PORT, API_PORT, and METRICS_PORT override 8545,
-# 8080, and 9464. RPC_A_PORT, RPC_B_PORT and RPC_C_PORT override the local proxy ports
-# 18545, 18546 and 18547. ALERT_CLEAR_SECONDS (5) bounds how long a provider Warning may stay open.
-# RPC_QUORUM_SCENARIO=1 also exercises lies, outages and recovery.
+# The scenario runs these steps:
+#   1. It starts Anvil and deploys a mock USDC and the vault.
+#   2. It starts a node with `custody.provider = "evm"` against them. Before that, it starts a node that never gets
+#      trusted time. That first boot must record no custody progress before the log's first command.
+#   3. It deposits as a trader, deposits for the trader from another account, and deposits as the house. It
+#      restarts the node part of the way through, once with a forged forward host cursor, and deposits again.
+#   4. It reorganises a deposit away before the deposit is final, and then includes the same transaction again.
+#
+# The script passes when every deposit is credited once, and only after the configured confirmations. It also checks
+# that the house's NAV equals the house deposits and that the node's log replays.
+#
+# Other scenarios run this script with an extra variable set. `RPC_QUORUM_SCENARIO=1` also tests lying providers,
+# provider outages and recovery. `ACCESS_ENFORCEMENT_SCENARIO=1` and `QUOTES_SCENARIO=1` source the case files
+# `dev-access-cases.sh` and `dev-quotes-cases.sh`. `DEPOSIT_FINALITY_SCENARIO=1` runs only the finality test, which
+# is the scenario of `dev-deposit-finality.sh`.
+#
+# The script needs anvil, forge, cast, curl, jq and python3, and the contract dependencies (`forge soldeer install` in
+# contracts/). The variables ANVIL_PORT, API_PORT and METRICS_PORT replace the default ports 8545, 8080 and 9464. The
+# variables RPC_A_PORT, RPC_B_PORT and RPC_C_PORT replace the ports of the local proxies, which are 18545, 18546 and
+# 18547. ALERT_CLEAR_SECONDS, which is 5 by default, limits how long a provider Warning may stay open.
+# TIME_CLEAR_SECONDS, which is 30 by default, limits how long a `trusted_time_no_sample` Warning may stay open. The
+# script does not test withdrawals that pay out, which `dev-withdrawals.sh` tests.
 set -euo pipefail
 
-# A closed local port stands in for the required Critical route; the quorum scenario checks
-# alert emission in the node log. The alert-routing scenario tests delivery separately.
+# The node requires a route for Critical alerts. A closed local port stands in for it. The quorum scenario checks
+# that the node emits alerts by reading the node log. The alert-routing scenario tests delivery separately.
 export ENGINE_ALERTS_CRITICAL_URL="http://127.0.0.1:9/alerts"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,9 +36,9 @@ anvil_port="${ANVIL_PORT:-8545}"
 api_port="${API_PORT:-8080}"
 metrics_port="${METRICS_PORT:-9464}"
 rpc="http://127.0.0.1:$anvil_port"
-# The node serves its API over TLS with a key it generates at startup, so curl skips verification.
+# The node serves its API over TLS with a key that it generates at startup, so curl does not verify the certificate.
 api="https://127.0.0.1:$api_port"
-# Anvil's default test mnemonic: account 0 deploys, 1 trades, 2 funds the house.
+# Anvil's default test mnemonic. Account 0 deploys the contracts, account 1 trades, and account 2 funds the house.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 deployer_key="$(key 0)"
@@ -44,13 +54,15 @@ rpc_a_port="${RPC_A_PORT:-18545}"
 rpc_b_port="${RPC_B_PORT:-18546}"
 rpc_c_port="${RPC_C_PORT:-18547}"
 
-# Fails on an alert in the node log that is not in $1 (a `|` list), except a Warning a retry clears
-# (an RPC provider or deposit read that has not caught up): that one is tolerated and logged when it
-# resolves within ALERT_CLEAR_SECONDS, and fails when it persists past it or never resolves. A wrong
-# outcome fails the scenario's own checks regardless. $2 names the phase for the message.
+# Fails when the node log holds an alert that is not in `$1`, a list whose names are separated by `|`. One kind of
+# alert is excepted: a Warning that a retry clears, such as an RPC provider or a deposit read that has not caught up.
+# The function tolerates such a Warning and logs it when it resolves within ALERT_CLEAR_SECONDS. It fails when the
+# Warning lasts longer or never resolves. A wrong outcome fails the scenario's own checks in any case. `$2` names
+# the phase for the failure message.
 alert_clear_seconds="${ALERT_CLEAR_SECONDS:-5}"
-# A missed public Roughtime round warns `trusted_time_no_sample` until the next round (the config's
-# 10 s interval plus its 15 s query timeout); the sequencer halts only past a 60 s grace.
+# A missed public Roughtime round raises the Warning `trusted_time_no_sample` until the next round. The next round
+# comes after the config's interval of 10 s plus its query timeout of 15 s. The sequencer halts only after a grace
+# period of 60 s.
 time_clear_seconds="${TIME_CLEAR_SECONDS:-30}"
 audit_alerts() {
   local out status=0 deadline=$((SECONDS + time_clear_seconds + 2))
@@ -58,7 +70,8 @@ audit_alerts() {
     out="$(python3 -I "$root/scripts/dev-alert-audit.py" audit "$work/node.log" --allow "$1" \
       --transient 'custody_rpc_provider_failed|custody_rpc_provider_disagreed|custody_rpc_failed|custody_chain_unsettled|trusted_time_no_sample='"$time_clear_seconds" \
       --window "$alert_clear_seconds")" && status=0 || status=$?
-    # Young and still open: give it the rest of its window to clear.
+    # Status 2 means that a transient alert is open but younger than its window. Wait for the rest of the window, in
+    # case the alert clears.
     if [[ "$status" == 2 && "$SECONDS" -lt "$deadline" ]]; then sleep 1; continue; fi
     break
   done
@@ -90,7 +103,7 @@ fail() {
   exit 1
 }
 
-# Polls `$1` (a shell function name) until it prints `$2`, for up to 20 seconds.
+# Calls the shell function `$1` until it prints `$2`, for up to 20 seconds, and fails if it does not.
 wait_for() {
   local got=""
   for _ in $(seq 1 100); do
@@ -101,7 +114,7 @@ wait_for() {
   fail "$1: expected $2, got $got"
 }
 
-# Waits long enough for several watcher polls, then checks `$1` still prints `$2`.
+# Waits long enough for several watcher polls, then checks that the shell function `$1` still prints `$2`.
 stays() {
   sleep 1.5
   local got
@@ -127,20 +140,22 @@ log_commands() {
   echo "$n"
 }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
-# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+# A mined receipt makes `cast send` exit with status 0 whether the call took effect or reverted. The script therefore
+# checks the receipt's status.
 send() {
   local out
   out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
   [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "cast send $1 $2 reverted in $(jq -r .transactionHash <<<"$out")"
 }
-# Publishes the signed transaction `$1` and checks it took effect, as `send` does.
+# Publishes the signed transaction `$1` and checks that it took effect, in the same way as `send`.
 publish() {
   local out
   out="$(cast publish "$1" --rpc-url "$rpc")" || fail "cast publish failed"
   [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || fail "a published transaction reverted in $(jq -r .transactionHash <<<"$out")"
 }
 
-# Starts the node on config `$1` (default the scenario's), logging to `$2` (default node.log).
+# Starts the node with the config `$1`, which is the scenario's config by default. The node logs to the file `$2`,
+# which is node.log by default.
 start_node() {
   curl -sk "$api/v1/health" >/dev/null 2>&1 && fail "port $api_port already serves an API"
   "$engine" run --config "${1:-$work/anvil.toml}" >>"${2:-$work/node.log}" 2>&1 &
@@ -162,12 +177,13 @@ stop_node() {
 step "The alert audit tolerates a quick-clearing provider warning and fails a persisting one"
 python3 -I "$root/scripts/dev-alert-audit.py" selftest
 
-# Built first, so a slow build cannot leave the chain's head stale by the time the node starts.
+# The build comes first, so that a slow build cannot leave the chain's head stale by the time the node starts.
 step "Build the node"
 cargo build -q --locked -p engine-node --manifest-path "$root/Cargo.toml"
 source "$root/scripts/dev-access-fixture.sh"
 build_access_tools
-# Wherever Cargo put it: `CARGO_TARGET_DIR` or `build.target-dir` may move the target directory.
+# The target directory may not be the default one, because `CARGO_TARGET_DIR` or `build.target-dir` can move it.
+# This command finds the directory that Cargo used.
 engine="$(cargo metadata --format-version 1 --no-deps --manifest-path "$root/Cargo.toml" | jq -r .target_directory)/debug/engine"
 
 step "Start Anvil; with one slot per epoch its safe block trails the head by one"
@@ -184,26 +200,29 @@ done
 
 step "Deploy the mock USDC, the ML-DSA-65 stack, the vault and the MONKEY minter"
 cd "$root/contracts"
-# `--constructor-args` takes every argument after it, so the contract and its arguments go last.
+# `--constructor-args` takes every argument after it, so the contract comes first and its arguments come last.
 create() { forge create --rpc-url "$rpc" --private-key "$deployer_key" --broadcast --json "$@" | jq -r '.deployedTo'; }
 usdc="$(create test/mocks/MockUSDC.sol:MockUSDC)"
-# A separate local deployer preserves the token, vault and minter addresses at account 0's nonces 0 to 2.
+# The timelock is deployed from account 2, not account 0. Account 0's nonces 0 to 2 therefore stay for the token, the
+# vault and the minter, whose addresses `config/anvil.toml` names.
 governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadcast --json \
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[$trader]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
-# So does the ML-DSA stack's, account 6, which also deploys the exit verifier's blueprint.
+# The ML-DSA-65 stack and the exit verifier's blueprint are also deployed from a separate account, account 6, for
+# the same reason.
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
-# The guardian is the timelock's proposer, as the deployment's multisig is. The exit period, claim
-# window and deposit staleness are thirty days each, past anything this waits for. The trader stands in
-# for the signer, whose checkpoints this config posts none of, under the placeholder PQ key id.
-# The blueprint the vault creates its exit verifier from.
+# The vault's guardian is the trader, who is also the timelock's proposer, in the same way as the deployment's
+# multisig. The exit period, the claim window and the deposit staleness are thirty days each, which is longer than
+# anything that this scenario waits for. The trader stands in for the signer, under the placeholder PQ key id. This
+# config posts no checkpoints, so the signer never signs. The vault creates its exit verifier from the blueprint
+# that the previous command deployed.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" "$exit_verifier_blueprint" \
   "$governance" "$trader" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
-# The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
-# development values, not approved production parameters.
+# The MONKEY period budget is 1 MONKEY. The emission schedule starts at the chain's current time. Both are
+# development values, not production parameters.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 
@@ -230,7 +249,8 @@ for port in "$rpc_a_port" "$rpc_b_port" "$rpc_c_port"; do
 done
 
 step "A first boot without trusted time records no custody progress"
-# Rewrite original config tokens once so destination ports cannot cascade into later matches.
+# The script replaces each token of the original config in a single pass. A replaced port therefore cannot match a
+# later replacement.
 python3 - "$root/config/anvil.toml" "$work" "$rpc_a_port" "$rpc_b_port" "$rpc_c_port" "$api_port" "$metrics_port" >"$work/anvil.toml" <<'PY_CONFIG'
 import re
 import sys
@@ -259,9 +279,9 @@ if [[ "${DEPOSIT_FINALITY_SCENARIO:-0}" == "1" ]]; then
 fi
 start_access_fixture
 write_access_config "$work/anvil.toml"
-# Every Roughtime server points at a closed local port, so no sample arrives and nothing is
-# sequenced. The watcher may read the chain, but it cannot persist finalised progress or unlock
-# principal outside the log. That boot's time alerts are expected and logged apart from node.log.
+# Every Roughtime server in this config points at a closed local port, so no sample arrives and the node sequences
+# nothing. The watcher may read the chain. It cannot store finalised progress or unlock principal outside the log.
+# The time alerts of this boot are expected, and they go to a separate log file, not node.log.
 sed -E 's#^address = ".*"#address = "127.0.0.1:9"#' "$work/anvil.toml" >"$work/anvil-no-time.toml"
 start_node "$work/anvil-no-time.toml" "$work/node-no-time.log"
 stays log_commands 0
@@ -339,7 +359,7 @@ stays trader_balance 1300
 step "A deposit reorged away before it is final is never credited"
 snapshot="$(cast rpc evm_snapshot --rpc-url "$rpc" | tr -d '"')"
 nonce="$(cast nonce "$trader" --rpc-url "$rpc")"
-# A deposit takes about 220,000 gas, with the vault's deposit counter, so the limit leaves room.
+# A deposit takes about 220,000 gas, including the vault's deposit counter, so the limit of 400,000 leaves room.
 raw="$(cast mktx "$vault" "deposit(uint256)" $((77 * usdc_units)) --private-key "$trader_key" --nonce "$nonce" \
   --gas-limit 400000 --rpc-url "$rpc")"
 publish "$raw"
@@ -356,8 +376,9 @@ wait_for trader_balance 1377
 mine 3
 stays trader_balance 1377
 
-# Ordinary deposits, restarts, rescans and reorgs must remain free of alerts in both modes, but an
-# RPC provider may warn briefly (not yet at the common final block) and clear: see audit_alerts.
+# Ordinary deposits, restarts, rescans and reorganisations must raise no alerts in either mode. An RPC provider may
+# still raise a Warning for a short time, for example when it has not yet reached the common final block, and then
+# clear it. The function `audit_alerts` tolerates that case.
 audit_alerts "" "before fault injection"
 expected_deposits=5
 if [[ "${RPC_QUORUM_SCENARIO:-0}" == "1" ]]; then
@@ -406,20 +427,21 @@ fi
 
 step "The log holds one ingress record per deposit and replays"
 stop_node
-# Genesis's zero house capital credit marks genesis done; every other credit is a vault deposit.
+# The genesis credit of zero house capital marks genesis as done. Every other credit is a vault deposit.
 deposits="$(jq -c 'select(.entry == "command" and ((.cmd.type == "custody_deposit" and .cmd.action == "credit") or .cmd.type == "access_custody_deposit"))' "$work"/log/[0-9]*.jsonl | wc -l | tr -d ' ')"
 [[ "$deposits" == "$expected_deposits" ]] || fail "expected $expected_deposits deposit commands in the log, found $deposits"
-# Read the whole verdict first: an early `grep -q` exit would break the replay's pipe.
+# The script reads the whole verdict into a file first, because `grep -q` would exit early and break the replay's pipe.
 "$engine" replay --log "$work/log" >"$work/replay.out" || fail "the log does not replay"
 grep -q '^verified' "$work/replay.out" || fail "the log does not replay"
-# Unit by unit, as a replay dispute dissects each command: the frontier advances, reorganisations and repayments a
-# receipt, move or kept deposit a unit, to the events, digests and roots the log holds.
+# This replays unit by unit, in the way that a replay dispute dissects each command. A frontier advance, a
+# reorganisation and a repayment each process one receipt, move or kept deposit in each unit. The replay must reach
+# the events, digests and roots that the log holds.
 "$engine" replay --log "$work/log" --micro-steps >"$work/micro-steps.out" || fail "the log does not replay unit by unit"
 grep -q '^micro-steps verified' "$work/micro-steps.out" || fail "the log does not replay unit by unit"
-# Restarts, the rescan, and the reorg are all expected: none of them may raise an alert.
+# The restarts, the rescan and the reorganisation are all expected, so none of them may raise an alert.
 if [[ "${RPC_QUORUM_SCENARIO:-0}" == "1" || "${ACCESS_ENFORCEMENT_SCENARIO:-0}" == "1" ]]; then
   allowed_alerts='custody_rpc_provider_failed|custody_rpc_provider_disagreed|custody_rpc_quorum_lost|custody_rpc_failed'
-  # The access cases hold deposits and take the source down, so retries may fail during the outage.
+  # The access cases hold deposits and take the screening source down, so retries may fail during the outage.
   [[ "${ACCESS_ENFORCEMENT_SCENARIO:-0}" == "1" ]] && allowed_alerts="$allowed_alerts|access_deposit_held|access_source_failed|access_deposit_retry_failed"
   audit_alerts "$allowed_alerts" "in the fault phase"
 else

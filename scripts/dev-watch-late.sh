@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# The watcher's late start, which `scripts/dev-watch.sh` runs after its Anvil legs: a dev node uploads its ranges and
-# checkpoint tails to a loopback stand-in for the archive's bucket while a stand-in vault takes its checkpoints; a
-# false checkpoint is posted, the vault accepts it and the node stops; a watcher started with nothing kept reads the
-# bucket alone, through the newest checkpoint of the node's that it holds, matches it, and finds the false checkpoint
-# names commands nobody serves, which is `watch_log_missing`.
-# Passes with `PASS: a late watcher reads the bucket alone ...`.
+# This script is the late-start leg of the watcher scenario. `scripts/dev-watch.sh` runs it after its Anvil legs. It
+# runs one `engine-node` library test on an in-process stand-in for the archive's bucket.
+#
+# In the test, a dev node uploads its ranges and the tails of its checkpoints to a loopback stand-in for the bucket.
+# A stand-in vault takes the node's checkpoints. The test posts a false checkpoint, the vault accepts it, and the node
+# stops. A watcher then starts with nothing kept and reads the bucket alone. The watcher reads through the newest
+# checkpoint of the node that the bucket holds, and it matches that checkpoint. The false checkpoint covers commands
+# that nobody serves, so the watcher raises `watch_log_missing`.
+#
+# The script ends with `PASS: a late watcher reads the bucket alone ...`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=watch::tests::late::dev_scenario_watch_late_start

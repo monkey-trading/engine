@@ -1,19 +1,33 @@
 #!/usr/bin/env bash
-# Runs the sub-accounts scenarios. First, on a dev node on deterministic time, through the signed API: an owner's
-# main account and two sub-accounts each count volume toward one tier that every account reads, each sub-account
-# rests orders up to that tier's limit on its own, one sub-account's toxic fills move the owner's one score and
-# every account's add-on, a MONKEY period allocates the losses of two accounts to the owner alone, and a bust
-# sub-account's write-off is the owner's emission debt; the log replays and a restart recovers it. Then, on Anvil,
-# a real node with its TLS API and the deployed vault, SubAccountFactory and MonkeyMinter: an owner opens two
-# sub-accounts at the addresses the factory derives, funds the first by a deposit to its address and the second
-# by a transfer from its main account, and trades in both until the first is closed out while the second keeps its
-# position; a withdrawal signed for a sub-account is refused; the owner alone is entitled to the MONKEY the first's
-# loss earns and claims it from the minter; then the node stops, the exit starts against its last checkpoint once that
-# is past its window, the second sub-account's claim is paid to its address, and the clone anyone deploys there sweeps
-# it to the owner. The node's config pins the code the factory and its implementation run: a start pinning other code
-# is refused, before the first start with nothing written and after the last with the log unchanged.
-# Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds. The Anvil
-# scenario waits out a ten-minute MONKEY period in real time.
+# This script runs the two dev scenarios of sub-accounts. Each scenario is an `engine-node` library test.
+#
+# The first scenario runs on a dev node on deterministic time and uses the signed API. An owner has a main account and
+# two sub-accounts, and the scenario checks the following results:
+#   - The three accounts count volume toward one tier, and every account reads that tier.
+#   - Each sub-account rests orders up to that tier's limit on its own.
+#   - One sub-account's toxic fills change the owner's single score and every account's add-on.
+#   - A MONKEY period allocates the losses of two accounts to the owner alone.
+#   - The write-off of a bankrupt sub-account is the owner's emission debt.
+#   - The log replays, and a restart recovers the state.
+#
+# The second scenario runs a real node with its TLS API on Anvil, with the vault, `SubAccountFactory` and
+# `MonkeyMinter` deployed. The scenario runs these steps in order:
+#   1. An owner opens two sub-accounts at the addresses that the factory derives.
+#   2. The owner funds the first sub-account by a deposit to its address, and funds the second by a transfer from the
+#      main account.
+#   3. The owner trades in both sub-accounts until the first is closed out while the second keeps its position.
+#   4. A withdrawal signed for a sub-account is rejected.
+#   5. Only the owner is entitled to the MONKEY that the first sub-account's loss earns. The owner claims it from the
+#      minter.
+#   6. The node stops, and the exit starts against the last checkpoint that the vault holds. The exit pays the second
+#      sub-account's claim to its address. A clone that anyone deploys at that address then sweeps the claim to the
+#      owner.
+#
+# The node's config pins the code that the factory and its implementation run. A start that pins other code is rejected.
+# Such a start writes nothing when it is the first start, and leaves the log unchanged when it follows the last start.
+#
+# The script needs Cargo, Forge, Anvil and the pinned Soldeer dependencies. It uses no external server and no real
+# funds. The second scenario waits for a ten-minute MONKEY period to pass in real time.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,7 +61,7 @@ if ! cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib
   sequencer::withdrawal_scenario::dev_scenario_sub_accounts_and_the_exit -- \
   --ignored --exact --nocapture --test-threads=1 >"$SCENARIO_LOG_DIR/scenario.log" 2>&1; then
   grep -n -m 1 -A 16 -E 'panicked at|Error:|error:' "$SCENARIO_LOG_DIR/scenario.log" >&2 || true
-  # A node child's own failure is only in its log, which a CI runner discards.
+  # The failure of a child node process appears only in that process's log, which a CI runner discards.
   for child in "$SCENARIO_LOG_DIR"/*/node.log; do
     [[ -f "$child" ]] || continue
     echo "--- last lines of $child" >&2

@@ -1,28 +1,42 @@
 #!/usr/bin/env bash
-# The browser verifier's dev scenario: build the WebAssembly package (or take one already built),
-# write the attestation fixtures for the hybrid identity engine-wire's vectors are signed by, its
-# address and ML-DSA-65 key, and check every fixture and vector with both the package under Node and
-# the `engine` CLI:
-#   1. the test-signed report verifies and names its release and ML-DSA key, also from a list that
-#      starts with the previous release; a v1 bundle of the address alone, a v2 bundle served without
-#      its ML-DSA key or with another, a mock quote, a version 2 report,
-#      an unlisted configuration hash, an altered
-#      measurement, a corrupted report signature, a CPU model the release does not list, a CPUID
-#      outside its VCEK's product line, a VCEK or an intermediate naming another product, a TCB
-#      below its model's minimum, a release without Secure TSC, a revoked intermediate, a VCEK for
-#      another chip, a stale or not yet valid revocation list, and a release list that does not
-#      admit the quote fail;
-#   2. the verified identity is the vectors' signer: each signed response, under both signatures,
-#      and stream connection ends as its vector records, so a response whose ML-DSA signature is
-#      stripped, altered, swapped from another response or another key's fails, and answers from any
-#      other key, an unattested signer or ML-DSA key, fail;
-#   3. a mock attestation reads only through the development entry point, which says it is a mock.
-# Every verdict and message must match the CLI's. Passes with
-# `PASS: wasm and native verdicts match on N fixtures`.
+# This script is the dev scenario of the browser verifier. It checks that the WebAssembly package and the `engine`
+# CLI reach the same verdict, with the same message, on every attestation fixture and every `engine-wire` vector.
 #
-# Needs Cargo with the wasm32-unknown-unknown target, wasm-bindgen-cli at the version
-# scripts/build-wasm-verifier.sh pins, and Node 18 or later; no hardware, vendor account, or
-# network.
+# The script builds the WebAssembly package, or uses a package that is already built. It then writes the attestation
+# fixtures for the hybrid identity that signs the `engine-wire` vectors. That identity is an address and an ML-DSA-65
+# key. The script checks every fixture and vector with the package under Node and with the CLI. Its checks are:
+#   1. The test-signed report verifies, and the verdict names its release and ML-DSA key. The report also verifies
+#      against a list of releases that starts with the previous release. Reports of version 5 and version 6 verify.
+#      These cases must fail:
+#        - a v1 bundle that holds the address alone;
+#        - a v2 bundle served without its ML-DSA key, and one served with another key;
+#        - a mock quote;
+#        - a report of version 2 or version 7;
+#        - a report from a family 1Ah CPU, and a report signed with a VLEK;
+#        - an unlisted configuration hash;
+#        - an altered measurement;
+#        - a corrupted report signature;
+#        - a CPU model that the release does not list;
+#        - a CPUID outside the product line of its VCEK;
+#        - a VCEK or an intermediate that names another product;
+#        - a TCB below the minimum of its model;
+#        - a release without Secure TSC;
+#        - a revoked intermediate;
+#        - a VCEK for another chip;
+#        - a revocation list that is stale or not yet valid;
+#        - a list of releases that does not admit the quote.
+#   2. The verified identity is the signer of the vectors. Each signed response and each stream connection, under
+#      both signatures, ends as its vector records. A response fails when its ML-DSA signature is stripped, altered,
+#      or swapped from another response or from another key. Answers from any other key fail, and so do answers from
+#      an unattested signer or an unattested ML-DSA key.
+#   3. A mock attestation reads only through the development entry point, which says that it is a mock.
+#
+# Every verdict and message of the package must match the CLI's. The script ends with
+# `PASS: wasm and native verdicts match on N fixtures`. It does not build or test the production package, which
+# `scripts/build-wasm-verifier.sh` builds.
+#
+# The script needs Cargo with the wasm32-unknown-unknown target, wasm-bindgen-cli at the version that
+# `scripts/build-wasm-verifier.sh` pins, and Node 18 or later. It needs no hardware, no vendor account and no network.
 #
 # Usage: scripts/dev-wasm-verifier.sh [package-dir]
 set -euo pipefail

@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Request and order limits, from protocol V66, on a dev node through the signed order route and the
-# account read, on deterministic time with isolated temporary state: a fresh wallet rests 25 orders
-# and the 26th is refused naming tier 0; its next request and ten signed orders after it get 429
-# naming tier 0's 2 requests a second; a wallet that has reached tier 2 sends the same requests and
-# has them accepted, and rests 30 orders; thirty days on its tier falls, its 30 orders stay and a new
-# one is refused at tier 0's 25; the public log replays to the same state, and a restart recovers it.
-# The node's tier table is dev's with the production genesis's limits and thresholds a few fills
-# reach in a day.
+# This script is the dev scenario of the request and order limits of volume tiers, which apply in protocol version `V66`
+# and later. It runs one `engine-node` library test on a dev node, through the signed order route and the account
+# read, on deterministic time and with isolated temporary state.
+#
+# The node's tier table is the dev table with the limits of the production genesis. Its thresholds are low enough
+# that a few fills reach them in a day. The test checks these results:
+#   1. A fresh wallet rests 25 orders, and the 26th order is rejected with a reason that names tier 0.
+#   2. The wallet's next request, and the ten signed orders after it, get a 429 answer that names tier 0's rate of
+#      2 requests a second.
+#   3. A wallet that has reached tier 2 sends the same requests, and they are accepted. The wallet rests 30 orders.
+#   4. Thirty days later the second wallet's tier falls. Its 30 orders stay, and a new order is rejected at tier 0's
+#      limit of 25.
+#   5. The public log replays to the same state, and a restart recovers that state.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::tier_limits::dev_scenario_a_tiers_limits_cap_resting_orders_and_requests
