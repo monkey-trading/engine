@@ -17,7 +17,7 @@ The flow is built as follows:
   when either leg is closed out.
 - Every fill pays the market's size spread through its position-notional bands, on the slice that it opens or closes.
   This is the rule in protocol version `V52` and later.
-- A position is closed out once its equity falls below half its margin, as `closeout_buffer` computes. It loses at most
+- A position is closed out once its equity falls below half its margin, at the level that `closeout_buffer` sets. It loses at most
   its balance. A winning close pays the profit fee at its hold.
 
 Each close's realised loss to the house is the client's realised profit and loss at the spread-adjusted fill prices,
@@ -118,7 +118,7 @@ def count_sizes(bounds: np.ndarray, shares: np.ndarray, margin_tiers: list) -> S
 
 @dataclass
 class Closes:
-    """The realised loss to the house in each bin, with related quantities that the fields describe."""
+    """The realised loss to the house in each bin. The fields also hold the open exposure and quantity, and the bad debt."""
 
     net: np.ndarray
     gross: np.ndarray
@@ -144,7 +144,8 @@ def closeout_buffer(balance: np.ndarray, notional: np.ndarray, mf: MarketFlow) -
 
     The move is a share of the notional, and it is measured before the spread. When `closeout_tiers` is set, the
     close-out level is half of the requirement on the market's own bands, and the buffer is the balance less that level.
-    When `closeout_tiers` is `None`, the buffer is half of the balance."""
+    For a discounted account whose balance is its discounted margin, the buffer is smaller than half of the balance. When
+    `closeout_tiers` is `None`, the buffer is half of the balance."""
     if mf.closeout_tiers is None:
         return CLOSEOUT_SHARE * balance / notional
     return (balance - CLOSEOUT_SHARE * margin_for(notional, mf.closeout_tiers)) / notional

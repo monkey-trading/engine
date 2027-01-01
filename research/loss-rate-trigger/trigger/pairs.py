@@ -12,9 +12,9 @@ each fill, and `c` the cost of the opening fills. The payoff is:
     payoff = (1 - f) * (J - s) - min(J + s, m) - c
 
 The `owner_unprice` stage of `research/spread-calibration` ran the rule at the calibrated first tiers, with the measure
-in `calib/unprice.py`. Each fill paid its market's first tier `s1`, and the pair was split across accounts that each stayed within
-their first band. It used tier 3's fee of 8% and $50M on each side. It opened a pair before each spell, at the stress
-level of that time.
+in `calib/unprice.py`. Each fill paid its market's first tier `s1`, and the pair was split across accounts that each
+stayed within their first band. The stage used tier 3's fee of 8%, among other fees, and $50M on each side. It opened a
+pair before each spell, at the stress level of that time.
 
 This module differs in three ways. First, every fill pays the engine's spread at its stress level, which is
 `min_spread + multiplier * s1` (`crates/core/src/execution/mod.rs`). The spread-calibration study added only the level's

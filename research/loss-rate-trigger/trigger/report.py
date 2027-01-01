@@ -40,7 +40,7 @@ def criterion(results: Path) -> dict:
     """Returns the launch criterion at the 10-second curve, and writes it to `criterion.json` in `results`.
 
     The criterion holds each attack class's take a day, counted as the spread-calibration study counts it. It holds the
-    honest share on the income model of that study at that curve. It also holds what the classes that the trigger can
+    honest share on that study's corrected income model at that curve. It also holds what the classes that the trigger can
     see may take in house loss before the criterion fails."""
     spread = inputs.SPREAD / "results"
     latency = json.loads((spread / "owner_latency.json").read_text())["curves"][CURVE]

@@ -377,7 +377,7 @@ def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, 
             loss = {"marked": sp.payoff, "bad_debt": sp.bad_debt, "realised": -pairs.MARGIN}[measure] * pairs.NOTIONAL
             if stop_bin < n:
                 attack[stop_bin] += loss
-                if stop_bin == b:  # The spell ends in this bin, and the reading has already added the bin's attack loss, so this loss is added directly.
+                if stop_bin == b:  # The spell ends in this bin. The reading added this bin's attack loss before this spell's loss was recorded, so it is added directly.
                     reading += loss
                     level(b)
             spells.append({"market": m, "bin": b, "payoff": sp.payoff, "raised": forced is not None})
@@ -482,9 +482,7 @@ def stage_stress(args):
     finally:
         pairs.LEVELS = levels
     # The levers outside the trigger apply to pairs opened ahead. One lever is a margin of 2% on BTC-USD and ETH-USD, which
-    # is the alternative to the margin of 1%. The other lever is unpriced spells that are cut short, which the
-    # spread-calibration study proposes.
-
+    # is the alternative to the margin of 1%. The other lever is unpriced spells that are cut short, to 60 or 30 seconds.
     for key, margin, spell_s in (("2% margin", 0.02, pairs.SPELL_S), ("spells of at most 60 s", pairs.MARGIN, 60.0),
                                  ("spells of at most 30 s", pairs.MARGIN, 30.0)):
         saved = (pairs.MARGIN, pairs.SPELL_S)

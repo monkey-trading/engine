@@ -29,7 +29,7 @@ def raised(reading: np.ndarray, threshold: float, cooldown_bins: int) -> np.ndar
     """Returns whether the level is raised at each bin.
 
     The level is raised from the first bin at which the reading meets `threshold`. It stays raised until the first bin,
-    at least `cooldown_bins` later, at which the reading no longer meets the threshold."""
+    at least `cooldown_bins` later, at which the reading is below the threshold."""
     n = len(reading)
     above = reading >= threshold
     idx = np.arange(n)
