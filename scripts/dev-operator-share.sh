@@ -4,8 +4,8 @@
 # The scenario checks the following:
 #
 # 1. The operator registry elects a candidate, and the custody watcher mirrors the election into the sequencer.
-# 2. A client's losses put the house above the liquidity floor. The close of an epoch credits the candidate a fifth of the
-#    distribution and credits the stakers the rest.
+# 2. A client's losses put the house above the liquidity floor. The close of an epoch credits the candidate a fifth
+#    and credits the stakers the rest.
 # 3. The candidate and a staker each claim through the vault, against the posted root.
 # 4. An epoch below the floor pays neither of them.
 # 5. The candidate's unclaimed leaf registers and pays through the vault's exit, from the stopped node's public log.

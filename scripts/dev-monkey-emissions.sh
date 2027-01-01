@@ -3,8 +3,8 @@
 #
 # The scenario checks the following:
 # - Fixed ten-minute budgets are allocated pro rata.
-# - A period with no activity is cancelled.
-# - A restart across the finalisation of a period loses nothing.
+# - A period with no losses is cancelled, and no one is credited for it.
+# - After a restart past the end of a period, the first command finalises that period.
 # - The first halving takes place.
 # - Claims mint each entitlement once.
 # - A proof is rejected until the challenge window of its checkpoint has passed, and is claimed after two later

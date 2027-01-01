@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the pre-open window scenario, which covers protocol version `V112` and later, on a dev node.
+# Runs the pre-open window scenario on a dev node. This feature exists in protocol version `V112` and later.
 #
 # The scenario uses the signed order, cancel and levels routes and the market, account and notice endpoints. It runs on
 # deterministic time with isolated temporary state. The scenario checks the following:
@@ -9,9 +9,9 @@
 # 2. The first price of the open reopens each market at one price. It fills the triggered stop loss first. Then it fills
 #    the resting limit, the stop and the waiting orders, in order id order. Then it runs a close-out at the same price.
 # 3. The node resumes from its log, cut back to a checkpoint in the way that the start of a takeover cuts it. The resume
-#    uses the rollback that is kept beside the log. The node serves the rollback with the notice.
+#    uses the rollback that is stored beside the log. The node serves the rollback with the notice.
 # 4. A resting order that was cancelled in the span that was rolled back is on the book again.
-# 5. In the 30-minute window, while the market reads shut, the node takes that order's cancel and a stop loss that is
+# 5. In the 30-minute window, while the market reads shut, the node accepts that order's cancel and a stop loss that is
 #    raised through the levels route. It fills nothing before the reopening price. At that price, the stop loss closes
 #    before a waiting buy.
 # 6. The replay of the public log, and a restart, report the same state.

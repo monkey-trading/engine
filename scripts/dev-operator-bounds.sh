@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the operator bounds scenario on a dev node.
+# Runs the operator limits scenario on a dev node.
 #
 # The scenario uses the real publisher worker, the signed admin API and TLS. It runs on deterministic time with isolated
 # temporary state. The scenario checks the following:

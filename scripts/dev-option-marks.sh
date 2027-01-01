@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the option series scenario, which covers protocol version `V104` and later, on a node's sequencer.
+# Runs the option series scenario on a node's sequencer. This feature exists in protocol version `V104` and later.
 #
 # The scenario uses the genesis of `config/dev.toml`, which sets the option limits. It runs on deterministic time with
 # isolated temporary state, and needs only Cargo. The scenario checks the following:

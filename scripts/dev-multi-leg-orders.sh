@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Runs the multi-leg order scenario, which covers protocol version `V101` and later, on a dev node.
+# Runs the multi-leg order scenario on a dev node. This feature exists in protocol version `V101` and later.
 #
 # The scenario uses the signed order route, the preview route and the public log. It runs on deterministic time with
-# isolated temporary state. One test runs. It uses the genesis of `config/dev.toml` with a BTC-USD/ETH-USD group and 2.5%
-# bands. The test also sets the tier floors of the earned leverage scenario. The test checks the following:
+# isolated temporary state. One test runs. It uses the genesis of `config/dev.toml` with a BTC-USD/ETH-USD group and
+# 2.5% bands. The test also sets the tier floors of the earned leverage scenario. The test checks the following:
 #
 # 1. Account A holds about $20,000. A lone $450k BTC-USD long is rejected for margin. A pair of a BTC-USD leg and an
 #    ETH-USD leg, each $450k, fills as one order, on one nonce and one screening, in one group. The `group` field of

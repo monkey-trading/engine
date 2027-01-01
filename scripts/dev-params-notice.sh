@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the seven-day notice scenario, which covers protocol version `V49` and later, on a dev node.
+# Runs the seven-day notice scenario on a dev node. This feature exists in protocol version `V49` and later.
 #
 # The notice applies to the stress parameters and to the markup of a listed market. The scenario uses `engine admin`, the
 # signed admin route and TLS. It runs on deterministic time with isolated temporary state. Each change is rejected when

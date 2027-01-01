@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
-# Runs the production secrets scenario: delivering secrets into the attested enclave, under the mock TEE.
+# Runs the scenario that delivers production secrets into the attested enclave, under the mock TEE.
 #
 # The mock TEE's quotes prove nothing, and its sealing is a public stand-in that is labelled as one. Every value in this
-# scenario is an obviously fake `FAKE-…` string. A node runs on the chain of `config/anvil.toml`. Its config names three
-# RPC provider keys and two alert webhook URLs as delivered secrets. It also names a vendor key that no bundle ever
+# scenario is an obviously fake `FAKE-…` string. A node runs on the chain of `config/anvil.toml`. Its config sets three
+# RPC provider keys and two alert webhook URLs as delivered secrets. It also sets a vendor key that no bundle ever
 # holds. The environment holds decoys for values that the config does not read from the environment. The scenario checks
 # the following:
 #
 # 1. With nothing sealed, the node holds and serves only its delivery listener.
-# 2. Three bundles are rejected: a bundle for another release or config, a bundle that the operator did not sign, and a
-#    bundle that the operator signed with the ECDSA half of its key alone. The last is rejected because the config also
-#    names the operator's ML-DSA-65 key.
+# 2. Deliveries are rejected when the bundle is for another release or config, when the operator did not sign it, or
+#    when the operator signed it with the ECDSA half of its key alone. The last is rejected because the config also
+#    contains the operator's ML-DSA-65 key.
 # 3. The bundle is encrypted to the node's attested one-time key and delivered. The node goes on starting. A deposit
 #    credits through the keyed providers, and the webhook receives a page.
 # 4. A restart opens the sealed bundle with no delivery. The keyed providers and the webhook are in use again.
 # 5. A rotation that reaches the running node is sealed at once, and the node says that it needs a restart. What runs
 #    keeps its keys until then. After the restart, only the new key and the new webhook are used.
-# 6. The attested version shows a host's older sealed copy, and a new delivery repairs it. A sealed file that no longer
-#    opens raises an alert and holds the node until the operator delivers again.
+# 6. The attested version shows a host's older sealed copy, and a new delivery repairs it. A sealed file that
+#    cannot be opened raises an alert and holds the node until the operator delivers again.
 #
 # The scenario passes when each of those holds, the log replays, and no value appears in the node's logs, its public log,
 # its other data, its metrics or a page.
@@ -164,14 +164,14 @@ refused() {
   tool_said "$why"
 }
 
-# The tags of the bundles that the scenario delivers, one for each version that it rotates through, and the names of the
-# values in each bundle.
+# The tags of the bundles that the scenario delivers, one for each version that it rotates through, and the name of each
+# value in a bundle.
 tags=(v1 v2 v3)
 names=(rpc-a rpc-b rpc-c critical warning)
 # Prints every value that the scenario delivers or plants, one on each line. These are the keys and webhook paths of
 # each bundle, and the environment's decoy. The checks search for each value whole. The bare prefix `FAKE` can turn up
-# by chance in random data, such as the base64 ML-DSA seals and signatures of the public log and the random name of the
-# work directory. A whole value cannot.
+# by chance in random data. Examples are the base64 ML-DSA seals and signatures of the public log, and the random name
+# of the work directory. A whole value cannot turn up by chance.
 values() {
   local tag name
   for tag in "${tags[@]}"; do for name in "${names[@]}"; do echo "FAKE-$name-$tag"; done; done
@@ -230,7 +230,7 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   --constructor-args 1 "[$trader]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
 # The ML-DSA stack deploys from a deployer of its own, so that the vault and the minter keep the addresses that
-# `config/anvil.toml` names. The trader stands in for the signer, which posts nothing in this scenario. The signer's PQ
+# `config/anvil.toml` sets. The trader stands in for the signer, which posts nothing in this scenario. The signer's PQ
 # key id is the placeholder.
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
@@ -297,7 +297,8 @@ for literal, replacement in {
     'use_published_mock_key = true # Public development identity; forbidden with real attestation.':
         'use_published_mock_key = false\n[tee.sealing]\ndir = "%s/keys"\n[tee.sealing.secrets]\nlisten = "127.0.0.1:%s"' % (work, listen),
     'provider = "mock"\ninterval': 'provider = "venues"\ninterval',
-    # BTC-USD's listing names the vendor connection below as a source, under the symbol that the connection quotes.
+    # BTC-USD's listing includes the vendor connection below among its sources. The listing uses the symbol that the
+    # connection quotes.
     'sources = [{ name = "coinbase", product = "BTC-USD" }':
         'sources = [{ name = "massive", product = "C.EURUSD" }, { name = "coinbase", product = "BTC-USD" }',
 }.items():

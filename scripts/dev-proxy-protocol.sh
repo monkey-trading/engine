@@ -2,25 +2,25 @@
 # Runs the scenario for the client address behind a pass-through proxy.
 #
 # The node uses the mocks of `config/dev.toml`, a synthetic signed access source, and `[api.proxy_protocol] trusted =
-# ["::1/128"]`. A loopback forwarder stands in for the proxy. It connects from `::1`, prepends a PROXY protocol v2 header
-# that names the client that its port stands for, and relays the bytes without reading them. The scenario uses curl and
-# checks the following:
+# ["::1/128"]`. A loopback forwarder stands in for the proxy. It connects from `::1`, prepends a PROXY protocol v2
+# header that carries the address of the client that its port stands for, and relays the bytes without reading them.
+# The scenario uses curl and short Python probes, and checks the following:
 #
 # 1. Two client addresses behind the forwarder have separate request limits. A client that spends its limit does not
 #    affect the other client, which is still served.
 # 2. An account declares from an address that the source places in the United States. The declaration is rejected in the
-#    public log. The account then declares from an allowed address, and the declaration is admitted. An order from the US
-#    address is rejected, and an order from the allowed address fills. The `X-Forwarded-For` header has no effect on
-#    any of this.
-# 3. A connection from the forwarder that opens with a LOCAL header, as a health check does, is served as the proxy's own
-#    connection.
+# public log. The account then declares from an allowed address, and the declaration is admitted. An order from the US
+# address is rejected, and an order from the allowed address fills. The `X-Forwarded-For` header has no effect on any
+# of this.
+# 3. A connection from the forwarder that opens with a LOCAL header, as a health check does, is served as the proxy's
+#    own connection.
 # 4. A connection from outside the trusted range that sends a header is closed. So is a connection from the forwarder
 #    that sends no header.
 #
 # The limiter's bucket refills at one request a second, which is the slowest rate that the config allows. The scenario
 # probes the limit over one connection, so that a slow runner cannot refill the bucket between two requests unnoticed.
 #
-# Needs python3, curl, and jq, and the public Roughtime servers that `config/dev.toml` names. The variables `API_PORT`,
+# Needs python3, curl, and jq, and the public Roughtime servers that `config/dev.toml` sets. The variables `API_PORT`,
 # `METRICS_PORT`, `ACCESS_SOURCE_PORT` and `FORWARDER_PORT` override the ports 18480, 19864, 18846 and 18490. The
 # forwarder takes the port in `FORWARDER_PORT` and the next six ports. `SCENARIO_ARTIFACTS` names a directory that keeps
 # the logs.
@@ -55,7 +55,8 @@ step() { echo "==> $*"; }
 fail() { echo "FAIL: $*" >&2; tail -n 40 "$work"/node.log >&2 || true; exit 1; }
 trap 'fail "the command at line $LINENO failed"' ERR
 
-# The forwarder's ports. Each port is a proxy in front of one client address.
+# The forwarder's ports. Each port is a proxy that sends the header of one client address. The last two ports send no
+# header and a LOCAL header.
 allowed_a=$fwd; allowed_b=$((fwd + 1)); us=$((fwd + 2)); spare_a=$((fwd + 3)); spare_b=$((fwd + 4)); headerless=$((fwd + 5)); local_check=$((fwd + 6))
 allowed_a_ip="203.0.113.7"; allowed_b_ip="203.0.113.9"; us_ip="198.51.100.5"
 
@@ -289,7 +290,8 @@ for payload in (header, b"PROXY TCP4 %s 192.0.2.1 40000 443\r\n" % client.encode
             data = conn.recv(4096)
         except ConnectionResetError:
             data = b""
-        # The node may raise an alert, and then the stream ends. It never sends a response.
+        # The node may raise an alert. The client ends the stream, or tolerates a reset. The node never sends a
+        # response.
         assert b"HTTP/" not in data, data
         conn.settimeout(5)
         try:

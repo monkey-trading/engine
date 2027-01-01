@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the take-profit and stop-loss level scenario, which covers protocol version `V79` and later, on a dev node.
+# Runs the take-profit and stop-loss level scenario on a dev node. This feature exists in protocol version `V79` and
+# later.
 #
 # The scenario uses the signed order, levels, cancel-all and withdrawal routes, the account and market endpoints, the
 # history and the operator's stress floor over TLS. It runs on deterministic time with isolated temporary state.
@@ -8,7 +9,7 @@
 #
 # 1. A long opens with both levels named. A stop loss that is inside BTC's minimum distance of 30 bp from the closing
 #    price, or above the closing price, is rejected as `level_too_close`.
-# 2. The levels stay through an add, a partial close and Cancel all.
+# 2. The levels stay through adding to the position, a partial close and Cancel all.
 # 3. One price far below the stop loss fills the whole position at its closing price.
 # 4. A stop loss just inside the band fires on a raised stress floor, with the index unchanged.
 # 5. A take profit fills at its level or better once the closing price reaches the level.

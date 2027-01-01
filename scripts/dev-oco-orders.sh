@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the one-cancels-other order scenario, which covers protocol version `V99` and later, on a dev node.
+# Runs the one-cancels-other order scenario on a dev node. This feature exists in protocol version `V99` and later.
 #
 # The scenario uses the signed pair, order, cancel and session-key routes, the account endpoint, the history, the replay
 # of the public log and a restart. It runs on deterministic time with isolated temporary state. BTC-USD's index starts at

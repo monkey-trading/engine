@@ -9,7 +9,7 @@
 # 2. An election names B. After its effective time, B reads A's handover endpoint from the registry and fetches the
 #    published log. B takes the keys and the final log segments, and continues at the sequence number after A's final
 #    checkpoint. The vault accepts B's checkpoints. A exits.
-# 3. A's stale sealed copy is rejected when A tries to open it.
+# 3. A's stale sealed copy stays unopened.
 # 4. A re-election of A hands the keys back.
 # 5. C is a third member that has followed since before B's election. C is elected and takes the whole log from A onto
 #    its set-aside copy. A re-election hands the keys back to A in the same way.
