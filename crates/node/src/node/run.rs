@@ -1,10 +1,17 @@
 //! Running the node for the process: its delivered secrets, its alert routing, and, for a
-//! rotation-set member, the wait for each holding between runs (`member`). Beside them run the
-//! process's own tasks, one each for its life, while a member follows as well as while it holds a
-//! turn: the metrics listener, bound once, the disk watcher, the seed relayer with `[seed_relay]`, and
-//! with `[archive]` the log archive's uploader, beside it the log's local window with `local_window`, with
-//! `[daily_snapshots]`, the daily snapshots' uploader, and with `[replay_dispute]` the defence of its checkpoints,
-//! which plays a defence a member opened after it hands over; any of them stopping ends the process.
+//! rotation-set member, the wait for each holding between runs (`member`).
+//!
+//! Beside them run the process's own tasks, one each for its life. They run while a member follows as well as while it
+//! holds a turn. Any of them stopping ends the process. They are:
+//!
+//! - the metrics listener, bound once, and the disk watcher;
+//! - with `[seed_relay]`, the seed relayer;
+//! - with `[archive]`, the log archive's uploader, and with `local_window`, the log's local window beside it;
+//! - with `[daily_snapshots]`, the daily snapshots' uploader;
+//! - with `[availability]`, the availability responder, which answers as the poster while a run serves and from the
+//!   member's copy while it follows;
+//! - with `[replay_dispute]`, the defence of its checkpoints, which plays a defence a member opened after it hands
+//!   over.
 
 use std::sync::Arc;
 
@@ -73,6 +80,11 @@ pub(crate) async fn run_with_cpu(
         delivered.archive = Some(sources);
         process.spawn(async move { ("log archive uploader", uploader.run().await) });
     }
+    // One availability responder runs for the process's life. Each writer hands it its log. It answers as the poster
+    // while a run serves, and from the member's copy while the member follows.
+    let (feed, fed) = tokio::sync::watch::channel(None);
+    crate::availability::spawn(&cfg, fed, &mut process)?;
+    delivered.availability = Some(feed);
     if let Some(uploader) = crate::daily_snapshots::SnapshotUploader::for_config(&cfg, &delivered.values, &metrics)? {
         process.spawn(async move { ("daily snapshot uploader", uploader.run().await) });
     }

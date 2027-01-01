@@ -90,21 +90,16 @@ pub(crate) fn stand_in(path: &std::path::Path) -> anyhow::Result<Prover> {
     Ok(Prover::stand_in(key))
 }
 
-/// Starts a run's answers to the vault's dispute contracts, for as long as it serves: the availability responder, with
-/// `[availability]`, and with `[replay_dispute]` the hold of `key` in `held`, under which the process's defender
-/// (`spawn`) opens the reserved defences of the run's checkpoints.
-/// Error cases:
-/// - as `availability::spawn`
-pub(crate) fn spawn_responders(
+/// Holds the run's `key` in `held` for as long as the run serves, with `[replay_dispute]`. Under that key, the
+/// process's defender (`spawn`) opens the reserved defences of the run's checkpoints.
+pub(crate) fn spawn_key_hold(
     cfg: &NodeConfig,
-    (held, key, manifest): (&KeyHeld, &Arc<EnclaveKey>, tokio::sync::watch::Receiver<crate::log::Manifest>),
+    (held, key): (&KeyHeld, &Arc<EnclaveKey>),
     tasks: &mut tokio::task::JoinSet<(&'static str, anyhow::Result<()>)>,
-) -> anyhow::Result<()> {
-    crate::availability::spawn(cfg, manifest, tasks)?;
+) {
     if cfg.replay_dispute.is_some() {
         tasks.spawn(held.hold(key.clone()));
     }
-    Ok(())
 }
 
 /// Starts the trading server's defence of its own checkpoints, with `[replay_dispute]`, for the process's life: it

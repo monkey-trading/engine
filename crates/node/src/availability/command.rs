@@ -1,4 +1,4 @@
-//! The node's answer to a replay dispute game's request of one command of its own checkpoint
+//! The node's answer to a replay dispute game's request of one command of a checkpoint its log, or its copy, holds
 //! (`Availability.requestCommand`): the entry at the request's seq, read from the log, published in its 64 KiB chunks
 //! from wherever the relayer's publication stands, one chunk a call, the last call giving the end of the chunk before
 //! it only when the last chunk is too short to hold the seal's ending, which the contract then reads from it, and no
@@ -31,7 +31,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     /// - the log cannot be read, or lacks the command
     pub(super) async fn judge_command(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<(RangeEntry, bool)> {
         let seq = challenge.firstSeq;
-        let (log, read) = (self.log.clone(), seq);
+        let (log, read) = (self.in_use()?, seq);
         let entry = tokio::task::spawn_blocking(move || entry_at(&log, read))
             .await
             .context("reading the requested command did not finish")??;
@@ -79,6 +79,10 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         }
         let of = calls.len() + from;
         for (index, call) in calls.into_iter().enumerate() {
+            // A copy stops once another publisher's entry stands, and either role once the log changes.
+            if !self.may_send(id, challenge).await? {
+                return Ok(());
+            }
             self.landed = self.sending.send(self.contract, call.abi_encode()).await?;
             debug!(request = id, chunk = from + index + 1, of, "published part of the requested command");
         }

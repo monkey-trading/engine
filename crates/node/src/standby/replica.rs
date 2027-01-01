@@ -50,6 +50,9 @@ pub(crate) struct Follower {
     keys: Option<OperatorKeys>,
     /// A watcher's copy's gaps, which only a follower that fills them from chain keeps (`fill_gaps_into`).
     gaps: Option<crate::availability::gaps::GapLog>,
+    /// The copy as handed to the availability responder (`answer_availability`), which closing the follower takes
+    /// back.
+    availability: Option<crate::availability::HandedLog>,
 }
 
 impl Follower {
@@ -465,6 +468,7 @@ impl Follower {
     }
 }
 
+mod answers;
 mod build;
 mod gaps;
 pub(crate) use gaps::OutOfStep;

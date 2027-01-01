@@ -292,6 +292,11 @@ pub(super) async fn serve_node(
             (turn_store, turn_vault, turn_generations, log_check_due),
             (custody, history, published, mut status, mut seq, derived),
         ) = *sequenced;
+        // The process's availability responder answers as the poster while this run serves, until it winds down.
+        let answering = delivered.availability.as_ref().map(|feed| {
+            let log = crate::availability::LogSource::poster(cfg.node.log_dir.clone(), manifest_rx.clone());
+            crate::availability::HandedLog::new(feed, log)
+        });
         let promoted = ready.as_ref().and_then(|r| r.promoted);
         // Startup has committed through recovery: move the seeded marks cache into place, attach the
         // sequencer's live mark reports, and start the supervised task that writes them and backfills.
@@ -330,7 +335,7 @@ pub(super) async fn serve_node(
         let struck = liveness::spawn_checkpoints(&mut tasks, checkpoint_setup, &tx, recovery, final_signer);
         super::release_program::spawn(cfg, store.as_deref(), &mut tasks)?;
         crate::price_challenges::spawn(cfg, &mut tasks)?;
-        crate::dispute::spawn_responders(cfg, (held, &key, manifest_rx.clone()), &mut tasks)?;
+        crate::dispute::spawn_key_hold(cfg, (held, &key), &mut tasks);
         let released = log_heads_setup.as_ref().map(|setup| setup.released.subscribe());
         if let Some(setup) = log_heads_setup {
             tasks.spawn(setup.spawn(tx.clone(), trusted()));
@@ -493,6 +498,7 @@ pub(super) async fn serve_node(
             released,
             store,
             published,
+            answering,
         }))
     })
     .await?;

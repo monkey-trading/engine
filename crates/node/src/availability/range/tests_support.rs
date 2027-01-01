@@ -149,8 +149,14 @@ impl OwnLog {
         Self { dir, manifest, interval }
     }
 
+    /// The log, as the poster's.
     pub(crate) fn source(&self) -> LogSource {
-        LogSource { dir: self.dir.clone(), manifest: self.manifest.clone() }
+        LogSource::poster(self.dir.clone(), self.manifest.clone())
+    }
+
+    /// The log, as a copy's.
+    pub(crate) fn copy(&self) -> LogSource {
+        LogSource::copy(self.dir.clone(), self.manifest.clone())
     }
 
     /// An open challenge of range `index` of the checkpoint at 2499, due at 1,007,200.

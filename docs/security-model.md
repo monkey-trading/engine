@@ -3359,15 +3359,36 @@ A range of 1,000 instructions of 800 bytes took 10 transactions and 16.6 million
 Sepolia. A 1 MiB range took 12 transactions and 20.8 million gas. That was under a dollar a range at
 Arbitrum One's prices of December 2026. The deadline is 2 hours from the challenge at launch.
 
-The trading server answers a challenge of its own checkpoint at once. It publishes from a relayer
-account of its own through its checkpoint endpoint, and never while a call it sent earlier may still
-land. A call sent before a restart can still land late, and leave the publication where its log
-cannot go on. The trading server then fills the publication out to its end, which the contract
-discards, and publishes again.
+The trading server in office answers a challenge of its own checkpoint at once. It publishes from a
+relayer account of its own through its checkpoint endpoint, and never while a call it sent earlier
+may still land. A call sent before a restart can still land late, and leave the publication where
+its log cannot go on. The trading server then fills the publication out to its end, which the
+contract discards, and publishes again.
 
-It raises Warning `availability_challenged` for every open challenge. It raises Critical
+Any copy of the log answers too. A rotation-set member answers from its copy between its turns, and
+so does a standby. The log watcher, `engine watch`, answers from its copy when its config names a
+responder account. An outage of one trading server therefore does not strike a checkpoint while
+another copy answers by the deadline.
+
+A copy answers only once a third of the deadline has passed, 40 minutes at launch. It publishes only
+while the challenge is still open, and it reads the challenge again before each call. So it stops
+once another publisher's range stands, and in the usual case only the trading server in office pays
+for the range.
+
+Each process that answers must publish from a relayer of its own, on a publication of its own. Two
+publishers on two relayers never get in each other's way. Nothing checks that two processes use
+different relayers. Two processes that shared one would move each other's publication, so neither
+might finish in time.
+
+The forfeited bond pays only the publication that stands. A copy whose publication does not stand
+therefore pays its own gas for what it sent. That is about $0.60 for a 1 MiB range at Arbitrum One's
+prices of December 2026, and more for a larger range.
+
+Each responder raises Warning `availability_challenged` for every open challenge. It raises Critical
 `availability_unanswered` once half the deadline has passed, unless its log holds no entry at the
-checkpoint's sequence number or holds it with another points root.
+checkpoint's sequence number or holds it with another points root. Both alerts say whether the
+responder is the trading server in office or a copy. A copy that publishes raises Warning
+`availability_published_from_copy`, since the trading server in office did not answer in time.
 
 **The outcome.**
 
@@ -7159,16 +7180,20 @@ Known limits:
 ## The log watcher
 
 `engine watch` runs outside any enclave and holds no key of the operator's. It sends transactions
-only from accounts of its own, which its config names. A `[prove]` section names the key file of an
-account that proves conflicts. An `[availability.challenger]` section names the key file of an
-account that challenges ranges of the log. That account approves a challenge's bond, challenges a
-range, and strikes or closes its own challenge once that challenge can no longer be answered.
+only from accounts of its own. Each of these config sections specifies the key file of one account:
 
-A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
-dispute game and plays the games of those challenges. With the section's `defend` setting true, the
-watcher also defends challenges of checkpoints that its copy reaches, as
-[The replay dispute game](#the-replay-dispute-game) describes. The watcher refuses to start when
-two of its `[prove]`, `[availability.challenger]` and `[dispute]` sections name the same account.
+- `[prove]`, for an account that proves conflicts;
+- `[availability.challenger]`, for an account that challenges ranges of the log. It approves a
+  challenge's bond, challenges a range, and strikes or closes its own challenge once that challenge
+  can no longer be answered;
+- `[availability.responder]`, for an account that publishes challenged ranges from the watcher's
+  copy;
+- `[dispute]`, for an account that challenges checkpoints in the replay dispute game and plays the
+  games of those challenges. With the section's `defend` setting true, the watcher also defends
+  challenges of checkpoints that its copy reaches, as
+  [The replay dispute game](#the-replay-dispute-game) describes.
+
+The watcher does not start when two of these sections specify the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,

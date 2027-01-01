@@ -17,7 +17,7 @@ use crate::watch::prove::account::{Account, Gas};
 /// How often a sent transaction's receipt is asked for.
 const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
-const MAX_LIMIT: u64 = 32_000_000;
+pub(crate) const MAX_LIMIT: u64 = 32_000_000;
 
 /// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
 /// signed at whether it reverted or has not landed yet.
@@ -89,16 +89,19 @@ pub(crate) async fn call_counted(
     }
 }
 
-/// Whether the accounts `cfg`'s senders send from, its proofs' (`[prove]`), its availability challenges'
-/// (`[availability.challenger]`) and its replay disputes' (`[dispute]`), are each apart from the others: two senders at
-/// one account would take each other's nonces. Read from the key files before anything else the start reads.
+/// Checks that each account `cfg`'s senders send from is apart from the others. Two senders at one account would take
+/// each other's nonces. The senders are the proofs' (`[prove]`), the availability challenges'
+/// (`[availability.challenger]`), the availability answers' (`[availability.responder]`) and the replay disputes'
+/// (`[dispute]`). The start reads the key files for this before it reads anything else.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
     let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
+    let responder = cfg.availability.as_ref().and_then(|section| section.responder.as_ref());
     let senders = [
         ("[prove]", cfg.prove.as_ref().map(|prove| &prove.key_file)),
         ("[availability.challenger]", challenger.map(|challenger| &challenger.key_file)),
+        ("[availability.responder]", responder.map(|responder| &responder.key_file)),
         ("[dispute]", cfg.dispute.as_ref().map(|dispute| &dispute.key_file)),
     ];
     let mut accounts: Vec<(&str, Address)> = Vec::new();

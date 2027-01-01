@@ -11,6 +11,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::follow::{follow, stream_url};
 use super::*;
+use crate::log::Manifest;
 use crate::log::{Checkpoint, CommandEntry, LogEntry, Offset, SegmentedLog, truncate_to_checkpoint};
 use crate::tee::EnclaveKey;
 use crate::test_support::{TestSequencer, dev_config, log_entries, log_messages, scratch_dir};
@@ -454,5 +455,6 @@ mod durable;
 mod frames;
 mod heads;
 mod points;
+mod size;
 mod takeover;
 mod torn;

@@ -85,11 +85,11 @@ pub(crate) const OPEN: u8 = 1;
 /// What a call's gas limit adds to its estimate.
 const GAS_MARGIN_DIVISOR: u64 = 4;
 /// How long a sent transaction is waited for before the next poll looks again.
-const RECEIPT_WAIT: Duration = Duration::from_secs(120);
+pub(crate) const RECEIPT_WAIT: Duration = Duration::from_secs(120);
 /// How often a sent transaction's receipt is asked for.
-const RECEIPT_POLL: Duration = Duration::from_millis(500);
+pub(crate) const RECEIPT_POLL: Duration = Duration::from_millis(500);
 /// How long a sent transaction that has not landed is waited on before it counts as dropped.
-const PENDING_LIMIT: Duration = Duration::from_secs(600);
+pub(crate) const PENDING_LIMIT: Duration = Duration::from_secs(600);
 
 /// What the node reads of the contract at one agreed block.
 pub(crate) trait Reads: Send + Sync {

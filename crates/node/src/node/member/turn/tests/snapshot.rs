@@ -135,6 +135,27 @@ async fn a_member_hands_the_copy_it_opens_to_the_archives_uploader() {
     assert!(listed > 0, "the copy's manifest lists its segments");
 }
 
+/// A member hands the copy it opens to the availability responder, which answers from it as a copy while the member
+/// follows.
+#[tokio::test]
+async fn a_member_hands_the_copy_it_opens_to_the_availability_responder_as_a_copy() {
+    let fixture = Fixture::start("member-availability", true).await;
+    let origin = scratch_dir("member-availability-origin");
+    publish(&fixture.log, &origin);
+    let followed = followed(archive_with(&fixture.log, &origin).await);
+    let (feed, fed) = tokio::sync::watch::channel(Some(crate::availability::LogSource::poster(
+        fixture.cfg.node.log_dir.clone(),
+        tokio::sync::watch::channel(Default::default()).1,
+    )));
+    let delivered = crate::node::secrets::Delivered { availability: Some(feed), ..Default::default() };
+    let member = fixture.member().with_feeds(&delivered);
+    let (follower, ..) = member.open(Some(&followed)).await.expect("the member opens its copy");
+    let log = fed.borrow().clone().expect("the member hands its copy to the responder");
+    assert_eq!(log.role, crate::availability::Role::Copy);
+    assert_eq!(log.dir, fixture.cfg.node.log_dir);
+    assert!(log.manifest.same_channel(&follower.manifest()), "the copy's own manifest");
+}
+
 /// A member whose only snapshot is refused replays its whole copy: one signed by a key the vault has not recorded and
 /// one whose carried replay state does not stand for its checkpoint, each paged as Warning `snapshot_start_refused`,
 /// and one of an earlier format it holds, passed over without a page.

@@ -1,6 +1,6 @@
 //! This module builds the watcher's whole config from its short form, which a release's watcher image starts from.
 //! The short form holds what only the person who runs the watcher can give. That is the RPC providers, the alert routes
-//! and the key files of any accounts that prove or challenge. `engine watch --release <dir>` reads the short form and
+//! and the key files of any accounts that prove, challenge or answer challenges. `engine watch --release <dir>` reads the short form and
 //! the release's node configurations in `<dir>`. It builds the whole `WatchConfig` from them, and then checks it in the
 //! same way as a config written in full.
 //!
@@ -33,7 +33,7 @@ use crate::config::{
     AcmeSection, ArchiveSection, AvailabilitySection, CheckpointSection, CustodySection, LogHeadsSection,
     LoggingSection, MetricsSection, OutboxSection, RpcProviderSection, WebhookRoute, ether,
 };
-use crate::watch::availability::{AvailabilityWatch, ChallengerSection, default_grace};
+use crate::watch::availability::{AvailabilityWatch, ChallengerSection, ResponderSection, default_grace};
 use crate::watch::config::{
     FollowSection, ProveSection, WatchAlerts, WatchConfig, default_log_grace, default_poll_interval,
 };
@@ -70,6 +70,10 @@ pub(super) struct ShortConfig {
     /// When present, the watcher challenges a range of the log that the operator has not served, from a second account.
     #[serde(default)]
     challenge: Option<ChallengerSection>,
+    /// The account that answers availability challenges. With it, the watcher publishes from its copy of the log each
+    /// challenged range that the operator has not published. It sends from an account of its own.
+    #[serde(default)]
+    respond: Option<ResponderSection>,
     /// Where the watcher keeps its copy of the log and its progress. The alert outbox is its `alerts` directory.
     /// The default is `data`.
     #[serde(default = "default_data_dir")]
@@ -259,12 +263,13 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
             })
         })
         .transpose()?;
-    let availability = match (config.availability.as_ref(), short.challenge) {
-        (Some(availability), challenger) => {
-            Some(AvailabilityWatch { contract: availability.contract, grace: default_grace(), challenger })
+    let availability = match (config.availability.as_ref(), short.challenge, short.respond) {
+        (Some(availability), challenger, responder) => {
+            Some(AvailabilityWatch { contract: availability.contract, grace: default_grace(), challenger, responder })
         }
-        (None, Some(_)) => anyhow::bail!("{file} names no [availability] contract for [challenge] to challenge on"),
-        (None, None) => None,
+        (None, Some(_), _) => anyhow::bail!("{file} names no [availability] contract for [challenge] to challenge on"),
+        (None, None, Some(_)) => anyhow::bail!("{file} names no [availability] contract for [respond] to answer on"),
+        (None, None, None) => None,
     };
     // TODO(#2356): turn on the on-demand cloud prover here when the short config gives cloud credentials. The replay
     // dispute game (`dispute`) can then be turned on too, since the cloud prover makes the game's proofs. The watcher
@@ -317,7 +322,7 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// environment variables.
 /// Error cases:
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
-/// - a key file of `[prove]`, the challenger or `[dispute]` holds no key, or two hold one account's key
+/// - a key file of `[prove]`, the challenger, the responder or `[dispute]` holds no key, or two hold one account's key
 ///   (`availability::apart`)
 pub(super) fn check(
     cfg: &WatchConfig,
@@ -361,6 +366,14 @@ pub(super) fn check(
         }
         None => "off".to_owned(),
     };
+    let answering = match cfg.availability.as_ref().and_then(|availability| availability.responder.as_ref()) {
+        Some(responder) => {
+            let account =
+                Account::load(&responder.key_file, cfg.custody.chain_id).context("the responder's key_file")?;
+            format!("from {}", account.address)
+        }
+        None => "off".to_owned(),
+    };
     Ok([
         format!("chain {}, vault {}", cfg.custody.chain_id, cfg.custody.vault),
         format!("operators: {}", cfg.follow.operators.join(", ")),
@@ -371,6 +384,7 @@ pub(super) fn check(
         format!("availability: {}", named(cfg.availability.as_ref().map(|availability| availability.contract))),
         format!("proving: {proving}"),
         format!("availability challenges: {challenging}"),
+        format!("availability answers: {answering}"),
         format!("replay disputes: {disputing}"),
         alerts,
         format!("data: {}", cfg.data_dir.display()),

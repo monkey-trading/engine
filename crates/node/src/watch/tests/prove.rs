@@ -368,6 +368,7 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         contract: Address::repeat_byte(0xa1),
         grace: std::time::Duration::from_secs(300),
         challenger: Some(crate::watch::availability::ChallengerSection { key_file: key_file.clone() }),
+        responder: None,
     });
     let chain = Proving::new(observed(None), false);
     let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));
@@ -382,7 +383,7 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
     cfg.availability.as_mut().unwrap().challenger.as_mut().unwrap().key_file = other.clone();
     crate::watch::availability::apart(&cfg).unwrap();
     // The replay disputes' account is held apart from both.
-    for shared in [key_file, other] {
+    for shared in [key_file.clone(), other.clone()] {
         cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
             contract: Address::repeat_byte(0xd1),
             key_file: shared,
@@ -394,6 +395,18 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
     }
     let own = dir.join("dispute.key");
     std::fs::write(&own, format!("0x{}", "77".repeat(32))).unwrap();
-    cfg.dispute.as_mut().unwrap().key_file = own;
+    cfg.dispute.as_mut().unwrap().key_file = own.clone();
+    crate::watch::availability::apart(&cfg).unwrap();
+    // The availability responder's account is held apart from every other.
+    for shared in [key_file, other, own] {
+        let responder = crate::watch::availability::ResponderSection { key_file: shared };
+        cfg.availability.as_mut().unwrap().responder = Some(responder);
+        let refused = format!("{:#}", crate::watch::availability::apart(&cfg).unwrap_err());
+        assert!(refused.contains("[availability.responder]"), "{refused}");
+    }
+    let answering = dir.join("responder.key");
+    std::fs::write(&answering, format!("0x{}", "88".repeat(32))).unwrap();
+    cfg.availability.as_mut().unwrap().responder =
+        Some(crate::watch::availability::ResponderSection { key_file: answering });
     crate::watch::availability::apart(&cfg).unwrap();
 }

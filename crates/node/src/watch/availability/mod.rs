@@ -39,13 +39,16 @@ mod account;
 pub(crate) mod chain;
 mod challenge;
 mod read;
+pub(crate) mod respond;
 mod standing;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use crate::availability::Feed;
 pub(crate) use crate::watch::prove::account::Account;
 pub(crate) use account::{Failed, apart, call_counted};
 use chain::AvailabilityChain;
+pub(crate) use respond::ResponderSection;
 pub(crate) use standing::standing_ranges;
 
 // The bond's and the challenges' reads and the approval, as `contracts/src/Availability.sol`, `BondEscrow.sol` and
@@ -85,14 +88,16 @@ pub struct AvailabilityWatch {
     #[serde(with = "humantime_serde", default = "default_grace")]
     pub grace: Duration,
     pub challenger: Option<ChallengerSection>,
+    /// The account that publishes challenged ranges from the watcher's copy, if the watcher answers challenges.
+    pub responder: Option<ResponderSection>,
 }
 
 /// The account that bonds the watcher's challenges: funded with USDC for the bonds and ether for gas.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChallengerSection {
-    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged: an account
-    /// apart from `[prove]`'s and `[dispute]`'s, which the start refuses to share (`apart`).
+    /// A file holding the account's secp256k1 private key in hex, read once at the start and never logged. The account
+    /// is apart from every other account the watcher sends from, which the start checks (`apart`).
     pub key_file: PathBuf,
 }
 

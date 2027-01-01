@@ -115,26 +115,36 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [prove.client.listen.proxy_protocol]
 # trusted = ["10.0.0.0/24"]
 
-# The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
-# account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.
+# The deployment's `Availability` contract, whose published ranges the copy is held to. With `[challenger]`, the watcher
+# bonds its challenges from an account of its own. With `[responder]`, it publishes challenged ranges from its copy from
+# another account of its own. The section is optional, and absent here, where the dev deployment has none.
 # [availability]
 # contract = "0x..."
 # How long the copy may lack a posted checkpoint's commands, from the posting and from the poll that first found the
 # copy short, before the watcher challenges.
 # grace = "5m"
 # [availability.challenger]
-# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond: an account
-# apart from `[prove]`'s and `[dispute]`'s, which the watcher refuses to share, and `[vote]`'s, which the voter refuses.
+# A file holding the challenger's private key in hex. Fund the challenger's account with ether for gas and USDC for the
+# capped bond. The account must differ from every other account the watcher sends from, and the watcher does not start
+# when it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-challenger.key"
+# [availability.responder]
+# A file holding the responder's private key in hex. Fund the responder's account with ether for gas. The watcher
+# waits until a third of a challenge's deadline has passed. It then publishes the range from its copy while the range is
+# still unpublished. It pays the gas of what it publishes unless its publication is the one that stands. The account
+# must differ from every other account the watcher sends from, and the watcher does not start when it does not. It must
+# also differ from `[vote]`'s account, and the voter does not start when it does not. It must also differ from every
+# trading server's and standby's `availability.relayer`, which nothing checks.
+# key_file = "data/watch-responder.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
 # reach and, with `defend`, defends each challenge of one it reaches: optional, and absent here, where the dev deployment
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds: an account
-# apart from `[prove]`'s and `[availability.challenger]`'s, which the watcher refuses to share, and `[vote]`'s, which
-# the voter refuses.
+# A file holding the disputes' private key in hex. Fund that key's account with ether for gas and USDC for the replay
+# bonds. The account must differ from every other account the watcher sends from, and the watcher does not start when
+# it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
@@ -147,8 +157,9 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file holding the staker's own private key in hex: the account whose stake votes, funded with ether for gas, apart
-# from `[prove]`'s, `[availability.challenger]`'s and `[dispute]`'s accounts, which the voter refuses to share.
+# A file holding the staker's own private key in hex. The key's account is the staker's account, whose stake votes.
+# Fund that account with ether for gas. The account must differ from the accounts of `[prove]`,
+# `[availability.challenger]`, `[availability.responder]` and `[dispute]`. The voter does not start when it does not.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.
