@@ -115,6 +115,8 @@ struct Run {
     room: u64,
     /// How many of the window's reads fail first.
     failing: u32,
+    /// How long after each poll's chain read the poll judges, in seconds.
+    late: u64,
 }
 
 /// What the polls found.
@@ -131,15 +133,19 @@ struct Polled {
 }
 
 /// Writes an operator's log and copies it, cut back to its first checkpoint. It posts the seq of the log's last
-/// checkpoint, with a record that holds the copy's prefix and timestamp there. Each poll reads the store and judges
-/// every `POLL` seconds. The copy then receives `run.pace` commands of the operator's log. The polls end once the copy
-/// holds the seq, or once the window has passed. Returns what the polls found.
+/// checkpoint before its last command, with a record that holds the copy's prefix and timestamp there. Each poll reads
+/// the store and judges every `POLL` seconds. The copy then receives `run.pace` commands of the operator's log. The
+/// polls end once the copy holds the log's last command, or once the window has passed. Returns what the polls found.
 async fn poll_feeding(name: &str, run: Run) -> Polled {
     let (operator, copy, dir) =
         (scratch_dir(&format!("{name}-operator")), scratch_dir(&format!("{name}-copy")), scratch_dir(name));
     ticks(&operator, 60).await;
     let entries = checkpoints(&operator);
-    let (first, (seq, honest)) = (entries[0], *entries.last().unwrap());
+    let last = open(&operator).replica().last_seq().unwrap();
+    // The store's record matches only once the copy has read past the checkpoint's seq.
+    let (seq, honest) =
+        *entries.iter().rev().find(|(seq, _)| *seq < last).expect("a checkpoint before the last command");
+    let first = entries[0];
     let short = seq - first.0;
     assert!(short > 40, "the copy starts {short} commands short of the checkpoint, more than a trickle takes in time");
     let pace = (run.pace)(short);
@@ -184,7 +190,7 @@ async fn poll_feeding(name: &str, run: Run) -> Polled {
         let at = start + Duration::from_secs(elapsed);
         observed.time = POSTED + elapsed;
         watcher.read_stored(&observed).await;
-        watcher.judge_at(&observed, (at, at)).unwrap();
+        watcher.judge_at(&observed, (at, at + Duration::from_secs(run.late))).unwrap();
         if let (None, Ok(alert)) = (&polled.paged, alerts.try_recv()) {
             polled.paged = Some((elapsed, alert["alert"].clone(), alert["message"].clone()));
             polled.held_missing = watcher.open.contains(&Open::Missing(Judged::Checkpoint(seq, posted_root)));
@@ -192,22 +198,22 @@ async fn poll_feeding(name: &str, run: Run) -> Polled {
         polled.matched = watcher.matched.contains(&(seq, posted_root));
         let follower = watcher.following.follower().expect("following");
         let tip = follower.replica().last_seq().unwrap();
-        if tip >= seq {
+        if tip >= last {
             break;
         }
-        let next = (tip + pace).min(seq);
+        let next = (tip + pace).min(last);
         follower.take_tail(Offset::start_of(tip), &lines_between(&operator, tip, next)).unwrap();
     }
     (polled.reads, polled.window) = (watcher.chain.reads.load(Ordering::Relaxed), watcher.window);
     polled
 }
 
-/// A false checkpoint that the stream moves the copy one command a poll toward pages once the grace has passed, well
-/// before the time by which the copy must hold its seq. The page names the copy as too slow, and the watcher holds the
-/// posting missing, which hands it to the challenger.
+/// The stream gives the copy one command a poll toward a false checkpoint. The watcher pages once the grace has passed,
+/// well before the time by which the copy must hold the checkpoint's seq. The page names the copy as too slow. The
+/// watcher also holds the posting missing, which hands it to the challenger.
 #[tokio::test]
 async fn a_false_checkpoint_over_a_trickled_stream_pages_once_the_grace_has_passed() {
-    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 0 };
+    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 0, late: 0 };
     let polled = poll_feeding("watch-trickle-false", run).await;
     let (at, alert, message) = polled.paged.expect("a page");
     let grace = config(&scratch_dir("watch-trickle-false-cfg")).log_grace.as_secs();
@@ -221,18 +227,18 @@ async fn a_false_checkpoint_over_a_trickled_stream_pages_once_the_grace_has_pass
 /// matches once the copy holds it.
 #[tokio::test]
 async fn an_honest_checkpoint_over_a_copy_catching_up_in_time_raises_nothing() {
-    let run = Run { pace: |short| short.div_ceil(8), false_root: false, room: TO_HOLD, failing: 0 };
+    let run = Run { pace: |short| short.div_ceil(8), false_root: false, room: TO_HOLD, failing: 0, late: 0 };
     let polled = poll_feeding("watch-trickle-honest", run).await;
     assert_eq!(polled.paged.map(|(_, alert, message)| (alert, message)), None);
     assert!(polled.matched, "the checkpoint matches once the copy holds it");
 }
 
 /// A window whose first four reads fail is read again at each poll until a read succeeds, and then never again. Until
-/// then, the trickled copy has no time by which it must hold the seq, so only a stall could page it, and the grace
-/// passes with no page. The copy, already too slow, pages at the poll that reads the window.
+/// then, the trickled copy has no time by which it must hold the seq. Only a stall could page it, and the grace passes
+/// with no page. The copy is already too slow, so it pages at the poll that reads the window.
 #[tokio::test]
 async fn a_window_that_does_not_read_is_read_again_until_it_does_and_then_held() {
-    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 4 };
+    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 4, late: 0 };
     let polled = poll_feeding("watch-trickle-unread", run).await;
     let (at, alert, _) = polled.paged.expect("a page");
     let grace = config(&scratch_dir("watch-trickle-unread-cfg")).log_grace.as_secs();
@@ -245,10 +251,22 @@ async fn a_window_that_does_not_read_is_read_again_until_it_does_and_then_held()
 /// moves one command a poll is then left to the stall rule, and pages nothing while it moves.
 #[tokio::test]
 async fn a_window_no_longer_than_the_lead_leaves_a_trickled_copy_to_the_stall_rule() {
-    let run = Run { pace: |_| 1, false_root: false, room: 0, failing: 0 };
+    let run = Run { pace: |_| 1, false_root: false, room: 0, failing: 0, late: 0 };
     let polled = poll_feeding("watch-trickle-short-window", run).await;
     assert_eq!(polled.paged.map(|(_, alert, message)| (alert, message)), None);
     assert_eq!(polled.reads, 1, "the window is read once");
+}
+
+/// The time by which the copy must hold the seq is reckoned from the poll's chain read, not from its later judgment.
+/// Here the copy must hold the seq 5 seconds after the posting, and each poll judges 10 seconds after its read. The
+/// first poll, at the posting, is already past that time when it judges, so it pages at once. Reckoned from the
+/// judgment, the time would still be 5 seconds away.
+#[tokio::test]
+async fn a_set_time_is_reckoned_from_the_chain_read_not_the_later_judgment() {
+    let run = Run { pace: |_| 1, false_root: true, room: 5, failing: 0, late: 10 };
+    let polled = poll_feeding("watch-trickle-late", run).await;
+    let (at, alert, _) = polled.paged.expect("a page");
+    assert_eq!((at, alert.as_str()), (0, "watch_log_missing"), "paged at the first poll");
 }
 
 /// A posting has a time by which the copy must hold its seq only in these cases. The store's record and the window

@@ -12,13 +12,14 @@
 //! too slowly to hold them in time.
 //!
 //! The watcher then waits `[availability] grace`, from both the posting and the poll that first found the copy short.
-//! The wait never runs later than `CHALLENGE_MARGIN` before the window closes. The checkpoint is then challenged at the
-//! first range the copy lacks, counted as the sequencer places the points after the parent the vault records. A range
-//! the copy holds is never challenged. The challenger account approves the bond in force and opens the challenge, at
-//! the nonce the custody providers vote, and the challenge counts as opened only once a voted read shows it open. After
-//! one of its challenges is answered, the watcher challenges nothing more until its copy moves, unless its copy holds
-//! the answered range. It strikes its own challenge once the deadline passes unanswered, and closes it once another
-//! dispute strikes the checkpoint.
+//! The wait ends no later than `CHALLENGE_MARGIN` and two poll intervals before the window closes. The checkpoint is
+//! then challenged at the first range the copy lacks, counted as the sequencer places the points after the parent the
+//! vault records. A range the copy holds is never challenged.
+//!
+//! The challenger account approves the bond in force, and opens the challenge at the nonce the custody providers vote.
+//! The challenge counts as opened only once a voted read shows it open. After one of its challenges is answered, the
+//! watcher challenges nothing more until its copy moves, unless its copy holds the answered range. It strikes its own
+//! challenge once the deadline passes unanswered, and closes it once another dispute strikes the checkpoint.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -93,7 +94,7 @@ pub struct AvailabilityWatch {
     pub contract: Address,
     /// How long the copy may lack a posted checkpoint's commands, from its posting and from the poll that first found
     /// the copy short, before a challenge; shorter than the vault's challenge window. The wait ends no later than
-    /// `CHALLENGE_MARGIN` before the window closes.
+    /// `CHALLENGE_MARGIN` and two poll intervals before the window closes.
     #[serde(with = "humantime_serde", default = "default_grace")]
     pub grace: Duration,
     pub challenger: Option<ChallengerSection>,
@@ -209,6 +210,10 @@ pub(crate) struct Watch {
     lower_due: BTreeSet<B256>,
     /// When a poll first found the copy short of a posting inside its window, while it still is.
     short_since: Option<u64>,
+    /// The watcher's poll interval, zero until `paced` sets it. A poll acts on a chain time read at its start, a poll
+    /// interval before it acts, and the next poll acts a poll interval later again. The grace therefore ends two poll
+    /// intervals earlier than `CHALLENGE_MARGIN` alone asks.
+    poll: Duration,
     /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps
     /// stood at its block (`standing`).
     standing: bool,
@@ -261,6 +266,7 @@ impl Watch {
             lower_due: BTreeSet::new(),
             polls: 0,
             short_since: None,
+            poll: Duration::ZERO,
             standing: false,
         })
     }
@@ -314,6 +320,12 @@ impl Watch {
 }
 
 impl Watch {
+    /// Returns this watch with the watcher's poll interval `poll`, which the challenger keeps in hand twice before the
+    /// window closes.
+    pub(in crate::watch) fn paced(self, poll: Duration) -> Self {
+        Self { poll, ..self }
+    }
+
     /// Whether a challenge the last read showed open or published names `subject`.
     fn is_challenged(&self, subject: &B256) -> bool {
         self.challenged.values().any(|held| held == subject)

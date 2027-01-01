@@ -77,6 +77,11 @@ impl WatchChain for Counting {
             let source = if call.source == 0 && self.shown.is_some() { COUNTER } else { Address::ZERO };
             return Ok(source.abi_encode().into());
         }
+        // The vault's challenge window, which every poll reads until a read succeeds, is not read in these tests.
+        anyhow::ensure!(
+            crate::checkpoints::store::challengeWindowCall::abi_decode(&data).is_err(),
+            "no challenge window"
+        );
         let shown = self.shown.as_ref().expect("a source is read only where one is shown");
         if let Ok(call) = inputHashAtCall::abi_decode(&data) {
             let hash = shown.hashes.get(&call.n.saturating_to::<u64>()).copied().unwrap_or_default();

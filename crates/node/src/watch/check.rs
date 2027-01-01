@@ -81,7 +81,9 @@ struct Wait {
     /// When the wait began. The copy's pace is measured from this time. The pace starts again from the present time
     /// when the copy's tip falls below the tip stored here, as when the copy is cut back and rebuilt.
     began: (Instant, Option<u64>),
-    /// When the copy last received commands. The `log_grace` of a stall counts from this time.
+    /// When the copy last received commands while the posting's seq was not past the head the operator's heartbeat
+    /// reports. The `log_grace` of a stall counts from this time. Commands received while the seq is past that head
+    /// leave this time unchanged, so heartbeats that name a short head cannot hold off a stall.
     moved: (Instant, Option<u64>),
 }
 

@@ -143,8 +143,9 @@ fn an_empty_copy_names_the_range_from_the_first_command() {
     assert_eq!(verdict, Verdict::Missing { from: 0, to: 4, slow: false });
 }
 
-/// A copy that takes one command every 10 seconds lacks 100 commands, and has 600 seconds to hold the seq. It waits for
-/// the grace, as a copy that keeps moving does, and is then found too slow: at its pace it would take 1,000 seconds.
+/// A copy that receives one command every 10 seconds lacks 100 commands, and has 600 seconds to hold the seq. It waits
+/// for the grace in the same way as any copy that keeps moving. It is then found too slow, because at its pace it would
+/// take 1,000 seconds.
 #[test]
 fn a_copy_that_keeps_moving_too_slowly_to_hold_the_seq_in_time_is_missing_once_the_grace_has_passed() {
     let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
@@ -254,9 +255,9 @@ fn with_no_time_given_a_copy_that_keeps_moving_is_never_missing() {
     }
 }
 
-/// A copy cut back below the tip its wait began at measures its pace from the cut. Measured from the start of the wait,
-/// its 20 commands in 90 seconds would leave the 33 it lacks for 148 seconds, past the 100 left. Measured from the cut,
-/// its 60 commands in 60 seconds leave them for 33.
+/// A copy cut back below the tip its wait began at measures its pace from the cut. It lacks 33 commands, with 100
+/// seconds left. Measured from the start of the wait, it received 20 commands in 90 seconds, and would take 148 seconds
+/// for the 33. Measured from the cut, it received 60 commands in 60 seconds, and takes 33 seconds for them.
 #[test]
 fn a_copy_cut_back_below_where_its_wait_began_measures_its_pace_from_the_cut() {
     let mut copy = Copy { tip: Some(50), operator_head: Some(200), ..Copy::default() };
@@ -271,9 +272,9 @@ fn a_copy_cut_back_below_where_its_wait_began_measures_its_pace_from_the_cut() {
     assert_eq!(checks.judge_by(what, &mut copy, start + Duration::from_secs(90), reach), Verdict::Waiting);
 }
 
-/// The time by which the copy must hold a checkpoint's seq is the lead before its window closes, placed on the
-/// monotonic clock by the poll's chain time. A time passed is the poll's. A window no longer than the lead, and one the
-/// clock cannot hold, give none.
+/// The time by which the copy must hold a checkpoint's seq is the lead before its window closes. The poll's chain time
+/// places it on the monotonic clock. A time that has already passed is returned as the poll's instant. A window no
+/// longer than the lead gives no time, and so does a window that the clock cannot hold.
 #[test]
 fn the_time_to_hold_a_checkpoint_is_the_lead_before_its_window_closes() {
     let now = Instant::now();

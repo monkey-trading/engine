@@ -483,6 +483,8 @@ pub(super) fn lead(poll: Duration, availability: Option<&AvailabilityWatch>) -> 
 /// - The window has closed and the watcher does not hold the posting open. No challenge can then be sent, and a copy
 ///   catching up after a restart is not paged for old postings. A posting found missing before the window closed stays
 ///   open, so it keeps its time and a range published on chain can still fill the copy.
+/// - The window is no longer than `lead`, or the time is too far ahead for the monotonic clock to hold
+///   (`check::reach_by`).
 pub(super) fn reach_by(
     (stored, root, open): (Option<&crate::checkpoints::store::StoredCheckpoint>, B256, bool),
     window: Option<u64>,

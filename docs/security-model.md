@@ -3507,20 +3507,21 @@ vault's finalized one, and for a vault anchor where a gap ends the log.
 The replay rejects a log that lacks a checkpoint the vault holds, unless a gap's edge proves it. The
 vault anchor is the one exception.
 
-The watcher challenges a range that neither the operator's stream nor the archive has served in time.
-It challenges only a checkpoint that its missing-log check finds its copy lacks. The check finds a
-copy that has stopped short of the checkpoint. It also finds a copy that receives the checkpoint's
-instructions too slowly to hold them before a set time.
+The watcher challenges a range that neither the operator's stream nor the archive has served in
+time. It challenges only a checkpoint that its missing-log check finds its copy lacks. The check
+finds a copy that has stopped short of the checkpoint. It also finds a copy that receives the
+checkpoint's instructions too slowly to hold them before a set time.
 
-The set time comes before the challenge window closes by the watcher's grace, two poll intervals
-and 3 minutes. At launch, that is 8 minutes and 10 seconds. Once the set time has passed, a copy
-that has not reached the checkpoint is found short at once, however fast it moves.
+Before it challenges, the watcher waits a grace, 5 minutes at launch. The grace counts from the
+checkpoint's posting, and from the poll that first found its copy short. The grace ends no later
+than 3 minutes and two poll intervals before the challenge window closes.
+
+The set time comes before the challenge window closes by that grace, two poll intervals and 3
+minutes. At launch, with 5-second polls, that is 8 minutes and 10 seconds. Once the set time has
+passed, a copy that has not reached the checkpoint is found short at once, however fast it moves.
 
 Without this check, an operator could stream its log one instruction at a time. The copy would then
 move at every poll, but never reach the checkpoint.
-
-The watcher waits a grace after the checkpoint is posted, and after the poll that first found its
-copy short. The grace ends no later than 3 minutes before the challenge window closes.
 
 The watcher counts the range as the trading server places the points, from the parent the vault
 records. It never challenges a range its copy holds.
@@ -7328,7 +7329,7 @@ checkpoint gone.
 
 The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
 differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot
-get.
+get, or receives too slowly to hold in time for a challenge.
 
 A posted head that it does not hold, and whose ML-DSA half does not verify under the ML-DSA-65 key
 of the vault's signing key, raises Critical `watch_head_forged` instead. Such a head was signed by
