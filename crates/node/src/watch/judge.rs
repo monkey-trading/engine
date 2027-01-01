@@ -216,6 +216,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                         // A posting compared on the copy's link keeps it while the episode is open, so the replica
                         // passing its window changes neither the field nor the verdict.
                         follower.keep_link_present(seq);
+                        // What the store keeps is read again, so a strike or a replacement that leaves nothing to differ
+                        // resolves the page.
+                        read_again(&mut self.reread, *posting);
                         open.insert(Open::Fields(what, field));
                     }
                     (Verdict::Matches, Some(Fields::Unauthenticated(first, last))) => {
