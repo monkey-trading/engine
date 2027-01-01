@@ -1,0 +1,349 @@
+\section{Custody}
+\label{sec:custody}
+
+Clients' USDC is held by the vault contract on Arbitrum One. The engine never holds tokens. It stores a ledger of what
+each account owns, and decides what the vault may pay. The vault pays a withdrawal or a distribution only against a
+checkpoint root and a signature of the enclave. In the exit, it also refunds deposits from its own records of them.
+This section defines the vault's records of deposits, how the engine credits and finalises them,
+withdrawals from request to payment, distributions, and the exit.
+
+\subsection{Deposits at the vault}
+\label{sec:vault-deposits}
+
+\begin{definition}[Vault deposit]\label{def:vault-deposit}
+A deposit is one of three kinds:
+\begin{itemize}
+  \item a trader deposit, for the caller's own account, with the function \texttt{deposit}, or for a named account,
+    with \texttt{depositFor};
+  \item a house deposit, which adds to the house's capital, with \texttt{depositToHouse};
+  \item a booked surplus, with \texttt{bookSurplus}.
+\end{itemize}
+A trader or house deposit pulls USDC from its caller, the payer, into the vault. The vault records the amount by which
+its balance actually rose. A booked surplus moves no USDC, and it has no payer. It records a surplus as house capital.
+The surplus is the vault's USDC balance plus everything it has paid out, less the total deposited, or zero if that is
+negative.
+
+The vault gives every deposit the next identifier of one sequence shared by all three kinds, starting at 0. It records
+the deposit's payer and amount, the account for a trader deposit, and the running total of deposits through it. It
+emits \texttt{Deposited}, \texttt{HouseDeposited} or \texttt{SurplusBooked}.
+\end{definition}
+\source{contracts/src/Vault.sol}
+
+A requested deposit must be at least $10^{7}$ and at most $10^{15}$ USDC base units, that is, 10 to $10^{9}$ USDC. A
+booked surplus books at most $10^{15}$ base units a call, and none below $10^{7}$. The vault rejects every deposit in
+three cases:
+\begin{itemize}
+  \item deposits are paused;
+  \item the exit has started;
+  \item no checkpoint has been posted for the staleness period, one day at launch~\citep{src-deployment}.
+\end{itemize}
+\source{contracts/src/Vault.sol}
+
+The vault's deposit records count each deposit as an input, in the contract \texttt{DepositInputs}, in the form of
+Definition~\ref{def:input-record}. The $n$-th record is the deposit with identifier $n - 1$.
+\source{contracts/src/DepositInputs.sol}
+
+\subsection{Receipts in the engine}
+\label{sec:receipts}
+
+The trading server reads the vault's deposit events through a strict majority of its RPC providers, and sequences each
+one as a custody receipt.
+\source{crates/node/src/custody/}
+
+\begin{definition}[Receipt]\label{def:receipt}
+A receipt records these fields:
+\begin{itemize}
+  \item the block number and hash, the transaction hash and the log index of the deposit's event;
+  \item the deposit's index among the vault's deposit events in its transaction;
+  \item the vault's deposit identifier;
+  \item the beneficiary, which is an account or the house, and the amount.
+\end{itemize}
+A receipt may also record the event's block time and funding caller. In protocol version V121 and later, the engine
+requires them while the log counts the vault's deposit records. The receipt's
+reference is the string
+\[
+  \texttt{\{block:020\}:\{blockHash\}:\{txHash\}:\{logIndex\}},
+\]
+with the block number written in 20 decimal digits, so that references sort by block. Its transaction reference is
+\texttt{\{txHash\}:\{index in the transaction\}}. The transaction reference stays the same when a reorganisation
+includes the same deposit in another block.
+\end{definition}
+\source{crates/core/src/deposits.rs}
+
+The engine stores each receipt it has seen with a status and a revision. The status is \emph{unfinalised},
+\emph{finalised} or \emph{reversed}. The revision is the sequence number of the command that last changed the receipt.
+A receipt is also either credited or uncredited. An uncredited receipt is one that screening rejected, and it records
+the rejection.
+\source{crates/core/src/deposits.rs}
+
+\begin{definition}[Credited principal and its lock]\label{def:credit}
+To credit a receipt is to add its amount to the beneficiary's cash and to its unfinalised principal. For an account,
+these are $b_a$ and $u_a$. For the house, they are $H$ and the house's unfinalised principal. To reverse a credited
+receipt is to subtract its amount from both. Finality releases the lock. It subtracts the amount from the unfinalised
+principal alone, and adds it to the payout capacity $W$.
+\end{definition}
+\source{crates/core/src/deposits/cash.rs}
+
+Table~\ref{tab:receipts} gives the transitions. Each one applies to the receipt's current status and revision, and the
+engine rejects it otherwise, changing nothing. A redelivered transition that has already applied does nothing. Every
+transition that records a receipt emits the event \texttt{CustodyDepositChanged}. The event carries the receipt, its
+new status and the principal the transition added to or removed from cash. It also carries the receipt's rejection, if
+there is one.
+\source{crates/core/src/deposits.rs}
+\source{crates/core/src/deposits/replacement.rs}
+\source{crates/core/src/deposits/reorganisation.rs}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.17\linewidth}p{0.36\linewidth}p{0.41\linewidth}@{}}
+    \toprule
+    Transition & Applies to & Effect \\
+    \midrule
+    Credit & A new receipt above the finalised frontier & Records it unfinalised. Credits it, unless screening rejects
+      it, which leaves it uncredited \\
+    Finalise & An unfinalised receipt at the named revision & Records it finalised. Releases the lock of a credited
+      receipt \\
+    Reverse & An unfinalised receipt at the named revision & Records it reversed. Reverses a credited receipt's credit,
+      then checks the account for close-out \\
+    Reinstate & A reversed receipt at the named revision, above the frontier & Records it unfinalised, and credits it
+      unless its rejection stands \\
+    Replace & An unfinalised orphan, and its replacement: the same transaction-local deposit, beneficiary and amount &
+      Reverses the orphan and records the replacement. Moves cash only if screening changes whether the deposit is
+      credited \\
+    Reorganisation & Several replacements at once & Checks every move, then applies all or none, as Replace does \\
+    Retry & An uncredited receipt that screening held pending & Credits it on clear evidence, with a lock while
+      it is unfinalised, and adds it to $W$ if it is already final \\
+    \bottomrule
+  \end{tabular}
+  \caption{The transitions of a custody receipt.}
+  \label{tab:receipts}
+\end{table}
+
+The engine allows at most one live receipt for each transaction-local deposit, and at most one live receipt above the
+finalised frontier for each vault deposit identifier. It rejects a transition that would break either rule.
+\source{crates/core/src/deposits.rs}
+\source{crates/core/src/deposits/conflicts.rs}
+
+\begin{definition}[Finalised frontier]\label{def:frontier}
+The finalised frontier is a triple of a block number, its hash and the vault's deposit count at that block. The
+command \texttt{CustodyFinalised} advances it only if all of these hold:
+\begin{enumerate}
+  \item the block is not $2^{64} - 1$ and the hash is not zero;
+  \item the block and the deposit count are each at least the current frontier's, and a frontier at the same block is
+    identical to the current one;
+  \item no unfinalised receipt is at or below the new block;
+  \item while the log counts the vault's deposit records, each deposit identifier from the counter's count up to the
+    new deposit count has exactly one live receipt, at or below the new block, that carries its vault event.
+\end{enumerate}
+\end{definition}
+\source{crates/core/src/deposits/frontier.rs}
+\source{crates/core/src/inputs/vault.rs}
+
+The frontier does not change any receipt's status or the payout capacity. Each receipt finalises by its own Finalise.
+Once the frontier passes a block, the engine rejects a credit, reinstatement or replacement at or below it. It also
+rejects one above it whose deposit identifier is below the frontier's deposit count.
+\source{crates/core/src/deposits/frontier.rs}
+\source{crates/core/src/deposits/conflicts.rs}
+
+\paragraph{Screening.} Before it credits a deposit, the engine checks the signed screening evidence that the command
+carries. Some rejections hold the deposit for good, such as a sanctioned payer. Such a rejection leaves it a held
+deposit, which the exit never pays. Any other rejection leaves it a pending deposit, which a later retry may credit.
+Neither enters cash or
+the lock.
+\source{crates/core/src/access/receipts.rs}
+
+\subsection{Withdrawals}
+\label{sec:withdrawals}
+
+A withdrawal passes through four stages: a request, a reservation, an approval, and a payment by the vault.
+
+\begin{definition}[Withdrawable cash]\label{def:withdrawable}
+The cash an account $a$ may withdraw is
+\[
+  \min\bigl(\max(b_a - u_a, 0),\ E_a - I_a\bigr),
+\]
+floored at zero, where $E_a$ is the account's equity and $I_a$ its initial margin requirement at the current marks.
+An account the engine has never credited may withdraw nothing.
+\end{definition}
+\source{crates/core/src/funds.rs}
+
+\begin{definition}[Request and reservation]\label{def:reservation}
+Let $x$ be the amount of a withdrawal request by account $a$, and let $y$ be $x$ truncated to whole USDC base units.
+The request is accepted only if all of these hold:
+\begin{enumerate}
+  \item it is signed by the account's own key, not a session key, with the account's next nonce;
+  \item its screening passes and, for a request that carries screening evidence, the trading server reported the
+    payout as available;
+  \item $a$ is not a sub-account;
+  \item $x$ is above zero and at most $10^{9}$ USDC, and $y$ is above zero;
+  \item $y$ is at least 10 USDC;
+  \item $y$ is at most the account's withdrawable cash.
+\end{enumerate}
+An accepted request reserves $y$. It subtracts $y$ from $b_a$. It appends to the queue $Q$ an entry with amount $y$,
+remainder $y$, the command's sequence number and the next ticket.
+\end{definition}
+\source{crates/core/src/funds.rs}
+\source{crates/core/src/withdrawal.rs}
+
+\begin{definition}[Approval]\label{def:approval}
+Let the head of $Q$ be the entry with the least ticket, with account $a$ and remainder $r$. Its approval amount is
+\[
+  y = \min\bigl(r,\ \mathrm{whole}(\max(W, 0))\bigr),
+\]
+where $\mathrm{whole}$ truncates to whole USDC base units. The head is approved only if $y > 0$. When $y < r$, it is
+approved only if $y$ is at least 10 USDC. An approval first increments $n_a$. It records the approval $(a, y, n_a, s)$
+under the key of kind 32 for $(a, n_a)$, where $s$ is the command's sequence number. It then subtracts $y$ from $W$ and
+from the head's remainder. A head whose remainder reaches zero leaves the queue.
+\end{definition}
+\source{crates/core/src/withdrawal.rs}
+
+A command approves heads in turn, in its phase \texttt{Withdrawals}, until one is not approved or it has made 16
+approvals. Trading moves cash between accounts and the house, but never adds to $W$. Finalised deposit principal, mock
+and legacy credits, and house capital add to it, as Section~\ref{sec:capacity} states.
+\source{crates/core/src/machine/program.rs}
+
+\begin{definition}[Withdrawal authorisation]\label{def:authorisation}
+The enclave authorises the payment of an approval $(a, y, n, s)$ with a hybrid signature over the EIP-712 digest of
+\begin{center}
+\texttt{Withdrawal(address account,uint256 amount,uint64 nonce,uint64 approvedSeq,}\\
+\texttt{uint64 signerEpoch,uint64 issuedAt,uint64 expiresAt)}
+\end{center}
+under the domain with the name $\str{EngineWithdrawal}$, the version $\str{1}$, the chain's identifier and the vault's
+address. The amount is in USDC base units, the times are in seconds, and $\mathit{expiresAt} = \mathit{issuedAt} +
+86{,}400$.
+\end{definition}
+\source{contracts/src/Vault.sol}
+
+\begin{definition}[Payment]\label{def:payment}
+The vault pays an authorised withdrawal, proven against the checkpoint at $\mathit{seq}$, only if all of these hold,
+checked in this order:
+\begin{enumerate}
+  \item the exit has not started, and withdrawals are not paused;
+  \item the account is neither the zero address nor the vault, and the amount is above zero;
+  \item the account's nonce $n$ has not been used;
+  \item the authorisation's signer epoch is the vault's current epoch;
+  \item $\mathit{issuedAt} \le \tau_B < \mathit{expiresAt}$, for the block's time $\tau_B$;
+  \item $\mathit{seq}$ is at least the approval's sequence number, and the store holds a checkpoint at $\mathit{seq}$;
+  \item the approval's leaf, kind 32, proves against that checkpoint's root;
+  \item the ECDSA half recovers the vault's current signer, and the ML-DSA-65 half verifies under the current epoch's
+    PQ key id;
+  \item the checkpoint is settled, no strike pause applies, and the payment fits the young-checkpoint cap.
+\end{enumerate}
+The vault then marks the nonce used, and transfers exactly the amount. A transfer that does not move exactly the amount
+reverts the payment.
+\end{definition}
+\source{contracts/src/Vault.sol}
+\source{contracts/src/CheckpointStore.sol}
+
+A withdrawal may prove against a checkpoint of an earlier signer epoch. Only its authorisation must be of the current
+epoch.
+
+\begin{definition}[Young-checkpoint cap]\label{def:young-cap}
+Let a payment of $y$ prove against a checkpoint that is still young. Let $p$ be the sum of the payments against young
+checkpoints recorded in the current hour's bucket and the 24 hourly buckets before it. Let $v$ be the vault's USDC.
+The store rejects the payment if $p + y > \lfloor c\,(v + p) / 10{,}000 \rfloor$ and $y \le v$, where $c$ is the cap in
+basis points. Otherwise it adds $y$ to the current hour's bucket.
+\end{definition}
+\source{contracts/src/CheckpointStore.sol}
+
+The launch deployment sets $c$ to 1,000 basis points, or 10\%~\citep{src-deployment}. Each payment counts for 24 to 25
+hours. A payment with $y > v$ is not rejected by the cap, but its transfer fails.
+
+\subsection{Distributions}
+\label{sec:distributions}
+
+A staking epoch is a fixed period that the log's staking configuration sets, counted from a recorded start. At each
+staking epoch's close, the engine allocates at most the house's distributable excess, which the function
+\texttt{Engine::distributable\_excess} computes. The engine credits bug bounty awards first, then the operator's
+share, then the stakers' shares, each to the recipient's cumulative distribution in $X$. The engine then subtracts the
+total allocated from $H$ and from $W$.
+\source{crates/core/src/staking/excess.rs}
+\source{crates/core/src/staking/close.rs}
+\source{crates/core/src/awards.rs}
+\source{crates/core/src/staking/office.rs}
+
+The vault pays a distribution claim of a cumulative amount $x$ proven against a checkpoint's root, leaf kind 13. It
+pays $x$ less what it has already paid the account, and records $x$ as paid. It pays only if all of these hold, checked
+in this order:
+\begin{enumerate}
+  \item the exit has not started;
+  \item the checkpoint is of the current signer epoch, and the signer is not retired;
+  \item the leaf proves against the checkpoint's root;
+  \item $x$ is more than the amount already paid;
+  \item withdrawals are not paused;
+  \item the checkpoint is settled, no strike pause applies, and the payment fits the young-checkpoint cap.
+\end{enumerate}
+\source{contracts/src/Vault.sol}
+\source{contracts/src/CheckpointStore.sol}
+
+\subsection{The exit}
+\label{sec:exit}
+
+The exit lets clients recover their funds without the operator. Anyone may start it once it is due, as the paragraph
+on starting the exit below states.
+
+\begin{definition}[Exit terms]\label{def:exit-terms}
+The exit terms of a state are the values of leaf kind 24:
+\begin{itemize}
+  \item $\mathit{depositCursor}$, one past the highest deposit identifier of a live receipt above the finalised
+    frontier, and at least the frontier's deposit count;
+  \item $\mathit{depositBase}$, the finalised frontier's deposit count;
+  \item $\mathit{pending}$ and $\mathit{held}$, the principal of the pending and of the held deposits;
+  \item $\mathit{unheld}$, a principal set aside for the vault deposits below the cursor that the state does not hold
+    and the gaps do not name;
+  \item $\mathit{heldReceipts}$, the principal of the live receipts above the frontier;
+  \item $\mathit{gaps}$, the lowest identifiers below the cursor that the state does not hold, at most 64, in
+    increasing order.
+\end{itemize}
+Its value hash is $\kec(\abienc(\texttt{uint64}, \texttt{uint64}, \texttt{int128}, \texttt{int128}, \texttt{int128},
+\texttt{int128}, \texttt{uint64[]}))$ of these values, in this order.
+\end{definition}
+\source{crates/core/src/merkle/exit.rs}
+\source{crates/core/src/custody_indexes/naming.rs}
+
+\paragraph{Starting the exit.} The exit is due once the exit period has passed since the posting of the latest
+checkpoint whose challenge window has passed, whether a dispute holds that checkpoint or not. With no such checkpoint,
+the period runs from the vault's deployment. The exit freezes the latest settled checkpoint's sequence number and root.
+If no checkpoint has settled, the exit freezes none, and every deposit with a payer is refunded to its payer.
+It proves that root's exit terms, and sets aside two reserves. One reserve is the refunds of the deposits that the root
+does not hold, or holds pending. The other is the principal of the held deposits. After the start, the vault takes no
+deposit and no checkpoint. It pays no withdrawal or distribution outside the exit. The launch deployment sets an exit
+period of 14 days and a claim window of 30 days~\citep{src-deployment}.
+\source{contracts/src/Vault.sol}
+\source{contracts/src/CheckpointStore.sol}
+
+\paragraph{Claims.} During the claim window, anyone may register claims against the frozen root. An account's equity
+claim is built in two steps:
+\begin{enumerate}
+  \item The account's equity is registered once. It is the account's balance less its unfinalised principal, plus each
+    position's profit or loss at the root's marks, in USD.
+  \item The principal of each of the account's unfinalised credits is added to that equity, each credit once, in any
+    batches. A credit adds its principal only where the vault's own record of the deposit matches its payer, amount
+    and account.
+\end{enumerate}
+The equity claim is the resulting equity, floored at zero. A credit therefore first makes up any shortfall in the
+equity. The source gives the rounding of each step. The other claims are these:
+\begin{itemize}
+  \item each approval the vault has not paid, which uses its nonce;
+  \item each queued request's remainder, rounded down to USDC base units;
+  \item the part of an account's cumulative distribution that the vault has not paid.
+\end{itemize}
+The equity claims, approvals and remainders are client claims. The last is a distribution claim.
+\source{contracts/src/Vault.sol}
+\source{contracts/src/ExitVerifier.sol}
+
+\paragraph{Settlement.} When the claim window closes, the vault splits what it holds beyond the two reserves into three
+pools in order. The client pool is the lesser of that amount and the client claims. The distribution pool is the lesser
+of what remains and the distribution claims. The house's remainder is the rest, which the timelock alone may release.
+The vault sums each account's client claims, and each account's distribution claim, as they register. An account is
+paid $\lfloor \mathit{claim} \cdot \mathit{pool} / \mathit{total} \rfloor$ from each pool, where $\mathit{claim}$ is
+the account's sum for that pool and $\mathit{total}$ is the sum of every account's claims on it. Client claims are
+therefore paid in full before any distribution
+claim is paid.
+\source{contracts/src/Vault.sol}
+
+The vault refunds to its payer each deposit at or above the exit's deposit cursor, and each gap below it that the exit
+terms name. A deposit with no payer is never refunded. The source gives the further refunds of deposits that the root
+holds pending.
+\source{contracts/src/Vault.sol}
