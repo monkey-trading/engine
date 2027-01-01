@@ -439,6 +439,14 @@ fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Resu
         }
         Ok(())
     })?;
+    resume_over(held, takeover)
+}
+
+/// The resume point over the checkpoint and link entries `held` the copy holds from the anchor's seq on, each with
+/// whether it is a link, in log order: the part of `resume_checkpoint` that needs no log.
+/// Error cases:
+/// - `held` holds no checkpoint at the anchor signed by the takeover signer, or a root that is not a hash
+fn resume_over(held: Vec<(crate::log::Checkpoint, bool)>, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
     // A link covers exactly the store's cap. A checkpoint past it over the same parent, as an older release signed
     // before the links were rebuilt, stands on no chain the store takes (`history::past_cap`). A link signed again in a
     // later epoch replaces its earlier copy, and the checkpoints signed over that copy fall with it
@@ -518,5 +526,7 @@ pub(super) fn sha256(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod copies_tests;
+#[cfg(test)]
+mod resume_tests;
 #[cfg(test)]
 mod tests;
