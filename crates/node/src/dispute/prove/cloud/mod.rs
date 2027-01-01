@@ -48,13 +48,13 @@ use anyhow::{Context, anyhow, bail, ensure};
 use base64::Engine;
 use futures_util::future::BoxFuture;
 use prometheus_client::metrics::gauge::Gauge;
-use tracing::{error, info, warn};
+use tracing::{Instrument, Span, error, info, warn};
 
 pub(crate) use api::Endpoints;
 
 use crate::config::{CloudCredentials, CloudProver, Placement, Values};
 use crate::dispute::prove::Step;
-use crate::dispute::prove::cloud::api::{Api, Inserted, InstanceState, MAX_OBJECT};
+use crate::dispute::prove::cloud::api::{Api, Inserted, InstanceState, MAX_OBJECT, TooLarge};
 use crate::dispute::prove::cloud::auth::ServiceKey;
 use crate::dispute::prove::cloud::instance::Running;
 use crate::dispute::prove::cloud::readback::{Missing, read_parts};
@@ -111,9 +111,29 @@ struct Inner {
     failed: Mutex<BTreeMap<B256, BTreeSet<usize>>>,
     /// Whether a deletion or a sweep has failed since the last sweep that deleted every instance it meant to.
     cleanup_failing: AtomicBool,
+    /// The proofs, by the hash of their statement, for which a task waits for the limit to resolve their placement
+    /// alerts.
+    expiring: Mutex<BTreeSet<B256>>,
     /// The instances that this run asked for and has not seen deleted, which the node's metrics serve as
     /// `engine_prover_instances`.
     instances: Gauge,
+}
+
+/// Reads the service account key in the file at `path`. No message quotes the key.
+/// Error cases:
+/// - the file cannot be read, or holds no usable key (`ServiceKey::parse`)
+fn key_from_file(path: &Path) -> Result<ServiceKey, String> {
+    std::fs::read(path)
+        .map_err(|e| format!("reading the service account key {}: {e}", path.display()))
+        .and_then(|json| ServiceKey::parse(&json).map_err(|e| format!("{e:#}")))
+}
+
+/// Checks that the file at `path` holds a service account key that the backend can use, as `Cloud::new` reads it.
+/// `engine watch --check` calls it. No message quotes the key.
+/// Error cases:
+/// - the file cannot be read, or holds no usable key
+pub(crate) fn check_key_file(path: &Path) -> anyhow::Result<()> {
+    key_from_file(path).map(|_| ()).map_err(anyhow::Error::msg)
 }
 
 impl Cloud {
@@ -131,10 +151,7 @@ impl Cloud {
     ) -> anyhow::Result<Self> {
         // Each failure says whether it pages. A secret that no bundle delivered pages `secret_missing` instead.
         let key = match &section.credentials {
-            CloudCredentials::File(path) => std::fs::read(path)
-                .map_err(|e| format!("reading the service account key {}: {e}", path.display()))
-                .and_then(|json| ServiceKey::parse(&json).map_err(|e| format!("{e:#}")))
-                .map_err(|why| (true, why)),
+            CloudCredentials::File(path) => key_from_file(path).map_err(|why| (true, why)),
             CloudCredentials::Secret(name) => match secrets.and_then(|values| values.get(name)) {
                 None => Err((
                     false,
@@ -186,13 +203,15 @@ impl Cloud {
             asked: Mutex::new(BTreeMap::new()),
             failed: Mutex::new(BTreeMap::new()),
             cleanup_failing: AtomicBool::new(false),
+            expiring: Mutex::new(BTreeSet::new()),
             instances,
         };
         Ok(Self { inner: Arc::new(inner) })
     }
 
     /// Proves `step` with the image of `program` within `limit`, as `Backend::prove` describes. The work stops once
-    /// the limit passes, wherever it is, and the proof's `prover_fallback` and `prover_unplaced` resolve then.
+    /// the limit passes, wherever it is. The proof's `prover_fallback` and `prover_unplaced` resolve when the limit
+    /// passes, whether an attempt is running then or one failed before it.
     /// Error cases:
     /// - the backend has no image of `program`, or no service account key
     /// - a read of a proof that an earlier instance finished fails
@@ -203,14 +222,37 @@ impl Cloud {
         let image = self.inner.images.iter().find(|(held, _)| *held == program).map(|(_, image)| image.clone());
         let image = image.with_context(|| format!("no prover image of program {program}"))?;
         let hash = keccak256(&step.statement);
+        let waiter = limit.clone();
         tokio::select! {
-            proved = self.find_or_prove(&step, hash, (&image, program)) => proved,
+            proved = self.find_or_prove(&step, hash, (&image, program)) => {
+                if proved.is_err() {
+                    self.resolve_at_limit(hash, waiter);
+                }
+                proved
+            }
             () = past(limit) => {
-                info!(alert_resolved = "prover_fallback", proof = %hash, "the proof ran past its limit");
-                info!(alert_resolved = "prover_unplaced", proof = %hash, "the proof ran past its limit");
+                resolve_placement_alerts(hash);
                 bail!("the proof ran past its limit")
             }
         }
+    }
+
+    /// Resolves the placement alerts of the proof whose statement hashes to `hash` once `limit` passes, in a task of
+    /// its own. A failed attempt returns before its limit. The queue tries the proof again only when a game asks, and
+    /// no game asks once its proof window has closed. So no attempt may be running when the limit passes. One task
+    /// waits for each proof, however many of its attempts fail. Outside a runtime, nothing waits.
+    fn resolve_at_limit(&self, hash: B256, limit: Limit) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        if !lock(&self.inner.expiring).insert(hash) {
+            return;
+        }
+        let inner = Arc::clone(&self.inner);
+        let waits = async move {
+            past(limit).await;
+            lock(&inner.expiring).remove(&hash);
+            resolve_placement_alerts(hash);
+        };
+        runtime.spawn(waits.instrument(Span::current()));
     }
 
     /// Returns the step's proof that the work directory or the bucket holds, or else proves it on an instance.
@@ -253,7 +295,15 @@ impl Cloud {
         statement: &[u8],
     ) -> anyhow::Result<Option<Proof>> {
         let done = format!("{objects}/done");
-        let Some(named) = retried(|| api.download(&done, MAX_MARKER)).await? else { return Ok(None) };
+        let named = match retried(|| api.download(&done, MAX_MARKER)).await {
+            Ok(named) => named,
+            Err(e) if e.is::<TooLarge>() => {
+                warn!(objects, "the proof's done object is too large to hold a name, so the step is proved again");
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        let Some(named) = named else { return Ok(None) };
         let Some(name) = instance_name(&named) else {
             warn!(objects, "the proof's done object holds no instance's name, so the step is proved again");
             return Ok(None);
@@ -428,6 +478,13 @@ impl Backend for Cloud {
     }
 }
 
+/// Resolves the `prover_fallback` and `prover_unplaced` alerts of the proof whose statement hashes to `hash`, since
+/// the proof ran past its limit.
+fn resolve_placement_alerts(hash: B256) {
+    info!(alert_resolved = "prover_fallback", proof = %hash, "the proof ran past its limit");
+    info!(alert_resolved = "prover_unplaced", proof = %hash, "the proof ran past its limit");
+}
+
 /// Returns the instance's name that `named` holds, or none when it holds no name that the side could have given. A
 /// name reads only as a path under the proof's own prefix.
 fn instance_name(named: &[u8]) -> Option<&str> {
@@ -458,15 +515,17 @@ async fn past(mut limit: Limit) {
     }
 }
 
-/// Runs `call` up to `ATTEMPTS` times, `RETRY_WAIT` apart, and returns its first success.
+/// Runs `call` up to `ATTEMPTS` times, `RETRY_WAIT` apart, and returns its first success. An object over its download's
+/// limit is not read again.
 /// Error cases:
 /// - every attempt fails, with the last attempt's error
+/// - an attempt finds an object over its limit, as `TooLarge`
 async fn retried<T, F: Future<Output = anyhow::Result<T>>>(mut call: impl FnMut() -> F) -> anyhow::Result<T> {
     let mut attempt = 1;
     loop {
         match call().await {
             Ok(value) => return Ok(value),
-            Err(e) if attempt >= ATTEMPTS => return Err(e),
+            Err(e) if attempt >= ATTEMPTS || e.is::<TooLarge>() => return Err(e),
             Err(_) => {
                 attempt += 1;
                 tokio::time::sleep(RETRY_WAIT).await;

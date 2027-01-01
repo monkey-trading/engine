@@ -11,6 +11,8 @@ use alloy::primitives::{Address, U256, address};
 use crate::watch::WatchConfig;
 use crate::watch::short::{check, resolve};
 
+mod dispute;
+
 /// Mints each test's own scratch directory, since the tests run side by side.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// The vault of the deployment the tests watch.
@@ -30,26 +32,6 @@ const TEST_ACCOUNT: Address = address!("f39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 /// Anvil's second published test key and its address.
 const SECOND_TEST_KEY: &str = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const SECOND_TEST_ACCOUNT: Address = address!("70997970C51812dc3A010C7d01b50e0d17dc79C8");
-/// A cloud prover in the form of a watcher's `[dispute.prover]`, with its key in a file.
-const CLOUD_PROVER: &str = r#"
-[dispute.prover]
-backend = "cloud"
-project = "watcher-prover"
-bucket = "watcher-prover-bucket"
-credentials = { file = "prover-key.json" }
-instance_service_account = "prover-instance@watcher-prover.iam.gserviceaccount.com"
-work_dir = "data/prover"
-name_prefix = "watcher-a"
-
-[[dispute.prover.images]]
-program = "0x9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a"
-image = "registry.example/prover/engine-prover@sha256:aa"
-
-[[dispute.prover.placements]]
-zone = "us-central1-a"
-machine_type = "c3-standard-88"
-hourly_usd = 4.6
-"#;
 /// A short config's three providers and Critical route.
 const PROVIDERS_AND_ALERTS: &str = r#"
 providers = [
@@ -300,78 +282,6 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
     let refused = check(&unrouted, false, |_| None).unwrap_err();
     assert!(format!("{refused:#}").contains("no alerts.critical webhook"), "refused as {refused:#}");
     check(&unrouted, true, |_| None).expect("a mock run needs no Critical route");
-}
-
-#[test]
-fn the_check_names_a_full_configs_replay_dispute_account() {
-    let release = Release::new();
-    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
-    let key = release.write("disputer.key", SECOND_TEST_KEY);
-    let mut cfg = release.resolve(PROVIDERS_AND_ALERTS).unwrap();
-    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
-    for (defend, said) in [(true, "defending"), (false, "not defending")] {
-        cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
-            contract: REPLAY_DISPUTE,
-            key_file: key.clone(),
-            defend,
-            prover: None,
-            stand_in_prover_key_file: None,
-        });
-        let printed = check(&cfg, false, env).expect("the check passes");
-        for line in [
-            "proving: off".to_owned(),
-            "availability challenges: off".to_owned(),
-            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}, proving no last step"),
-        ] {
-            assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
-        }
-    }
-    // A watcher with the release's prover says that it proves the games' last steps.
-    let prover = crate::config::ProverSection::Local(crate::config::LocalProver {
-        engine_guest: "engine-guest".into(),
-        guests: vec!["guest".into()],
-        work_dir: "prover".into(),
-        at_once: std::num::NonZeroUsize::MIN,
-    });
-    cfg.dispute.as_mut().unwrap().prover = Some(prover);
-    let printed = check(&cfg, false, env).expect("the check passes");
-    let line = format!(
-        "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on this machine"
-    );
-    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
-}
-
-/// `[dispute]` plays the deployment's `ReplayDispute` game from an account that no other section uses, and proves the
-/// games' last steps with the prover that the section sets. The check says so. The watcher rejects the section for a
-/// deployment that names no `ReplayDispute` game.
-#[test]
-fn a_dispute_plays_the_deployments_replay_dispute_game_with_its_prover() {
-    let release = Release::new();
-    let game = format!(
-        "[replay_dispute]\ncontract = \"{REPLAY_DISPUTE}\"\nrelayer = \"0x9191919191919191919191919191919191919191\"\n"
-    );
-    release.write("production.toml", &node_config(VAULT, "a.example", &format!("{}{game}", contracts(true))));
-    let key = release.write("disputer.key", SECOND_TEST_KEY);
-    let dispute = format!("{PROVIDERS_AND_ALERTS}\n[dispute]\nkey_file = \"{}\"\n{CLOUD_PROVER}", key.display());
-    let cfg = release.resolve(&dispute).expect("a dispute is accepted");
-    let played = cfg.dispute.as_ref().expect("the watcher plays the replay dispute game");
-    assert_eq!((played.contract, played.key_file.as_path(), played.defend), (REPLAY_DISPUTE, &*key, false));
-    assert!(matches!(played.prover, Some(crate::config::ProverSection::Cloud(_))), "{:?}", played.prover);
-    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
-    let printed = check(&cfg, false, env).expect("the check passes");
-    let line = format!(
-        "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on cloud instances"
-    );
-    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
-
-    let defending = dispute.replace("[dispute]\n", "[dispute]\ndefend = true\n");
-    assert!(release.resolve(&defending).unwrap().dispute.unwrap().defend, "defend = true defends");
-
-    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
-    assert_refused(
-        release.resolve(&dispute),
-        "production.toml names no [replay_dispute] contract for [dispute] to play",
-    );
 }
 
 // ── Helpers ──
