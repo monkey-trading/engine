@@ -65,3 +65,15 @@ fn a_cancel_the_node_rejects_as_unknown_drops_the_order_it_asked_for_and_another
     trader.take(200, &reply);
     assert_eq!(trader.holding.lock().unwrap().resting, [9], "no cancel was asked for");
 }
+
+#[test]
+fn a_rejection_for_want_of_a_screening_slot_is_named_by_its_reason_and_any_other_by_its_kind() {
+    let mut trader = Trader::new(1);
+    let account = trader.account;
+    let event =
+        |reason: Value| json!([{ "type": "order_rejected", "account": account, "client_id": 0, "reason": reason }]);
+    let capacity = event(json!({ "kind": "access", "reason": "screening_capacity" }));
+    assert_eq!(trader.take(200, &capacity).1.as_deref(), Some("screening_capacity"));
+    let blocked = event(json!({ "kind": "access", "reason": "blocked" }));
+    assert_eq!(trader.take(200, &blocked).1.as_deref(), Some("access"));
+}

@@ -349,24 +349,34 @@ pub(super) fn judge(figures: &Figures, node: &Delta) -> Vec<Breach> {
 /// measuring what it claims. The traders send under their tier's request rate, but the node's screening
 /// slots, which its background refreshes of kept decisions share with an account's and a client's own
 /// requests, can all be held by a trader's requests bunched behind a stall of the client's connection,
-/// and the node answers the next 429 by design. A leg refused more often than this, or refused any
+/// and the node answers the next 429, or a `screening_capacity` rejection, by design. A leg refused more often than this, or refused any
 /// other way, did not measure what it claims.
 const LIMITED_PER_THOUSAND: u64 = 1;
 
+/// Whether a reply's name, a request kind and its outcome (`generator::traders`), is the node's answer that no
+/// screening slot was free: a 429, or a 200 carrying a `screening_capacity` rejection. Both come of the slots being
+/// held, as a stall of the runner holds them, and the node answers them by design.
+fn is_limited(reply: &str) -> bool {
+    reply.ends_with("_429") || reply.ends_with("_rejected_screening_capacity")
+}
+
 /// What keeps a leg from measuring what it claims, which no budget can show: a request refused (over
-/// `LIMITED_PER_THOUSAND` a thousand answered 429, any other), rejected or unanswered, no market order filled, a subscriber that took no frame, lost its
+/// `LIMITED_PER_THOUSAND` a thousand answered 429 or rejected for want of a screening slot, any other), rejected or
+/// unanswered, no market order filled, a subscriber that took no frame, lost its
 /// connection or had not taken the leg's last commands by the end of its drain, or no price
 /// stamped.
 pub(super) fn unmeasured(figures: &Figures, node: &Delta) -> Vec<String> {
     let requests: u64 = figures.sent.values().sum();
-    let limited: u64 =
-        figures.replies.iter().filter(|(reply, _)| reply.ends_with("_429")).map(|(_, count)| count).sum();
+    let limited: u64 = figures.replies.iter().filter(|(reply, _)| is_limited(reply)).map(|(_, count)| count).sum();
     let refused = figures.refused.saturating_sub(limited);
     let gaps = [
         (refused > 0, format!("{refused} requests refused, rejected or failed")),
         (
             limited > (requests * LIMITED_PER_THOUSAND).div_ceil(1_000),
-            format!("{limited} of {requests} requests answered 429, over {LIMITED_PER_THOUSAND} in a thousand"),
+            format!(
+                "{limited} of {requests} requests answered 429 or rejected for want of a screening slot, over \
+                 {LIMITED_PER_THOUSAND} in a thousand"
+            ),
         ),
         (figures.unanswered > 0, format!("{} requests unanswered at the drain's end", figures.unanswered)),
         (figures.order_to_fill_us.count == 0, "no market order filled".to_owned()),
