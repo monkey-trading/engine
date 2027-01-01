@@ -62,16 +62,19 @@ async fn one_wallets_burst_holds_only_its_share_of_the_screening_slots() {
     );
     assert_eq!(screened(&node) - before, 3, "each of them called the source and took a slot");
 
-    // Past the wallet's share, the burst reaches the log with a failed screening. The first request of each sequence
-    // that the engine takes is rejected for it, and every other one for its nonce, the held ones included. Under load,
-    // the API may admit a request of the burst only after the log shows its nonce used. From `V126` the API refuses
-    // such a request before the log (`admit_logged`). It never refuses a held one so, since it admitted those first.
+    // Past the wallet's share, the burst's requests reach the log with a failed screening. In each nonce sequence, the
+    // first request that the engine takes has a failed screening, and the engine rejects it for that screening. The
+    // rejection uses the nonce, so the engine rejects every other request of the sequence for its nonce. That includes
+    // the two requests that the source held. Under load, the API may admit a request of the burst only after the log
+    // shows that its nonce is used. In protocol version `V126` and later, the API rejects such a request before the log
+    // (`admit_logged`). The API never rejects a held request that way, because it admitted both before screening them.
     gate.add_permits(8);
     let answers = burst.await;
-    // The wallet's own orders come first in the burst, on nonce 2, and its session key's after them, on nonce 0.
-    let used =
+    // The burst's first four orders are the wallet's own, signed with nonce 2. Its last four are signed by the session
+    // key with nonce 0. A rejection before the log gives the next nonce of the order's own sequence.
+    let used_nonce =
         |i: usize| (StatusCode::CONFLICT, json!({"error": "invalid nonce", "expected": if i < 4 { 3 } else { 1 }}));
-    let unlogged = answers.iter().enumerate().filter(|(i, answer)| **answer == used(*i)).count();
+    let unlogged = answers.iter().enumerate().filter(|(i, answer)| **answer == used_nonce(*i)).count();
     let logged: Vec<&Value> = answers
         .iter()
         .filter(|(status, _)| *status == StatusCode::OK)
