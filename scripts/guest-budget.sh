@@ -39,13 +39,13 @@
 #   4. It prints a table with one row for each input: its cycles, proving wall time, CPU time, peak memory, proof size,
 #      cycles for each wall second, and verdict.
 #
-# How to read the table: every step pays the `fixed` cost, whatever it does. The `families` cycles less the `fixed`
+# Read the table as follows. Every step pays the `fixed` cost, whatever it does. The `families` cycles less the `fixed`
 # cycles are what two families add. An `active` input is a unit of the capped state, for an account that has a position
 # in every market. A `kinds` input is a unit of the launch book, which lists 34 markets and not 256. It therefore
 # samples the shape of each kind, and it sets no limit on the capped state. The verdict is `within target` at or under
 # 125 million cycles, `within budget` at or under 250 million cycles, and `OVER BUDGET` above that. Cycles for each
-# wall second are the prover's speed on this host with the worker settings below. The 6-hour limit rests on that
-# speed.
+# wall second are the prover's speed on this host with the worker settings below. The 6-hour proving time of the budget
+# rests on that speed.
 #
 # Every input is executed. Proving all of them would take days, so the script proves `fixed`, `families` and the
 # `GUEST_BUDGET_PROVE_TOP` (8 by default) `active` and `kinds` units that have the most cycles. A proof's time follows

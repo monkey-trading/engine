@@ -12,9 +12,9 @@
 #   4. `engine replay --micro-steps --witness` runs every unit from `V116` on again. Each unit runs from a pruned
 #      witness of the list that an honest side posts, padded with a genuine account and with an address that
 #      holds no account. The replay must reach the claim that the whole replay reaches.
-#   5. A witness that omits any one of these is either rejected or reaches the same claim: an owner, an order, a
-#      position, a request nonce, a markout, a markout spread, a bet holding or a queued withdrawal. The activation's
-#      count walk is outside this check, because a step rejects its units.
+#   5. A witness that omits one of the following is either rejected or reaches the same claim. The items are an owner,
+#      an order, a position, a request nonce, a markout, a markout spread, a bet holding and a queued withdrawal. The
+#      activation's count walk is outside this check, because a step rejects its units.
 #   6. The public log replays, and a restart recovers its root.
 #
 # The test prints `PASS: every unit after V116's activation walk runs from its witness, and witnesses missing a member

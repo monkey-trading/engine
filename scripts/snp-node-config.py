@@ -9,7 +9,7 @@ The script takes `config/anvil.toml` and replaces these settings:
 - The API and the metrics listener listen on every address.
 - The three custody providers and the checkpoint endpoint are reached over TLS at the given RPC host, on four ports.
 - A deposit is credited at the `latest` finality tag.
-- The given vault, USDC token, MONKEY minter, checkpoint relayer and operator public key replace the source's.
+- The given vault, USDC token, MONKEY minter and operator public key replace the source's.
 - The Critical alert URL is read from the delivered secret `alerts_critical_url`.
 - A `[checkpoints]` section is appended. It sets the checkpoint endpoint to the fourth port, the relayer, a retry
   interval of 5 s and an RPC timeout of 5 s.

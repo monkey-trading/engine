@@ -26,7 +26,7 @@
 #                            peer's own address. The host's DHCP server gives the address.
 #   --initrd <file>          Boots this initramfs in place of the image's, as the benchmark guest does. The launch
 #                            digest then differs from `measurement.json`'s.
-#   --smp <count>            With `--initrd` only: this many vCPUs in place of `measurement.json`'s.
+#   --smp <count>            Sets the vCPU count in place of `measurement.json`'s. It needs `--initrd`.
 #   --dry-run                Prints the QEMU command and does not run it.
 #
 # The variable `QEMU` names the QEMU binary, which is `qemu-system-x86_64` by default. The binary needs the

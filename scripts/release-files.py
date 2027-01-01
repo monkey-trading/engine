@@ -179,8 +179,8 @@ def main():
         first = next(other for other in ["production", *environments] if vaults[other] == vaults[environment])
         if environment != first and models[environment] != models[first]:
             fail(f"{environment}.toml's [[tee.cpu_models]] differ from {first}.toml's, which names the same vault")
-    # Groups the configurations by their set of models. Production's set comes first. Each group lists the
-    # configurations that take its set.
+    # Groups the configurations by their set of models. Production's set comes first, unless `--staging` leaves
+    # production out. Each group lists the configurations that take its set.
     manifests = {} if args.staging else {"production": []}
     for environment in environments:
         if args.staging and environment == "production":

@@ -3,8 +3,8 @@
 # stream, the EVM custody quorum, the checkpoint poster and the Vault contract on Anvil.
 #
 # The scenario checks these cases:
-#   - The node is killed with SIGKILL at two points: before it logs an approval, and after it durably delivers an
-#     authorization.
+#   - The scenario kills the node with SIGKILL at two points. The first is before the node logs an approval. The
+#     second is after it durably delivers an authorization.
 #   - The scenario signs a checkpoint with the node's key, with a timestamp more than the store's tolerance before
 #     block time. The store rejects it, both while the node holds its next checkpoint queued and after that
 #     checkpoint is submitted. The node's next checkpoint posts each time. Every field that the store keeps of the
