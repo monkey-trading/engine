@@ -650,9 +650,9 @@ The watcher reads the vault's signing key for a signer epoch once, and stores it
 checks an answer's ECDSA signature with no read, so a forged signature costs no read. A frame that
 no chain point signs has no ML-DSA signature, so it costs no read after that.
 
-When the signature is made under the operator's attested ML-DSA key, which the watcher reads once at
-its start, and the vault records that key for the epoch, the watcher checks the signature itself. That costs one call of the chain, once for each
-epoch, and no more.
+The watcher reads the operator's attested ML-DSA key once, at its start. When a signature is made under
+that key, and the vault records the key for the epoch, the watcher checks the signature itself. That
+costs one call of the chain for each epoch, and no more.
 
 For any other signature, the vault's verifier checks it, which costs up to three calls of the chain.
 The watcher remembers the verdict for ten minutes, whether it accepted or rejected
