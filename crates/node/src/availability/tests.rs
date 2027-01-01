@@ -203,7 +203,9 @@ async fn a_challenge_of_a_checkpoint_the_log_does_not_hold_is_raised_but_never_a
         let raised = alerts.try_recv().expect("an alert raised during the step");
         assert_eq!((raised["alert"].as_str(), raised["challenge"].as_str()), ("availability_challenged", challenge));
     }
-    assert_eq!(responder.owned.len(), 1, "a checkpoint the log holds no entry for is judged again at the next poll");
+    // Neither is kept: a checkpoint the log holds only with another points root, or holds no entry for, is judged
+    // again at the next poll.
+    assert!(responder.owned.is_empty(), "judged again at the next poll");
     fake.0.lock().unwrap().time += DEADLINE / 2;
     responder.step().await.unwrap();
     assert!(alerts.try_recv().is_err(), "no challenge it cannot answer is paged as unanswered");

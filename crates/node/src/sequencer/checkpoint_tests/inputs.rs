@@ -232,3 +232,54 @@ fn a_checkpoint_is_held_while_the_input_proof_resolves_a_counting_source_the_log
     seq.inputs.provable.publish(resolving(Provable::None), stale);
     assert!(!signs(&dir, &mut seq), "held once the sources were last read 31 minutes ago");
 }
+
+/// A rebuilt link holds the oldest receipt from its vault count up that its replay saw after its seq, though the
+/// frontier has covered that receipt since and the live state no longer holds it. A frontier that covered it after the
+/// rebuild's last read sends the gate to rebuild again.
+#[test]
+fn a_receipt_the_frontier_covered_after_a_links_seq_still_holds_the_link() {
+    use crate::sequencer::checkpoints::rebuild::{Rebuild, Rebuilt, deposits_held};
+    use crate::sequencer::replay::links::LinkPlan;
+    let (dir, mut seq, _queued) = gated_with("checkpoint-inputs-link", InputHold::new(Some(LAG)));
+    scan_staking(&mut seq, Duration::from_secs(60));
+    count(&mut seq);
+    assert!(signs(&dir, &mut seq), "a checkpoint before the deposit");
+    let entries = log_entries(&dir);
+    let anchor = (*v3_checkpoints(&entries).last().unwrap()).clone();
+    for _ in 0..4 {
+        applied(&mut seq, Command::Tick);
+    }
+    let boundary = seq.last_seq().unwrap();
+    let receipt = deposit(&seq, LAG - Duration::from_secs(5 * 60));
+    applied(&mut seq, Command::CustodyDeposit(Box::new(DepositUpdate::Credit { receipt: receipt.clone() })));
+    let observed_at_seq = seq.engine.recorded_deposit(&receipt.reference()).unwrap().updated_at_seq;
+    let finalise = DepositUpdate::Finalise { receipt: receipt.clone(), observed_at_seq };
+    applied(&mut seq, Command::CustodyDeposit(Box::new(finalise)));
+    let frontier = CustodyCheckpoint { block: receipt.block, block_hash: receipt.block_hash, deposit_count: 1 };
+    applied(&mut seq, Command::CustodyFinalised(frontier));
+    seq.flush().unwrap();
+    assert!(seq.engine.oldest_deposit_from(0).is_none(), "the live state holds the receipt no longer");
+
+    let (max, through) = (boundary - anchor.seq, seq.last_seq().unwrap());
+    assert!(through < boundary + max, "one link, at the boundary before the deposit");
+    let parent =
+        crate::log::CheckpointParent { has_checkpoint: true, seq: anchor.seq, root: anchor.root.parse().unwrap() };
+    let rebuild = Rebuild {
+        log: dir.clone(),
+        snapshots: None,
+        domain: crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault },
+        key: seq.key.clone(),
+        plan: LinkPlan { anchor: parent, max, through, epoch: seq.signer_epoch, assignment: Default::default() },
+        inputs: seq.inputs.clone(),
+        signers: Default::default(),
+        prefix: B256::from(seq.command_prefix),
+    };
+    let links = rebuild.run().unwrap();
+    let [link] = links.as_slice() else { panic!("one link") };
+    let emitted = receipt.event.as_ref().unwrap().time;
+    assert_eq!(link.vault.map(|vault| (vault.count, vault.oldest)), Some((0, Some(emitted))), "the replay saw it");
+    assert!(deposits_held(&seq.engine, &seq.inputs, link).is_some(), "held by the receipt the replay saw");
+    assert!(!link.covered_after_read(&seq.engine), "the replay read past the frontier that covered it");
+    let early = Rebuilt { link: link.link.clone(), vault: link.vault, count_through: Some(0), end: None };
+    assert!(early.covered_after_read(&seq.engine), "a frontier past the rebuild's last read");
+}

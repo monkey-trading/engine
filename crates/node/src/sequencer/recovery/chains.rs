@@ -10,7 +10,8 @@
 //! chain, or one before the anchor, was dropped as dead, and so are those over it. The gate writes the first
 //! checkpoint after a move at once, covering fewer commands than the cap (`Chains::marker_due`); one it could not
 //! write before an interval closed leaves the move reading as a fallback link, which a restart then resumes beside
-//! the chain it left, a case #2192's rebuild closes.
+//! the chain it left, a case the gate's rebuild of the missing links closes (`checkpoints::rebuild`). A rebuilt link
+//! the log holds is outstanding work as a checkpoint entry is (`replay::links`).
 
 use anyhow::ensure;
 use engine_core::types::AccountId;
@@ -56,6 +57,12 @@ pub(in crate::sequencer) fn resume(
             continue;
         };
         let parent = work.checkpoint.parent.expect("only a checkpoint naming its parent is sorted");
+        // One past the cap from its parent, as a release before the rebuilt links signed, the store refuses for good:
+        // it extends no chain, and drops none of the links rebuilt over its parent.
+        if max.is_some_and(|max| parent.interval_to(signed.seq).is_some_and(|interval| interval > max)) {
+            debug!(seq = signed.seq, "a checkpoint past the store's cap is not resumed");
+            continue;
+        }
         let full = max.is_some() && parent.interval_to(signed.seq) == max;
         if parent == tip {
             chains.extend_main(tip, signed, max.unwrap_or(0));

@@ -106,7 +106,7 @@ impl LogSource {
 #[derive(Clone, Debug)]
 enum Ownership {
     Ours(Box<Interval>),
-    /// The log holds a checkpoint entry at its seq with another points root.
+    /// The log holds a checkpoint at its seq only with another points root, so far.
     Foreign,
     /// The log holds no checkpoint entry at its seq, yet.
     Unheld,
@@ -301,8 +301,10 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         Ok(())
     }
 
-    /// Whether challenge `id` names a checkpoint the log holds as posted, logging once one it cannot answer. A
-    /// checkpoint the log holds no entry for is judged again at each call, as a copy that trails catches up.
+    /// Whether challenge `id` names a checkpoint the log holds as posted, logging once one it cannot answer. Only a
+    /// checkpoint the log holds with the challenge's points root is kept. One the log holds no entry for, or holds only
+    /// with another points root, is judged again at each call, as a copy that trails catches up. Such a copy may log
+    /// the rebuilt link with the challenge's points root after the commands since its seq.
     /// Error cases:
     /// - the log's walk to the checkpoint fails
     async fn ownership(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<Ownership> {
@@ -311,17 +313,23 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             Some(judged) => judged.clone(),
             None => {
                 let log = self.in_use()?;
-                let seq = challenge.seq;
-                let interval = tokio::task::spawn_blocking(move || range::interval(&log.dir, &log.manifest, seq))
-                    .await
-                    .context("the walk to the checkpoint's points did not finish")?
-                    .with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
-                let judged = match interval {
-                    Some(interval) if interval.v3.points == key.1 => Ownership::Ours(Box::new(interval)),
-                    Some(_) => Ownership::Foreign,
-                    None => Ownership::Unheld,
-                };
-                if !matches!(judged, Ownership::Unheld) {
+                let (seq, points) = key;
+                // The walk to the points runs only for a checkpoint that has the challenge's points root.
+                let judged = tokio::task::spawn_blocking(move || -> anyhow::Result<Ownership> {
+                    Ok(match range::holds(&log.dir, &log.manifest, seq, points)? {
+                        None => Ownership::Unheld,
+                        Some(false) => Ownership::Foreign,
+                        Some(true) => match range::interval(&log.dir, &log.manifest, seq, Some(points))? {
+                            Some(interval) if interval.v3.points == points => Ownership::Ours(Box::new(interval)),
+                            Some(_) => Ownership::Foreign,
+                            None => Ownership::Unheld,
+                        },
+                    })
+                })
+                .await
+                .context("the walk to the checkpoint's points did not finish")?
+                .with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
+                if matches!(judged, Ownership::Ours(_)) {
                     self.owned.insert(key, judged.clone());
                 }
                 judged

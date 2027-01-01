@@ -38,7 +38,7 @@ async fn one_withdrawal_puts_command_seal_checkpoint_and_withdrawal_at_one_seq()
             StreamBody::Withdrawal(_) => Some("withdrawal"),
             StreamBody::Checkpoint(_) => Some("checkpoint"),
             StreamBody::Pq(_) => Some("pq"),
-            StreamBody::Mac(_) | StreamBody::Signer(_) => None,
+            StreamBody::Mac(_) | StreamBody::Signer(_) | StreamBody::Link(_) => None,
         })
         .collect();
     // The checkpoint's seal goes before it, and the journal's MACs and keys between them.

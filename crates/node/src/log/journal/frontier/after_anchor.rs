@@ -39,7 +39,8 @@ impl AfterAnchor {
             | LogEntry::Mac(_)
             | LogEntry::Withdrawal(_)
             | LogEntry::Pq(_)
-            | LogEntry::Signer(_) => {}
+            | LogEntry::Signer(_)
+            | LogEntry::Link(_) => {}
         }
     }
 

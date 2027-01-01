@@ -351,7 +351,7 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// Error cases:
     /// - the faults open cannot be kept
     pub(super) async fn judge_inputs(&mut self, observed: &Observed) -> anyhow::Result<()> {
-        let Self { inputs, following, scan, stored, stored_final, reread, open_postings, chain, .. } = self;
+        let Self { inputs, following, scan, stored, stored_final, reread, open_postings, chain, link_roots, .. } = self;
         let Some(inputs) = inputs.as_mut() else { return Ok(()) };
         let blocks: BTreeMap<(u64, B256), u64> =
             scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
@@ -379,7 +379,11 @@ impl<C: WatchChain> Watcher<'_, C> {
                 if inputs.done.contains(posting) {
                     continue;
                 }
-                let at = (replica.inputs_at(posting.0), replica.counters_at(posting.0));
+                // A link the replica took no state at is judged on what the copy's replay to its seq reached.
+                let at = match (replica.inputs_at(posting.0), link_roots.reached(posting.0)) {
+                    (None, Some(reached)) => (Some(reached.inputs), Some(reached.counters)),
+                    (inputs, _) => (inputs, replica.counters_at(posting.0)),
+                };
                 let captured = capture(*posting, stored.get(posting), at);
                 if matches!(captured, Capture::Held(_)) {
                     // Whatever its root's verdict, a posting held on a record not read final is read again.

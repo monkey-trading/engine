@@ -385,34 +385,57 @@ async fn finalize(
 /// Error cases:
 /// - the copy cannot be read from the anchor's seq, or holds no checkpoint at the anchor
 fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
-    let mut chain: Option<crate::checkpoints::history::SignedChain> = None;
+    // A rebuilt link is a checkpoint of the chain at its own seq, which the copy holds after the commands since it.
+    let mut held: Vec<(crate::log::Checkpoint, bool)> = Vec::new();
     SegmentedLog::open_from(dir, crate::log::Offset::start_of(takeover.seq), |entry| {
-        if let LogEntry::Checkpoint(checkpoint) = &entry {
-            let root = checkpoint.root.to_lowercase();
-            // The signer as replay reads it: a copy may spell an address in either case.
-            let by_takeover_signer = checkpoint.signer.parse::<AccountId>().ok() == Some(takeover.signer);
-            match &mut chain {
-                None if checkpoint.seq == takeover.seq && root == takeover.root.to_lowercase() => {
-                    if !by_takeover_signer {
-                        bail!(
-                            "the anchor checkpoint at seq {} is signed by {}, not the vault's {}",
-                            checkpoint.seq,
-                            checkpoint.signer,
-                            takeover.signer
-                        );
-                    }
-                    let anchor = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: root.parse()? };
-                    chain = Some(crate::checkpoints::history::SignedChain::new(anchor));
-                }
-                Some(chain) if by_takeover_signer && chain.extends(checkpoint) => chain.take(checkpoint)?,
-                _ => {}
-            }
+        match entry {
+            LogEntry::Checkpoint(checkpoint) => held.push((checkpoint, false)),
+            LogEntry::Link(link) => held.push((link.work.checkpoint, true)),
+            _ => {}
         }
         Ok(())
     })?;
-    let tip = chain
-        .with_context(|| format!("the copy holds no checkpoint at the vault's latest seq {}", takeover.seq))?
-        .tip();
+    // A link covers exactly the store's cap. A checkpoint past it over the same parent, as an older release signed
+    // before the links were rebuilt, stands on no chain the store takes (`history::past_cap`). A link signed again in a
+    // later epoch replaces its earlier copy, and the checkpoints signed over that copy fall with it
+    // (`history::without_replaced`).
+    use crate::checkpoints::history::past_cap;
+    let cap = held
+        .iter()
+        .find(|(_, link)| *link)
+        .and_then(|(link, _)| link.parent.and_then(|parent| parent.interval_to(link.seq)));
+    let held = held.into_iter().map(|(checkpoint, _)| checkpoint);
+    let held = crate::checkpoints::history::without_replaced(held.filter(|cp| !past_cap(cp, cap)).collect());
+    let mut chain: Option<crate::checkpoints::history::SignedChain> = None;
+    let mut anchor_signer = None;
+    for checkpoint in &held {
+        let root = checkpoint.root.to_lowercase();
+        // The signer as replay reads it: a copy may spell an address in either case.
+        let by_takeover_signer = checkpoint.signer.parse::<AccountId>().ok() == Some(takeover.signer);
+        let at_anchor = checkpoint.seq == takeover.seq && root == takeover.root.to_lowercase();
+        match &mut chain {
+            // Another key's checkpoint at the anchor's seq and root, as an outgoing key's entry beside the link a
+            // promoted key rebuilt there, is not the vault's: the anchor is the takeover signer's.
+            None if at_anchor && !by_takeover_signer => anchor_signer = Some(checkpoint.signer.clone()),
+            None if at_anchor => {
+                let anchor = CheckpointParent { has_checkpoint: true, seq: checkpoint.seq, root: root.parse()? };
+                chain = Some(crate::checkpoints::history::SignedChain::new(anchor));
+            }
+            Some(chain) if by_takeover_signer && chain.extends(checkpoint) => chain.take(checkpoint)?,
+            _ => {}
+        }
+    }
+    let Some(chain) = chain else {
+        match anchor_signer {
+            Some(signer) => bail!(
+                "the anchor checkpoint at seq {} is signed by {signer}, not the vault's {}",
+                takeover.seq,
+                takeover.signer
+            ),
+            None => bail!("the copy holds no checkpoint at the vault's latest seq {}", takeover.seq),
+        }
+    };
+    let tip = chain.tip();
     Ok((tip.seq, format!("0x{}", hex::encode(tip.root.0))))
 }
 

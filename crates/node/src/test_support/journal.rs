@@ -64,7 +64,7 @@ pub fn assert_checkpoints_follow_their_signers_commands(entries: &[LogEntry]) {
                 "the checkpoint at seq {} follows a command another key sealed",
                 checkpoint.seq
             ),
-            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
+            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
     }
 }

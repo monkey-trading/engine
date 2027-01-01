@@ -87,7 +87,15 @@ impl CheckpointRpc {
                     previous
                 }
             }
-            Some(previous) if previous.superseded => self.reserve_after_superseded(cp, &previous, latest_nonce).await?,
+            // The store refuses for good a checkpoint past the cap from its parent, which an older release reserved
+            // before the trading server rebuilt the missing links. A link rebuilt over that parent takes its nonce, or
+            // one over a later link another relayer posted.
+            Some(previous)
+                if previous.superseded
+                    || crate::checkpoints::history::past_cap(&previous.checkpoint, self.max_interval) =>
+            {
+                self.reserve_after_superseded(cp, &previous, latest_nonce).await?
+            }
             Some(previous) => {
                 ensure!(cp.seq > previous.checkpoint.seq, "checkpoint differs from its nonce reservation");
                 // Neither public latest inclusion nor an account nonce proves obsolescence.
@@ -97,7 +105,10 @@ impl CheckpointRpc {
                     Some(previous.checkpoint.clone())
                 } else {
                     ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
-                    self.verify_consumer(&previous, &previous.checkpoint).await?;
+                    // Another relayer may have posted the reserved checkpoint before a call it superseded landed.
+                    if self.consumed_by_superseded(&previous).await?.is_none() {
+                        self.verify_consumer(&previous, &previous.checkpoint).await?;
+                    }
                     None
                 };
                 self.reserve_after_progress(cp, latest_nonce, reused_through).await?
@@ -236,7 +247,9 @@ impl CheckpointRpc {
         };
         self.check_finalized_parent(cp, obsolete).await?;
         self.check_free_nonce(nonce).await?;
-        self.submissions()?.reserve(cp.clone(), nonce, reused_through)
+        // A superseded call may still consume a reused nonce, so it stays recognisable until the nonce is consumed.
+        let calls = if reused_through.is_some() { previous.superseded_calls.clone() } else { Vec::new() };
+        self.submissions()?.reserve_with(cp.clone(), nonce, reused_through, calls)
     }
 
     /// Proves the reservation's own exact call finalized as its nonce's consumer — whatever the

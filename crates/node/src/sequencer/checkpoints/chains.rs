@@ -12,7 +12,7 @@
 //! never sign two checkpoints at one seq, and each checkpoint commits to the root, prefix and seal link the log holds
 //! at its seq. A fallback link due at a seq the main chain signs at is not signed, and the fallback chain then
 //! falls behind for good, which happens only once a second checkpoint covering fewer commands than the cap has moved
-//! the main chain's intervals; a missing link is what #2192 rebuilds.
+//! the main chain's intervals; the gate rebuilds a missing link from the log (`rebuild`).
 //!
 //! After a move onto another chain the next main checkpoint is due at once (`marker_due`), covering fewer commands
 //! than the cap, so a replay of the log tells the move from a fallback link (`recovery::chains`).

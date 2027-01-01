@@ -438,7 +438,12 @@ fn replay_span(
             ensure!(held, "the log holds another entry at {start} than daily snapshot {}'s checkpoint", file.display());
             first = None;
         }
-        if let (Some(parent), LogEntry::Checkpoint(cp)) = (custody_anchor, &entry)
+        // The anchor may be a rebuilt link, which the log holds after the commands since its seq.
+        if let (
+            Some(parent),
+            LogEntry::Checkpoint(cp)
+            | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint: cp, .. }, .. }),
+        ) = (custody_anchor, &entry)
             && cp.seq == parent.seq
         {
             ensure!(cp.root.parse::<B256>()? == parent.root, "public log differs from the finalized vault anchor");

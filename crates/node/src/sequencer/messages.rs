@@ -295,6 +295,7 @@ pub enum StreamBody {
     Pq(PqSeal),
     Mac(JournalMac),
     Signer(SignerKey),
+    Link(crate::log::LinkEntry),
 }
 
 impl From<StreamBody> for LogEntry {
@@ -306,6 +307,7 @@ impl From<StreamBody> for LogEntry {
             StreamBody::Pq(seal) => LogEntry::Pq(seal),
             StreamBody::Mac(mac) => LogEntry::Mac(mac),
             StreamBody::Signer(signer) => LogEntry::Signer(signer),
+            StreamBody::Link(link) => LogEntry::Link(link),
         }
     }
 }
@@ -399,6 +401,7 @@ impl StreamMsg {
             LogEntry::Pq(seal) => StreamBody::Pq(seal),
             LogEntry::Mac(mac) => StreamBody::Mac(mac),
             LogEntry::Signer(signer) => StreamBody::Signer(signer),
+            LogEntry::Link(link) => StreamBody::Link(link),
         };
         Self::from_body(offset, body)
     }

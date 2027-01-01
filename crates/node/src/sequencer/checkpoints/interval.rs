@@ -12,11 +12,14 @@
 //! An interval whose closing checkpoint is never written leaves every later checkpoint over the same parent past the
 //! cap, which the store refuses: one a crash takes between the command that closes it and its checkpoint entry, one a
 //! restart's wait for its first reconciliation or unvalidated collateral withholds, and any other cause that withholds
-//! it (the custody prefix, its points, a hold for the input counters (`inputs`), a frozen log). #2192 closes these by
-//! rebuilding the missing links from the newest daily snapshot. While the vault's signer is retired nothing is signed,
-//! and the first checkpoint after the retirement covers all of it, which the store refuses past the cap: #2057 closes
-//! that. A promotion's new signer epoch leaves the outgoing key's unposted links refused, so a backlog past the cap
-//! before it leaves the promoted key's first checkpoint past the cap too: #2192's rebuild under the new key closes that.
+//! it (the custody prefix, its points, a hold for the input counters (`inputs`), a frozen log). The gate then rebuilds
+//! the missing links from the log and logs them (`rebuild`). A link is held to the same checks at its own state. A
+//! boundary that a custody prefix awaiting a scan withheld therefore cannot be rebuilt, nor one that the input hold for
+//! a contract other than the vault withheld. Every rebuild fails there until a release. While the vault's signer is
+//! retired nothing is signed, and the first checkpoint after the retirement covers all of it, which the store refuses
+//! past the cap: #2057 closes that. A promotion's new signer epoch leaves the outgoing key's unposted links refused, so
+//! a backlog past the cap before it leaves the promoted key's first checkpoint past the cap too, which the rebuild
+//! under the new key closes.
 
 use tokio::sync::mpsc::error::TrySendError;
 

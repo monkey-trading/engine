@@ -44,9 +44,16 @@ pub(super) enum Open {
     Fields(Judged, &'static str),
     /// A posted checkpoint whose entry a gap the copy took from chain lacks, and the gap's first and last seq.
     Unauthenticated(Judged, u64, u64),
+    /// A posted checkpoint the log holds as a rebuilt link, whose root the copy could not replay to.
+    Rebuilt(Judged),
     /// The replay refused the operator's log.
     Refused,
 }
+
+/// The fields of a checkpoint that a link signed again, or rebuilt over another parent, may carry differently at the same
+/// seq and root: its points root, epoch, assignment and signer. Its root, prefix, inputs digest, seal link and stamp
+/// are the state's and the log's at the seq, which no signing changes.
+const RESIGNABLE: [&str; 7] = ["points root", "epoch", "turn", "position", "release", "generation", "signer"];
 
 /// What the vault's checkpoint store keeps of a posted checkpoint, against the copy.
 enum Fields {
@@ -58,6 +65,9 @@ enum Fields {
     /// The copy's gap from the first to the last seq lacks the entry: what the replica holds matches, and the fields
     /// only an entry stands for are unchecked.
     Unauthenticated(u64, u64),
+    /// The log holds the checkpoint as a rebuilt link, logged after its seq: every field matches the link, and the
+    /// copy could not replay to its seq, so its root and its other fields are the link's own, unchecked.
+    Rebuilt,
 }
 
 /// Compares `stored`, what the checkpoint store keeps at `seq`, with the copy: with the v3 checkpoint entry the replay
@@ -80,35 +90,48 @@ fn fields(
     if stored.signer.is_zero() {
         return Fields::Match;
     }
-    if let Some(entry) = replica.verified_checkpoint(seq) {
-        return match stored.check(entry) {
-            Ok(()) => Fields::Match,
-            Err(e) => {
-                let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
-                Fields::Differ(field, format!("{e:#}"))
-            }
-        };
+    let differs = |e: anyhow::Error| {
+        let field = e.downcast_ref::<crate::checkpoints::store::Differs>().map_or("record", |d| d.field);
+        Fields::Differ(field, format!("{e:#}"))
+    };
+    // A rebuilt link at the seq stands for it when the store's record is the link's rather than the entry's, as when a
+    // promoted key rebuilt a seq the outgoing key had logged a checkpoint at and never posted.
+    let link = replica.rebuilt_link(seq).filter(|link| stored.check(link).is_ok());
+    if let Some(entry) = replica.verified_checkpoint(seq).filter(|_| link.is_none()) {
+        return stored.check(entry).map_or_else(differs, |()| Fields::Match);
+    }
+    // A link's root is checked where the replica took the state at its seq (`LiveReplay::want_link_roots`), and its
+    // prefix, stamp and inputs digest below, as a posting's with no entry are.
+    if link.is_some() && replica.root_at(seq).is_none() {
+        return Fields::Rebuilt;
+    }
+    if let Some(other) = replica.rebuilt_link(seq).filter(|_| link.is_none()) {
+        return stored.check(other).map_or_else(differs, |()| Fields::Rebuilt);
     }
     // A checkpoint a gap's edge proved is compared on the prefix and stamp the replay took there, which nothing lets go
-    // of; another on the link the replica holds at its seq.
+    // of. Another is compared on the link the replica holds at its seq, or else on the checkpoint entry it verified
+    // there, as for a link at the seq of an entry whose command the replica no longer retains.
+    let entry = replica.verified_checkpoint(seq).and_then(|entry| entry.v3.as_ref());
     let held = match replica.proved(seq) {
         Some(proved) => Some((proved.prefix, proved.stamp.to_string())),
         None => replica.link_at(seq).map(|held| (held.link, held.ts.to_string())),
     };
-    if let Some((prefix, stamp)) = held {
-        // In the store's order; the inputs digest only where the replica holds it at the seq.
-        let inputs = replica.inputs_at(seq).map(|inputs| inputs.to_string());
-        let compared = [
-            Some(("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string())),
-            inputs.map(|inputs| ("inputs", inputs, B256::from(stored.inputs.0).to_string())),
-            Some(("stamp", stamp, stored.stamp.to_string())),
-        ];
-        if let Some((field, held, vault)) = compared.into_iter().flatten().find(|(_, held, vault)| held != vault) {
-            return Fields::Differ(
-                field,
-                format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
-            );
-        }
+    let held = held.or_else(|| entry.map(|v3| (v3.prefix, v3.stamp.to_string())));
+    // In the store's order; the inputs digest wherever the replica holds it at the seq.
+    let inputs = replica.inputs_at(seq).map(|inputs| inputs.to_string());
+    let compared = [
+        held.as_ref().map(|(prefix, _)| ("prefix", prefix.to_string(), B256::from(stored.prefix.0).to_string())),
+        inputs.map(|inputs| ("inputs", inputs, B256::from(stored.inputs.0).to_string())),
+        held.map(|(_, stamp)| ("stamp", stamp, stored.stamp.to_string())),
+    ];
+    if let Some((field, held, vault)) = compared.into_iter().flatten().find(|(_, held, vault)| held != vault) {
+        return Fields::Differ(
+            field,
+            format!("checkpoint {seq}'s {field} is {vault} in the vault, and the copy holds {held}"),
+        );
+    }
+    if link.is_some() {
+        return Fields::Match;
     }
     match (replica.walked(seq), replica.gap_lacking_checkpoint(seq)) {
         // A gap's missing entry stays unauthenticated whichever epoch posted it.
@@ -130,6 +153,27 @@ fn fields(
         ),
         (Some(false), _) => Fields::Match,
         (None, _) => Fields::Unread,
+    }
+}
+
+/// The judgment of `stored`, a posted link at `seq` the replica took no state at, on the prefix, stamp and inputs
+/// digest the copy's replay to `seq` reached.
+fn replayed_fields(
+    seq: u64,
+    stored: &crate::checkpoints::store::StoredCheckpoint,
+    reached: &crate::watch::links::Reached,
+) -> Fields {
+    let compared = [
+        ("prefix", reached.claim.logged.to_string(), B256::from(stored.prefix.0).to_string()),
+        ("inputs", reached.inputs.to_string(), B256::from(stored.inputs.0).to_string()),
+        ("stamp", reached.stamp.to_string(), stored.stamp.to_string()),
+    ];
+    match compared.into_iter().find(|(_, held, vault)| held != vault) {
+        Some((field, held, vault)) => Fields::Differ(
+            field,
+            format!("rebuilt link {seq}'s {field} is {vault} in the vault, and the copy's replay reaches {held}"),
+        ),
+        None => Fields::Match,
     }
 }
 
@@ -172,6 +216,16 @@ impl<C: WatchChain> Watcher<'_, C> {
             error!(alert = "watch_replay_refused", "the replay refused the operator's log and following ended: {why}");
             open.insert(Open::Refused);
         }
+        let link_cap = self.link_cap;
+        if let Some(follower) = self.following.follower() {
+            if let Some(cap) = link_cap {
+                follower.want_link_roots(cap);
+            }
+            // A chain of links the vault takes next starts at its latest checkpoint.
+            if let Some((seq, _)) = observed.latest {
+                follower.anchor_posted(seq);
+            }
+        }
         let judged = self.following.follower().is_some();
         if let Some(follower) = self.following.follower() {
             for posting in &postings {
@@ -180,9 +234,51 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 let (seq, root) = *posting;
                 let what = Judged::Checkpoint(seq, root);
-                let verdict = self.checks.judge(what, follower, now);
-                let compared = matches!(verdict, Verdict::Matches)
-                    .then(|| fields(self.stored.get(posting), follower.replica(), (seq, observed.epoch)));
+                // A rebuilt link's root is the one the copy replays to at its seq (`links`).
+                let verdict = match self.link_roots.verdict(seq, root, follower) {
+                    Some(verdict) => verdict,
+                    None => self.checks.judge(what, follower, now),
+                };
+                let stored = self.stored.get(posting);
+                let mut verdict = verdict;
+                // While a replay to a link runs, the posting is still compared with the link the copy holds.
+                let replaying = self.link_roots.running(seq);
+                let compared = (matches!(verdict, Verdict::Matches) || replaying).then(|| {
+                    let fields = fields(stored, follower.replica(), (seq, observed.epoch));
+                    // A link the copy replayed to is held to the prefix, stamp and inputs digest the replay reached
+                    // there, as a posting with no entry is; it stays unauthenticated only where the replay failed.
+                    match (fields, self.link_roots.reached(seq), stored) {
+                        (Fields::Rebuilt, Some(reached), Some(stored)) => replayed_fields(seq, stored, &reached),
+                        (fields, ..) => fields,
+                    }
+                });
+                // A field that differs from the link's own is a mismatch whatever root the replay reaches.
+                if replaying && matches!(compared, Some(Fields::Differ(..))) {
+                    verdict = Verdict::Matches;
+                }
+                // A link stands in the log after the commands since its seq. A copy that took the state where one may
+                // stand, and holds no entry there yet, waits to pass the operator's head before the entry is missing.
+                // A posting that differs from the copy's checkpoint there only in what a link signed again, or over
+                // another parent, may carry waits the same way. The copy's link may be of an earlier epoch than the
+                // vault's record, or its entry one the vault refused beside a link the copy has yet to read.
+                let link_epoch =
+                    follower.replica().rebuilt_link(seq).and_then(|link| link.v3.as_ref()).map(|v3| v3.epoch);
+                let resigned = stored.zip(link_epoch).is_some_and(|(stored, epoch)| epoch < stored.epoch);
+                let may_link = resigned || follower.replica().may_hold_link(seq);
+                let compared = match compared {
+                    Some(Fields::Differ(field, why))
+                        if may_link && (field == "entry" || RESIGNABLE.contains(&field)) =>
+                    {
+                        match self.checks.wait_for_head(what, follower, now) {
+                            Some(waiting) => {
+                                verdict = waiting;
+                                None
+                            }
+                            None => Some(Fields::Differ(field, why)),
+                        }
+                    }
+                    compared => compared,
+                };
                 match (verdict, compared) {
                     (Verdict::Matches, Some(Fields::Unread)) => {}
                     (Verdict::Matches, Some(Fields::Differ(field, why))) => {
@@ -195,6 +291,19 @@ impl<C: WatchChain> Watcher<'_, C> {
                         // passing its window changes neither the field nor the verdict.
                         follower.keep_link_present(seq);
                         open.insert(Open::Fields(what, field));
+                    }
+                    (Verdict::Matches, Some(Fields::Rebuilt)) => {
+                        warn!(
+                            alert = "watch_checkpoint_unauthenticated", seq, posted_root = %root,
+                            "the log holds the checkpoint at seq {seq} as a rebuilt link, logged after the copy had \
+                             passed its seq: its fields match the link, and the copy could not replay to its seq to \
+                             check its root"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        if !self.reread.contains(posting) {
+                            self.reread.push_back(*posting);
+                        }
+                        open.insert(Open::Rebuilt(what));
                     }
                     (Verdict::Matches, Some(Fields::Unauthenticated(first, last))) => {
                         warn!(
@@ -249,6 +358,17 @@ impl<C: WatchChain> Watcher<'_, C> {
                         );
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
+                    }
+                    // A false root must not wait unpaged for a replay that can outlast the challenge window.
+                    (Verdict::Waiting, _) if self.link_roots.running(seq) => {
+                        warn!(
+                            alert = "watch_checkpoint_unauthenticated", seq, posted_root = %root,
+                            "the log holds the checkpoint at seq {seq} as a rebuilt link, logged after the copy had \
+                             passed its seq with no state taken there: the copy is replaying to its seq to check its \
+                             root"
+                        );
+                        self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
+                        open.insert(Open::Rebuilt(what));
                     }
                     (Verdict::Waiting | Verdict::Unretained, _) => {}
                 }
@@ -327,6 +447,7 @@ impl<C: WatchChain> Watcher<'_, C> {
             Judged::Checkpoint(seq, root) => postings.contains(&(*seq, *root)),
             Judged::Head(seq, link) => observed.head == Some((*seq, *link)),
         });
+        self.link_roots.retain(|seq| postings.iter().any(|posting| posting.0 == seq));
         self.resolve(open);
         self.settle(observed)
     }
@@ -367,7 +488,16 @@ impl<C: WatchChain> Watcher<'_, C> {
                 Open::Unauthenticated(Judged::Checkpoint(seq, root), first, last) => {
                     info!(alert_resolved = "watch_checkpoint_unauthenticated", seq = *seq, gap_first = *first, gap_last = *last, posted_root = %root, "the checkpoint is no longer posted, or its fields differ");
                 }
+                Open::Rebuilt(Judged::Checkpoint(seq, root)) => {
+                    info!(
+                        alert_resolved = "watch_checkpoint_unauthenticated",
+                        seq = *seq,
+                        posted_root = %root,
+                        "the checkpoint is no longer posted, the copy's replay checked its root, or its fields differ"
+                    );
+                }
                 Open::Unchecked(Judged::Checkpoint(..))
+                | Open::Rebuilt(Judged::Head(..))
                 | Open::Forged(Judged::Checkpoint(..))
                 | Open::Fields(Judged::Head(..), _)
                 | Open::Unauthenticated(Judged::Head(..), ..)

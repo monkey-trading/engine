@@ -18,7 +18,7 @@ use anyhow::{Context, ensure};
 use crate::checkpoints::View;
 use crate::checkpoints::rpc::submission::Reservation;
 use crate::checkpoints::rpc::submission::posting::checkpoint_input;
-use crate::checkpoints::rpc::{CheckpointRpc, hasCheckpointAtCall, signerEpochCall};
+use crate::checkpoints::rpc::{CheckpointRpc, checkpointEpochAtCall, hasCheckpointAtCall, signerEpochCall};
 use crate::checkpoints::store::{self, stampToleranceCall};
 use crate::log::Checkpoint;
 
@@ -74,12 +74,19 @@ impl CheckpointRpc {
         Ok(!self.stored_at(cp.seq, finalized.header.hash).await? && self.refuses(cp, &finalized).await?)
     }
 
-    /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good: `cp` must be signed over the same
-    /// parent, at a later seq. While nothing consumed the reserved nonce, `cp` takes it with every call that may still
-    /// consume it: `previous`'s reuse provenance and superseded calls, and its own call, which a send whose answer was
-    /// lost may have sent with no hash saved. Once
-    /// finalized history shows one of those consumed it, the refused call, one of its superseded calls or a call in
-    /// its reuse provenance's prefix, each authenticated as the live reservation's are, `cp` takes the next nonce.
+    /// Reserves `cp` after `previous`, whose checkpoint the vault refuses for good. `cp` must be signed over the same
+    /// parent, at a later seq. It may instead be the same checkpoint signed again under a later epoch. The gate signs
+    /// such a link again when the vault superseded the first copy for its past epoch. When the refused checkpoint is
+    /// past the cap from its parent, `cp` may stand at any seq over any parent. It is then a link rebuilt over that
+    /// parent, or over a later link another relayer posted. `cp` may also stand over the vault's finalized latest, at
+    /// or past the refused one, as over a replacement another relayer posted. The vault's latest must still be `cp`'s
+    /// parent.
+    ///
+    /// While nothing consumed the reserved nonce, `cp` takes it with every call that may still consume it. Those are
+    /// `previous`'s reuse provenance and superseded calls, and its own call, which a send whose answer was lost may
+    /// have sent with no hash saved. Once finalized history shows one of those calls consumed the nonce, `cp` takes
+    /// the next nonce. The consumer may be the refused call, one of its superseded calls or a call in its reuse
+    /// provenance's prefix, each authenticated as the live reservation's are.
     /// Error cases:
     /// - `cp` does not supersede the refused checkpoint, or the nonce, consumer or authority checks fail
     pub(super) async fn reserve_after_superseded(
@@ -89,12 +96,20 @@ impl CheckpointRpc {
         latest_nonce: u64,
     ) -> anyhow::Result<Reservation> {
         let refused = &previous.checkpoint;
-        ensure!(
-            cp.seq > refused.seq && cp.parent == refused.parent,
-            "checkpoint {} is not signed over refused checkpoint {}'s parent",
-            cp.seq,
-            refused.seq
-        );
+        let past_cap = crate::checkpoints::history::past_cap(refused, self.max_interval);
+        let epoch = |checkpoint: &Checkpoint| checkpoint.v3.as_ref().map_or(0, |v3| v3.epoch);
+        let signed_again = cp.seq == refused.seq && cp.root == refused.root && epoch(cp) > epoch(refused);
+        let sibling = (cp.seq > refused.seq || signed_again) && cp.parent == refused.parent;
+        if !past_cap && !sibling {
+            // Another relayer may have posted the refused checkpoint's replacement, which the vault has finalized.
+            self.check_finalized_parent(cp, refused).await.with_context(|| {
+                format!(
+                    "checkpoint {} is signed neither over refused checkpoint {}'s parent nor over finalized progress \
+                     past it",
+                    cp.seq, refused.seq
+                )
+            })?;
+        }
         if latest_nonce == previous.nonce {
             self.check_parent(cp, &self.checked_latest(cp).await?)?;
             self.check_free_nonce(latest_nonce).await?;
@@ -118,14 +133,11 @@ impl CheckpointRpc {
         }
         ensure!(latest_nonce == previous.nonce + 1, "unrelated relayer nonce consumption");
         let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(previous).await?;
-        let decoded = self.decode_consumer(&tx)?;
-        if (decoded.seq, &decoded.root) == (refused.seq, &refused.root) {
+        let input = tx.input.unique_input()?.context("nonce consumer has no checkpoint calldata")?;
+        // A copy of the refused link signed in an earlier epoch has its seq and root, but another call.
+        if input.as_ref() == checkpoint_input(refused)?.as_slice() {
             self.authenticate_own_call(refused, anchor, final_nonce, consumed_block, &tx).await?;
-            ensure!(
-                !self.stored_at(refused.seq, anchor).await?,
-                "the vault took checkpoint {} it refuses",
-                refused.seq
-            );
+            ensure!(!self.took(refused, anchor).await?, "the vault took checkpoint {} it refuses", refused.seq);
         } else if self.superseded_consumer(previous, &tx, anchor).await? {
             self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
         } else {
@@ -154,16 +166,31 @@ impl CheckpointRpc {
         if reservation.superseded_calls.is_empty() {
             return Ok(None);
         }
+        let Some(anchor) = self.consumed_by_superseded(reservation).await? else { return Ok(None) };
+        self.reserve_after_revert(cp, nonce, anchor).await.map(Some)
+    }
+
+    /// Returns the finalized block that shows a superseded call consumed `reservation`'s nonce. Returns `None` when
+    /// `reservation` keeps no superseded call, or when another call consumed the nonce. A superseded call may land
+    /// after another relayer posted the reservation's own checkpoint. So the next checkpoint over that checkpoint
+    /// looks for a superseded consumer before it looks for the reservation's own call.
+    /// Error cases:
+    /// - the consumption is not final, the store took the superseded checkpoint, or a read fails
+    pub(super) async fn consumed_by_superseded(&self, reservation: &Reservation) -> anyhow::Result<Option<B256>> {
+        if reservation.superseded_calls.is_empty() {
+            return Ok(None);
+        }
         let (anchor, final_nonce, consumed_block, tx) = self.find_consumer(reservation).await?;
         if !self.superseded_consumer(reservation, &tx, anchor).await? {
             return Ok(None);
         }
         self.recheck_consumer(anchor, final_nonce, consumed_block).await?;
-        self.reserve_after_revert(cp, nonce, anchor).await.map(Some)
+        Ok(Some(anchor))
     }
 
-    /// Whether `tx`, the finalized consumer of `reservation`'s nonce at `anchor`, is one of the superseded calls it
-    /// keeps: a send of a checkpoint the vault refuses for good, which the store at the anchor lacks.
+    /// Returns whether `tx`, the finalized consumer of `reservation`'s nonce at `anchor`, is one of the superseded
+    /// calls the reservation keeps. Each is a send of a checkpoint the vault refuses for good, so the store at the
+    /// anchor lacks that checkpoint (`took`).
     /// Error cases:
     /// - it is such a call and the store holds its checkpoint, or a read fails
     async fn superseded_consumer(
@@ -176,9 +203,25 @@ impl CheckpointRpc {
         if !reservation.superseded_calls.contains(&keccak256(input)) {
             return Ok(false);
         }
-        let seq = self.decode_consumer(tx)?.seq;
-        ensure!(!self.stored_at(seq, anchor).await?, "the vault took superseded checkpoint {seq}");
+        let consumer = self.decode_consumer(tx)?;
+        ensure!(!self.took(&consumer, anchor).await?, "the vault took superseded checkpoint {}", consumer.seq);
         Ok(true)
+    }
+
+    /// Returns whether the store at the block `anchor` holds `call`'s checkpoint. The store may instead hold the same
+    /// seq under a later epoch, as it holds a link signed again there. A call signed under an earlier epoch never
+    /// commits once the vault has moved past that epoch.
+    /// Error cases:
+    /// - a read fails
+    async fn took(&self, call: &Checkpoint, anchor: B256) -> anyhow::Result<bool> {
+        let seq = call.seq;
+        if !self.stored_at(seq, anchor).await? {
+            return Ok(false);
+        }
+        let at = BlockId::hash_canonical(anchor);
+        let stored = self.call(store::address(self.domain.vault), checkpointEpochAtCall { seq }.abi_encode(), at);
+        let stored = checkpointEpochAtCall::abi_decode_returns(&stored.await?)?;
+        Ok(call.v3.as_ref().map_or(0, |v3| v3.epoch) >= stored)
     }
 
     /// Whether the store at the block `anchor` holds a checkpoint at `seq`.
@@ -192,7 +235,9 @@ impl CheckpointRpc {
 
     /// Whether `block` refuses `cp` for good: its time is past the stamp by more than the store's tolerance and the
     /// checkpoint covers other than exactly the store's interval cap, as the start read it, which the store takes
-    /// however old its stamp, or its signer epoch is past the checkpoint's.
+    /// however old its stamp, or its signer epoch is past the checkpoint's. A checkpoint that covers more than the cap
+    /// is refused for good too: the store never takes it, and the sequencer rebuilds the links its chain lacks
+    /// (`sequencer::checkpoints::rebuild`).
     /// Error cases:
     /// - the block has no time, or a read at it fails
     async fn refuses(&self, cp: &Checkpoint, block: &Block) -> anyhow::Result<bool> {
@@ -207,6 +252,7 @@ impl CheckpointRpc {
         let stale = u128::from(v3.stamp) + u128::from(tolerance) * 1000 < u128::from(block.header.timestamp) * 1000;
         let interval = cp.parent.and_then(|parent| parent.interval_to(cp.seq));
         let full = self.max_interval.is_some_and(|max| interval == Some(max));
-        Ok((stale && !full) || v3.epoch < epoch)
+        let over = self.max_interval.is_some_and(|max| interval.is_some_and(|interval| interval > max));
+        Ok((stale && !full) || over || v3.epoch < epoch)
     }
 }

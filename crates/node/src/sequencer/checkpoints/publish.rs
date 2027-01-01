@@ -48,6 +48,34 @@ impl Sequencer {
         Ok(())
     }
 
+    /// `publish_checkpoint` for a rebuilt interval link the log now holds (`rebuild`), which proves no approval.
+    /// Error cases:
+    /// - the log cannot be synced, or the registry is poisoned
+    pub(super) fn publish_link(&mut self, work: Work) -> anyhow::Result<()> {
+        if self.pipeline.is_none() {
+            self.log.sync_unpublished()?;
+        }
+        let gate = self.gate.as_mut().context("checkpoint gate is absent")?;
+        if gate.sink.is_closed() {
+            warn!(alert = "checkpoint_post_failed", "checkpoint worker stopped; durable checkpoint awaits restart");
+            return Ok(());
+        }
+        if let Some(registry) = &gate.registry {
+            registry
+                .lock()
+                .map_err(|_| anyhow::anyhow!("checkpoint work registry is poisoned"))?
+                .entry(work.checkpoint.seq)
+                .or_insert_with(|| work.clone());
+        }
+        if self.pipeline.is_none() {
+            gate.send_in_order(work);
+            return Ok(());
+        }
+        gate.deferred_posts += 1;
+        self.after_sync.push(After { work, payouts: BTreeSet::new() });
+        Ok(())
+    }
+
     /// Does what checkpoints waited for until their batch was durable: each one's work goes to the worker in order,
     /// behind what the gate keeps while its queue is full.
     /// Error cases:

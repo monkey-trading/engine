@@ -440,7 +440,8 @@ fn read(
             | LogEntry::Withdrawal(_)
             | LogEntry::Pq(_)
             | LogEntry::Mac(_)
-            | LogEntry::Signer(_) => {}
+            | LogEntry::Signer(_)
+            | LogEntry::Link(_) => {}
         }
         Ok(())
     });

@@ -67,7 +67,8 @@ impl Run {
     ) -> Option<bool> {
         match entry {
             LogEntry::Command(command) => self.own = command.seal.as_ref().is_some_and(|seal| seal.signer == signer),
-            LogEntry::Checkpoint(checkpoint) => {
+            LogEntry::Checkpoint(checkpoint)
+            | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) => {
                 self.own |= checkpoint.signer.parse::<AccountId>().is_ok_and(|by| by == signer);
             }
             LogEntry::Mac(mac) if macs(mac) => {
