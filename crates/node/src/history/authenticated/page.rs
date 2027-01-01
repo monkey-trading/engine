@@ -28,9 +28,9 @@ impl Index {
     /// - the query is invalid
     /// - the query's kind is unknown
     /// - the lease on the head's root is not admitted
-    /// - the storage fails
-    /// - a proof of the state, a list's metadata, a rank or a chunk fails
-    /// - the state, a list's metadata or a rank's header is invalid
+    /// - reading the state fails, as for `checked_state`
+    /// - reading the list's metadata fails, as for `metadata`
+    /// - reading a rank fails, as for `Search::at`
     /// - the ranks read are out of order
     /// - a rank read crosses one of the query's cursors
     /// - a search's witnesses fail their checks, as for `Search::bound`

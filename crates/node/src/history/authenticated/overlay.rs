@@ -1,8 +1,9 @@
-//! This module holds a stage's pending changes in memory before the stage commits them.
+//! This module holds a stage's pending changes in memory before the stage commits them. A page also reads through an
+//! overlay, and writes nothing to it.
 //!
 //! An overlay answers a read from the stage's own writes, or else from a value proved against the old root. It
 //! holds nothing else, so every value a stage builds on is either proved or written by the stage itself. The
-//! stage limits how much an overlay holds (`staging`).
+//! stage limits how much its overlay holds (`staging`).
 //!
 //! This module does not commit the changes. `staging` commits them. Each stage but an update's last commits to a
 //! pending root, and the last stage commits the update's complete root.

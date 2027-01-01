@@ -42,10 +42,11 @@ impl Actor {
             .is_some_and(|seq| self.collected_seq.is_none_or(|done| seq.saturating_sub(done) >= CERTIFY_COMMANDS))
     }
 
-    /// Signs and publishes a head for the index's current complete version, unless this process has already signed one
-    /// for it (`last_certified`). `last_certified` is unset after a start and after a repair, so a version that an
-    /// earlier run signed is signed again. An index that holds no command signs nothing. A failed refresh of the pins
-    /// defers the signing, with Warning `snapshot_cleanup_failed`.
+    /// Signs and publishes a head for the index's current complete version, unless `last_certified` already holds that
+    /// version's root. `last_certified` is set when this process publishes a signed head or stores a capture. It is
+    /// unset after a start and after a repair, so a version that an earlier run signed is signed again. An index that
+    /// holds no command signs nothing. A failed refresh of the pins defers the signing, with Warning
+    /// `snapshot_cleanup_failed`.
     ///
     /// The signed head is an optional pointer. A failure to write it therefore leaves the live verified history in
     /// place, with every root pin whose release is still uncertain.

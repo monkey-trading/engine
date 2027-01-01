@@ -167,8 +167,8 @@ struct Actor {
     stopped: Arc<AtomicBool>,
     lifecycle: Arc<Lifecycle>,
     last_certified: Option<crate::authenticated::Root>,
-    /// The seq of the last command in the newest head that this process signed, or whose capture it stored. It is
-    /// `None` after a start, whatever heads an earlier run signed.
+    /// The seq from which `certification_due` counts indexed commands. It is `None` after a start, whatever heads an
+    /// earlier run signed.
     certified_seq: Option<u64>,
     /// The seq of the last command indexed when a collection last went idle or stopped moving the root, in this
     /// process. It is `None` after a start.

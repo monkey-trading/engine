@@ -105,9 +105,9 @@ impl Actor {
         self.refresh_pins();
     }
 
-    /// Raises `snapshot_write_failed` for the capture of the checkpoint at `seq`. The next stored capture resolves
-    /// the alert. The seq goes in the span's context, not in an event field, because an alert's fields identify its
-    /// episode. Failures at successive checkpoints therefore stay one episode.
+    /// Raises `snapshot_write_failed` for the capture of the checkpoint at `seq`. The seq goes in the span's context,
+    /// not in an event field, because an alert's fields identify its episode. Failures at successive checkpoints
+    /// therefore stay one episode.
     pub(super) fn capture_failed(&self, seq: u64, reason: impl Display) {
         self.write_alert
             .failed(|| warn_span!("capture", seq).in_scope(|| warn!(alert = "snapshot_write_failed", "{reason}")));

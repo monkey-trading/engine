@@ -46,9 +46,10 @@ impl Stopper {
 }
 
 /// Asks the owner to handle the rest of its input, and waits for the owner to answer. A requested stop may end the
-/// owner before it answers, which is not a failure.
+/// owner before it answers, which is not a failure. When the owner's queue is already closed, the drain cannot be
+/// sent, and the function returns without an error.
 /// Error cases:
-/// - the owner ended without a requested stop before it answered
+/// - the drain reached the owner's queue, and the owner ended without a requested stop before it answered
 pub(super) async fn drain(input: &mpsc::Sender<Input>, stopped: &AtomicBool) -> Result<()> {
     let (drained, done) = oneshot::channel();
     if input.send(Input::Drain(drained)).await.is_ok() && done.await.is_err() {

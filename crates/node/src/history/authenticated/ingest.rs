@@ -40,9 +40,9 @@ impl Index {
 
     /// Indexes consecutive `commands` as one published update.
     ///
-    /// A batch costs one synced commit, made by its complete stage, and one unsynced commit for each full private
-    /// stage. Without batching, each command would cost a synced commit. Each command's derived rows are stored
-    /// after its logged events.
+    /// A batch with at least one command to index costs one synced commit, made by its complete stage, and one unsynced
+    /// commit for each full private stage. A batch with none commits nothing. Without batching, each command would cost
+    /// a synced commit. Each command's derived rows are stored after its logged events.
     ///
     /// Each command is compared with the last command accepted before it, which is the head's last command or an
     /// earlier command in `commands`. A command whose seq is below that command's seq is skipped. A command at the
@@ -50,8 +50,9 @@ impl Index {
     /// Error cases:
     /// - the writer requires a fresh generation
     /// - the storage, the proof or the check of the head's state fails
-    /// - a command is out of order, which includes a gap in the seqs, a timestamp that decreases and a first command
-    ///   of an empty index that is not at seq 0
+    /// - a command's seq is more than one above the last accepted command's seq
+    /// - a command's timestamp is below the last accepted command's timestamp
+    /// - the first command of an empty index is not at seq 0
     /// - a command at the seq of the last accepted command differs from it
     /// - a command's timestamp is negative
     /// - a command's identity cannot be computed (`CommandId::of`)
