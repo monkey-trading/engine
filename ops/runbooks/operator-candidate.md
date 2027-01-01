@@ -1520,14 +1520,15 @@ copy back. It cuts it to the outgoing signer's last `pq` seal that no command se
 command it names.
 
 - **What the cut keeps.** A log head, a member's confirmation and the promotion's own head stand
-  only at such a seal. The cut therefore keeps every command that a member confirmed, and every run
-  of commands in the log ends on its signer's seal.
+  only at such a seal. The cut therefore keeps every command that a member confirmed. Every run of
+  commands in the log then ends on its signer's seal, or on a rebuilt link that its signer signed
+  right after the run's last command.
 - **What the cut drops.** It drops the failed operator's commands after that seal. Under flow,
   that is up to about 5 seconds of them, since the operator puts such a seal in place at least that
   often. When the log is quiet, it is about a second of them.
 - **Why.** Those commands were acknowledged to clients. Nothing shows, however, that the operator's
   trading server's ML-DSA key covered them. They therefore cannot stand in a log whose every
-  signer's run must end on its own seal.
+  signer's run must end on its own seal or rebuilt link.
 - **The other members and standbys.** Each one that holds those commands cuts its copy back to the
   same seal, once the promoted server's log does not hold them. It follows on without paging
   `operator_log_rollback`.
@@ -1549,7 +1550,7 @@ The promoted trading server holds the outgoing operator to the identity that its
   seals, verified under the key. A `signer` entry that names the key is not a seal.
 - The copy must also stand as a replay of the whole copy would. Every run of the outgoing operator's
   commands is covered by its seals. The copy ends on its last seal that no command separates from
-  the command it names.
+  the command it names, or on a rebuilt link that operator signed right after its last command.
 - `promotion_start_refused` pages a copy that fails any of these checks.
 
 A promoted trading server's restart checks its copy's tail as any start does. It checks from the
@@ -1576,7 +1577,8 @@ promotion therefore seals the outgoing operator's checked identity with the keys
 - Every restart holds the copy's entries and seals of that operator to the sealed identity.
 - The copy must hold that operator's seals, and each run of its commands must be covered by them,
   even once the server has written after them.
-- While the copy ends on that operator's command, the restart requires the copy to end on its seal.
+- While the copy ends on that operator's command, the restart requires the copy to end on its seal,
+  or on a rebuilt link that operator signed right after that command.
 - A copy refuses the restart under Critical `log_tail_unauthenticated`, and the server stops, if it
   fails one of these checks. So does a copy that holds a line that is no entry, or lacks the head or
   checkpoint that the promotion fixed.

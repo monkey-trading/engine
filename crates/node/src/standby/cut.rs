@@ -40,8 +40,8 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 }
 
 /// What a takeover's cut writes in its `takeover.json` marker: the checkpoint it cuts back to (`Takeover`), and the
-/// lines of the rebuilt links it keeps, where the copy holds that checkpoint as one (`log::truncate::link_lines`). A
-/// marker with no links reads as a `Takeover`, as releases before links wrote it.
+/// lines of the rebuilt links it keeps, where the copy holds that checkpoint as a link (`log::truncate::link_lines`).
+/// A marker with no links has a `Takeover`'s fields alone, as releases before links wrote it.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Marker {

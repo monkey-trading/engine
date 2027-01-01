@@ -155,7 +155,8 @@ fn an_interrupted_cut_to_a_link_is_finished_from_its_marker() {
 /// The cut keeps the links it drops at or before its target, and no others. A cut to the first of two links keeps it
 /// alone, and a target at a link's seq with another root is no link the log holds. A standby's takeover resumes from
 /// the newest checkpoint of its copy that extends the vault's link. That is the checkpoint over the link when the copy
-/// holds it, and else the link, which the standby's cut then keeps after its command.
+/// holds it, and else the link, which the standby's cut then keeps after its command. From the checkpoint over the
+/// link, the new key's start then cuts back to the link.
 #[test]
 fn the_cut_keeps_the_links_up_to_its_target_and_a_standby_resumes_from_the_link() {
     let mut node = capped(Node::new("takeover-link-lines"));
@@ -167,6 +168,7 @@ fn the_cut_keeps_the_links_up_to_its_target_and_a_standby_resumes_from_the_link(
     copy_dir(&node.dir, &unsigned);
     node.seq.sequence(Command::Tick).unwrap().unwrap();
     node.seq.checkpoint().unwrap();
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
     node.seq.flush().unwrap();
     let Node { seq, dir, .. } = node;
     drop(seq);
@@ -192,6 +194,48 @@ fn the_cut_keeps_the_links_up_to_its_target_and_a_standby_resumes_from_the_link(
     crate::standby::cut_marked(&unsigned, &to).unwrap();
     let entries = log_entries(&unsigned);
     assert!(matches!(entries.last(), Some(LogEntry::Link(link)) if link.work.checkpoint == *last), "the link ends it");
+
+    // A standby's cut to the checkpoint over the link, then the new key's start's cut back to the link, whose
+    // rollback runs to the later end of the two.
+    let (at, root) = over;
+    let standby = Takeover { seq: at, root, signer: outgoing };
+    crate::standby::keep_rollback(&dir, &standby).unwrap();
+    crate::standby::cut_marked(&dir, &standby).unwrap();
+    let first_end = crate::standby::pending_rollback(&dir).unwrap().expect("the standby's cut drops commands").to_ms;
+    assert!(matches!(log_entries(&dir).last(), Some(LogEntry::Checkpoint(held)) if held.seq == at));
+    crate::standby::keep_rollback(&dir, &to).unwrap();
+    crate::standby::cut_marked(&dir, &to).unwrap();
+    let rollback = crate::standby::pending_rollback(&dir).unwrap().expect("the start's cut drops commands");
+    assert_eq!((rollback.checkpoint_seq, rollback.to_ms), (last.seq, first_end), "the link, to the later end");
+    let entries = log_entries(&dir);
+    assert!(matches!(entries.last(), Some(LogEntry::Link(link)) if link.work.checkpoint == *last), "the link ends it");
+}
+
+/// The cut keeps only the chain of links the vault took. A link at the target's seq and root that another key signed
+/// later, as a promoted key's rebuild of it, stands in the chain in place of the earlier one. A link at an earlier seq
+/// with another root than the chain's parent names stays out.
+#[test]
+fn the_cut_keeps_only_the_chain_of_links_the_vault_took() {
+    let mut node = capped(Node::new("takeover-link-chain"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let links = rebuilt(&mut node);
+    let (first, last) = (links[0].clone(), links[1].clone());
+    let off = crate::checkpoints::Work {
+        checkpoint: Checkpoint { root: format!("0x{}", hex::encode([7; 32])), ..first.checkpoint.clone() },
+        ..first.clone()
+    };
+    let key = EnclaveKey::generate();
+    let again = crate::log::LinkEntry::sign(last.clone(), &key).unwrap();
+    node.seq.record(LogEntry::Link(crate::log::LinkEntry::sign(off, &key).unwrap())).unwrap();
+    node.seq.record(LogEntry::Link(again.clone())).unwrap();
+    node.seq.flush().unwrap();
+    let Node { seq, dir, .. } = node;
+    drop(seq);
+    let lines = crate::log::truncate::link_lines(&dir, last.checkpoint.seq, &last.checkpoint.root).unwrap().unwrap();
+    let kept: Vec<LogEntry> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let [LogEntry::Link(on), LogEntry::Link(at)] = &kept[..] else { panic!("two links: {kept:?}") };
+    assert_eq!(on.work.checkpoint, first.checkpoint, "the parent the chain names, not the link beside it");
+    assert_eq!(*at, again, "the later signing of the link at the target");
 }
 
 // ── Helpers ──

@@ -6,17 +6,17 @@
 //! handover's sealed keys carry. Then it changes nothing and fails closed, for the operator.
 //!
 //! The walk to the frontier starts where the seal chain's link and the lines since the last MAC are known: at the log's
-//! start, at a checkpoint an outside anchor names with its root, as an entry or as a rebuilt link with no command
-//! between it and its own, or at the command one of this enclave's `pq` seals names, whose signature nobody without its
-//! key can make. From there it chains each command's link as a replay does and takes each line's bytes (`lines`), and
-//! checks each MAC at its own offset over the link before it and the lines it binds, and each end the sealed keys name,
-//! at its offset with the link after it and the lines through it: a promoted member's copy, which it verified before it
-//! wrote anything there. It starts at the earliest such place in the segments it reads, so it checks every MAC after
-//! it, and its frontier is such a MAC or end, never the place it started, whose lines since the MAC before it only the
-//! MAC after it binds. In a run of this enclave's writes (`Run`) every MAC is its own, so one that does not verify
-//! there ends the walk: the host wrote it, and the lines from the one before it may hold others a copy of a MAC line
-//! would leave the next one binding. The replay that follows checks every seal, and every MAC in the enclave's runs
-//! again, in the bytes it reads.
+//! start, at a checkpoint an outside anchor names with its root, as an entry or as a rebuilt link that follows the
+//! command at its own seq with no command or checkpoint entry between them, or at the command one of this enclave's
+//! `pq` seals names, whose signature nobody without its key can make. From there it chains each command's link as a
+//! replay does and takes each line's bytes (`lines`), and checks each MAC at its own offset over the link before it and
+//! the lines it binds, and each end the sealed keys name, at its offset with the link after it and the lines through
+//! it: a promoted member's copy, which it verified before it wrote anything there. It starts at the earliest such place
+//! in the segments it reads, so it checks every MAC after it, and its frontier is such a MAC or end, never the place it
+//! started, whose lines since the MAC before it only the MAC after it binds. In a run of this enclave's writes (`Run`)
+//! every MAC is its own, so one that does not verify there ends the walk: the host wrote it, and the lines from the one
+//! before it may hold others a copy of a MAC line would leave the next one binding. The replay that follows checks
+//! every seal, and every MAC in the enclave's runs again, in the bytes it reads.
 
 use std::fs::File;
 use std::io::BufReader;
@@ -184,16 +184,20 @@ pub(crate) struct ReadEnd<'a> {
 }
 
 /// Requires the end of a replay's read of the log, `read`, to bind every entry the replay applied to what `own` or
-/// `anchors` authenticate, in the bytes the replay itself read: the log's start, or a snapshot's checkpoint, which its
-/// signature binds; a MAC of `own`'s at its offset over the replay's seal link and the lines its read found before it;
-/// an end the sealed keys name, at its offset with the replay's seal link and lines; a checkpoint an anchor names with
-/// its root, which the replay's state matched, or the MAC right after it when another signer wrote both
-/// (`AfterAnchor`), where a takeover hands a new key the log, the checkpoint standing as a rebuilt link with no command
-/// between it and its own where the takeover cut the log to one. The seal link chains every command since the last
-/// checkpoint, whose root binds the state before it. A seal of `own`'s binds the commands before it but no line since
-/// the MAC before it, so a read that ends on one does not stand. Every MAC in a run of `own`'s writes the read held
-/// must have verified, so each binds the lines before it to the one before that. The read must also reach every end the
-/// sealed keys name: a copy this enclave verified holds it, whatever the host cut after the start checked it.
+/// `anchors` authenticate, in the bytes the replay itself read. The read may end at one of these:
+/// - the log's start, or a snapshot's checkpoint, which its signature binds;
+/// - a MAC of `own`'s at its offset over the replay's seal link and the lines its read found before it;
+/// - an end the sealed keys name, at its offset with the replay's seal link and lines;
+/// - a checkpoint an anchor names with its root, which the replay's state matched;
+/// - the MAC right after such a checkpoint when another signer wrote both (`AfterAnchor`), where a takeover hands a new
+///   key the log.
+///
+/// Where a takeover cut the log to a rebuilt link, that checkpoint is the link, which follows the command at its own
+/// seq with no command or checkpoint entry between them. The seal link chains every command since the last checkpoint,
+/// whose root binds the state before it. A seal of `own`'s binds the commands before it but no line since the MAC
+/// before it, so a read that ends on one does not stand. Every MAC in a run of `own`'s writes the read held must have
+/// verified, so each binds the lines before it to the one before that. The read must also reach every end the sealed
+/// keys name: a copy this enclave verified holds it, whatever the host cut after the start checked it.
 /// Error cases:
 /// - the read ended anywhere else, short of such an end, or held a MAC in `own`'s runs that does not verify
 ///   (`EndUnauthenticated`)
@@ -386,9 +390,10 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
 }
 
 /// Whether `lines[index]` is a checkpoint an anchor names with its root, as the log holds it. That is a checkpoint
-/// entry, or a rebuilt link with no command or checkpoint between it and its own command. A takeover's cut to a link
-/// puts it so (`standby::cut_marked`). The replay checks such a link's root against its state, as it checks a
-/// checkpoint entry's. A link the gate logged after later commands binds none of them, so it anchors nothing.
+/// entry, or a rebuilt link that follows the command at its own seq with no command or checkpoint entry between them. A
+/// takeover's cut to a link puts it so (`standby::cut_marked`). The replay checks such a link's root against its state,
+/// as it checks a checkpoint entry's. A link the gate logged after later commands binds none of them, so it anchors
+/// nothing.
 fn anchored_at(lines: &[Line], index: usize, anchors: &Anchors) -> bool {
     match &lines[index].entry {
         LogEntry::Checkpoint(checkpoint) => anchors.names(checkpoint.seq, &checkpoint.root),

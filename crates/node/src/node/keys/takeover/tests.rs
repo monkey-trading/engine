@@ -279,8 +279,7 @@ fn a_cut_reads_no_segment_before_the_vaults_checkpoint() {
 
 /// A vault whose checkpoint the log holds as a rebuilt link, logged after later commands, is due a cut, which ends the
 /// log at the link's command with the link after it, though that command ended a listed segment. The cut log is due no
-/// cut, nor is it once the new key's commands follow the link; a link the gate logged after later commands decides
-/// nothing.
+/// cut, nor is it once this key's commands follow the link. Another key's commands after those are due a cut again.
 #[tokio::test]
 async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() {
     let dir = log("takeover-link", &[(1, OUTGOING, 1), (5, OUTGOING, 5)]);
@@ -299,38 +298,35 @@ async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() 
         if command.sequenced.seq == 3 && link.work.checkpoint.seq == 3));
     assert!(!listed(2), "the segment the link was appended to stands open");
     assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap(), None, "the cut log is the vault's");
-    let mut writer = open_writer(&dir);
-    for seq in 4..8 {
-        let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
-        writer.append(&LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: None })).unwrap();
-    }
-    writer.flush().unwrap();
-    drop(writer);
-    assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap(), None, "the new key's commands after the link stay");
+    let append = |seqs: std::ops::Range<u64>, sealer: AccountId| {
+        let mut writer = open_writer(&dir);
+        for seq in seqs {
+            writer.append(&sealed(seq, sealer)).unwrap();
+        }
+        writer.flush().unwrap();
+    };
+    append(4..8, OURS);
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap(), None, "this key's commands after the link stay");
+    append(8..10, OUTGOING);
+    assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap().map(|to| to.seq), Some(3), "another key's are cut");
 }
 
 /// Another key's commands after the vault's checkpoint are cut with a rollback, though no checkpoint follows them, as
 /// after a new key that never posted one fails and a third takes over. This key's own commands there are not.
 #[tokio::test]
 async fn another_keys_commands_after_the_vaults_checkpoint_are_due_a_cut() {
-    let sealed = |label: &str, sealer: AccountId| {
+    let sealed_log = |label: &str, sealer: AccountId| {
         let dir = log(label, &[(1, OUTGOING, 1)]);
         let mut writer = open_writer(&dir);
         for seq in 2..4 {
-            let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
-            let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
-            let seal =
-                crate::log::command_seal::CommandSeal { domain, signer: sealer, signature: String::new(), epoch: None };
-            writer
-                .append(&LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: Some(seal) }))
-                .unwrap();
+            writer.append(&sealed(seq, sealer)).unwrap();
         }
         writer.flush().unwrap();
         dir
     };
-    let ours = sealed("takeover-ours-after", OURS);
+    let ours = sealed_log("takeover-ours-after", OURS);
     assert_eq!(cut_due(&ours, OURS, (1, root(1))).unwrap(), None, "this key's commands stay");
-    let theirs = sealed("takeover-theirs-after", OUTGOING);
+    let theirs = sealed_log("takeover-theirs-after", OUTGOING);
     assert_eq!(cut_due(&theirs, OURS, (1, root(1))).unwrap().map(|to| to.seq), Some(1));
     let vault = Vault { signer: OURS, anchor: (1, root(1)) };
     let rollback = cut_against(&theirs, OURS, &vault).await.unwrap().expect("the cut drops commands");
@@ -375,6 +371,14 @@ fn log(label: &str, checkpoints: &[(u64, AccountId, u8)]) -> std::path::PathBuf 
 fn open_writer(dir: &Path) -> crate::log::LogWriter {
     let manifest = tokio::sync::watch::channel(Manifest::default()).0;
     SegmentedLog::open(dir, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap()
+}
+
+/// A tick at `seq` whose seal names `signer`, signed by no key: the cut reads no signature.
+fn sealed(seq: u64, signer: AccountId) -> LogEntry {
+    let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
+    let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
+    let seal = crate::log::command_seal::CommandSeal { domain, signer, signature: String::new(), epoch: None };
+    LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: Some(seal) })
 }
 
 /// A rebuilt link at `seq` that `signer` names, with `root(byte)`, signed by no key: the cut reads no signature.

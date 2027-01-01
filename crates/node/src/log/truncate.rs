@@ -15,6 +15,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use alloy::primitives::B256;
 use anyhow::{Context, bail, ensure};
 
 use crate::log::segments::{Segment, list_segments, segment_name, segment_seq};
@@ -198,22 +199,25 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
 }
 
 /// Returns the lines of the rebuilt links that a cut back to the link at `seq` with `root` keeps, as their writer wrote
-/// them and without their line breaks. Returns `None` when the log in `dir` holds no link at `seq` with `root`.
+/// them and without their line breaks. Returns `None` when the log in `dir` holds no link at `seq` with `root` after
+/// the command at `seq`.
 ///
-/// The gate logs each link after the commands since its seq, so the cut drops it. The cut keeps every link it drops
-/// whose seq is at or before `seq`, but for a link at `seq` with another root. The vault took those links on the way to
-/// this one, and a challenge of their ranges may still ask about them. The lines come in order of seq, with the links
-/// at `seq` last, each seq's in log order.
+/// The gate logs each link after the commands since its seq, so the cut drops it. The cut keeps the chain of links the
+/// vault took on the way to that one. The chain starts at the last link at `seq` with `root`, in log order. Each link
+/// before it is the last one at the seq and root its successor names as its parent. A challenge of those links' ranges
+/// may still ask about them. The lines come in order of seq.
 ///
-/// A checkpoint entry beside the link at its seq and root is one the vault refused for good. An older release signed
-/// it past the cap, or an outgoing key logged it and never posted it before a promoted key rebuilt the link. A last
-/// line a crash cut short, which has no newline, counts for nothing.
+/// A link off that chain is left out. One an outgoing key logged and never posted, before a promoted key signed the
+/// link again, is such a link: the vault's record at its seq names the other signer. So is a checkpoint entry beside the
+/// link at its seq and root, which the vault refused for good. A last line a crash cut short, which has no newline,
+/// counts for nothing.
 /// Error cases:
 /// - the log's segments cannot be listed or read, or a complete line does not parse
 pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Option<Vec<String>>> {
     let files = list_segments(dir)?;
     let first = files.iter().rposition(|(first_seq, _)| *first_seq <= seq).unwrap_or(0);
-    let (mut after, mut kept, mut found) = (false, Vec::new(), false);
+    // Each link the cut would drop at or before `seq`, in log order: its seq, root, parent and line.
+    let (mut after, mut dropped) = (false, Vec::new());
     for (_, path) in &files[first..] {
         let file = std::fs::File::open(path).with_context(|| format!("opening log {}", path.display()))?;
         crate::log::read_lines(std::io::BufReader::new(file), |n, line| {
@@ -223,13 +227,10 @@ pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Opt
             match crate::log::parse_line(n, line)? {
                 Some(LogEntry::Command(command)) => after |= command.sequenced.seq >= seq,
                 Some(LogEntry::Link(link)) if after && link.work.checkpoint.seq <= seq => {
-                    let at = link.work.checkpoint.seq == seq;
-                    if at && link.work.checkpoint.root != root {
-                        return Ok(());
-                    }
-                    found |= at;
+                    let checkpoint = link.work.checkpoint;
+                    let root: B256 = checkpoint.root.parse().context("a link's root")?;
                     let text = std::str::from_utf8(&line[..line.len() - 1]).context("a link line that is no text")?;
-                    kept.push((link.work.checkpoint.seq, text.to_owned()));
+                    dropped.push((checkpoint.seq, root, checkpoint.parent, text.to_owned()));
                 }
                 _ => {}
             }
@@ -237,8 +238,18 @@ pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Opt
         })
         .with_context(|| format!("reading log {} for a link", path.display()))?;
     }
-    kept.sort_by_key(|(at, _)| *at);
-    Ok(found.then(|| kept.into_iter().map(|(_, line)| line).collect()))
+    let root: B256 = root.parse().context("the cut's root")?;
+    let last_at = |at: u64, root: B256| dropped.iter().rev().find(|(seq, held, ..)| (*seq, *held) == (at, root));
+    let mut chain = Vec::new();
+    let mut next = last_at(seq, root);
+    while let Some((at, _, parent, line)) = next {
+        chain.push(line.clone());
+        // Each parent stands at an earlier seq, so the walk ends, whatever a host wrote.
+        let parent = parent.filter(|parent| parent.has_checkpoint && parent.seq < *at);
+        next = parent.and_then(|parent| last_at(parent.seq, parent.root));
+    }
+    chain.reverse();
+    Ok((!chain.is_empty()).then_some(chain))
 }
 
 /// Truncates the log in `dir` right after the command at `seq`, dropping every later entry, those at `seq` included.

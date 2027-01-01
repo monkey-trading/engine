@@ -254,16 +254,16 @@ impl Replay {
     /// root when the link's seq is the last command's.
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
-    /// counter starts again. A takeover's cut to a link puts it right after its command. Such a link vouches for every
-    /// command through it, as a checkpoint entry there would (`Origin::authenticate`). It also covers that command in
-    /// the cover of `pq` seals (`Cover::cover_by_link`). A recovery accepts the link as outstanding work when it
-    /// extends the anchor or an outstanding checkpoint, and as its anchor when it is the vault's checkpoint the recovery
-    /// goes on from.
+    /// counter starts again. A takeover's cut to a link puts it at the last command's seq. Such a link vouches for
+    /// every command through it, as a checkpoint entry there would (`Origin::authenticate`). It also covers that
+    /// command in the cover of `pq` seals (`Cover::cover_by_link`). A recovery accepts the link as outstanding work
+    /// when it extends the anchor or an outstanding checkpoint, and as its anchor when it is the vault's checkpoint the
+    /// recovery goes on from.
     /// Error cases:
     /// - the link is no v3 checkpoint, or its seq is past the last command's
     /// - its signature, domain or signer fails its check, its ML-DSA key is not the signer's, or its prefix or root
     ///   differs from the replay's
-    /// - with no command between it and its own, it vouches for a copy's command that no accepted signer sealed
+    /// - at the last command's seq, it vouches for a copy's command that no accepted signer sealed
     ///   (`Origin::authenticate`)
     pub(super) fn apply_link(&mut self, link: &crate::log::LinkEntry) -> anyhow::Result<()> {
         let (work, cp) = (&link.work, &link.work.checkpoint);
@@ -326,9 +326,9 @@ impl Replay {
                 cp.seq,
                 cp.root
             );
-            // With no command between it and its own, where a takeover's cut puts it, the link vouches for every
-            // command through it, as a checkpoint entry there would. It covers that command as a `pq` seal there would,
-            // once it signs the replay's seal link and prefix there.
+            // At the last command's seq, where a takeover's cut puts it, the link vouches for every command through it,
+            // as a checkpoint entry there would. It covers that command as a `pq` seal there would, once it signs the
+            // replay's seal link and prefix there.
             if !superseded {
                 if self.trusted_signer.is_some() || self.attested.is_some() {
                     self.origin.authenticate(cp, domain)?;

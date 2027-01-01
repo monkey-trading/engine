@@ -284,7 +284,7 @@ impl Origin {
         self.cover.coverage()
     }
 
-    /// Takes a rebuilt link at `seq`, right after its command, that `signer` signed over the replay's seal link and
+    /// Takes a rebuilt link at `seq`, the last command's seq, that `signer` signed over the replay's seal link and
     /// prefix there (`Cover::cover_by_link`).
     pub(crate) fn cover_by_link(&mut self, seq: u64, signer: AccountId) {
         self.cover.cover_by_link(seq, signer);
@@ -381,7 +381,7 @@ impl Origin {
 
     /// Takes every command through `checkpoint`, in `domain`, as vouched for by its signer, whose authority the replay
     /// checked. `checkpoint` is at the last command's seq. It is a checkpoint entry (`checkpoint`), or a rebuilt link
-    /// right after its command, where a takeover's cut to it puts it. A link restarts no seal chain and ends no run.
+    /// at the last command's seq, where a takeover's cut to it puts it. A link restarts no seal chain and ends no run.
     /// Error cases:
     /// - the checkpoint's signer is no address, or its deployment conflicts with the one authenticated before
     /// - in a copy, it covers a command sealed by no accepted signer

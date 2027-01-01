@@ -411,10 +411,10 @@ impl Cover {
         Ok(())
     }
 
-    /// Ends the open run before the log's end. From its signer's first seal on, a first seal before the snapshot a
-    /// replay went on from included (`resume`), its last command must carry that signer's seal or be covered by a
-    /// rebuilt link right after it (`cover_by_link`). Before that first seal, the seal must come, but for the
-    /// enclave's own runs, which need none to come.
+    /// Ends the open run before the log's end. Once its signer has sealed, its last command must carry that signer's
+    /// seal. A first seal before the snapshot a replay went on from counts (`resume`). A rebuilt link at that command's
+    /// seq, which covers it (`cover_by_link`), also ends the run. Before its signer's first seal, that seal must come,
+    /// but for the enclave's own runs, which need none to come.
     /// Error cases:
     /// - the signer requires its seals, has sealed before, and no seal or link covers the run's last command
     fn end_run(&mut self) -> anyhow::Result<()> {

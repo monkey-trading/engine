@@ -177,10 +177,10 @@ fn last_command(dir: &Path) -> anyhow::Result<Option<Option<AccountId>>> {
 /// could cut, from the one holding the vault's checkpoint's command on, which refuses one that does not open, or a
 /// checkpoint whose signer is not an address, before anything is cut; the segments before it need not be on this host.
 /// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A rebuilt
-/// link with no command between it and its own counts as a checkpoint there, as a cut to a link leaves it
-/// (`standby::cut_marked`). A link the gate logged after later commands counts for nothing here. Another key's commands
-/// after the vault's checkpoint are cut with a rollback kept, as after a new key that never posted a checkpoint fails
-/// and a third takes over.
+/// link that follows the command at its own seq with no command or checkpoint entry between them counts as a checkpoint
+/// there, as a cut to a link leaves it (`standby::cut_marked`). A link the gate logged after later commands counts for
+/// nothing here. Another key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key
+/// that never posted a checkpoint fails and a third takes over.
 /// Error cases:
 /// - the log cannot be read from the vault's checkpoint's command on, or a checkpoint's signer there is not an
 ///   address
