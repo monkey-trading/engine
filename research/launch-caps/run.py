@@ -297,7 +297,7 @@ def stage_unprice(args):
             check += c
             for o, v in c734.items():
                 check_734[o] += v
-    rows.sort(key=lambda r: tuple(str(r[k]) for k in ("market", "hour", "tier", "opens", "closes", "spell_s", "trigger")))  # The sums are added in a fixed order, so that the results are the same on every run.
+    rows.sort(key=lambda r: tuple(str(r[k]) for k in ("market", "hour", "tier", "opens", "closes", "spell_s", "trigger")))  # The rows are in a fixed order, so that the later sums are added in the same order on every run.
     out = {"pair_notional": PAIR_NOTIONAL, "margin": unprice.MARGIN, "fees": fees, "first_band": {m: first[m] for m in unprice.MARKETS},
            "stress_terms": terms, "hours": len(hours), "check_697_stress_hours": check * PAIR_NOTIONAL,
            "check_734_stress_hours": {o: v * PAIR_NOTIONAL for o, v in check_734.items()},

@@ -21,12 +21,12 @@ GAP_MARKETS = ("EUR-USD", "US500", "US100", "JP225", "XAG-USD", "XAU-USD", "WTI"
 
 
 def pct_tag(share: float) -> str:
-    """Returns a discount in per cent as the name of its results directory spells it, rounded to six decimal places: `0.05` is `5`, and `0.101` is `10.1`."""
+    """Returns a discount in per cent as the name of its results directory spells it, rounded to six decimal places and formatted to at most six significant digits: `0.05` is `5`, and `0.101` is `10.1`."""
     return f"{round(100 * share, 6):g}"
 
 
 def label(share: float) -> str:
-    """Returns a discount as a table spells it, in per cent and rounded to six decimal places."""
+    """Returns a discount as a table spells it, in per cent, with the same rounding as `pct_tag`."""
     return f"{pct_tag(share)}%"
 
 

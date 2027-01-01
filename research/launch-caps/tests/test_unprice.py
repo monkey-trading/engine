@@ -66,7 +66,7 @@ def test_a_spell_past_the_window_and_the_cooldown_closes_at_level_0():
     # The venues jump by 0.5%, which is the trigger. The move then takes about 80 seconds more to reach the goal, so
     # the repricing reads no move. A level 2 that was set 250 seconds before the spell has passed its cooldown, so the
     # closes pay the first band alone. A level 2 that was set 50 seconds before the spell holds. A standing pair that
-    # opens at level 0 pays less than a pair that opens at level 2.
+    # opens at level 0 pays lower spreads than a pair that opens at level 2, so its payoff is higher.
     x = jump_path(0.05, 400, first=0.005)
     fresh = run(x, 2, 250.0, "trigger")
     held = run(x, 2, 50.0, "trigger")

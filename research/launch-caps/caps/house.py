@@ -13,7 +13,7 @@ house's first days, when the floors carry the house, are therefore tier 0's.
 In the launch design, a floor set meets a target only if it meets the target at both ends. `propose` applies this rule. The
 discount design runs at all four tiers, and a floor set must then meet the target at each of them.
 
-This module does not price fills or build the tiers. `caps/pricing.py` does that. The `run.py` stages call this
+This module does not define the tiers or price fills. `caps/pricing.py` does that. The `run.py` stages call this
 module and write the results.
 """
 
@@ -28,7 +28,7 @@ from caps.common import STUDIES, genesis, use
 
 BRACKET = (0, 3)  # The tiers that the stages run at, which are the two ends of the tier range. The discount design sets all four tiers.
 UNIFORM_FLOORS = (1e5, 3e5, 1e6, 3e6, 1e7, 3e7)  # The floors in US dollars that the joint run applies to every market alike.
-TARGET = 0.01  # The largest probability of the target event (the `p_short` or `p_ever` measure) that a proposed floor set may allow.
+TARGET = 0.01  # The largest probability that a proposed floor set may allow for the measure that it targets. The measures are `p_short`, the probability that house cash goes below zero, and `p_ever`, the probability that NAV goes below zero.
 
 
 def derived():
@@ -204,7 +204,7 @@ def per_market(scenario, markets, bars, flow, workers: int) -> list[dict]:
     """Runs each market alone at its own share of the flow and its own spread bands, and returns one row for each market and floor.
 
     The floors are the cap study's floor grid (`experiments.MARKET_FLOORS`), and there is no total cap
-    (`experiments.per_market` runs a market in the same way)."""
+    (`experiments.per_market` also runs each market alone)."""
     from model import experiments, simulate
 
     floors = experiments.MARKET_FLOORS[:, None]
