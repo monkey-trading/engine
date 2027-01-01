@@ -797,8 +797,9 @@ watcher never logs it.
 
 The account must not be the one that `[prove]`, `[availability.responder]`, `[dispute]` or
 `[quotes.challenger]` sends from, because two senders at one account take each other's nonces. The
-watcher does not start on such a config. Nor may it be the staker's account that `engine vote`
-sends from, which the voter rejects.
+watcher does not start on such a config. The `[availability.challenger]` account must also differ
+from the staker's account that `engine vote` sends from. The voter does not start when its account
+is the `[availability.challenger]` account.
 
 ### Answering challenges
 
@@ -1489,7 +1490,7 @@ account take each other's nonces, so use an account of its own:
 
 - The account must differ from the `[prove]`, `[availability.challenger]`,
   `[availability.responder]` and `[quotes.challenger]` accounts. The watcher does not start when two
-  of its sections name one account.
+  of its sections specify key files for the same account.
 - The account must also differ from the staker's account that `engine vote` sends from. The voter
   refuses to start when its account is one that the watcher sends from.
 

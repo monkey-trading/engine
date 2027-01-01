@@ -168,10 +168,10 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file holding the staker's own private key in hex. The key's account is the staker's account, whose stake votes.
-# Fund that account with ether for gas. The account must differ from the accounts of `[prove]`,
-# `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and `[dispute]`. The voter does
-# not start on a config whose staking account is one of those.
+# A file holding the staker's own private key in hex. The key's account is the staker's account. The voter votes with
+# that account's stake. Fund that account with ether for gas. The account must differ from the accounts of `[prove]`,
+# `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and `[dispute]`. The voter does not
+# start when the staker's account is one of those.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.

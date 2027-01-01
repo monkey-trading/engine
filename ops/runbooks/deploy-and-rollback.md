@@ -1957,11 +1957,10 @@ trading server and the watcher read the game's terms and find no challenge.
      it may play at once.
    - **Other senders.** Two senders at one account take each other's nonces. Use an account apart
      from the `[prove]`, `[availability.challenger]`, `[availability.responder]` and
-     `[quotes.challenger]` accounts. The watcher does not start when two of its sections name one
-     account.
+     `[quotes.challenger]` accounts. The watcher does not start when two of its sections specify key
+     files for the same account. Keep the `[dispute]` key file readable by the watcher alone.
    - **The voter's account.** Use an account apart from the staker's account that `engine vote`
-     sends from. The voter does not start when its account is one that the watcher sends from. Keep
-     the key file readable by the watcher alone.
+     sends from. The voter does not start when its account is one that the watcher sends from.
    - **Payment.** The bond escrow and the game each credit what they pay the account. Anyone pays a
      credit out with `claim(<account>)` on the contract that holds it.
 

@@ -21,9 +21,10 @@ use crate::watch::availability::Account;
 pub struct VoterSection {
     /// The deployment's `PriceVote` contract.
     pub contract: Address,
-    /// The file holding the staker's own secp256k1 private key in hex. The key's account is the staker's account, whose
-    /// stake votes, and it needs ether for gas. The account must differ from the accounts of `[prove]`,
-    /// `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and `[dispute]`.
+    /// The file holding the staker's own secp256k1 private key in hex. The key's account is the staker's account. The
+    /// voter votes with that account's stake. The account needs ether for gas. The account must differ from the
+    /// accounts of `[prove]`, `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and
+    /// `[dispute]`.
     pub key_file: PathBuf,
     /// The release's node config, as a release writes it: its `[feeds.venues]` connections name each venue's product
     /// for each market and contract. Only its `[feeds]` section is read.

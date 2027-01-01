@@ -2780,9 +2780,10 @@ an index: load only the rule whose hint matches the current action.
   commits against a checkpoint forged with epoch 2's key in the block after its posting and strikes in the block
   after that, the vault strikes and pauses, a copier of the submitted proof is paid nothing, and, once the window has
   passed, the watcher's recipient holds the half of the member's self-bond that is not held for an appeal. The quote
-  leg is `dev-watch-quotes.sh`, the engine-node lib test `price_vote/watched.rs`. In it, a watcher with `[quotes]`
-  records the venue that a dev node prices from. The watcher finds a quote 40 bps off, which only the node was fed,
-  and challenges it on `PriceVote`. The stakers uphold the challenge;
+  leg runs after the proof leg. Its script, `dev-watch-quotes.sh`, runs the engine-node lib test
+  `price_vote/watched.rs`. In that test, a watcher with `[quotes]` records the quotes of the venue that a dev node
+  prices from. The venue's stand-in then sends the node alone a book 40 bps away from the true price. The watcher
+  challenges the node's logged quote on `PriceVote`, and the stakers uphold the challenge;
   `dev-input-proofs.sh`, the engine-node lib test `custody/tests/election_scenario/inputs.rs`, each leg on an Anvil of
   its own whose vault names `InputProof` (the scenario chain's, at the least lag, an hour) beside `FaultProof`: a node
   whose mock enclave signs counts its inputs and posts checkpoints, and with the custody quorum's proxies paused
