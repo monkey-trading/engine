@@ -18,7 +18,8 @@ ARG SOURCE_DATE_EPOCH
 # providers. `dev` builds without that feature, so the node accepts them.
 ARG VARIANT=production
 ARG DEBIAN_SNAPSHOT=20261005T000000Z
-# The Rust toolchain version of the base image of the `node` stage. The image's digest pins the same toolchain.
+# The Rust toolchain version. It names the tag of the `node` stage's base image, whose digest pins the toolchain,
+# and the `rust-std` stage's download.
 ARG RUST_VERSION=1.99.1
 ARG RUST_STD_MUSL_SHA256=1dd241eaeb19ff3b5180461c77bdee93d6cafc669eda9de834e7c06b0ec3ca95
 ARG KERNEL_VERSION=6.18.57
