@@ -4,7 +4,7 @@
 # `sha256:<hex>`, to <out-dir>/engine-prover.digest, and prints the digest.
 #
 # Only the commit's files and the ELF go into the build, so the same commit and ELF give the same archive and digest on
-# any machine. scripts/oci-image.sh describes the build, its pinned BuildKit builder and the archive's format.
+# any machine. `scripts/oci-image.sh` describes the build, its pinned BuildKit builder and the archive's format.
 #
 # Needs Docker with buildx, git and jq.
 #

@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
-# Builds the enclave image from a commit: the kernel, the initramfs with the engine, OVMF, and the
-# SEV-SNP launch measurement, written to <out-dir> with their SHA-256 sums. Only committed files go
-# in, and SOURCE_DATE_EPOCH is the commit time, so the same commit gives the same bytes anywhere.
+# Builds the enclave image from a commit. The output in <out-dir> is the kernel, the initramfs that holds the engine,
+# OVMF and the SEV-SNP launch measurement, with a `SHA256SUMS` file. The script prints that file.
+#
+# Only committed files go into the build, because the script passes the commit to Docker as a `git archive`. The build
+# sets SOURCE_DATE_EPOCH to the commit's time, so the same commit gives the same bytes on any machine.
+#
+# `--ref` selects the commit, which defaults to `HEAD`. `--variant` is passed to the Dockerfile unchecked, and
+# `image/Dockerfile` defines the variants. `--no-cache` disables the Docker build cache.
+#
+# Needs Docker with buildx, and git.
 #
 # Usage: scripts/build-image.sh [--ref <commit>] [--variant production|dev] [--no-cache] <out-dir>
 

@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Builds the replay dispute guest's host tool, `engine-guest` (guest/host), with the image's pinned toolchain into
-# <target-dir>/release/engine-guest. SP1's prover compiles protobuf definitions, so protoc downloads once at a pinned
-# release, checked against its SHA-256, into GUEST_PROTOC_DIR (by default target/guest-protoc); it is pinned for Linux
-# on x86_64 and macOS on Apple silicon only.
+# Builds `engine-guest`, the host tool of the replay dispute guest (`guest/host`), into
+# <target-dir>/release/engine-guest. The build uses the Rust toolchain that `scripts/pinned-rust.sh` prints, which is
+# the toolchain that `image/Dockerfile` pins.
 #
-# Needs curl, unzip and rustup with the pinned toolchain (`scripts/pinned-rust.sh`).
+# SP1's prover compiles protobuf definitions, so the build needs `protoc`. The script downloads a pinned release of
+# `protoc` once, checks the archive against its SHA-256, and unpacks it into GUEST_PROTOC_DIR, which is
+# `target/guest-protoc` by default. The pin covers Linux on x86_64 and macOS on Apple silicon only, and the script
+# fails on any other platform.
+#
+# This script does not build the guest program. `scripts/build-guest.sh` builds it.
+#
+# Needs curl, unzip and rustup with the pinned toolchain.
 #
 # Usage: scripts/build-guest-host.sh <target-dir>
 set -euo pipefail

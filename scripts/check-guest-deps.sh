@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# Holds the replay dispute's guest (guest/program) to the trading server's engine-core: engine-core's dependency tree in
-# the guest's own lockfile, on every platform, is the workspace's, package for package and version for version, but for
-# sha3, which the guest takes from SP1's patches alone, so the guest runs the release's engine-core on the release's
-# dependencies. CI's guest job runs it; after a change to the workspace's Cargo.lock, seed the guest's from it
-# (`cp Cargo.lock guest/program/Cargo.lock`, then `cargo fetch` and `cargo update -p sha3@<version> --precise
-# <the patch's version>` in guest/program) and run it again. Needs cargo.
+# Holds the dependencies of the replay dispute guest, `guest/program`, to those of the trading server. The script
+# compares the normal dependencies of `engine-core`, for every platform, in two places: the workspace's `Cargo.lock`
+# and the guest's own lockfile, `guest/program/Cargo.lock`. The two trees must list the same packages at the same
+# versions, except for `sha3`. The guest takes `sha3` from SP1's patches alone, and the script fails when the guest's
+# `sha3` comes from anywhere else. The guest therefore runs the release's `engine-core` on the release's dependencies.
+#
+# CI's guest job runs this script. After a change to the workspace's `Cargo.lock`, seed the guest's lockfile from it
+# with `cp Cargo.lock guest/program/Cargo.lock`. Then run `cargo fetch` in `guest/program`, and run
+# `cargo update -p sha3@<version> --precise <the patch's version>` there. Then run this script again.
+#
+# Needs cargo.
 #
 # Usage: scripts/check-guest-deps.sh
 set -euo pipefail
