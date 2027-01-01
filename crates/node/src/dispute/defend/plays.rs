@@ -12,7 +12,7 @@ use alloy::primitives::{Address, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use tokio::task::{Id, JoinSet};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 use crate::dispute::chain::{Due, Reads, Sends, Submits};
 use crate::dispute::claims::LogClaims;
@@ -20,7 +20,7 @@ use crate::dispute::contract::{
     GameState, SLOTS, defendReservedCall, gameAtCall, reservedDigestCall, takeOverCall, takeOverDigestCall,
     takenOverAtCall,
 };
-use crate::dispute::defend::stall::{move_of, refusal_explained};
+use crate::dispute::defend::stall::move_of;
 use crate::dispute::defend::{DeadlineSends, reserved_digest, take_over_digest};
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
@@ -65,6 +65,7 @@ pub(crate) struct Play {
     pub landed: BTreeMap<u64, u64>,
 }
 
+pub(in crate::dispute::defend) mod after;
 pub(in crate::dispute::defend) mod computed;
 
 /// The id the settling pass is in flight under, which names no challenge.
@@ -151,8 +152,9 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
     }
 
     /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`, or with `from` its take-over
-    /// from that defender. Its play starts once the relayer holds it. A take-over first computes the move `from` owes,
-    /// and sends it once the take-over lands. Nothing starts while work on it is in flight or no reader is free.
+    /// from that defender. Its play starts once the relayer holds it. A take-over first computes the move that `from`
+    /// owes. It sends that move only when a read after the take-over shows the relayer holding the defence in the move
+    /// the computation was for (`after::outcome`). Nothing starts while work on it is in flight or no reader is free.
     /// Returns whether it started.
     pub(crate) fn start_opening<S: Submits + 'static>(
         &mut self,
@@ -185,20 +187,19 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
                 }
                 let taken = take_over(&shared, &block, &key, (id, due), from).await;
                 drop(block);
-                let block = reader.latest().await?;
-                let state = game_at(&block, game_contract, game).await?;
-                if taken.is_ok() && !computed::still_owed((stalled, due), &state, shared.sends.sender(), block.time()) {
-                    // The take-over landed in a later move than the one computed: the play computes that move.
+                let relayer = shared.sends.sender();
+                let landed = taken.as_ref().ok().copied();
+                let after = after::read_after(&reader, (game_contract, game), (landed, relayer)).await;
+                if let (Some(landed), Err(e)) = (landed, &after) {
+                    warn!(challenge = id, landed, "no read after the take-over: its move is computed again: {e:#}");
+                }
+                // A refusal the game explains pages nothing. Any other refusal is a failure, including one past the
+                // move's due with the move unmade, and one whose game the defence then lost.
+                let outcome = after::outcome(taken, after, (stalled, due, from), relayer);
+                if !outcome.owed {
                     computed = None;
                 }
-                let Err(e) = taken else { return taken.map(Some) };
-                // A refusal the game explains needs nothing more, and pages nothing (`refusal_explained`). Any other
-                // refusal is a failure. That includes one past the move's due with the move unmade, and one whose game
-                // the defence then lost.
-                if state.defender == shared.sends.sender() {
-                    return Ok(Some(block.number()));
-                }
-                if refusal_explained(&state, from, due) { Ok(None) } else { Err(e) }
+                outcome.opened
             }
             .await;
             // The game is read afresh once it opened, as a play of it reads it; the opening is no move of the game.
