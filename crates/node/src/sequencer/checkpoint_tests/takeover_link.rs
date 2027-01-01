@@ -1,7 +1,7 @@
-//! A new key's start after the outgoing operator failed between the vault taking a rebuilt link and the checkpoint over
-//! it: the takeover's cut ends the copy at the link's command with the links it keeps after it, the new key's start
-//! keeps that copy whole and replays it, and its commands after the links stand at a restart. A replay that holds both
-//! keys to their ML-DSA identities takes the link as the outgoing key's last seal.
+//! A new key's start after the outgoing operator failed between the vault taking a rebuilt link and taking the
+//! checkpoint over it. The takeover's cut ends the copy at the link's command, with the links it keeps after it. The
+//! new key's start keeps that copy whole and replays it, and its commands after the links stand at a restart. A replay
+//! that holds both keys to their ML-DSA identities takes the link as the outgoing key's last seal.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -23,9 +23,10 @@ use crate::sequencer::{Expected, Identities, ReplayedLog, Sequencer, SequencerCo
 use crate::tee::EnclaveKey;
 use crate::test_support::{copy_dir, log_entries, sample_around, scratch_dir};
 
-/// A new key's start from a rebuilt link: the cut keeps the link's command, then both links in order, the new key's walk
-/// and replay take that end, its commands follow, and its restart cuts nothing. Every replay that expects the outgoing
-/// key's identity takes the link as that key's seal on its last command, which a copy without the link refuses.
+/// A new key's start from a rebuilt link: the cut keeps the link's command, then both links in order, the new key's
+/// walk and replay take that end, its commands follow, and its restart cuts nothing. Every replay that expects the
+/// outgoing key's identity takes the link as that key's seal on its last command, which a copy without the link
+/// refuses.
 #[test]
 fn a_new_key_starts_from_a_rebuilt_link_and_keeps_its_commands_at_a_restart() {
     let mut node = capped(Node::new("takeover-link"));
@@ -149,6 +150,48 @@ fn an_interrupted_cut_to_a_link_is_finished_from_its_marker() {
         std::io::Write::write_all(&mut file, &line.as_bytes()[..line.len() / 2]).unwrap();
     });
     interrupted("takeover-link-crash-after", &dir, &|_| {});
+}
+
+/// The cut keeps the links it drops at or before its target, and no others. A cut to the first of two links keeps it
+/// alone, and a target at a link's seq with another root is no link the log holds. A standby's takeover resumes from
+/// the newest checkpoint of its copy that extends the vault's link. That is the checkpoint over the link when the copy
+/// holds it, and else the link, which the standby's cut then keeps after its command.
+#[test]
+fn the_cut_keeps_the_links_up_to_its_target_and_a_standby_resumes_from_the_link() {
+    let mut node = capped(Node::new("takeover-link-lines"));
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let links = rebuilt(&mut node);
+    // A copy taken once the links are logged, before the next command's checkpoint over the last of them.
+    node.seq.flush().unwrap();
+    let unsigned = scratch_dir("takeover-link-lines-unsigned");
+    copy_dir(&node.dir, &unsigned);
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
+    node.seq.checkpoint().unwrap();
+    node.seq.flush().unwrap();
+    let Node { seq, dir, .. } = node;
+    drop(seq);
+    let (first, last) = (&links[0].checkpoint, &links[1].checkpoint);
+    let kept = |at: &Checkpoint, root: &str| {
+        let lines = crate::log::truncate::link_lines(&dir, at.seq, root).unwrap()?;
+        let seqs = lines.iter().map(|line| match serde_json::from_str(line).unwrap() {
+            LogEntry::Link(link) => link.work.checkpoint.seq,
+            entry => panic!("a link line holds {entry:?}"),
+        });
+        Some(seqs.collect::<Vec<_>>())
+    };
+    assert_eq!(kept(first, &first.root), Some(vec![first.seq]), "a link past the target is left out");
+    assert_eq!(kept(last, &last.root), Some(vec![first.seq, last.seq]), "both, in order");
+    assert_eq!(kept(last, &first.root), None, "a target at the link's seq with another root");
+
+    let outgoing = AccountId(EnclaveKey::test_key().address());
+    let to = Takeover { seq: last.seq, root: last.root.clone(), signer: outgoing };
+    let over = crate::standby::resume_checkpoint(&dir, &to).unwrap();
+    assert!(over.0 > last.seq, "the checkpoint over the link, which the copy holds");
+    assert_eq!(crate::standby::resume_checkpoint(&unsigned, &to).unwrap().0, last.seq, "the link itself");
+    crate::standby::keep_rollback(&unsigned, &to).unwrap();
+    crate::standby::cut_marked(&unsigned, &to).unwrap();
+    let entries = log_entries(&unsigned);
+    assert!(matches!(entries.last(), Some(LogEntry::Link(link)) if link.work.checkpoint == *last), "the link ends it");
 }
 
 // ── Helpers ──

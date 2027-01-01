@@ -309,6 +309,35 @@ async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() 
     assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap(), None, "the new key's commands after the link stay");
 }
 
+/// Another key's commands after the vault's checkpoint are cut with a rollback, though no checkpoint follows them, as
+/// after a new key that never posted one fails and a third takes over. This key's own commands there are not.
+#[tokio::test]
+async fn another_keys_commands_after_the_vaults_checkpoint_are_due_a_cut() {
+    let sealed = |label: &str, sealer: AccountId| {
+        let dir = log(label, &[(1, OUTGOING, 1)]);
+        let mut writer = open_writer(&dir);
+        for seq in 2..4 {
+            let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
+            let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
+            let seal =
+                crate::log::command_seal::CommandSeal { domain, signer: sealer, signature: String::new(), epoch: None };
+            writer
+                .append(&LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: Some(seal) }))
+                .unwrap();
+        }
+        writer.flush().unwrap();
+        dir
+    };
+    let ours = sealed("takeover-ours-after", OURS);
+    assert_eq!(cut_due(&ours, OURS, (1, root(1))).unwrap(), None, "this key's commands stay");
+    let theirs = sealed("takeover-theirs-after", OUTGOING);
+    assert_eq!(cut_due(&theirs, OURS, (1, root(1))).unwrap().map(|to| to.seq), Some(1));
+    let vault = Vault { signer: OURS, anchor: (1, root(1)) };
+    let rollback = cut_against(&theirs, OURS, &vault).await.unwrap().expect("the cut drops commands");
+    assert_eq!((rollback.checkpoint_seq, rollback.from_ms, rollback.to_ms), (1, 1, 3));
+    assert!(matches!(log_entries(&theirs).last(), Some(LogEntry::Checkpoint(checkpoint)) if checkpoint.seq == 1));
+}
+
 /// The rollback a cut back to the vault's checkpoint makes names that checkpoint and the stamps from its command
 /// to the last command the cut drops; a cut that drops no command makes none.
 #[test]

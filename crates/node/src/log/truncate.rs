@@ -197,13 +197,17 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
     cut_after(dir, &files, index, end)
 }
 
-/// The lines of the rebuilt links a cut back to the one at `seq` with `root` keeps in the log in `dir`, as their writer
-/// wrote them, without their line breaks; `None` when the log holds no link there. The gate logs links after the
-/// commands since their seqs, so the cut keeps every link it would drop at or before `seq`, but for one at `seq` with
-/// another root, in log order by seq, the links at `seq` last: those the vault took on the way to that one, which
-/// a challenge of their ranges may still ask about. A checkpoint entry beside the link at its seq and root is one the
-/// vault refused for good, one an older release signed past the cap, or one an outgoing key logged and never posted
-/// before a promoted key rebuilt the link. A last line a crash cut short, which has no newline, counts for nothing.
+/// Returns the lines of the rebuilt links that a cut back to the link at `seq` with `root` keeps, as their writer wrote
+/// them and without their line breaks. Returns `None` when the log in `dir` holds no link at `seq` with `root`.
+///
+/// The gate logs each link after the commands since its seq, so the cut drops it. The cut keeps every link it drops
+/// whose seq is at or before `seq`, but for a link at `seq` with another root. The vault took those links on the way to
+/// this one, and a challenge of their ranges may still ask about them. The lines come in order of seq, with the links
+/// at `seq` last, each seq's in log order.
+///
+/// A checkpoint entry beside the link at its seq and root is one the vault refused for good. An older release signed
+/// it past the cap, or an outgoing key logged it and never posted it before a promoted key rebuilt the link. A last
+/// line a crash cut short, which has no newline, counts for nothing.
 /// Error cases:
 /// - the log's segments cannot be listed or read, or a complete line does not parse
 pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Option<Vec<String>>> {
@@ -237,12 +241,13 @@ pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Opt
     Ok(found.then(|| kept.into_iter().map(|(_, line)| line).collect()))
 }
 
-/// Truncates the log in `dir` right after the command at `seq`, dropping every later entry, those at `seq` included,
-/// and ends it with `lines`, the rebuilt links the cut keeps (`link_lines`), the one at `seq` last: a takeover's cut to
-/// a link (`standby::cut_marked`). That link then follows its command with no command or checkpoint between, where a
-/// new key's start takes it as the vault's checkpoint (`journal::frontier`). The command's segment loses its listing,
-/// if it has one, and stands as the open one, as if its writer had stopped there. The cut runs whole again after a
-/// crash.
+/// Truncates the log in `dir` right after the command at `seq`, dropping every later entry, those at `seq` included.
+/// Then appends `lines`, the rebuilt links the cut keeps (`link_lines`), with the link at `seq` last. This is a
+/// takeover's cut to a link (`standby::cut_marked`). No command or checkpoint then stands between that link and its
+/// command, so a new key's start takes the link as the vault's checkpoint (`journal::frontier`).
+///
+/// The command's segment loses its listing, if it has one, and stands as the open one, as if its writer had stopped
+/// there. A cut a crash interrupts runs whole again.
 /// Error cases:
 /// - the log cannot be read, or holds no command at `seq`
 /// - a segment or the manifest cannot be rewritten, or the lines cannot be appended and synced

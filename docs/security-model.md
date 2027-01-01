@@ -1136,19 +1136,30 @@ A restart takes back the links that the vault has not finalized from the log, as
 checkpoint entries. The availability responder answers a challenge of a link's range from its
 `link` entry.
 
-The operator may fail after the vault takes a link and before it takes the checkpoint over the last
-link. The vault's latest checkpoint is then a link. A start under a new signing key, a standby's
-takeover and a promotion past a strike each cut the log back to that link's instruction.
+The trading server signs the checkpoint over the last link at once. The worker relays each link, and
+then that checkpoint, only once the one before it is final. So for one finality delay for each link,
+and one more for that checkpoint, the vault's latest checkpoint can be a link.
 
-The cut drops every later entry, the links logged after later instructions among them. It then writes
-back right after that instruction each dropped link at or before it, in order, the vault's latest
-last. So the new log still holds every link that a challenge of its range may ask about.
+Suppose the operator fails in that window. A standby's takeover first cuts its copy to the newest
+checkpoint of the copy that extends the vault's latest, which may be the checkpoint over the link.
+A start under the new signing key then cuts the log back to the link's instruction. So does a
+promotion past a strike whose fixed checkpoint is a link.
+
+The cut drops every entry after that instruction. The trading server logs each link after the
+instructions that follow its sequence number, so the cut drops the links too. It then writes back
+the links it dropped whose sequence numbers are at or before that instruction's, but for a link at
+that sequence number with another root.
+
+The cut writes them right after the instruction, in order of sequence number, with the vault's latest
+checkpoint last. So the new log still holds every link that a challenge of its range may ask about.
 
 The new key's start anchors its log on that last link, as it anchors on a checkpoint entry that the
 vault names. Its replay holds the link's root to the state at the link's instruction. The link signs
-that instruction's command prefix and seal link with both halves of the outgoing key. A replay that
-holds the outgoing key to its ML-DSA identity takes the link as that key's seal on the instruction,
-which no `pq` seal follows after the cut.
+that instruction's command prefix and seal link with both halves of the outgoing key.
+
+No `pq` seal follows that instruction after the cut. A replay that holds the outgoing key to its
+ML-DSA identity takes the link as that key's seal on the instruction. The instruction is then a
+clean place, where log heads, confirmations and a promotion's start may stand.
 
 A rebuild that fails raises the Critical `interval_links_rebuild_failed`. The next rebuild starts a
 minute later, and each further failure in a row doubles the wait, up to an hour. While a rebuild
@@ -5788,6 +5799,9 @@ must end on a seal. Its runs before its first seal are covered by that seal. A w
 runs that no seal of their signing key ever covers. Stripping a seal or a `signer` entry is
 therefore a rejection, never a downgrade.
 
+A rebuilt link that follows the run's last command, with no command between them, also ends the run.
+The link must be signed on both halves by a signing key that the replay holds to an identity.
+
 `engine replay` prints "PQ-covered through seq N; M commands after it", where N is a sequence
 number. It prints that the cover is unchecked when it was given no identity, or replayed the log in
 ranges. It checks only each signing key's last seal in full, since the last covers every command
@@ -5886,7 +5900,8 @@ signing key's command must end on its clean seal.
 
 ### Log heads, confirmations and promotions
 
-Each of these names only a command that has a clean seal:
+Each of these names only a command that has a clean seal, or a rebuilt link right after it that
+[Rebuilt interval links](#rebuilt-interval-links) describes:
 
 - a posted log head;
 - the newest head that the trading server has released, which the operator's liveness checks read;

@@ -190,7 +190,7 @@ outgoing operator's identity that its sealed keys name. The copy fails them in a
 - it does not replay under that identity;
 - it holds no seal of that operator;
 - it holds a run of that operator's instructions that no seal of the operator covers;
-- it does not end on that operator's seal;
+- it does not end on that operator's seal, or on a rebuilt link that operator signed right after its last instruction;
 - it lacks the head or checkpoint that its promotion fixed.
 
 A promoted member then stops. A copy that the trading server cannot read is tried again.

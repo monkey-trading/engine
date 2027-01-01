@@ -384,7 +384,7 @@ async fn finalize(
 /// anchor need not be on this host.
 /// Error cases:
 /// - the copy cannot be read from the anchor's seq, or holds no checkpoint at the anchor
-fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
+pub(crate) fn resume_checkpoint(dir: &std::path::Path, takeover: &Takeover) -> anyhow::Result<(u64, String)> {
     // A rebuilt link is a checkpoint of the chain at its own seq, which the copy holds after the commands since it.
     let mut held: Vec<(crate::log::Checkpoint, bool)> = Vec::new();
     SegmentedLog::open_from(dir, crate::log::Offset::start_of(takeover.seq), |entry| {

@@ -465,7 +465,7 @@ fn a_link_after_its_command_covers_the_run_end_only_for_a_signer_with_an_identit
         log.command().unwrap();
         log.seal().unwrap();
         log.command().unwrap();
-        log.cover.link(1, linker.unwrap_or_else(|| log.signer()));
+        log.cover.cover_by_link(1, linker.unwrap_or_else(|| log.signer()));
         let head = log.cover.head().map(|head| head.seq);
         (head, log.cover.command(2, other, Log::link(2), 2))
     };

@@ -366,8 +366,7 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
             let link = checkpoint_link(checkpoint).ok()?;
             Some(Start { line: Some(index), link, own: by_own })
         }
-        // A link with no command between it and its own restarts no chain: the link after it is its command's, which
-        // it signs.
+        // A link restarts no seal chain. The seal link after it is its command's, which the link signs.
         LogEntry::Link(link)
             if anchored_at(lines, index, anchors)
                 && let Some(v3) = &link.work.checkpoint.v3 =>
@@ -386,10 +385,10 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
     }
 }
 
-/// Whether `lines[index]` is a checkpoint an anchor names with its root, as the log holds it: a checkpoint entry, or a
-/// rebuilt link with no command or checkpoint between it and its own command, where a takeover's cut to it puts it
-/// (`standby::cut_marked`). The replay checks such a link's root against its state, as it checks a checkpoint entry's.
-/// A link the gate logged after later commands binds none of them, so it anchors nothing.
+/// Whether `lines[index]` is a checkpoint an anchor names with its root, as the log holds it. That is a checkpoint
+/// entry, or a rebuilt link with no command or checkpoint between it and its own command. A takeover's cut to a link
+/// puts it so (`standby::cut_marked`). The replay checks such a link's root against its state, as it checks a
+/// checkpoint entry's. A link the gate logged after later commands binds none of them, so it anchors nothing.
 fn anchored_at(lines: &[Line], index: usize, anchors: &Anchors) -> bool {
     match &lines[index].entry {
         LogEntry::Checkpoint(checkpoint) => anchors.names(checkpoint.seq, &checkpoint.root),

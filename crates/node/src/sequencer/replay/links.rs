@@ -254,9 +254,9 @@ impl Replay {
     /// root when the link's seq is the last command's.
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
-    /// counter starts again. A link with no command between it and its own, where a takeover's cut to it puts it,
-    /// vouches for every command through it as a checkpoint entry there would (`Origin::authenticate`), and covers that
-    /// command in the cover of `pq` seals (`Cover::link`). A recovery accepts the link as outstanding work when it
+    /// counter starts again. A takeover's cut to a link puts it right after its command. Such a link vouches for every
+    /// command through it, as a checkpoint entry there would (`Origin::authenticate`). It also covers that command in
+    /// the cover of `pq` seals (`Cover::cover_by_link`). A recovery accepts the link as outstanding work when it
     /// extends the anchor or an outstanding checkpoint, and as its anchor when it is the vault's checkpoint the recovery
     /// goes on from.
     /// Error cases:
@@ -334,7 +334,7 @@ impl Replay {
                     self.origin.authenticate(cp, domain)?;
                 }
                 if v3.seal_link == self.tip_link && self.holds_prefix() {
-                    self.origin.link(cp.seq, signer);
+                    self.origin.cover_by_link(cp.seq, signer);
                 }
             }
         }
