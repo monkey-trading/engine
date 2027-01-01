@@ -431,7 +431,7 @@ fn rebuild_over(node: &Node, anchor: CheckpointParent, (through, prefix): (u64, 
 
 /// Withholds every checkpoint for `commands` ticks, as a retired signer does, then lets them be signed again, and
 /// returns the root, prefix and seal link the sequencer held at each boundary `cap` apart after the anchor.
-fn withhold(node: &mut Node, commands: u64, cap: u64) -> BTreeMap<u64, (B256, B256, B256)> {
+pub(super) fn withhold(node: &mut Node, commands: u64, cap: u64) -> BTreeMap<u64, (B256, B256, B256)> {
     let anchor = node.anchor.seq;
     node.seq.gate.as_mut().unwrap().retired = true;
     let mut held = BTreeMap::new();
@@ -450,7 +450,7 @@ fn withhold(node: &mut Node, commands: u64, cap: u64) -> BTreeMap<u64, (B256, B2
 }
 
 /// Attempts checkpoints until the rebuild has given its links to the worker, and returns them.
-fn rebuilt(node: &mut Node) -> Vec<Work> {
+pub(super) fn rebuilt(node: &mut Node) -> Vec<Work> {
     let started = Instant::now();
     loop {
         node.seq.checkpoint().unwrap();

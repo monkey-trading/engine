@@ -249,7 +249,8 @@ impl Replay {
     /// The replay checks the signature over the link's deposit accounting (`LinkEntry::verify`), its ML-DSA half under
     /// the key it holds the signer's seals to. It checks the checkpoint's signature and signer as it checks a checkpoint
     /// entry's. A link that a superseded key signed and the vault never accepted is passed over, as such a checkpoint
-    /// entry is. The replay checks the link's prefix while it still holds the prefix at the link's seq. It checks the
+    /// entry is. So is a superseded key's copy of a link the vault took from a later key at the same seq and root
+    /// (`replaced`). The replay checks the link's prefix while it still holds the prefix at the link's seq. It checks the
     /// root when the link's seq is the last command's.
     ///
     /// The replay keeps the link's prefix, from which the next checkpoint's points start. A link is no point, so no
@@ -291,6 +292,8 @@ impl Replay {
         let mut superseded = false;
         if self.trusted_signer.is_some_and(|trusted| trusted != signer) {
             match self.authorities.get(&cp.seq) {
+                // A superseded key's copy of the link the vault took from a later key at the same root.
+                Some(authority) if self.replaced(authority, cp, signer) => superseded = true,
                 Some(authority) => authority.verify(cp)?,
                 None if self.superseded(signer) => superseded = true,
                 None => bail!("interval link signer differs from trusted recovery authority"),
