@@ -91,6 +91,11 @@ impl MoveAlerts {
         self.failing.contains(&key)
     }
 
+    /// Returns how many games' `watch_replay_move_failed` alerts are raised.
+    pub(crate) fn failing(&self) -> usize {
+        self.failing.len()
+    }
+
     /// Whether the loss of the game `key` names is reported.
     #[cfg(test)]
     pub(crate) fn reported_lost(&self, key: u64) -> bool {
@@ -128,8 +133,10 @@ mod tests {
         let mut alerts = MoveAlerts::default();
         assert_eq!(alerts.record(1, &refused()), Alert::Quiet);
         assert!(matches!(alerts.record(1, &refused()), Alert::Raise(why) if why.contains("refused its post")));
+        assert_eq!(alerts.failing(), 1, "the raised game counts against the watcher's dispute check");
         assert_eq!(alerts.record(1, &refused()), Alert::Quiet, "raised once");
         assert_eq!(alerts.record(1, &Played::Moved("post", 9)), Alert::Resolve);
+        assert_eq!(alerts.failing(), 0);
     }
 
     #[test]

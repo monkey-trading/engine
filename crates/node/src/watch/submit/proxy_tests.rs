@@ -109,7 +109,8 @@ async fn behind_a_trusted_proxy_the_header_names_the_client_the_limits_count() {
     let proxy = ProxyProtocolSection { trusted: vec!["127.0.0.0/8".parse().unwrap()] };
     let listen = ListenSection { proxy_protocol: Some(proxy), requests_per_minute: 3, ..listen(&dir) };
     let (intake, answers) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let route = listener.address;
 
     // Every connection comes from the loopback, the proxy, yet three requests of a client are all it may send.
@@ -133,7 +134,8 @@ async fn a_client_address_holds_a_few_connections_and_gives_them_back() {
     certificate(&dir);
     let listen = listen(&dir);
     let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let mut held = Vec::new();
     for _ in 0..8 {
         held.push(tokio::net::TcpStream::connect(listener.address).await.unwrap());
@@ -222,7 +224,8 @@ async fn a_peer_outside_the_trusted_ranges_counts_as_itself_and_cannot_name_a_cl
     let proxy = ProxyProtocolSection { trusted: vec!["198.51.100.0/24".parse().unwrap()] };
     let listen = ListenSection { proxy_protocol: Some(proxy), requests_per_minute: 2, ..listen(&dir) };
     let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let route = listener.address;
     // A header from a peer that is no proxy is no header: the bytes fail the TLS handshake.
     assert_eq!(post_behind_proxy(route, Some("203.0.113.5:4000"), &record(0xaa, 1)).await, None);
@@ -243,7 +246,8 @@ async fn a_chunked_body_is_answered_411_and_a_body_that_stalls_408() {
     certificate(&dir);
     let listen = listen(&dir);
     let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let route = listener.address;
     let chunked = b"POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
                     Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
@@ -314,7 +318,8 @@ async fn an_address_that_opens_more_connections_than_its_share_is_closed_before_
     certificate(&dir);
     let listen = ListenSection { connections_per_minute: 2, ..listen(&dir) };
     let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let route = listener.address;
     assert_eq!(post_behind_proxy(route, None, &record(0xaa, 1)).await, Some(204));
     assert_eq!(post_behind_proxy(route, None, &record(0xaa, 2)).await, Some(204));
@@ -330,7 +335,8 @@ async fn a_trusted_proxys_connection_with_no_header_raises_its_warning() {
     let proxy = ProxyProtocolSection { trusted: vec!["127.0.0.0/8".parse().unwrap()] };
     let listen = ListenSection { proxy_protocol: Some(proxy), ..listen(&dir) };
     let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     assert_eq!(post_behind_proxy(listener.address, None, &record(0xaa, 1)).await, None);
     assert_eq!(raised(&mut alerts), ["watch_submit_proxy_refused"]);
     drop(listener);

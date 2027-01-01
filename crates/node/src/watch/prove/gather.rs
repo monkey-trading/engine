@@ -244,7 +244,7 @@ impl Prover {
         }
         let why = failure.unwrap_or_else(|| UNREADABLE.to_owned());
         // Paged under its epoch alone, as the proof's own failures are, so whatever ends the epoch's episode ends it.
-        if self.unreadable.get_mut(&posting).is_some_and(Search::page_due) {
+        if self.unreadable.get_mut(&posting).is_some_and(|search| search.page_due(hint)) {
             error!(
                 alert = "watch_proof_failed",
                 epoch = hint,

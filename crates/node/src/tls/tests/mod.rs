@@ -365,6 +365,7 @@ impl TestNode {
             archive_objects: None,
             operators: None,
             operator_hostname: None,
+            watchers: None,
             signing: crate::test_support::signing(),
         };
         let server = tokio::spawn(serve(listener, tls.acceptors, router(state), limits, api));

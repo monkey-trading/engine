@@ -42,7 +42,13 @@ With the key of another account, the watcher also answers challenges. A third of
 challenge's deadline, the watcher publishes the range from its own copy of the log if the trading
 server has not.
 
-The watcher does not publish a status that others can read.
+Every 30 seconds, the watcher signs a status. The status says whether the watcher keeps up with the
+log, which checkpoint last matched its replay, and whether each of its checks works. The watcher
+signs it with a key of its own, the status key, which it makes at its first start.
+
+With `listen` set, the watcher serves its status over HTTPS. The trading server and any web page can
+then read the status and check its signatures. The deployment's operators list the watcher by the
+status key's address and ML-DSA-65 key id, which `--check` prints.
 
 A replay dispute challenges a checkpoint whose state root the log does not produce. The challenger
 and each defender play a game on chain that narrows the dispute down to one step, and a
@@ -160,8 +166,9 @@ its index, is the one the tag builds.
 
 ## Configuring it
 
-Make a directory for the watcher. It holds the config file, the account's key and the copy of the
-log, so put it on a disk with room for the log.
+Make a directory for the watcher. It holds the config file, the account's key, the status key and the
+copy of the log, so put it on a disk with room for the log. The status key, in
+`data/status-key.json`, is a secret, and only its owner may read it.
 
 For a watcher that proves, create an account for the watcher alone and write its key to a file
 that only you can read:
@@ -224,10 +231,21 @@ These optional settings change the defaults:
   default is 0.05 ETH.
 - `metrics = { listen = "<address:port>" }` moves the metrics listener. The default is
   `127.0.0.1:9465`, inside the container.
+- `listen = { address = "0.0.0.0:<port>", certificate = "<file>", key = "<file>" }` serves the
+  watcher's signed status over HTTPS at `GET /v1/status`. Without `listen`, the watcher signs its
+  status and serves it to no one.
 - `pq_key_id = "<key id>"` gives the id of the operators' ML-DSA-65 key, as
   `engine verify-attestation` prints it. ML-DSA-65 is a post-quantum signature scheme, and the
   trading server signs its stream with such a key beside its signing key. Only a vault that stores
   no key ids needs the setting, and the watcher stops at its start with an error that says so.
+
+Each of these settings but `min_balance` goes at the top of `watcher.toml`, above `[alerts]`.
+
+For `listen`, the certificate and key are PEM files of a certificate that browsers trust, for the
+name that the operators list the watcher under. Put both files in the watcher's directory and give
+their paths relative to it, since the container sees only that directory.
+[The watcher runbook](../ops/runbooks/watcher.md#publish-its-status) gives the listener's other
+settings.
 
 ## Starting it
 
@@ -243,12 +261,18 @@ The check reads nothing from the network. It prints the chain and vault, the ope
 follows, the contracts it checks, and the accounts it proves, challenges and answers from. It exits
 with an error that names the problem when the config is wrong.
 
+The check also prints the status key's address and key id, and where the watcher serves its status.
+The first check makes the status key in the data directory.
+
 This command starts the watcher, and restarts it when it stops or the host restarts:
 
 ```shell
 docker run -d --name watcher --restart unless-stopped --user "$(id -u):$(id -g)" -v "$PWD:/watch" \
   -e WATCH_CRITICAL_URL -e WATCH_WARNING_URL engine-watcher
 ```
+
+For a watcher with `listen`, add `-p <port>:<port>` to the command, with the port that `listen`
+gives, so that the trading server can reach the status.
 
 `docker logs -f watcher` shows its progress. A fault in the config, a webhook variable, the metrics
 listener or the data directory stops the watcher before it can post an alert. Such a fault appears

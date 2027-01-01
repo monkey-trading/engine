@@ -94,6 +94,9 @@ pub(super) struct Following {
     next: usize,
     failures: u32,
     paged: Option<String>,
+    /// The operator whose log a step last found no longer extends the copy. It is cleared when a step follows an
+    /// operator.
+    rolled_back: Option<String>,
     /// Why following stopped for good: the replay refused an entry the operator sealed, or the copy could not keep
     /// what its replica took.
     refused: Option<String>,
@@ -214,6 +217,7 @@ impl Following {
             next: 0,
             failures: 0,
             paged: None,
+            rolled_back: None,
             refused: None,
             untaken: None,
             diverged: None,
@@ -246,6 +250,7 @@ impl Following {
             next: 0,
             failures: 0,
             paged: None,
+            rolled_back: None,
             refused: None,
             untaken: None,
             diverged: None,
@@ -385,6 +390,16 @@ impl Following {
         }
     }
 
+    /// Returns why following is failing, for the watcher's status, or none while it works. It fails while
+    /// `watch_follow_failed` is raised. It also fails from a step that finds an operator's log no longer extends the
+    /// copy until a step follows an operator.
+    pub(super) fn failing(&self) -> Option<String> {
+        if let Some(operator) = &self.paged {
+            return Some(format!("no operator served the stream; {operator} was failing when the alert was raised"));
+        }
+        self.rolled_back.as_ref().map(|operator| format!("the log of {operator} no longer extends the copy"))
+    }
+
     /// Why the replay refused the operator's log, once it has.
     pub(super) fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
@@ -406,9 +421,16 @@ impl Following {
         let origin = self.follow.operators[self.next % self.follow.operators.len()].clone();
         let operator = followed(&self.follow, &origin, enclave, self.bucket.as_ref());
         let (output, result) = follower.follow_during(&self.deployment, &operator, budget + CONNECT_SLACK, work).await;
+        self.note(origin, result);
+        output
+    }
+
+    /// Records the outcome of a step that followed the operator at `origin`.
+    pub(super) fn note(&mut self, origin: String, result: anyhow::Result<()>) {
         match result {
             Ok(()) => {
                 self.failures = 0;
+                self.rolled_back = None;
                 if let Some(origin) = self.paged.take() {
                     info!(alert_resolved = "watch_follow_failed", operator = %origin, "following works again");
                 }
@@ -423,6 +445,7 @@ impl Following {
                 error!(alert = "operator_log_rollback", operator = %origin, "{e:#}; the copy takes nothing more from it");
                 self.failures += 1;
                 self.next += 1;
+                self.rolled_back = Some(origin);
             }
             Err(e) => {
                 // The operator in effect changes with each daily turn, and which origin serves it is not known from
@@ -440,7 +463,6 @@ impl Following {
                 }
             }
         }
-        output
     }
 }
 

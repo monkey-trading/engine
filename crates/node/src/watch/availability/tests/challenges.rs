@@ -141,8 +141,8 @@ async fn one_challenge_at_a_time_and_none_after_an_answer_until_the_copy_moves()
     assert_eq!(challenges_sent(&fake), [(1199, 1), (2499, 0)], "the next posting is challenged once it has");
 }
 
-/// A refusal no open or published challenge explains pages and leaves the range unchallenged, while one an open
-/// challenge explains is taken as challenged.
+/// A refusal no open or published challenge explains pages, leaves the range unchallenged and fails the status's
+/// `availability` check, while one an open challenge explains is taken as challenged and clears the check.
 #[tokio::test]
 async fn a_refusal_no_open_or_published_range_explains_pages() {
     let (_guard, mut alerts) = capture_alerts();
@@ -158,12 +158,32 @@ async fn a_refusal_no_open_or_published_range_explains_pages() {
     assert_eq!((paged["alert"].as_str(), paged["balance"].as_str()), ("watch_challenge_refused", "7"));
     assert!(challenges_sent(&fake).is_empty());
     assert!(!watch.is_challenged(&posted_2499(&own, 2)), "a refused range stays unchallenged");
+    assert!(watch.failing().is_some_and(|why| why.contains("refuses the challenge")), "{:?}", watch.failing());
     let mut theirs = own.challenge(2);
     theirs.postedAt = 1_000;
     fake.challenges.lock().unwrap().push(theirs);
     watch.step(&fake, (AT, 1_301), &postings, Some(&lacking)).await;
     assert!(watch.is_challenged(&posted_2499(&own, 2)), "another's open challenge of the range is taken as challenged");
     assert!(alerts.try_recv().is_err());
+    assert_eq!(watch.failing(), None, "the open challenge explains the refusal");
+}
+
+/// A poll whose challenge fails, as when its checkpoint's record cannot be read, fails the availability check. A later
+/// poll whose challenge goes out ends the failure.
+#[tokio::test]
+async fn a_failed_challenge_fails_the_check_until_a_challenge_goes_out() {
+    let own = OwnLog::write("watch-challenge-failed-check");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-failed-check");
+    let postings = postings(&fake, &[(2499, 1_000)]);
+    let lacking = copy(&own, Some(2350));
+    *fake.fail_records.lock().unwrap() = 1;
+    watch.step(&fake, (AT, 1_000), &postings, Some(&lacking)).await;
+    let why = watch.failing().expect("the challenge failed");
+    assert!(why.starts_with("the watcher's challenge failed: "), "{why}");
+    watch.step(&fake, (AT, 1_300), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+    assert_eq!(watch.failing(), None, "the challenge went out");
 }
 
 /// A lost challenge doubles the bond after the agreed block at which the watcher reads the bond. The chain then rejects

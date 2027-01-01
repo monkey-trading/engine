@@ -12,11 +12,18 @@ use tracing::warn;
 /// The TLS config for another trading server: X25519MLKEM768 alone (`tls::hybrid_only`), with Mozilla's compiled-in
 /// roots, or a verifier that accepts any certificate when the config says so.
 pub(super) fn tls(danger_accept_invalid_certs: bool) -> anyhow::Result<Arc<rustls::ClientConfig>> {
+    if danger_accept_invalid_certs {
+        warn!("standby.danger_accept_invalid_certs: the operator's TLS certificate is not verified");
+    }
+    peer_tls(danger_accept_invalid_certs)
+}
+
+/// The TLS config that `tls` builds, without its warning, for a caller that names its own setting.
+fn peer_tls(danger_accept_invalid_certs: bool) -> anyhow::Result<Arc<rustls::ClientConfig>> {
     let config = rustls::ClientConfig::builder_with_provider(crate::tls::hybrid_only())
         .with_safe_default_protocol_versions()
         .context("TLS protocol versions")?;
     let config = if danger_accept_invalid_certs {
-        warn!("standby.danger_accept_invalid_certs: the operator's TLS certificate is not verified");
         config.dangerous().with_custom_certificate_verifier(Arc::new(AcceptAnyCert)).with_no_client_auth()
     } else {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
@@ -30,7 +37,21 @@ pub(super) fn tls(danger_accept_invalid_certs: bool) -> anyhow::Result<Arc<rustl
 /// Error cases:
 /// - the TLS config or the client cannot be built
 pub(crate) fn node_client(danger_accept_invalid_certs: bool, deadline: Duration) -> anyhow::Result<reqwest::Client> {
-    let config = Arc::unwrap_or_clone(tls(danger_accept_invalid_certs)?);
+    client_over(tls(danger_accept_invalid_certs)?, deadline)
+}
+
+/// Returns an HTTP client as `node_client` builds it, except that it logs no warning for
+/// `danger_accept_invalid_certs`. The caller logs the warning instead, naming the setting that it read. The trading
+/// server's reads of its watchers use this client.
+/// Error cases:
+/// - the TLS config or the client cannot be built
+pub(crate) fn peer_client(danger_accept_invalid_certs: bool, deadline: Duration) -> anyhow::Result<reqwest::Client> {
+    client_over(peer_tls(danger_accept_invalid_certs)?, deadline)
+}
+
+/// An HTTP client over `config`, with no redirect and `deadline` for the whole call.
+fn client_over(config: Arc<rustls::ClientConfig>, deadline: Duration) -> anyhow::Result<reqwest::Client> {
+    let config = Arc::unwrap_or_clone(config);
     reqwest::Client::builder()
         .timeout(deadline)
         .tls_backend_preconfigured(config)

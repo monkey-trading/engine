@@ -102,7 +102,7 @@ fn a_taken_defence_is_opened_again_until_an_attempt_does_not_fail() {
 }
 
 /// The watcher's disputes, with no challenge read yet.
-fn disputes() -> crate::watch::dispute::Disputes {
+pub(in crate::watch::dispute) fn disputes() -> crate::watch::dispute::Disputes {
     let key = k256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
     let account = std::sync::Arc::new(crate::watch::availability::Account::from_key(key, 31_337));
     crate::watch::dispute::Disputes {
@@ -117,6 +117,8 @@ fn disputes() -> crate::watch::dispute::Disputes {
         challenge_failed: Default::default(),
         reopen: Default::default(),
         games: Default::default(),
+        poll_failed: None,
+        states_stalled: None,
         copy: std::path::PathBuf::from("/data/copy"),
         states: Default::default(),
         follower: None,
@@ -162,6 +164,41 @@ fn a_failed_challenge_of_a_posting_that_no_longer_differs_ends_its_warning() {
     disputes.challenge_failed.insert((12, 2, 1_100));
     disputes.end_failures_not_in(&[(12, B256::repeat_byte(0xbb))]);
     assert_eq!(disputes.challenge_failed.iter().copied().collect::<Vec<_>>(), [(12, 2, 1_100)]);
+}
+
+/// A reader whose three providers refuse every connection.
+pub(in crate::watch::dispute) fn unreachable_reader() -> crate::custody::WatchReader {
+    let mut cfg = crate::config::NodeConfig::load(std::path::Path::new(crate::test_support::ANVIL_CONFIG)).unwrap();
+    let evm = cfg.custody.evm.as_mut().expect("EVM custody");
+    evm.providers = (0..3)
+        .map(|index| toml::from_str(&format!("name = 'p{index}'\nrpc_url = 'http://127.0.0.1:9'")).unwrap())
+        .collect();
+    crate::custody::WatchReader::connect(&cfg.custody, alloy::primitives::Address::repeat_byte(0x10)).unwrap()
+}
+
+/// The dispute check fails while the last poll failed, as when no provider answers. It also fails while the states
+/// cannot follow the copy, while a challenge of a false checkpoint has failed, and while a game's move has failed.
+#[tokio::test]
+async fn a_failed_poll_challenge_or_move_fails_the_dispute_check() {
+    let mut disputes = disputes();
+    assert_eq!(disputes.failing(), None, "nothing has failed");
+    let at = crate::custody::BlockRef { number: 20, hash: B256::repeat_byte(1) };
+    disputes.play(&unreachable_reader(), (at, 0, None), &[], None).await;
+    let why = disputes.failing().expect("the poll failed");
+    assert!(why.starts_with("the last poll failed: "), "{why}");
+
+    disputes.poll_failed = None;
+    disputes.states_stalled = Some("the replay dispute's states cannot follow the copy".into());
+    assert_eq!(disputes.failing().as_deref(), Some("the replay dispute's states cannot follow the copy"));
+    disputes.states_stalled = None;
+    disputes.challenge_failed.insert((9, 2, 1_000));
+    let why = disputes.failing().expect("a challenge failed");
+    assert!(why.contains("found false failed"), "{why}");
+
+    disputes.challenge_failed.clear();
+    let missed = crate::dispute::play::Played::Missed("defence");
+    assert!(matches!(disputes.games.moves.record(7, &missed), crate::dispute::alerts::Alert::Raise(_)));
+    assert_eq!(disputes.failing().as_deref(), Some("the move of a replay dispute game failed (1 in all)"));
 }
 
 /// A poll plays from the follower's copy while it follows, and once following stops, as at an entry the replay refuses,

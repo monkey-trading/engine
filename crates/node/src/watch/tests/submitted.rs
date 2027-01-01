@@ -124,7 +124,7 @@ async fn the_poll_answers_a_few_submissions_skips_the_abandoned_and_stops_when_t
     let key = EnclaveKey::test_key();
     let now = observed(None);
     let (sender, received) = tokio::sync::mpsc::channel(64);
-    let mut route = Route::from_parts(received, 1_000, None, None);
+    let mut route = Route::from_parts(Some(received), 1_000, None, None);
     let send = |seq: u64, kind: &str| {
         let (reply, verdict) = tokio::sync::oneshot::channel();
         let signed = signed(&record(&key, kind, seq, [seq as u8; 32], false));

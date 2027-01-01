@@ -2,7 +2,7 @@
 //! recomputed from its inputs, each verification ends as recorded, and each signature is
 //! re-derived from how the vector says it was made, so no vector can pass by accident. A response's
 //! ML-DSA half, and a frame's point, is FIPS 204's deterministic signature, so it is re-derived as the
-//! ECDSA half is.
+//! ECDSA half is. The file also holds watchers' signed statuses (`watcher`).
 
 use engine_wire::{
     BarePoint, Connection, Deployment, Error, FrameVerifier, PQ_SIGNATURE_BYTES, PqPublicKey, Response, SignedFrame,
@@ -16,6 +16,8 @@ const VECTORS: &str = include_str!("vectors.json");
 
 #[path = "vectors/v2.rs"]
 mod v2;
+#[path = "vectors/watcher.rs"]
+mod watcher;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +39,10 @@ struct Vectors {
     responses_v2: Vec<v2::ResponseVectorV2>,
     #[serde(default)]
     connections_v2: Vec<v2::ConnectionVectorV2>,
+    /// The watchers' signed statuses (`watcher`); absent only before `write_the_watcher_vectors` first writes them,
+    /// when the replay fails.
+    #[serde(default)]
+    watcher_statuses: Vec<watcher::WatcherStatusVector>,
 }
 
 #[derive(Deserialize)]

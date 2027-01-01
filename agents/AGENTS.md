@@ -584,7 +584,11 @@ an index: load only the rule whose hint matches the current action.
   ML-DSA signatures, a response's and each chain point's, re-derived by the test. `pq_blob.rs` builds an
   ML-DSA-65 key's expanded blob, the two halves the on-chain verifier reads, and their code hashes
   (`code_hashes`), which the key store's on-chain expansion must reproduce (held to
-  `contracts/test/fixtures/ml-dsa-65/keys.json`) and a standby vouch names.
+  `contracts/test/fixtures/ml-dsa-65/keys.json`) and a standby vouch names. `watcher.rs` defines a watcher's signed
+  status: `WatcherStatus`, the digest that both signatures sign, `verify_status` and `health`. `health` puts a watcher
+  whose status verified in one of three states, and a reader puts a watcher whose status fails `verify_status` in a
+  fourth. The vectors' `watcher_statuses` check both functions against known answers, which `tests/vectors/watcher.rs`
+  makes again from the file's keys.
 - **crates/verify/** — `engine-verify`: SEV-SNP attestation verification against a list of release
   manifests (format 2), each of which must launch with Secure TSC (`guest_features`) and lists the CPU
   models it accepts, each with its own minimum TCB (`cpu.rs`: a report's CPUID, its VCEK's product
@@ -607,7 +611,8 @@ an index: load only the rule whose hint matches the current action.
   `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame`, `confirmPoint` and `check` take
   the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`; and, in `v2.rs`,
   `verifyResponseV2` and `FrameVerifier.newV2`, whose `history` is what an answer or frame names and `inner` the hash
-  a fault proof takes beside it); `scripts/build-wasm-verifier.sh` packages it as an
+  a fault proof takes beside it; and, in `watcher.rs`, `verifyWatcherStatus` and `watcherHealth`, with which a page can check
+  each listed watcher's signed status and get its state); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
   secrets (`secrets/`, `tee/secrets.rs`, `node/secrets.rs`, `config/secrets.rs`, `admin/secrets.rs`,
@@ -1103,7 +1108,8 @@ an index: load only the rule whose hint matches the current action.
   `/v1/operator` read of the key in effect, its pending rotation, the last election, and the rotation
   sets, today's and tomorrow's turns and the turn history paged from the log (`stats/turns.rs`), and, for a
   rotating node with `[checkpoints]`, the operator in effect's registered API hostname and the finalized
-  block it was read at (`handover/hostname.rs`), the
+  block it was read at (`handover/hostname.rs`), the `/v1/watchers` endpoint, which gives each listed watcher's
+  state (`watchers/`), the
   `/v1/operators` list of the registry's approved candidates with their stake and role, and with a vote
   contract its open proposals (`custody/operators/`, the proposals in `proposals.rs`:
   `RegistryLens` read over its own custody quorum at one final block every `api.operators_interval`, the answer
@@ -1516,8 +1522,9 @@ an index: load only the rule whose hint matches the current action.
   every provider that answers (`WatchReader::logs`), proving with the release's prover (`[dispute.prover]`,
   `config/prover.rs`) or, in development, a stand-in prover;
   `ops/runbooks/watcher.md`, and its replay pace on the launch book in `sequencer/recovery_scale/watch_bench.rs`.
-  With `[prove.client.listen]`, the watcher also accepts a client's v2 answer or frame on `POST /v1/evidence` over
-  HTTPS (`watch/submit/`). The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
+  `watch/status/` signs the watcher's status with a status key of its own (`watch/status/key.rs`). The HTTPS
+  listener, `watch/submit/`, serves the status at `GET /v1/status`. With `[prove.client]`, it also accepts clients'
+  answers and frames on `POST /v1/evidence`. The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
   gives the route's limits.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
@@ -2122,6 +2129,9 @@ an index: load only the rule whose hint matches the current action.
   recording another factory is refused. The release configs name the factory deployed for their chain, which opens
   sub-accounts to customers, and pin the code `contracts/test/fixtures/sub_account_code.json` holds for this tree's
   contracts (`test/SubAccountCode.t.sol`), which `scripts/release-files.py` holds them to.
+  The optional `[[watchers]]` lists the deployment's watchers, each by its HTTPS origin and the pair its status is
+  signed with (`config/watchers.rs`). The trading server reads each one, exports `engine_watchers{state}` and raises
+  Warning `watchers_below_two` (`watchers/`).
   The optional `[availability]` names the `Availability` contract and the relayer the node publishes challenged
   ranges from, apart from the checkpoint, log-head and seed relayers and the liveness caller, and needs `[checkpoints]`
   and `[log_heads]`; the release configs name none until the launch vault. The optional `[price_vote]` names the
@@ -2767,7 +2777,9 @@ an index: load only the rule whose hint matches the current action.
   trader's cancels and both kinds of fill checked in every leg by `dev-watch-load.sh`, which
   `dev-watch-load-test.sh` holds to crafted logs): the
   watcher backfills its copy from the node's archive, follows its stream, matches every checkpoint the vault accepts
-  and raises nothing, a restart that keeps nothing rebuilds the copy from the archive, a false checkpoint signed with
+  and raises nothing, and a restart that keeps nothing rebuilds the copy from the archive. In the status leg
+  (`dev-watch-status.sh`), three watchers sign their status. The node's view and `watchers_below_two` follow a
+  stopped watcher and a watcher whose chain providers are stopped. Then a false checkpoint signed with
   both halves of the mock enclave's key (its ML-DSA half signed by `mock_pq_sign` and checked by the vault through the
   ML-DSA-65 stack, which refuses a junk half), posted mid-load extending the vault's latest raises Critical `watch_root_mismatch` naming the
   seq and the posted root, and the replay's, or that the copy holds no checkpoint at the seq it had passed, no later
@@ -3444,10 +3456,11 @@ Run from the repo root:
 - Log watcher: `cargo run -p engine-node -- watch --config config/watch.toml` (outside the enclave;
   `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
   `production` build). `--release config/release --config <short config>` starts it from the short config, and
-  `--check` prints what a config watches and exits. Its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge and installed Soldeer
-  dependencies; a dev node under trading load, then the watcher's legs through two restarts, a watcher from the short
-  config over the node's own configuration, and a false checkpoint,
-  its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
+  `--check` prints what a config watches and exits. The check makes the status key when the data directory holds none.
+  Its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge, OpenSSL and installed Soldeer dependencies; a dev node
+  under trading load, then the watcher's legs through two restarts, a watcher from the short config over the node's
+  own configuration, a leg of three watchers' signed status (`scripts/dev-watch-status.sh`, which `dev-watch.sh`
+  sources), and a false checkpoint, its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
   runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
   Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving
   nothing), and its

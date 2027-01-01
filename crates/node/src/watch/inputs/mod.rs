@@ -60,6 +60,8 @@ pub(in crate::watch) struct Inputs {
     signed: BTreeMap<(u64, u64, u16), BTreeMap<u64, Counted>>,
     /// The faults open, by identity.
     open: BTreeMap<B256, InputFault>,
+    /// Why the last read of the input proof's sources failed, until a read succeeds.
+    unread: Option<String>,
 }
 
 /// What `inputs.json` keeps.
@@ -136,6 +138,7 @@ impl Inputs {
             unheld: BTreeSet::new(),
             signed: BTreeMap::new(),
             open,
+            unread: None,
         })
     }
 
@@ -144,6 +147,12 @@ impl Inputs {
         let mut faults: Vec<InputFault> = self.open.values().cloned().collect();
         faults.sort_by_key(|fault| (fault.checkpoint.seq, fault.source));
         faults
+    }
+
+    /// Returns why the input counters are not being judged, for the watcher's status, or none while they are. They are
+    /// not judged while the last read of the input proof's sources failed.
+    pub(in crate::watch) fn failing(&self) -> Option<String> {
+        self.unread.clone()
     }
 
     /// Whether `posting` is held and not yet judged once final, or its counters cannot be judged, so its posting does
@@ -232,9 +241,11 @@ impl Inputs {
             Ok(sources) => sources,
             Err(e) => {
                 warn!("the sources the input proof resolves could not be read, so no counters are judged: {e:#}");
+                self.unread = Some(format!("the input proof's sources could not be read: {e:#}"));
                 return;
             }
         };
+        self.unread = None;
         for posting in due {
             let Some((counted, _)) = self.held.get(&posting).cloned() else { continue };
             let found = rules::faults(&counted, self.earlier(&counted), &sources, self.lag);

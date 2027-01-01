@@ -83,6 +83,12 @@ pub struct SeverityLabel {
     pub severity: &'static str,
 }
 
+/// A listed watcher's state: `healthy`, `behind`, `silent` or `unverified` (`crate::watchers`).
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+pub struct WatcherStateLabel {
+    pub state: &'static str,
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 pub struct DeliveryLabels {
     pub severity: &'static str,
@@ -128,6 +134,7 @@ pub struct Metrics {
     pub tls_certificate_not_after: FloatGauge,
     pub tls_certificate_pending: Gauge,
     pub storage: StorageMetrics,
+    pub watchers: Family<WatcherStateLabel, Gauge>,
 }
 
 impl Metrics {
@@ -175,6 +182,7 @@ impl Metrics {
             tls_certificate_not_after: FloatGauge::default(),
             tls_certificate_pending: Gauge::default(),
             storage: StorageMetrics::default(),
+            watchers: Family::default(),
         };
         let r = &mut metrics.registry;
         r.register(
@@ -325,6 +333,12 @@ impl Metrics {
             metrics.tls_certificate_pending.clone(),
         );
         metrics.storage.register(r);
+        r.register(
+            "watchers",
+            "The watchers [[watchers]] lists in each state (healthy, behind, silent, unverified), counted after each \
+             round of reads of their signed status; absent with none listed",
+            metrics.watchers.clone(),
+        );
         let typed = [
             "order_rejected",
             "multi_order_rejected",

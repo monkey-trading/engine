@@ -48,6 +48,7 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `SignedFrame` | The stream's envelope, `{"v":2,"n":…,"time":…,"msg":"…","sig":"0x…","pq":"…"}`. Only a chain point carries `pq`. |
 | `BarePoint` | A chain point that the server sends on its own, over the last frame that it sent, as `{"type":"point","n":…,"pq":"…"}`. It covers frames that were already sent and timed. The server sends one when it loses trusted time, and before a message of `PQ_POINT_BYTES` (64 KiB) or more. `FrameVerifier::confirm_text` checks it. |
 | `MAX_HEARTBEAT_INTERVAL_MS` | The longest heartbeat interval that a server runs. A verifier that does not know a deployment's interval assumes this one. |
+| `watcher::verify_status`, `watcher::health` | Check a watcher's signed status against the address and ML-DSA-65 key id that a deployment lists the watcher under. `health` then puts the watcher in one of its states, `healthy`, `behind` or `silent`, at the reader's time. A status that does not verify is `unverified`. |
 | `PQ_POINT_INTERVAL_MS`, `PQ_POINT_FRAMES`, `PQ_POINT_BYTES` | How often a server places chain points on message frames. |
 | `Connection` | The challenge and opening request that every frame on a connection is bound to. |
 | `parse_challenge` | Accepts a challenge of exactly 64 hexadecimal characters, as the server does. |
@@ -126,7 +127,8 @@ The [API reference](../../docs/api.md) gives the rest of what a client does with
 | `hybrid` | The hybrid rule, and `Signer` and `PqPublicKey` |
 | `pq_blob` | The ML-DSA-65 key blob that the on-chain verifier reads |
 | `history` | The version 2 head, its digests and the check of a version 2 answer |
-| `tests/` | The known-answer vectors in `vectors.json` and the test that replays them, and the ML-DSA-65 known-answer tests. `vectors/v2.rs` makes the version 2 vectors again from the file's keys. |
+| `watcher` | A watcher's signed status, its check and the states that a reader puts a watcher in |
+| `tests/` | The known-answer vectors in `vectors.json` and the test that replays them, and the ML-DSA-65 known-answer tests. `vectors/v2.rs` makes the version 2 vectors again from the file's keys, and `vectors/watcher.rs` makes the watchers' signed statuses again. |
 
 ## Testing
 

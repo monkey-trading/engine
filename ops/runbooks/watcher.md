@@ -44,6 +44,7 @@ copy of the log.
 - [Input counters](#input-counters)
 - [What it costs and needs](#what-it-costs-and-needs)
 - [Run one](#run-one)
+- [Publish its status](#publish-its-status)
 - [Prove what it finds](#prove-what-it-finds)
 - [The operator's watcher](#the-operators-watcher)
 - [Availability challenges](#availability-challenges)
@@ -173,9 +174,24 @@ pages them again.
 - **Keep the data directory across restarts.** A restart then fetches only what the operator has
   added since. It walks the checkpoint store's `CheckpointPosted` events from the block that its
   progress file, `<data_dir>/state.json`, names, rather than from `custody.evm.start_block`.
-- **No secrets** except the alert webhooks' URLs and any API keys in the providers' URLs, which the
-  config writes out. A watcher that proves also holds its submitting account's key file, which
-  [Prove what it finds](#prove-what-it-finds) describes. Nothing in the data directory is a secret.
+- **Secrets outside the data directory.** The config holds any API keys inside the providers' URLs.
+  The alert webhooks' URLs are in the environment variables that `[alerts.critical]` and
+  `[alerts.warning]` name with `url_env`. Each of these files is a secret too, when the config sets
+  it:
+  - the submitting account's `key_file` in `[prove]`
+    ([Prove what it finds](#prove-what-it-finds));
+  - the challenger's `key_file` in `[availability.challenger]`;
+  - the responder's `key_file` in `[availability.responder]`;
+  - the account's `key_file` in `[dispute]`;
+  - the private key that `[listen]` names;
+  - the voter's `key_file` in `[vote]`, and the vendors' key files in `[vote.sources]`.
+- **Secrets in the data directory.** `status-key.json` holds the status key, and only its owner may
+  read it ([Publish its status](#publish-its-status)). A staker who runs `engine vote` from the
+  watcher's config also stores each vote's salt under `vote/`, which stays secret until the vote is
+  revealed.
+- **Seeding a watcher.** To seed a watcher from another watcher's data directory, delete
+  `status-key.json` and `vote/` from the copied directory before you run `engine watch --check` or
+  start the new watcher. The new watcher then makes its own key.
 
 ## Run one
 
@@ -250,6 +266,149 @@ A request rejected five times fails that read. At a start, the watcher then trie
 operator, and then the archive's bucket when `follow.bucket` is set. It exits when none of them
 gives the copy, and its log names the URL that each operator rejected. Start the watcher again
 later, or from an address that no other client of the trading server shares.
+
+## Publish its status
+
+Every watcher signs a status every 30 seconds, so that anyone can see whether it is running and
+keeping up. Without one, a watcher that has stopped looks the same as a watcher with nothing to
+report.
+
+The watcher signs its status with a key of its own, the status key. The status key is separate from
+the account keys that `[prove]` and the other sections use. At its first start, the watcher makes
+the key and stores it in `<data_dir>/status-key.json`. Only the file's owner may read the file. The
+watcher does not start if other users can read it. Each start logs the key's address and the id of
+its ML-DSA-65 key, `pq_key_id`:
+
+```text
+the watcher signs its status with this pair, which a deployment lists it under address=0x… pq_key_id=0x…
+```
+
+`engine watch --check` prints the same pair, and makes the key first when the data directory holds
+none:
+
+```text
+status key: address 0x…, pq_key_id 0x…
+```
+
+The status gives these facts:
+
+- the watcher's version, and the chain and vault that it watches;
+- the last command of its copy of the log, with its sequence number and timestamp;
+- the operator's log head, as the operator's last signed heartbeat gave it;
+- the newest checkpoint that matched the watcher's replay, and when the watcher compared them;
+- each check that the watcher runs, and whether each one is working;
+- how many chain providers the watcher reads, and whether a majority of them agreed at its last
+  read;
+- for a watcher that proves, its account's balance and its configured minimum, `prove.min_balance`.
+
+The status always lists the `follow` check. The `prove`, `availability` and `dispute` checks
+appear when the config sets the `[prove]`, `[availability]` and `[dispute]` sections. The
+`input_proof` check appears when the config sets the `input_proof` key. Each check fails in
+these cases:
+
+- `follow`:
+  - no operator serves the stream;
+  - an operator's log stopped extending the watcher's copy, and the watcher has not followed an
+    operator since;
+  - the replay rejected the operator's log, after which the check fails for good.
+- `prove`:
+  - a proof failed, and its signer epoch still has something to prove;
+  - the signed form of a checkpoint that a proof needs cannot be read;
+  - the account's balance has not been read for 10 minutes.
+- `availability`:
+  - one of the last poll's reads of the `Availability` contract failed;
+  - the contract rejects the watcher's challenge, and no open or published range explains why;
+  - the last poll's challenge failed;
+  - a published range has not been read back for three polls.
+- `input_proof`: the watcher cannot read the input proof's sources.
+- `dispute`:
+  - the last poll of the replay dispute failed;
+  - the replay dispute's states cannot follow the copy, under `replay_states_stalled`;
+  - a challenge of a false checkpoint failed and has not landed;
+  - a game's move failed.
+
+A status also carries a failing `loop` check when the watcher's loop has not finished a stage for
+`poll_interval` and 60 seconds more. A stage that waits for its transactions can cause this. The
+watcher signs no status at all once its loop has not finished a stage for `poll_interval` and 10
+minutes more.
+
+The watcher serves its newest status at `GET /v1/status` on its HTTPS listener, which the `[listen]`
+section sets up. With `[prove.client]` too, the listener also accepts clients' answers
+([Accept answers from clients over HTTPS](#accept-answers-from-clients-over-https)). A watcher with
+no `[listen]` section still signs its status, but serves it to no one. The route answers 503 until
+the first status is signed. Any page may read the status, whatever its origin.
+
+The listener accepts at most `connections_per_minute` connections a minute from one client address,
+30 by default. It closes each connection beyond that limit before the TLS handshake. Readers behind
+one shared address share the limit.
+
+The answer's body is the status as JSON. The status digest is the Keccak-256 hash of
+`engine.watcher-status.v1` followed by the body's exact bytes. The header `x-watcher-signature`
+carries the ECDSA signature of the status digest. The header `x-watcher-signature-pq` carries the
+ML-DSA-65 signature of `engine.hybrid.v1` followed by the status digest.
+
+### List it for the trading server
+
+Each trading server lists the deployment's watchers in its own config, in `[[watchers]]` entries.
+Each entry names the watcher's HTTPS origin and the pair from the watcher's log:
+
+```toml
+[[watchers]]
+url = "https://watcher-a.example"
+address = "0x…"
+pq_key_id = "0x…"
+```
+
+The trading server reads each listed watcher's status three times every 30 seconds. It checks both
+signatures against the listed pair. It also checks that the status names the trading server's own
+chain and vault. It then puts the watcher in one of four states:
+
+| State | Meaning |
+| --- | --- |
+| `healthy` | The newest status passes its checks, and the watcher signed it at most 60 seconds ago. The watcher also passes every test of `behind`. |
+| `behind` | The newest status passes its checks and was signed at most 60 seconds ago, but the watcher fails a test of `behind`. |
+| `silent` | The watcher signed no status that passes its checks in the last 60 seconds, which is two intervals. |
+| `unverified` | The watcher's last answer carried a status that fails its checks. The [next list](#what-leaves-a-watcher-unverified) gives each check. |
+
+A watcher is `behind` when any of these holds:
+
+- its copy trails the trading server's log by more than 10 minutes, or holds no command;
+- one of its checks is failing;
+- no majority of its chain providers agreed at its last read;
+- it proves, and its account's balance is below `prove.min_balance`;
+- it signed the status more than 60 seconds later than the trading server's clock reads, so its own
+  clock is ahead.
+
+The trading server compares the copy with the timestamp of its log's last durable command. Without
+`[log_heads]`, it compares the copy with its own clock instead.
+
+#### What leaves a watcher unverified
+
+A watcher is `unverified` when its last answer fails any of these checks:
+
+- the answer carries both signature headers;
+- the body is a status, of the version that the trading server reads;
+- the status names the listed address, and an ML-DSA-65 key whose id is the listed `pq_key_id`;
+- both signatures verify under that pair;
+- the status names the trading server's own chain and vault.
+
+`GET /v1/watchers` on the trading server gives each listed watcher's state with its reasons, and the
+newest status that verified. The metric `engine_watchers` counts the watchers in each state, by its
+`state` label, and the Watchers row of the trading server's Grafana dashboard shows it. The Warning
+`watchers_below_two` fires while fewer than two listed watchers are healthy.
+
+Only the trading server in its turn reads the watchers. A member that follows its successor exports
+no watcher states. An episode of `watchers_below_two` that its reads raised ends when its turn ends.
+An episode raised because `[[watchers]]` lists no watcher stays open when the turn ends. Only a
+later start of the same trading server, with watchers listed, can end it. That start ends the
+episode in one of two ways:
+
+- once two of its listed watchers are healthy;
+- when its own turn ends, if it has read each listed watcher by then.
+
+A web page can read each listed watcher's status directly, without the trading server. The browser
+verifier exports `verifyWatcherStatus`, which checks a status against the listed pair and the
+deployment, and `watcherHealth`, which gives its state.
 
 ## Prove what it finds
 
@@ -576,17 +735,19 @@ HTTPS route, so that a client can send the watcher the answers that the client h
    The watcher serves them as they are. To renew them, replace the files and restart the watcher.
    The Warning `watch_submit_certificate_expiring` fires once fewer than 14 days remain.
 
-2. Add a `[prove.client.listen]` section under `[prove.client]`:
+2. Add a `[listen]` section at the top level of the config. The same listener serves the watcher's
+   status ([Publish its status](#publish-its-status)):
 
    ```toml
-   [prove.client.listen]
+   [listen]
    address = "0.0.0.0:8443"
    certificate = "/etc/engine-watch/route-cert.pem"
    key = "/etc/engine-watch/route-key.pem"
    allowed_origins = ["https://console.example.com"]
    ```
 
-3. Restart the watcher. It logs `the watcher takes clients' answers over HTTPS`, with the address.
+3. Restart the watcher. It logs `the watcher serves its status over HTTPS`, with the address. The
+   field `evidence=true` shows that the listener also accepts clients' answers.
 
 A client sends `POST /v1/evidence` with `Content-Type: application/json` and one JSON object, which
 has the fields of a line of the client's file. The watcher checks the object as it checks a line of
@@ -625,13 +786,14 @@ poll may then read the record. When the client tries again, the route syncs the 
 append the record again. The route remembers up to 4,096 lines. It forgets all of them when it
 reaches that count. It also forgets them when it restarts.
 
-These settings of `[prove.client.listen]` bound what the route accepts. Each has a default:
+These settings of `[listen]` bound what the listener accepts. A listener that serves only the status
+uses `connections_per_minute` alone. Each setting has a default:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
 | `bytes_per_minute` | 262144 | Body bytes from one client address. |
-| `connections_per_minute` | 30 | Connections from one client address. The route closes a connection beyond it before its handshake. |
+| `connections_per_minute` | 30 | Connections from one client address. The listener closes a connection beyond this limit before its handshake, whether or not it serves the evidence route. |
 | `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
 | `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
 | `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |
@@ -639,9 +801,10 @@ These settings of `[prove.client.listen]` bound what the route accepts. Each has
 | `max_file_bytes` | 1073741824 | The length at which the client's file counts as full. |
 
 The watcher does not start when `stored_per_minute` is more than a poll reads. A poll reads 16
-lines, and polls come every `poll_interval`. While `[prove.client.listen]` is set, the route should
-be the file's only writer. Any other writer must hold an advisory lock on the file while it appends,
-as the route does. The route waits 5 seconds for a lock that another process holds.
+lines, and polls come every `poll_interval`. While `[listen]` and `[prove.client]` are both set, the
+route should be the file's only writer. Any other writer must hold an advisory lock on the file
+while it appends, as the route does. The route waits 5 seconds for a lock that another process
+holds.
 
 Each address may have three records in a minute that do not verify. A record that is still being
 checked counts too. An address gets one more allowance every 20 seconds, and `Retry-After` says
@@ -681,7 +844,7 @@ replaces it, so that the frame keeps the stream's place.
 To learn each client's real address, put the route behind a pass-through proxy and list the proxy:
 
 ```toml
-[prove.client.listen.proxy_protocol]
+[listen.proxy_protocol]
 trusted = ["10.0.0.0/24"]
 ```
 
@@ -707,9 +870,15 @@ apart from every trading server, with no key or secret of the trading servers on
 Before the public opening, the operator also publishes the watcher's config, without the webhook
 URLs, so that others can run the same one.
 
-With no fault, a watcher has nothing to page. A watcher that is down therefore looks the same as a
-watcher that is quiet. The host's monitoring must page when `engine watch` stops, or when its
-`/metrics` stops answering.
+With no fault, a watcher has nothing to page, so its signed status shows that it runs
+([Publish its status](#publish-its-status)). Give each of the operator's watchers a `[listen]`
+section, and list it in every trading server's `[[watchers]]`. The trading server raises the Warning
+`watchers_below_two` while fewer than two of them are healthy, so run at least two, on separate
+hosts.
+
+The host's monitoring must page when `engine watch` stops, or when its `/metrics` stops answering.
+`watchers_below_two` pages only once fewer than two listed watchers are healthy. With three or more
+listed, one stopped watcher pages nothing on the trading server.
 
 ## Availability challenges
 
@@ -1790,10 +1959,80 @@ limit with `ulimit -n`, or free descriptors, and restart the watcher if the aler
 Warning. A connection from a range in `proxy_protocol.trusted` has no valid PROXY protocol version 2
 header. Check that the proxy sends version 2 headers, and that the listed ranges are the proxy's.
 
+### `watchers_below_two`
+
+Warning, raised by the trading server. Fewer than two of the watchers that `[[watchers]]` lists are
+healthy, so a false checkpoint may go unchallenged. A production build also raises it when
+`[[watchers]]` lists no watcher. The alert's message names each watcher that is not healthy, with
+its state.
+
+1. Read each watcher's state and reasons from the trading server. Replace `<api domain>` with the
+   trading server's API domain, the `domain` in its `[api.tls.acme]` section:
+
+   ```shell
+   curl -s https://<api domain>/v1/watchers | jq '.watchers[] | {url, state, reason, reasons}'
+   ```
+
+   Each listed watcher gives one object. A `silent` or `unverified` watcher has a `reason`, and a
+   `behind` watcher has a list of `reasons`:
+
+   ```json
+   {
+     "url": "https://watcher-a.example",
+     "state": "silent",
+     "reason": "its newest status is 95 s old, and the last read failed: it answered 503 Service Unavailable",
+     "reasons": null
+   }
+   ```
+
+2. For a `silent` watcher, check that `engine watch` runs on its host. Check that its `[listen]`
+   address is reachable from the trading server, and that its certificate is valid. The `reason`
+   names the last read's failure, such as a refused connection. These causes leave a running
+   watcher silent too:
+   - A watcher that is starting serves nothing until it has read the chain and replayed its copy,
+     which can take hours ([What it costs and needs](#what-it-costs-and-needs)).
+   - A watcher whose loop has not finished a stage for 10 minutes signs no status. Its log shows
+     `the watcher stopped signing its status`.
+   - A watcher whose host clock runs more than about 20 seconds behind the trading server's clock
+     goes silent between its statuses, since each status then looks older than it is. Correct the
+     host's clock.
+3. For a `behind` watcher, read each reason:
+   - A copy that trails the log points to the operator's stream or the archive.
+   - A failing `follow` check can name an operator. Either no operator served the stream when the
+     alert was raised, or the operator's log does not extend the watcher's copy. Follow
+     [`watch_follow_failed`](#watch_follow_failed), or read the watcher's log for
+     `operator_log_rollback`.
+   - A failing `follow` check can say that the replay rejected the operator's log. The log does not
+     replay, so follow [`watch_replay_refused`](#watch_replay_refused).
+   - A proving account below its minimum needs funds. Send ether to the account in the status's
+     `proving.account` field.
+   - A clock ahead of the trading server's means that the watcher's host clock is wrong. Correct the
+     host's clock.
+   - No majority of providers points to the watcher's `[custody]` providers.
+   - A failing `loop` check means a stage of the watcher's loop runs long. Read the watcher's log.
+   - Any other failing check names its own alert on the watcher. Follow that alert's section.
+4. For an `unverified` watcher, read the `reason`, which names the check that failed
+   ([What leaves a watcher unverified](#what-leaves-a-watcher-unverified)):
+   - An answer without the signature headers, or a body that is not a status, comes from something
+     other than `engine watch`. Check that the entry's `url` points to the watcher's `[listen]`
+     address.
+   - Another version comes from a watcher on another release. Upgrade the watcher or the trading
+     server so that they match.
+   - Another address or key, or signatures that do not verify, mean that the pair in the entry is
+     not the watcher's. Compare the pair in the watcher's start log with its `[[watchers]]` entry. A
+     watcher whose `status-key.json` was lost has a new pair, and the entry must list the new pair.
+   - Another chain or vault comes from a watcher of another deployment. Point the watcher's config
+     at this deployment, or remove its entry.
+5. Escalate as an incident ([Incident response](incident-response.md)) when no listed watcher is
+   healthy and the cause is not fixed within an hour.
+
+The alert ends once two listed watchers are healthy.
+
 ### `watch_submit_certificate_expiring`
 
-Warning. The certificate that the route serves has fewer than 14 days left, or has expired. Replace the
-files named by `certificate` and `key` with a renewed certificate, and restart the watcher.
+Warning. The certificate that the HTTPS listener serves has fewer than 14 days left, or has
+expired. Replace the files named by `certificate` and `key` with a renewed certificate, and restart
+the watcher.
 
 ### Alerts of the copy
 

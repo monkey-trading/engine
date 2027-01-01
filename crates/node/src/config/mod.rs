@@ -42,6 +42,8 @@ mod prover;
 mod replay_dispute;
 pub use prover::{LocalProver, ProverSection};
 pub use replay_dispute::ReplayDisputeSection;
+mod watchers;
+pub use watchers::{MAX_WATCHERS, WatcherSection};
 mod archive;
 mod daily_snapshots;
 pub use self::{archive::ArchiveSection, daily_snapshots::DailySnapshotsSection, standby::StandbySection};
@@ -149,6 +151,9 @@ pub struct NodeConfig {
     pub availability: Option<AvailabilitySection>,
     pub price_vote: Option<PriceVoteSection>,
     pub replay_dispute: Option<ReplayDisputeSection>,
+    /// The deployment's watchers, whose signed status the node reads for `GET /v1/watchers`; none when absent.
+    #[serde(default)]
+    pub watchers: Vec<WatcherSection>,
     pub feeds: FeedsSection,
     pub time: TimeSection,
     pub history: HistorySection,

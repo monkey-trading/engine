@@ -61,6 +61,11 @@ pub struct WatchConfig {
     /// absent.
     #[serde(default)]
     pub vote: Option<crate::vote::VoterSection>,
+    /// The watcher's HTTPS listener, which serves the watcher's signed status on `GET /v1/status` (`watch::submit`).
+    /// With `[prove.client]`, it also accepts clients' answers and frames on `POST /v1/evidence`. Without a listener,
+    /// the watcher signs its status and serves nothing.
+    #[serde(default)]
+    pub listen: Option<ListenSection>,
 }
 
 /// What a watcher that proves needs: the fault proof contract, its own submitting account and where its rewards go.
@@ -87,16 +92,15 @@ pub struct ProveSection {
 #[serde(deny_unknown_fields)]
 pub struct ClientSection {
     /// The file that clients append their v2 answers and frames to, one JSON line each (`watch::client`). The watcher
-    /// reads it at every poll.
+    /// reads it at every poll. With `[listen]`, the watcher also serves `POST /v1/evidence` over HTTPS and appends each
+    /// answer or frame that verifies to the file (`watch::submit`). Without it, the watcher reads only what clients
+    /// append themselves.
     pub answers: PathBuf,
-    /// When this is set, the watcher also serves `POST /v1/evidence` over HTTPS and appends each answer or frame that
-    /// verifies to the file (`watch::submit`). When it is absent, the watcher reads only what clients append
-    /// themselves.
-    #[serde(default)]
-    pub listen: Option<ListenSection>,
 }
 
-/// Describes the HTTPS route on which a watcher accepts clients' v2 answers and frames (`watch::submit`).
+/// Describes the watcher's HTTPS listener (`watch::submit`). It serves the watcher's status, and with `[prove.client]`
+/// accepts clients' v2 answers and frames. `connections_per_minute` applies to every connection to the listener. The
+/// other limits apply to the answers and frames.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListenSection {
@@ -120,8 +124,8 @@ pub struct ListenSection {
     /// How many body bytes one client address may send in a minute.
     #[serde(default = "default_address_bytes")]
     pub bytes_per_minute: u64,
-    /// How many connections one client address may open in a minute. The route closes a connection beyond that one
-    /// before its handshake.
+    /// How many connections one client address may open in a minute. The listener closes a connection beyond that one
+    /// before its handshake, whether or not it serves the evidence route.
     #[serde(default = "default_connections")]
     pub connections_per_minute: u32,
     /// How many body bytes all clients together may send in a minute, counted for bodies that parse as a record.
@@ -261,8 +265,8 @@ impl WatchConfig {
     /// - a production build is given `danger_accept_invalid_certs`
     /// - a webhook route names no environment variable
     /// - `[prove]` names a zero fault proof contract or recipient, or a zero minimum balance
-    /// - `[prove.client.listen]` fails `ListenSection::validate`, its `stored_per_minute` is more than a poll reads, or
-    ///   a production run is given a proxy range that holds loopback or is wider than a proxy's
+    /// - `[listen]` fails `ListenSection::validate`, its `stored_per_minute` is more than a poll reads with
+    ///   `[prove.client]`, or a production run is given a proxy range that holds loopback or is wider than a proxy's
     /// - `input_proof` is the zero address
     /// - `[vote]` fails its checks (`VoterSection::validate`)
     pub(super) fn validate(&self, allow_mock: bool) -> anyhow::Result<()> {
@@ -313,32 +317,38 @@ impl WatchConfig {
                 "prove.recipient is the zero address: a reward would be paid to nobody"
             );
             ensure!(!prove.min_balance.is_zero(), "prove.min_balance must be non-zero");
-            if let Some(listen) = prove.client.as_ref().and_then(|client| client.listen.as_ref()) {
-                listen.validate()?;
-                listen.validate_for(allow_mock, self.poll_interval)?;
-            }
+        }
+        if let Some(listen) = &self.listen {
+            listen.validate()?;
+            // Without `[prove.client]`, the listener serves only the status. It appends no records, so
+            // `stored_per_minute` is not checked against the poll interval.
+            let evidence = self.prove.as_ref().is_some_and(|prove| prove.client.is_some());
+            listen.validate_for(allow_mock, evidence.then_some(self.poll_interval))?;
         }
         Ok(())
     }
 }
 
 impl ListenSection {
-    /// Checks the settings against the run that uses them. The route may append at most what the poll reads, which is
-    /// 16 lines a poll at the poll interval. A run without `--allow-mock` trusts no proxy range that holds loopback or
-    /// is wider than a proxy's.
+    /// Checks the settings against the run that uses them. With the evidence route, `evidence` gives the poll interval.
+    /// The route may then append at most what the poll reads, which is 16 lines a poll at that interval. `evidence` is
+    /// `None` when the listener serves only the status, and the function then does not check `stored_per_minute`.
+    /// A run without `--allow-mock` trusts no proxy range that holds loopback or is wider than a proxy's.
     /// Error cases:
-    /// - `stored_per_minute` is more than the poll reads in a minute
+    /// - with the evidence route, `stored_per_minute` is more than the poll reads in a minute
     /// - the run is not a mock run, and a proxy range holds loopback or is wider than a proxy's
-    pub(super) fn validate_for(&self, allow_mock: bool, poll_interval: Duration) -> anyhow::Result<()> {
-        let polls = (60.0 / poll_interval.as_secs_f64().max(0.001)).floor();
-        ensure!(
-            f64::from(self.stored_per_minute) <= polls * crate::watch::client::MAX_LINES as f64,
-            "prove.client.listen.stored_per_minute is more than a poll reads: {} lines every {:?}",
-            crate::watch::client::MAX_LINES,
-            poll_interval
-        );
+    pub(super) fn validate_for(&self, allow_mock: bool, evidence: Option<Duration>) -> anyhow::Result<()> {
+        if let Some(poll_interval) = evidence {
+            let polls = (60.0 / poll_interval.as_secs_f64().max(0.001)).floor();
+            ensure!(
+                f64::from(self.stored_per_minute) <= polls * crate::watch::client::MAX_LINES as f64,
+                "listen.stored_per_minute is more than a poll reads: {} lines every {:?}",
+                crate::watch::client::MAX_LINES,
+                poll_interval
+            );
+        }
         if !allow_mock && let Some(proxy) = &self.proxy_protocol {
-            proxy.refuse_unsafe_in("prove.client.listen.proxy_protocol")?;
+            proxy.refuse_unsafe_in("listen.proxy_protocol")?;
         }
         Ok(())
     }
@@ -350,31 +360,31 @@ impl ListenSection {
     /// - an origin is not `https://host` or `http://host`, is not in lower case, has a path, or names its scheme's default
     ///   port
     pub(super) fn validate(&self) -> anyhow::Result<()> {
-        ensure!(self.requests_per_minute > 0, "prove.client.listen.requests_per_minute must be non-zero");
-        ensure!(self.bytes_per_minute > 0, "prove.client.listen.bytes_per_minute must be non-zero");
-        ensure!(self.connections_per_minute > 0, "prove.client.listen.connections_per_minute must be non-zero");
-        ensure!(self.total_bytes_per_minute > 0, "prove.client.listen.total_bytes_per_minute must be non-zero");
+        ensure!(self.requests_per_minute > 0, "listen.requests_per_minute must be non-zero");
+        ensure!(self.bytes_per_minute > 0, "listen.bytes_per_minute must be non-zero");
+        ensure!(self.connections_per_minute > 0, "listen.connections_per_minute must be non-zero");
+        ensure!(self.total_bytes_per_minute > 0, "listen.total_bytes_per_minute must be non-zero");
         let one_answer = (crate::watch::submit::SIGNER_READS + crate::watch::submit::PQ_READS) as u32;
         ensure!(
             self.chain_reads_per_minute >= one_answer,
-            "prove.client.listen.chain_reads_per_minute must be at least {one_answer}, the calls that one answer with an \
+            "listen.chain_reads_per_minute must be at least {one_answer}, the calls that one answer with an \
              ML-DSA signature may need"
         );
-        ensure!(self.stored_per_minute > 0, "prove.client.listen.stored_per_minute must be non-zero");
-        ensure!(self.max_file_bytes > 0, "prove.client.listen.max_file_bytes must be non-zero");
+        ensure!(self.stored_per_minute > 0, "listen.stored_per_minute must be non-zero");
+        ensure!(self.max_file_bytes > 0, "listen.max_file_bytes must be non-zero");
         ensure!(
             (1..=crate::watch::lines::MAX_LINE).contains(&self.max_body_bytes),
-            "prove.client.listen.max_body_bytes must be from 1 to {} bytes, the longest line the watcher reads",
+            "listen.max_body_bytes must be from 1 to {} bytes, the longest line the watcher reads",
             crate::watch::lines::MAX_LINE
         );
         let (body, address, total) = (self.max_body_bytes as u64, self.bytes_per_minute, self.total_bytes_per_minute);
         ensure!(
             address >= body && total >= body,
-            "prove.client.listen: bytes_per_minute and total_bytes_per_minute must each be at least max_body_bytes, or a \
+            "listen: bytes_per_minute and total_bytes_per_minute must each be at least max_body_bytes, or a \
              body of that size could never be accepted"
         );
         if let Some(proxy) = &self.proxy_protocol {
-            proxy.validate_in("prove.client.listen.proxy_protocol")?;
+            proxy.validate_in("listen.proxy_protocol")?;
         }
         for origin in &self.allowed_origins {
             let host = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"));
@@ -390,9 +400,9 @@ impl ListenSection {
             let default_port = origin.ends_with(if origin.starts_with("https://") { ":443" } else { ":80" });
             ensure!(
                 host.is_some_and(spelled) && !default_port,
-                "prove.client.listen.allowed_origins names {origin:?}, which is not an origin like https://host. Write \
-                 the scheme and host in lower case, with no port or a port other than the scheme's default, which is \
-                 443 for https and 80 for http"
+                "listen.allowed_origins names {origin:?}, which is not an origin like https://host. Write the scheme \
+                 and host in lower case, with no port or a port other than the scheme's default, which is 443 for \
+                 https and 80 for http"
             );
         }
         Ok(())

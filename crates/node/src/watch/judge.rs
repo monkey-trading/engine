@@ -225,6 +225,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                     }
                     (Verdict::Matches, _) => {
                         info!(seq, root = %root, "the vault's checkpoint matches the replay");
+                        super::status::note_judged(&mut self.judged, seq, B256::from(*root));
                         self.matched.insert(*posting);
                         self.open_postings.remove(posting);
                         self.stored.remove(posting);

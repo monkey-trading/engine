@@ -87,6 +87,7 @@ mod trusted_time;
 mod verify;
 pub mod vote;
 pub mod watch;
+mod watchers;
 mod withdrawals;
 pub use verify::{
     AnswerArgs, Expected as ExpectedSigner, KDS_BASE_URL, Options as VerifyOptions, PqKeyArgs, ReleaseManifest,

@@ -33,6 +33,8 @@ impl Watch {
         postings: &[Posting],
         copy: Option<&CopyView>,
     ) -> anyhow::Result<()> {
+        // A refusal stands only while a poll's challenge meets it again, so each poll starts without one.
+        self.refusing = None;
         let Some(copy) = copy else { return Ok(()) };
         let store = Self::store(chain);
         let window = match self.window {
@@ -204,6 +206,7 @@ impl Watch {
             let published = view(chain, at, self.contract, publishedCall { subject }).await?;
             if open != U256::ZERO || published {
                 info!(seq, index, "the range is open or published already");
+                self.refusing = None;
             } else if !self.refused.contains(&(subject, bond)) {
                 let balance = view(chain, at, usdc, balanceOfCall { account: account.address }).await?;
                 self.refused.insert((subject, bond));
@@ -218,8 +221,12 @@ impl Watch {
                      bond of {bond}"
                 );
             }
+            if open == U256::ZERO && !published {
+                self.refusing = Some(format!("the chain refuses the challenge of range {index} at seq {seq}"));
+            }
             return Ok(());
         }
+        self.refusing = None;
         // Followed from the send on, whatever its receipt says: voted reads decide whether it took effect.
         self.own = Some(Own { seq, index, after, id: None, polls: 0, unsure: Some(unsure) });
         super::account::call_from(account, chain, (at, sent), self.contract, call, LAND_WAIT)

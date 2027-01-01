@@ -155,6 +155,7 @@ impl crate::watch::prove::Prover {
             }
         };
         self.balance_read = Some(Instant::now());
+        self.balance = Some((balance, Instant::now()));
         let ether = format_ether(balance);
         if balance < self.min_balance {
             self.low = true;
@@ -168,6 +169,36 @@ impl crate::watch::prove::Prover {
             let account = self.account.address;
             info!(alert_resolved = "watch_balance_low", %account, "the submitting account holds {ether} ETH");
         }
+    }
+}
+
+impl crate::watch::prove::Prover {
+    /// Returns the submitting account, the balance that the last read found, none before one, and the balance below
+    /// which `watch_balance_low` fires, for the watcher's status.
+    pub(crate) fn funds(&self) -> (Address, Option<U256>, U256) {
+        (self.account.address, self.balance.map(|(balance, _)| balance), self.min_balance)
+    }
+
+    /// Returns why proving is failing, for the watcher's status, or none while it works. Proving fails while a fault
+    /// proof's or an input proof's `watch_proof_failed` episode may be open. That includes an episode that a posting
+    /// whose signed form cannot be read opened. Proving also fails while no read of the account's balance has
+    /// succeeded for two of the reads' intervals, which is 10 minutes. A reader could not then tell whether the account
+    /// can pay for a strike.
+    pub(crate) fn failing(&self) -> Option<String> {
+        if let Some(epoch) = self.failing.keys().next() {
+            return Some(format!("the proof of signer epoch {epoch} failed, and is tried again"));
+        }
+        let unreadable = self.unreadable.iter().find_map(|((seq, _), search)| Some((seq, search.paged_under()?)));
+        if let Some((seq, epoch)) = unreadable {
+            return Some(format!(
+                "the signed form of checkpoint {seq} cannot be read, so the proof of signer epoch {epoch} waits"
+            ));
+        }
+        if let Some(epoch) = self.inputs.as_ref().and_then(|inputs| inputs.failing_epoch()) {
+            return Some(format!("the input proof of signer epoch {epoch} failed, and is tried again"));
+        }
+        let read = self.balance.is_some_and(|(_, at)| at.elapsed() <= 2 * BALANCE_EVERY);
+        (!read).then(|| "the submitting account's balance has not been read for two intervals".to_owned())
     }
 }
 
@@ -225,6 +256,44 @@ mod tests {
         assert_eq!((tx.nonce, tx.gas_limit, tx.to), (4, 50_000, TxKind::Call(to)));
         assert_eq!(tx.input, Bytes::from_static(b"\x09"));
         assert_ne!(third.hash, first.hash);
+    }
+
+    /// Proving fails, for the watcher's status, until the account's balance has been read. Proving also fails while a
+    /// proof has failed. Proving also fails while the episode of a posting whose signed form cannot be read is open.
+    #[test]
+    fn proving_fails_while_its_balance_is_unread_or_a_proof_has_failed() {
+        let dir = crate::test_support::scratch_dir("watch-prove-failing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_file = dir.join("key");
+        std::fs::write(&key_file, format!("0x{}", "55".repeat(32))).unwrap();
+        let section = crate::watch::config::ProveSection {
+            fault_proof: Address::repeat_byte(0xf1),
+            key_file,
+            recipient: Address::repeat_byte(0xaa),
+            min_balance: U256::from(1),
+            client: None,
+        };
+        let deployment = (31_337, Address::repeat_byte(2), Address::ZERO);
+        let mut prover = crate::watch::prove::Prover::open(&section, deployment, (1_000, 0), &dir, &[]).unwrap();
+        assert!(prover.failing().is_some_and(|why| why.contains("has not been read")), "{:?}", prover.failing());
+        prover.balance = Some((U256::from(5), Instant::now()));
+        assert_eq!(prover.failing(), None);
+        assert_eq!(prover.funds().1, Some(U256::from(5)));
+        prover.failing.insert(3, Instant::now());
+        assert!(prover.failing().is_some_and(|why| why.contains("signer epoch 3")), "{:?}", prover.failing());
+        prover.resolve(3, "the proof landed");
+        assert_eq!(prover.failing(), None);
+
+        // A posting whose signed form cannot be read fails proving once it has paged, until its epoch's episode ends.
+        let mut search = crate::watch::prove::search::Search::new();
+        prover.unreadable.insert((12, B256::repeat_byte(1)), search);
+        assert_eq!(prover.failing(), None, "a search that has not paged yet");
+        assert!(search.page_due(4));
+        prover.unreadable.insert((12, B256::repeat_byte(1)), search);
+        let why = prover.failing().expect("the unreadable posting paged");
+        assert_eq!(why, "the signed form of checkpoint 12 cannot be read, so the proof of signer epoch 4 waits");
+        prover.resolve(4, "nothing is left to prove");
+        assert_eq!(prover.failing(), None);
     }
 
     #[test]

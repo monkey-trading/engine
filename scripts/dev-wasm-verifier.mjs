@@ -3,7 +3,8 @@
 // `engine` CLI, and fails unless every verdict and message matches and each ends as recorded. A
 // response and a connection's frames verify under the attested hybrid identity, its address and
 // ML-DSA-65 key, the frames each at its recorded arrival. A v2 vector, which names the history it
-// comes from, is checked as a client that asked for v2 checks it.
+// comes from, is checked as a client that asked for v2 checks it. A watcher's signed status is checked
+// by the package alone, against its vector.
 //
 // Usage: node dev-wasm-verifier.mjs <package-dir> <engine binary> <fixtures-dir> <vectors.json> <work-dir>
 
@@ -192,7 +193,35 @@ connection('connection: an unattested ML-DSA key', valid(vectors.connections), a
 response('v2 response: an unattested signer', valid(vectors.responses_v2), unattested, attestedPq);
 connection('v2 connection: an unattested ML-DSA key', valid(vectors.connections_v2), attested, unattestedPq);
 
-// 3. The development entry point reads a mock attestation and says so; nothing else reads through it.
+// 3. Watchers' signed statuses, which a status page reads from each watcher. No CLI reads them, so each verdict is
+// held to the vector: a status that verifies is in its recorded state, and one that does not fails as its kind says.
+const statusMessages = {
+  malformed: 'the body is not a watcher status',
+  version: 'the status is version',
+  other_address: 'the status names another address than the listed one',
+  other_key: "the status's ML-DSA-65 key is not the listed one",
+  other_deployment: 'the status names chain',
+  signature: 'the signatures do not verify',
+};
+for (const v of vectors.watcher_statuses) {
+  compared += 1;
+  const body = new TextEncoder().encode(v.body);
+  const verdict = wasmVerdict(() => wasm.verifyWatcherStatus(body, v.signature, v.pq_signature, v.address, v.pq_key_id,
+    BigInt(v.chain_id), v.vault));
+  if (v.error === null) {
+    const state = 'ok' in verdict ? JSON.parse(wasm.watcherHealth(verdict.ok, v.now_ms, v.head_stamp_ms)) : {};
+    // The file's keys are sorted, so the fields are compared one by one.
+    const fields = ['state', 'reason', 'reasons'];
+    if (!fields.every((field) => same(state[field], v.health[field]))) {
+      failures.push(`watcher status: ${v.name}: ${verdict.err ?? JSON.stringify(state)}`);
+    }
+  } else if (!verdict.err?.startsWith(statusMessages[v.error])) {
+    failures.push(`watcher status: ${v.name}: expected ${v.error}, got ${verdict.err ?? 'a status that verifies'}`);
+  }
+  console.log(`${verdict.ok ? 'verified' : 'refused '}  watcher status: ${v.name}`);
+}
+
+// 4. The development entry point reads a mock attestation and says so; nothing else reads through it.
 const mock = wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'mock.json')));
 if (!mock.ok?.mock || mock.ok.enclaveAddress !== attested || mock.ok.pqPublicKey !== attestedPq
   || mock.ok.releaseName !== undefined) {

@@ -411,6 +411,7 @@ pub(super) fn state(node: &TestSequencer, dir: &Path, api: &crate::config::ApiSe
         archive_objects: None,
         operators: None,
         operator_hostname: None,
+        watchers: None,
         signing: signing_with(trusted(Arc::new(TestClock::at(NOW)))),
     }
 }

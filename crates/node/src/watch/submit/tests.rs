@@ -245,7 +245,8 @@ async fn the_route_over_tls_answers_a_client_as_it_answers_the_intake() {
     certificate(&dir);
     let listen = listen(&dir);
     let (intake, answers) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let url = format!("https://localhost:{}/v1/evidence", listener.address.port());
     let client = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
     let console = "https://console.example.com";

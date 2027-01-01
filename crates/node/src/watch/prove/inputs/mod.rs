@@ -60,6 +60,11 @@ pub(super) struct Running {
 }
 
 impl Running {
+    /// Returns an epoch whose input proof's `watch_proof_failed` episode may be open, if there is one.
+    pub(in crate::watch::prove) fn failing_epoch(&self) -> Option<u64> {
+        self.failing.keys().next().copied()
+    }
+
     /// The input proofs to `contract`.
     pub(super) fn new(contract: Address) -> Self {
         Self {

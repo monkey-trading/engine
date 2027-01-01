@@ -115,6 +115,11 @@ pub(crate) struct Disputes {
     /// as the cursor may have passed them.
     reopen: BTreeSet<u64>,
     games: Games,
+    /// Why the last poll failed, if it did. Each poll sets it again.
+    poll_failed: Option<String>,
+    /// Why the states stopped following the copy, while `replay_states_stalled` is raised. A pass that follows the copy
+    /// clears it.
+    states_stalled: Option<String>,
     /// The copy it plays from: the follower's, or while following has stopped, as at an entry the replay refuses, the
     /// one last seen, from the start the copy's directory. It holds the verified prefix, so the games already held play
     /// on, and a posting the judge found false or a checkpoint to defend is still one the copy reaches.
@@ -186,6 +191,8 @@ impl Disputes {
             challenge_failed: BTreeSet::new(),
             reopen: BTreeSet::new(),
             games: Games::default(),
+            poll_failed: None,
+            states_stalled: None,
             copy,
             states: Arc::default(),
             follower: None,
@@ -225,16 +232,41 @@ impl Disputes {
                         warn!(
                             alert = "replay_states_stalled",
                             "the replay dispute's states cannot follow the copy: {e:#}"
-                        )
+                        );
+                        self.states_stalled =
+                            Some(format!("the replay dispute's states cannot follow the copy: {e:#}"));
                     }
                     Err(e) => debug!("a pass of the replay dispute's states failed: {e:#}"),
-                    Ok(applied) => debug!(applied, "the replay dispute's states follow the copy"),
+                    Ok(applied) => {
+                        debug!(applied, "the replay dispute's states follow the copy");
+                        self.states_stalled = None;
+                    }
                 }
                 self.follower = Some((copy.to_owned(), follower));
                 Ok(())
             }
             Err(e) => Err(anyhow::anyhow!("the replay dispute's state follower panicked: {e}")),
         }
+    }
+
+    /// Returns why the watcher's dispute check is failing, for its status, or none while it works. It fails in each of
+    /// these cases:
+    /// - the last poll failed;
+    /// - the states cannot follow the copy, under `replay_states_stalled`;
+    /// - the challenge of a checkpoint that the replay found false has failed and not yet landed;
+    /// - a game's move has failed under `watch_replay_move_failed`.
+    pub(in crate::watch) fn failing(&self) -> Option<String> {
+        if let Some(why) = self.poll_failed.as_ref().or(self.states_stalled.as_ref()) {
+            return Some(why.clone());
+        }
+        let failed = self.challenge_failed.len();
+        if failed > 0 {
+            return Some(format!(
+                "the challenge of a checkpoint that the replay found false failed and has not landed ({failed} in all)"
+            ));
+        }
+        let moves = self.games.moves.failing();
+        (moves > 0).then(|| format!("the move of a replay dispute game failed ({moves} in all)"))
     }
 
     /// The copy a poll plays from, given `copy`, the follower's while it follows: that one, else the last one seen.
@@ -274,9 +306,13 @@ impl Disputes {
         differs: &[(u64, B256)],
         copy: Option<PathBuf>,
     ) {
-        if let Err(e) = self.poll(reader, observed, differs, copy).await {
-            warn!("replay dispute poll failed: {e:#}");
-        }
+        self.poll_failed = match self.poll(reader, observed, differs, copy).await {
+            Ok(()) => None,
+            Err(e) => {
+                warn!("replay dispute poll failed: {e:#}");
+                Some(format!("the last poll failed: {e:#}"))
+            }
+        };
     }
 
     async fn poll(

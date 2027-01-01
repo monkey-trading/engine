@@ -393,6 +393,7 @@ impl Node {
             archive_objects: None,
             operators: feed,
             operator_hostname: None,
+            watchers: None,
             signing: Arc::new(Signing::new(
                 key.clone(),
                 31337,

@@ -30,6 +30,8 @@ mod house_state;
 mod marks;
 mod operator;
 mod operator_list;
+mod watchers;
+use watchers::watchers;
 mod origin;
 pub(crate) mod reissue;
 mod signing;
@@ -169,6 +171,8 @@ pub struct ApiState {
     pub operators: Option<crate::custody::OperatorsFeed>,
     /// The turn in effect's registered API hostname, read at a finalized block; `None` omits it.
     pub operator_hostname: Option<crate::handover::hostname::HostnameFeed>,
+    /// The listed watchers' signed status, when `[[watchers]]` lists any; `None` answers `/v1/watchers` 404.
+    pub(crate) watchers: Option<crate::watchers::Feed>,
     /// The archive manifest listing proven so far, extended as segments complete.
     pub listing: Arc<tokio::sync::Mutex<Option<crate::log::catalog::CatalogListing>>>,
     /// The bucket `[archive]` names, to whose objects the archive redirects a listed segment the host no longer
@@ -306,6 +310,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/operator", get(operator::operator))
         .route("/v1/standby/vouch", axum::routing::post(standby::vouch))
         .route("/v1/operators", get(operator_list::operators))
+        .route("/v1/watchers", get(watchers))
         .route("/v1/accounts/{address}", get(account))
         .route("/v1/accounts/{address}/nonce", get(nonce))
         .route("/v1/accounts/{address}/stake", get(stake))
@@ -472,6 +477,8 @@ mod stats_tests;
 pub(crate) mod tests;
 #[cfg(test)]
 mod vector_tests;
+#[cfg(test)]
+mod watchers_tests;
 
 #[cfg(test)]
 mod benchmark_tests;

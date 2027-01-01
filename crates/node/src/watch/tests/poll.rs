@@ -101,8 +101,16 @@ pub(super) fn watcher<'a, C: WatchChain>(
     let deployment = Deployment { chain_id: DOMAIN.chain_id, vault: DOMAIN.vault };
     let state = StateFile::in_dir(&cfg.data_dir);
     let carried = state.load().unwrap().map(|kept| kept.open).unwrap_or_default();
+    let status_key = crate::watch::status::Signer::open(&cfg.data_dir).unwrap();
+    let status_frame =
+        crate::watch::status::status_frame(status_key.signer(), DOMAIN.chain_id, &format!("{}", DOMAIN.vault));
+    let status = crate::watch::status::snapshot().0;
     Watcher {
         cfg,
+        status,
+        signing: None,
+        status_frame,
+        judged: None,
         stored: Default::default(),
         stored_final: Default::default(),
         reread: Default::default(),
