@@ -26,7 +26,8 @@ STAGES = ("per-market", "joint", "sensitivity")
 DEFAULTS = {"per-market": (2000, 500), "joint": (2000, 25), "sensitivity": (1000, 25), "stress": (2000, 25), "retained": (1, 1)}
 # The number of benign trials, for each market and threshold, that measure the toxicity false-positive rate.
 TOXICITY_MC_TRIALS = 40_000
-# The target share of paths. The total-floor sweep and the sensitivities start from the floors chosen for it.
+# The largest probability that each measure may have under the chosen floors. The total-floor sweep and the
+# sensitivities start from the floors chosen for this target.
 BASE_TARGET = 0.01
 # The measure whose choice at `BASE_TARGET` is the starting point of the sensitivities.
 SENSITIVITY_MEASURE = "p_short"
