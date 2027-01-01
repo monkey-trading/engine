@@ -1,15 +1,16 @@
 //! Times the replay dispute's moves against launch flow, for the security model's figures. A log of launch flow on the
 //! launch book is followed as a side follows its log (`dispute::states::Follower`), storing a state at each checkpoint.
-//! Then 16, 4 and 1 games of the newest checkpoint at once, each a task of a tokio runtime whose replays and opening run on its blocking pool, as the node runs them, compute the first round's
-//! claims between commands. Each then opens a command as a move does: it checks the engine before the command against
-//! its root, copies it, and computes the opening's claims on the copy, from the newest state the round stored before
-//! it. The games open different commands, or with `DISPUTE_BENCH_SAME_INSTRUCTION` the checkpoint's last. Each game's
-//! time to the round's claims, and then to the opening's, is printed, with the states' sizes, the time one state takes
-//! to encode and the peak resident memory, sampled every 100 ms while the games run. `DISPUTE_BENCH_GAMES` names the
-//! group sizes, as `16,4,1`, and a process of its own can measure each alone. Each group asserts that no more openings
-//! hold an engine than the replay limit allows. Each set of games starts with a store that holds the parent
-//! checkpoint's state alone, as a trading server's holds it when a
-//! challenge arrives.
+//! Then 16, 4 and 1 games of the newest checkpoint at once compute the first round's claims between commands. Each game
+//! is a task of a tokio runtime whose replays and opening run on its blocking pool, as the node runs them. Each then
+//! opens a command as a move does: it checks the engine before the command against its root, copies it, and computes
+//! the opening's claims on the copy, from the newest state the round stored before it. The games open different
+//! commands, or with `DISPUTE_BENCH_SAME_INSTRUCTION` the checkpoint's last. Each game's time to the round's claims, and
+//! then to the opening's, is printed, with the states' sizes, the time one state takes to encode and the peak resident
+//! memory, sampled every 100 ms while the games run. The peak depends on the allocator, so the security model's figures
+//! name the target the bench was built for: the enclave's node is built for musl, the host's and the watcher's for glibc.
+//! `DISPUTE_BENCH_GAMES` names the group sizes, as `16,4,1`, and a process of its own can measure each alone. Each group
+//! asserts that no more openings hold an engine than the replay limit allows. Each set of games starts with a store
+//! that holds the parent checkpoint's state alone, as a trading server's holds it when a challenge arrives.
 //!
 //! `REPLAY_BENCH_DIR` holds the book's encoding and the log, written on the first run as `replay_bench` writes them and
 //! read on each; `RECOVERY_LAUNCH_SECS` (an hour) sets how much flow, and `RECOVERY_ACCOUNTS` the book. The bench's node
@@ -100,8 +101,8 @@ fn dispute_moves_at_launch_flow() {
                 peak
             })
         };
-        // Each game runs as the node runs one: a task of the node's runtime whose replays and opening run on its blocking
-        // pool (`LogClaims::blocking`), so the threads that hold memory are the pool's, not one a game.
+        // Each game runs as the node runs one: a task of the node's runtime whose replays and opening run on its
+        // blocking pool (`LogClaims::blocking`), so the threads that hold memory are the pool's, not one a game.
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("the node's runtime");
         let tasks: Vec<_> = (0..games)
             .map(|game| {

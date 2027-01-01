@@ -3906,8 +3906,8 @@ so the openings do not share their work.
 
 An opening takes a place among the openings before it loads its engine, and as many openings
 as replays can hold one at once. So the memory of an opening is held by at most two openings on the
-production guest, whatever the number of open games. Each running opening held about 2.9 GiB: its
-engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
+production guest, whatever the number of open games. Each running opening added about 3 GiB to the peak:
+its engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
 openings held an engine than the replays' limit.
 
 The bench runs each game as the trading server does. A game is a task of a tokio runtime, and its
@@ -3921,8 +3921,8 @@ limit, and no allocator setting is needed.
 
 Built for glibc, as the host's and the watcher's builds are, the same games peaked at 6,206, 9,135,
 11,451 and 22,229 MiB. There each blocking thread that ran an opening keeps the memory it freed in an
-arena of its own, so the peak grows with the threads that ran openings. `MALLOC_ARENA_MAX=2` bounds it
-there and does nothing in the musl build.
+arena of its own, so the peak grows with the threads that ran openings. `MALLOC_ARENA_MAX` limits the
+arenas there and does nothing in the musl build.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
