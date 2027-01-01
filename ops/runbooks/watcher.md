@@ -303,6 +303,7 @@ The status gives these facts:
 
 The status always lists the `follow` check. The `prove`, `availability` and `dispute` checks
 appear when the config sets the `[prove]`, `[availability]` and `[dispute]` sections. The
+`responder` check appears when the config sets `[availability.responder]`. The
 `input_proof` check appears when the config sets the `input_proof` key. Each check fails in
 these cases:
 
@@ -320,6 +321,10 @@ these cases:
   - the contract rejects the watcher's challenge, and no open or published range explains why;
   - the last poll's challenge failed;
   - a published range has not been read back for three polls.
+- `responder`: the responder's publications have failed one after another for 10 minutes. The
+  reason gives the last failure, and when the last publication landed, if one has. A publication
+  that lands ends the failure. A responder that has published nothing, because no challenge has
+  asked for a range, is working.
 - `input_proof`: the watcher cannot read the input proof's sources.
 - `dispute`:
   - the last poll of the replay dispute failed;

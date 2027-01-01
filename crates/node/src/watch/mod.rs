@@ -158,9 +158,13 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
     let mut signing = watcher.signing.take().context("the status's signing task")?;
-    let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
-    // Each step hands the responder the copy that the step leaves open.
+    let (responder, feed, health) = match availability::respond::for_config(cfg)? {
+        Some((responder, feed, health)) => (Some(responder), Some(feed), Some(health)),
+        None => (None, None, None),
+    };
+    // Each step hands the responder the copy that the step leaves open, and the status shows whether it publishes.
     watcher.answering = feed;
+    watcher.responding = health;
     // The responder runs as a task of its own, so neither it nor the loop holds the other's work. It ends with the
     // watcher.
     match responder {
@@ -274,6 +278,8 @@ pub(crate) struct Watcher<'a, C> {
     /// The feed through which each step hands the availability responder the copy it leaves open, with
     /// `[availability.responder]`.
     answering: Option<availability::Feed>,
+    /// Whether the availability responder's publications land, for the status, with `[availability.responder]`.
+    responding: Option<std::sync::Arc<availability::respond::Health>>,
     /// The agreed block the last poll read, its time and the final block then; none once a poll's read fails, so
     /// nothing acts on an older block until a poll reads again.
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
@@ -486,6 +492,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             prover,
             inputs,
             answering: None,
+            responding: None,
             status,
             signing,
             status_frame,

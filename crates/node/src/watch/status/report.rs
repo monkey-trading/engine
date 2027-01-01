@@ -60,6 +60,9 @@ impl<C: WatchChain> Watcher<'_, C> {
         if let Some(availability) = &self.availability {
             checks.push(check("availability", availability.failing()));
         }
+        if let Some(responding) = &self.responding {
+            checks.push(check("responder", responding.failing(tokio::time::Instant::now())));
+        }
         if let Some(inputs) = &self.inputs {
             checks.push(check("input_proof", inputs.failing()));
         }

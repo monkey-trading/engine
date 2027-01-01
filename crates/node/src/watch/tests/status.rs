@@ -123,3 +123,44 @@ async fn the_status_reports_each_failing_check_with_its_reason() {
     assert_eq!(names, [("follow", true), ("availability", false)]);
     assert_eq!(checks[1].detail.as_deref(), Some("the availability challenges could not be read: no quorum"));
 }
+
+/// A watcher with `[availability.responder]` reports a responder check, which fails once its publications have failed
+/// for the time the status allows, and says when the last one landed. A watcher with no responder reports none.
+#[tokio::test]
+async fn the_status_reports_whether_the_responder_publishes() {
+    use crate::watch::availability::respond::{FAILING_AFTER, Health};
+    let (operator, dir) = (scratch_dir("watch-status-responder-operator"), scratch_dir("watch-status-responder-data"));
+    ticks(&operator, 2).await;
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: None,
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let chain = Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    let responder = |watcher: &mut super::super::Watcher<'_, Scripted>| {
+        let checks = watcher.status_now().checks;
+        checks.into_iter().find(|check| check.name == "responder").map(|check| (check.working, check.detail))
+    };
+    assert_eq!(responder(&mut watcher), None, "no responder is configured");
+
+    let health = std::sync::Arc::new(Health::default());
+    watcher.responding = Some(health.clone());
+    assert_eq!(responder(&mut watcher), Some((true, None)), "nothing failed");
+    health.failed("every provider refused the call".into(), tokio::time::Instant::now());
+    assert_eq!(responder(&mut watcher), Some((true, None)), "a publication that failed just now");
+    health.landed();
+    let long_ago = tokio::time::Instant::now().checked_sub(FAILING_AFTER + std::time::Duration::from_secs(1)).unwrap();
+    health.failed("the account has no gas money".into(), long_ago);
+    let (working, detail) = responder(&mut watcher).expect("the responder's check");
+    let detail = detail.expect("a reason");
+    assert!(!working, "failed for longer than the status allows");
+    assert!(detail.contains("the account has no gas money") && detail.contains("the last landed at"), "{detail}");
+    health.landed();
+    assert_eq!(responder(&mut watcher), Some((true, None)), "a publication that landed ends it");
+}

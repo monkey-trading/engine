@@ -143,6 +143,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         observed: None,
         inputs: None,
         answering: None,
+        responding: None,
     }
 }
 

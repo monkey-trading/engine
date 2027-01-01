@@ -166,3 +166,31 @@ async fn a_call_every_provider_refused_holds_the_next_only_for_a_calls_wait() {
     sender.chain.set(&[13], &[], Some((true, 14)));
     assert_eq!(sender.settle().await.unwrap(), Some(14), "landed late");
 }
+
+/// The sender notes each publication's outcome for the watcher's status. Publications that fail one after another fail
+/// the responder's check once they have failed for `FAILING_AFTER`, and a publication that lands ends the failure.
+#[tokio::test(start_paused = true)]
+async fn the_sender_tells_the_status_whether_its_publications_land() {
+    let sender = sending();
+    let failing = |sender: &AccountSending<Fake>| sender.health.failing(Instant::now());
+    assert_eq!(failing(&sender), None, "nothing sent yet");
+    sender.chain.set(&[9], &[(0, 0)], Some((true, 10)));
+    *sender.chain.refuses.lock().unwrap() = true;
+    sender.send(CONTRACT, vec![1]).await.unwrap_err();
+    assert_eq!(failing(&sender), None, "one failure is no failing check yet");
+    tokio::time::advance(FAILING_AFTER).await;
+    let why = failing(&sender).expect("failed for the whole time");
+    assert!(why.contains("none has landed") && why.contains("every provider refused"), "{why}");
+    *sender.chain.refuses.lock().unwrap() = false;
+    sender.send(CONTRACT, vec![2]).await.unwrap();
+    assert_eq!(failing(&sender), None, "a publication that landed ends the failure");
+    // The failure counts from the first of those that follow one another, whatever failed the later ones.
+    *sender.chain.refuses.lock().unwrap() = true;
+    sender.chain.set(&[11], &[(10, 1)], Some((true, 12)));
+    sender.send(CONTRACT, vec![3]).await.unwrap_err();
+    tokio::time::advance(FAILING_AFTER / 2).await;
+    sender.send(CONTRACT, vec![4]).await.unwrap_err();
+    assert_eq!(failing(&sender), None, "half the time since the first failure");
+    tokio::time::advance(FAILING_AFTER / 2).await;
+    assert!(failing(&sender).is_some_and(|why| why.contains("the last landed at")), "{:?}", failing(&sender));
+}
