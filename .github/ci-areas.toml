@@ -29,7 +29,7 @@ areas = [
   "browser_origin", "dashboard_data", "proxy_protocol", "batch_orders", "ct_watch", "snapshot_restart", "signed_api",
   "production_secrets", "log_heads", "watch", "scenario_tests", "rwa_feeds", "toxicity", "venue_load", "node_load",
   "soak", "recovery_scale", "loss_trigger", "cme_feeds", "share_feeds", "attestation_verifier", "acme",
-  "wasm_verifier", "guest", "papers",
+  "wasm_verifier", "guest", "papers", "docs_site",
 ]
 
 # The area every changed path in a member's directory sets, unless its rule sets `source = false`: `fmt` and `file-loc`
@@ -218,9 +218,10 @@ paths = ["research/cap-calibration/data/derived/market_mix.csv"]
 areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
 
 [[rules]]
-# The prose check, whose list of pages the classifier's test reads, and its test.
+# The prose check, whose list of pages the classifier's test reads, and its test. The documentation site's job also
+# runs it, on pages that carry no marker.
 paths = ["scripts/check-prose.py"]
-areas = ["prose", "ci_changes"]
+areas = ["prose", "ci_changes", "docs_site"]
 
 [[rules]]
 paths = ["scripts/check-prose-test.sh"]
@@ -231,6 +232,12 @@ areas = ["prose"]
 # as a public page.
 paths = ["crates/*/*/README.md"]
 areas = ["@all"]
+
+[[rules]]
+# The documentation site's pages, generator and lockfile. A page is Markdown, so it also sets the `prose` area. The
+# `docs-site` job runs the prose check on the site's pages, which carry no marker.
+paths = ["site/*"]
+areas = ["docs_site"]
 
 [[rules]]
 # The public pages, any of which the prose check may list, and which no build reads.
@@ -968,9 +975,10 @@ paths = ["config/watch.toml"]
 areas = ["watch", "daily_rotation", "vault_deposits"]
 
 [[rules]]
-# The launch book's benchmarks build on the production genesis.
+# The launch book's benchmarks build on the production genesis, and the documentation site generates its launch values
+# page from it.
 paths = ["config/production-genesis.toml"]
-areas = ["scenario_tests", "node_load", "soak", "recovery_scale"]
+areas = ["scenario_tests", "node_load", "soak", "recovery_scale", "docs_site"]
 
 [[rules]]
 # The watcher image holds the release's node configurations, and the image job checks it builds a config from them.

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use alloy::primitives::U256;
+use alloy::primitives::{Address, U256};
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 use tokio::task::{Id, JoinSet};
@@ -16,8 +16,12 @@ use tracing::{error, info};
 
 use crate::dispute::chain::{Due, Reads, Sends, Submits};
 use crate::dispute::claims::LogClaims;
-use crate::dispute::contract::{SLOTS, defendReservedCall, reservedDigestCall};
-use crate::dispute::defend::DeadlineSends;
+use crate::dispute::contract::{
+    GameState, SLOTS, defendReservedCall, gameAtCall, reservedDigestCall, takeOverCall, takeOverDigestCall,
+    takenOverAtCall,
+};
+use crate::dispute::defend::stall::{move_of, refusal_explained};
+use crate::dispute::defend::{DeadlineSends, reserved_digest, take_over_digest};
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::Prover;
 use crate::standby_key::chain::StandbyChain;
@@ -46,10 +50,11 @@ impl<S> Clone for Shared<S> {
 }
 
 /// What a finished task did: a play of a game; an opening of a reserved defence, and the play right after it once it
-/// opened; or the settling pass, each challenge's outcome.
+/// opened; or the settling pass, each challenge's outcome. An opening gives the block it landed in, or nothing for a
+/// take-over the game refused because the holder moved first or another account took the defence.
 pub(crate) enum Did {
     Moved(anyhow::Result<Played>),
-    Opened(anyhow::Result<u64>, Option<anyhow::Result<Played>>),
+    Opened(anyhow::Result<Option<u64>>, Option<anyhow::Result<Played>>),
     Settled(Vec<(u64, anyhow::Result<Played>)>),
 }
 
@@ -59,6 +64,8 @@ pub(crate) struct Play {
     pub did: Did,
     pub landed: BTreeMap<u64, u64>,
 }
+
+pub(in crate::dispute::defend) mod computed;
 
 /// The id the settling pass is in flight under, which names no challenge.
 pub(crate) const SETTLING: u64 = u64::MAX;
@@ -143,30 +150,69 @@ impl<C: StandbyChain + Send + 'static> Plays<C> {
         })
     }
 
-    /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`. Its play starts once it opened.
-    /// Nothing starts while work on it is in flight or no reader is free. Returns whether it started.
+    /// Starts the opening of challenge `id`'s reserved defence under `key`, due by `due`, or with `from` its take-over
+    /// from that defender. Its play starts once the relayer holds it. A take-over first computes the move `from` owes,
+    /// and sends it once the take-over lands. Nothing starts while work on it is in flight or no reader is free.
+    /// Returns whether it started.
     pub(crate) fn start_opening<S: Submits + 'static>(
         &mut self,
-        (id, due): (u64, Due),
+        (id, due, from): (u64, Due, Option<Address>),
         key: Arc<EnclaveKey>,
         shared: &Shared<S>,
     ) -> bool
     where
         for<'a> C::Block<'a>: Send,
     {
-        let game = id * SLOTS;
+        let (game, game_contract) = (id * SLOTS, shared.deployment.game);
         let shared = shared.clone();
         self.launch(id, move |reader: C| async move {
-            let opened = async { open_reserved(&shared, &reader.latest().await?, &key, (id, due)).await }.await;
+            let mut computed = None;
+            let opened = async {
+                let block = reader.latest().await?;
+                let Some(from) = from else { return open_reserved(&shared, &block, &key, (id, due)).await.map(Some) };
+                // The move is computed before the take-over is sent. A holder that makes its move meanwhile keeps its
+                // defence, and otherwise the relayer's move follows the take-over at once.
+                let stalled = game_at(&block, game_contract, game).await?;
+                let stalled = move_of(&stalled);
+                computed = computed::holders_move(&shared.side(), (&block, &shared.sends), (game, from, due)).await;
+                drop(block);
+                let block = reader.latest().await?;
+                // A move computed for a game that has moved on, or one now due, is dropped: the play after the
+                // take-over, if it lands, computes the move again.
+                let now = game_at(&block, game_contract, game).await?;
+                if !computed::still_owed((stalled, due), &now, from, block.time()) {
+                    computed = None;
+                }
+                let taken = take_over(&shared, &block, &key, (id, due), from).await;
+                drop(block);
+                let block = reader.latest().await?;
+                let state = game_at(&block, game_contract, game).await?;
+                if taken.is_ok() && !computed::still_owed((stalled, due), &state, shared.sends.sender(), block.time()) {
+                    // The take-over landed in a later move than the one computed: the play computes that move.
+                    computed = None;
+                }
+                let Err(e) = taken else { return taken.map(Some) };
+                // A refusal the game explains needs nothing more, and pages nothing (`refusal_explained`). Any other
+                // refusal is a failure. That includes one past the move's due with the move unmade, and one whose game
+                // the defence then lost.
+                if state.defender == shared.sends.sender() {
+                    return Ok(Some(block.number()));
+                }
+                if refusal_explained(&state, from, due) { Ok(None) } else { Err(e) }
+            }
+            .await;
             // The game is read afresh once it opened, as a play of it reads it; the opening is no move of the game.
             let mut landed = BTreeMap::new();
-            let played = match &opened {
-                Ok(_) => {
+            let played = match (&opened, computed) {
+                (Ok(Some(_)), Some(computed)) => {
+                    Some(computed::send(&shared.sends, computed, (game, &mut landed)).await)
+                }
+                (Ok(Some(_)), None) => {
                     let sends = shared.sends.as_ref();
                     let side = shared.side();
                     Some(async { side.play_after(&reader.latest().await?, sends, game, &mut landed).await }.await)
                 }
-                Err(_) => None,
+                (Ok(None) | Err(_), _) => None,
             };
             (Play { id, did: Did::Opened(opened, played), landed }, reader)
         })
@@ -240,7 +286,7 @@ pub(crate) async fn open_reserved<S: Submits>(
 ) -> anyhow::Result<u64> {
     let game = shared.deployment.game;
     let relayer = shared.sends.sender();
-    let digest = super::reserved_digest(&shared.deployment, id, relayer);
+    let digest = reserved_digest(&shared.deployment, id, relayer);
     let read = block.view(game, reservedDigestCall { id: U256::from(id), defender: relayer }).await?;
     ensure!(read == digest, "the game's reserved digest {read} is not {digest}, which its terms give: not signed");
     let signed = key.sign_hybrid(digest.0)?;
@@ -250,5 +296,39 @@ pub(crate) async fn open_reserved<S: Submits>(
     // A send returns once its transaction landed and succeeded, which opened the slot for the relayer.
     let landed = shared.sends.send(game, call.abi_encode(), due).await.context("opening the reserved defence")?;
     info!(challenge = id, "opened the reserved defence");
+    Ok(landed)
+}
+
+/// Returns the state of `game`, the game contract `contract`'s game, at `block`.
+/// Error cases:
+/// - the read fails
+async fn game_at(block: &impl Reads, contract: Address, game: u64) -> anyhow::Result<GameState> {
+    Ok(GameState::from(block.view(contract, gameAtCall { game: U256::from(game) }).await?))
+}
+
+/// Takes challenge `id`'s reserved defence over from `from`, another holder of the key that left its move unmade, to
+/// the relayer under `key`. It must land by `due`, the end of the move's time. Returns the block it landed in. The key
+/// signs only the digest the node's own terms give, which the game's must match.
+/// Error cases:
+/// - as `open_reserved`
+pub(crate) async fn take_over<S: Submits>(
+    shared: &Shared<S>,
+    block: &impl Reads,
+    key: &EnclaveKey,
+    (id, due): (u64, Due),
+    from: Address,
+) -> anyhow::Result<u64> {
+    let (game, reserved) = (shared.deployment.game, id * SLOTS);
+    let relayer = shared.sends.sender();
+    let last = block.view(game, takenOverAtCall { game: U256::from(reserved) }).await?;
+    let digest = take_over_digest(&shared.deployment, reserved, (from, relayer), last);
+    let read = block.view(game, takeOverDigestCall { game: U256::from(reserved), from, to: relayer }).await?;
+    ensure!(read == digest, "the game's take-over digest {read} is not {digest}, which its terms give: not signed");
+    let signed = key.sign_hybrid(digest.0)?;
+    let signature: alloy::primitives::Bytes = signed.ecdsa.parse().context("the ECDSA half")?;
+    let pq = engine_wire::decode_pq_signature(&signed.pq).context("the ML-DSA half")?;
+    let call = takeOverCall { game: U256::from(reserved), to: relayer, signature, pqSignature: pq.into() };
+    let landed = shared.sends.send(game, call.abi_encode(), due).await.context("taking over the reserved defence")?;
+    info!(challenge = id, from = %from, "took the reserved defence over");
     Ok(landed)
 }

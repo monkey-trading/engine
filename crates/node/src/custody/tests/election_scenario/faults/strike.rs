@@ -31,6 +31,7 @@ mod appealed;
 pub(in crate::custody::tests::election_scenario) mod artefacts;
 pub(in crate::custody::tests::election_scenario) mod payout;
 mod stage;
+mod submitted;
 mod watched;
 
 use std::sync::Arc;

@@ -11,16 +11,20 @@
 # answer that epoch 2's key signed, an answer that gives another prefix at that seq. The watcher passes over a copy
 # of it whose ML-DSA half was swapped. The watcher proves the answer against the posted head and strikes epoch 2.
 # The fault proof again holds half of the member's self-bond for the member's appeal and keeps the rest as the
-# reward.
+# reward. A third stage has a client submit the same kind of answer
+# to the watcher's evidence route over TLS. The route rejects the copy with another ML-DSA half, answering 422. It
+# accepts the genuine answer, answering 204, and the watcher proves it and strikes as before.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used. Passes with
-# `PASS: handed the client's answer, the watcher proved it ...` after `PASS: past the challenge window ...`.
+# `PASS: handed the client's answer, the watcher proved it ...` after `PASS: past the challenge window ...`, and
+# `PASS: submitted the client's answer over HTTPS, the watcher proved it ...` after that.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
 tests=(custody::tests::election_scenario::faults::strike::watched::dev_scenario_a_watcher_proves_an_equivocating_signer_and_is_paid
-  custody::tests::election_scenario::faults::strike::answered::dev_scenario_a_watcher_strikes_with_an_answer_a_client_hands_it)
+  custody::tests::election_scenario::faults::strike::answered::dev_scenario_a_watcher_strikes_with_an_answer_a_client_hands_it
+  custody::tests::election_scenario::faults::strike::submitted::dev_scenario_a_watcher_strikes_with_an_answer_a_client_submits_over_https)
 output=$(CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
   --ignored --exact --nocapture --test-threads=1 "${tests[@]}" 2>&1) || { echo "$output"; exit 1; }
 echo "$output"
 # A renamed or moved test would otherwise pass by running nothing.
-grep -q '^test result: ok. 2 passed' <<<"$output" || { echo "the dev scenario tests did not both run" >&2; exit 1; }
+grep -q '^test result: ok. 3 passed' <<<"$output" || { echo "the dev scenario tests did not all run" >&2; exit 1; }

@@ -4,6 +4,7 @@ pragma solidity 0.8.36;
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin-contracts/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@openzeppelin-contracts/utils/math/Math.sol";
+import {ECDSA} from "@openzeppelin-contracts/utils/cryptography/ECDSA.sol";
 
 import {Availability} from "./Availability.sol";
 import {BondEscrow} from "./BondEscrow.sol";
@@ -13,6 +14,7 @@ import {CheckpointStore} from "./CheckpointStore.sol";
 import {LogHeads} from "./LogHeads.sol";
 import {OperatorRegistry} from "./OperatorRegistry.sol";
 import {OperatorSchedule} from "./OperatorSchedule.sol";
+import {PqCheck} from "./PqVerifier.sol";
 import {Staking} from "./Staking.sol";
 import {Vault} from "./Vault.sol";
 
@@ -178,9 +180,14 @@ abstract contract ReplayDisputeState is BondHoldStore {
     mapping(uint256 game => Game) internal games;
     /// @dev Whether each Availability request's publisher has been paid its gas.
     mapping(uint256 request => bool) internal publisherPaid;
+    /// @notice The due time of the move in which each reserved defence last changed hands, zero while it never has.
+    /// Each move changes hands once at most, and each authorization of a hand-over names it.
+    mapping(uint256 game => uint64) public takenOverAt;
 
     event Challenged(uint256 indexed id, uint64 indexed seq, address indexed challenger, Claim claim, uint256 bond);
     event Defended(uint256 indexed id, uint256 indexed game, address indexed defender, uint256 bond);
+    /// @notice The reserved defence `game` changed hands from `from` to `to`, zero `from` for an empty slot it opened.
+    event TakenOver(uint256 indexed game, address indexed from, address indexed to);
     /// @notice The defender of `game` posted `claims` between points `lo` and `hi`.
     event ClaimsPosted(uint256 indexed game, uint64 lo, uint64 hi, Claim[] claims);
     /// @notice The challenger of `game` answered with `claims`; the game goes on between `lo` and `hi`.
@@ -220,6 +227,8 @@ abstract contract ReplayDisputeState is BondHoldStore {
     error DefencesClosed(uint256 id);
     error SlotTaken(uint256 id, uint256 slot);
     error NotAuthorized();
+    error NotReserved(uint256 game);
+    error NotStalled(uint256 game);
     error NotYourMove(uint256 game);
     error WrongStage(uint256 game, Stage stage);
     error MoveDue(uint256 game, uint64 due);
@@ -244,6 +253,8 @@ abstract contract ReplayDisputeState is BondHoldStore {
     error NothingToClaim(address recipient);
     error NotProofs();
     error WrongExtension();
+    /// @notice An extension's function was called on the extension's own address, not delegated from the game.
+    error NotDelegated();
 
     /// @param vault_ The vault, already deployed, whose store names its holds.
     /// @param escrow_ The bond escrow over that vault.
@@ -291,6 +302,79 @@ abstract contract ReplayDisputeState is BondHoldStore {
     function _playing(uint256 game) internal view returns (Game storage g) {
         g = games[game];
         if (g.stage == Stage.None || g.stage == Stage.Over) revert WrongStage(game, g.stage);
+    }
+
+    /// @dev Challenge `id`, open and inside its defences' time.
+    function _openChallenge(uint256 id) internal view returns (Challenge storage c) {
+        c = challenges[id];
+        if (c.status != Status.Open) revert NotOpen(id);
+        if (block.timestamp >= uint256(c.openedAt) + moveTime) revert DefencesClosed(id);
+    }
+
+    /// @dev Opens challenge `id`'s defence in `slot` for `defender`, taking the replay bond in force from the caller.
+    /// Reverts `BondAboveMax` when that bond is above `maxBond`.
+    function _defend(uint256 id, Challenge storage c, uint256 slot, address defender, uint256 maxBond)
+        internal
+        returns (uint256 game)
+    {
+        game = gameOf(id, slot);
+        // The reserved defence posts no bond: the named member's self-bond, which a strike slashes, stands behind it.
+        uint256 amount = slot == RESERVED ? 0 : escrow.bondOf(BondEscrow.Kind.Replay);
+        if (amount > maxBond) revert BondAboveMax(amount, maxBond);
+        if (amount != 0) usdc.safeTransferFrom(msg.sender, address(this), amount);
+        c.defences |= uint8(1 << slot);
+        ++c.live;
+        Game storage g = games[game];
+        uint64 end = c.seq + 1;
+        (g.defender, g.bond, g.lo, g.hi, g.due) = (defender, amount, c.start, end, c.openedAt + moveTime);
+        g.stage = end - c.start == 1 ? Stage.Opening : Stage.Commands;
+        (g.agreed, g.defenderClaim, g.challengerClaim, g.atTop) = (c.origin, Claim(c.root, c.prefix), c.claim, true);
+        emit Defended(id, game, defender, amount);
+    }
+
+    /// @dev Reverts `NotAuthorized` unless `signature` and `pqSignature` are one whole pair's signatures over `digest`.
+    /// The pair is signer epoch `epoch`'s. Once that epoch has ended, it may instead be the pair of the vault's current
+    /// signer, while that signer is not retired. The ECDSA half gives the pair's address, and the vault's PQ verifier
+    /// checks the ML-DSA-65 half under the pair's key. Both are read by the epoch, so a checkpoint posted again at the
+    /// seq authorizes nothing. A current epoch that kept the ended one's address with another key authorizes under its
+    /// own key.
+    function _authorize(uint64 epoch, bytes32 digest, bytes calldata signature, bytes calldata pqSignature)
+        internal
+        view
+    {
+        address signer = ECDSA.recover(digest, signature);
+        if (_signs(epoch, signer, digest, pqSignature)) return;
+        // An epoch a promotion or a rotation ended: its key may be gone, so the current signer authorizes instead.
+        uint64 current = vault.signerEpoch();
+        if (current == epoch || signer != vault.checkpointSigner() || !_signs(current, signer, digest, pqSignature)) {
+            revert NotAuthorized();
+        }
+    }
+
+    /// @dev Returns whether `signature` and `pqSignature` sign `digest` with the admin key pair of a member. The member
+    /// is the one that challenge `c`'s checkpoint identifies, whose self-bond a strike slashes. The registry records the
+    /// pair.
+    function _signedByNamed(Challenge storage c, bytes32 digest, bytes calldata signature, bytes calldata pqSignature)
+        internal
+        view
+        returns (bool)
+    {
+        address member = _named(c);
+        if (member == address(0)) return false;
+        OperatorRegistry.Candidate memory candidate = vault.registry().candidateOf(member);
+        return candidate.adminKey != address(0) && ECDSA.recover(digest, signature) == candidate.adminKey
+            && PqCheck.accepts(vault.pqVerifier(), candidate.adminPqKeyId, digest, pqSignature);
+    }
+
+    /// @dev Whether `signer`, recovered from a digest's ECDSA half, and `pqSignature` are signer epoch `epoch`'s pair's
+    /// signatures over `digest`.
+    function _signs(uint64 epoch, address signer, bytes32 digest, bytes calldata pqSignature)
+        private
+        view
+        returns (bool)
+    {
+        return signer == vault.signerAtEpoch(epoch)
+            && PqCheck.accepts(vault.pqVerifier(), vault.signerPqAtEpoch(epoch), digest, pqSignature);
     }
 
     /// @dev Opens proving for `game` from `from`.

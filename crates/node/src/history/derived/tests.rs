@@ -208,6 +208,34 @@ fn an_empty_store_on_a_trimmed_log_starts_at_the_oldest_snapshot_it_can_read_aft
     assert_eq!(terms.through(), Some(9));
 }
 
+#[test]
+fn a_store_whose_next_command_the_host_no_longer_holds_starts_again_from_a_snapshot() {
+    let (log, snapshots, history) = dirs("terms-gap");
+    // The store stops at seq 1, and the host no longer holds the log's segments before seq 4. Strike 7, listed at
+    // seq 3, cannot be read. Strike 8 is listed at seq 6, after day 5's snapshot, whose log the host holds.
+    let entries = logged_days(&log, &[(3, 7), (6, 8)], 10, 2);
+    crate::daily_snapshots::publish_activated(&snapshots, 5, 5 * DAY);
+    let terms = Arc::new(BinaryTerms::open(&history, 3 * DAY, &[7; 32]));
+    for entry in &entries[..2] {
+        terms.fold(entry.sequenced.seq, entry.events.as_deref().unwrap());
+    }
+    for path in std::fs::read_dir(&log).unwrap().map(|entry| entry.unwrap().path()) {
+        let first = path.file_name().and_then(|name| crate::log::segment_seq(name.to_str()?));
+        if first.is_some_and(|first| first < 4) {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    let (_guard, mut alerts) = crate::test_support::capture_alerts();
+    deriving(log, snapshots, terms.clone()).rows(&entries[9]).unwrap();
+    let raised = std::iter::from_fn(|| alerts.try_recv().ok()).filter_map(|line| line.get("alert").cloned());
+    assert_eq!(raised.collect::<Vec<_>>(), ["binary_terms_unwritten"], "the lost range raises the Warning");
+    assert!(terms.get(7).is_none() && terms.get(8).is_some(), "read again from day 5's snapshot");
+    drop(terms);
+    let again = BinaryTerms::open(&history, 3 * DAY, &[7; 32]);
+    assert_eq!(again.through(), Some(6), "the store's file goes on past the range it cannot read");
+}
+
 // ── Helpers ──
 
 fn account(seed: u8) -> AccountId {

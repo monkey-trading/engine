@@ -8,10 +8,13 @@ import {BondHoldStore} from "../src/BondHolds.sol";
 import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {LogHeads} from "../src/LogHeads.sol";
+import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {PriceVote} from "../src/PriceVote.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
 import {ReplayDisputeState} from "../src/ReplayDisputeState.sol";
+import {ReplayDisputeTakeOver} from "../src/ReplayDisputeTakeOver.sol";
+import {pqSign} from "./mocks/MockPqVerifier.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {PriceVoteTermsStandIn} from "./mocks/PriceVoteTermsStandIn.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
@@ -21,7 +24,8 @@ import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.so
 /// challenge no one defends strikes the checkpoint once the defences' time passes and slashes the member's whole
 /// self-bond. The game holds its availability contract's share of the bond for the member's appeal and pays the rest
 /// to the challenger. Here the share is a quarter, so the tests show that it comes from that contract. A member that
-/// challenges its own checkpoint wins back only the rest. A strike whose slash fails with no reason is refused.
+/// challenges its own checkpoint wins back only the rest. A strike whose slash fails with no reason is refused. The
+/// named member may open, or take over, its checkpoint's reserved defence with its admin key pair.
 contract ReplayDisputeMemberTest is LivenessTest {
     uint256 internal constant REPLAY_BOND = 25_000e6;
     uint64 internal constant SEQ = 20;
@@ -40,6 +44,8 @@ contract ReplayDisputeMemberTest is LivenessTest {
     BondEscrow internal escrow;
     ReplayDispute internal game;
     ReplayDisputeExtension internal ext;
+    /// @dev The game, called as its take-over extension.
+    ReplayDisputeTakeOver internal taker;
     BondAppeal internal appeals;
 
     function setUp() public {
@@ -52,11 +58,13 @@ contract ReplayDisputeMemberTest is LivenessTest {
         Availability availability = new Availability(vault, escrow, 2 hours, 64, BURN_BPS);
         uint64[3] memory times = [MOVE, 1 hours, 1 hours];
         vm.startPrank(gameDeployer);
+        ReplayDisputeTakeOver takeOverExtension =
+            new ReplayDisputeTakeOver(vault, escrow, availability, EMPTY_ROOT, times, 150);
         ReplayDisputeExtension extension =
-            new ReplayDisputeExtension(vault, escrow, availability, EMPTY_ROOT, times, 150);
+            new ReplayDisputeExtension(vault, escrow, availability, takeOverExtension, EMPTY_ROOT, times, 150);
         game = new ReplayDispute(vault, escrow, availability, extension, EMPTY_ROOT, times, 150, 8);
         vm.stopPrank();
-        ext = ReplayDisputeExtension(address(game));
+        (ext, taker) = (ReplayDisputeExtension(address(game)), ReplayDisputeTakeOver(address(game)));
         // The appeal contract takes its terms from a stand-in for the vault's price vote.
         PriceVoteTermsStandIn terms =
             new PriceVoteTermsStandIn(vault, escrow, PriceVote.Terms(1 hours, 1 hours, 2_000, 1_000));
@@ -65,7 +73,10 @@ contract ReplayDisputeMemberTest is LivenessTest {
         usdc.mint(challenger, 10 * REPLAY_BOND);
         vm.prank(challenger);
         usdc.approve(address(game), type(uint256).max);
-        _startTurn();
+        // The turn after alice's is drawn for bob, so a test can hand the key on.
+        address[] memory order = new address[](1);
+        order[0] = alice;
+        _startTurn(order, bob);
         // Alice takes the turn: her first head binds her assignment under the vault's first epoch.
         _beat();
     }
@@ -217,12 +228,79 @@ contract ReplayDisputeMemberTest is LivenessTest {
         assertEq(escrow.claimable(challenger), REPLAY_BOND);
     }
 
+    /// @notice The key has moved on to a member that stays silent, so the member the checkpoint names opens its
+    /// reserved defence with its own admin key pair, as the registry records it, and wins: nothing is struck or
+    /// slashed.
+    function test_theNamedMemberOpensItsCheckpointsReservedDefenceWithItsAdminPairAndWins() public {
+        uint256 id = _challengeAndHandTheKeyToBob();
+        _checkPq();
+        uint256 reserved = game.gameOf(id, 0);
+        address relayer = makeAddr("alice's relayer");
+        // Bob holds the key and has had half the first move's time to open the defence, and has not.
+        vm.warp(ext.challengeOf(id).openedAt + MOVE / 2);
+        (bytes memory signature, bytes memory pq) =
+            _signedByAdmin(alice, taker.takeOverDigest(reserved, address(0), relayer));
+        vm.expectEmit(address(game));
+        emit ReplayDisputeState.TakenOver(reserved, address(0), relayer);
+        taker.takeOver(reserved, relayer, signature, pq);
+        assertEq(ext.gameAt(reserved).defender, relayer, "alice's relayer defends");
+
+        ReplayDisputeState.Claim[] memory claims = new ReplayDisputeState.Claim[](ext.points(reserved).length);
+        for (uint256 i; i < claims.length; ++i) {
+            claims[i] = ReplayDisputeState.Claim(keccak256(abi.encode("root", i)), keccak256(abi.encode("prefix", i)));
+        }
+        vm.prank(relayer);
+        game.post(reserved, claims);
+        vm.warp(block.timestamp + MOVE);
+        ext.timeout(reserved);
+        assertEq(uint8(ext.challengeOf(id).status), uint8(ReplayDisputeState.Status.Lost), "the challenger missed");
+        assertTrue(store.hasCheckpointAt(SEQ), "nothing struck");
+        assertEq(staking.lockedBond(alice), MIN_BOND, "nothing slashed");
+    }
+
+    /// @notice The member that holds the key next opens the defence and then stops. Once the defence's move has
+    /// waited half its time, the member the checkpoint identifies takes the defence over with its admin pair.
+    function test_theNamedMemberTakesOverAStalledDefenceWithItsAdminPair() public {
+        uint256 id = _challengeAndHandTheKeyToBob();
+        uint256 reserved = game.gameOf(id, 0);
+        address bobs = makeAddr("bob's relayer");
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_signerKey(), game.reservedDigest(id, bobs));
+        vm.prank(bobs);
+        game.defendReserved(id, abi.encodePacked(r, s, v), "");
+        _checkPq();
+        vm.warp(ext.gameAt(reserved).due - MOVE / 2);
+        address alices = makeAddr("alice's relayer");
+        (bytes memory signature, bytes memory pq) = _signedByAdmin(alice, taker.takeOverDigest(reserved, bobs, alices));
+        taker.takeOver(reserved, alices, signature, pq);
+        assertEq(ext.gameAt(reserved).defender, alices, "alice's relayer defends");
+    }
+
+    /// @notice The admin pair of a member the checkpoint does not name opens nothing, and neither does the named
+    /// member's admin address with another member's ML-DSA-65 half.
+    function test_anAdminPairOfAMemberTheCheckpointDoesNotNameIsRefused() public {
+        uint256 reserved = game.gameOf(_challenge(), 0);
+        _checkPq();
+        bytes32 digest = taker.takeOverDigest(reserved, address(0), bob);
+        (bytes memory signature, bytes memory pq) = _signedByAdmin(bob, digest);
+        vm.expectRevert(ReplayDisputeState.NotAuthorized.selector);
+        taker.takeOver(reserved, bob, signature, pq);
+        (signature,) = _signedByAdmin(alice, digest);
+        vm.expectRevert(ReplayDisputeState.NotAuthorized.selector);
+        taker.takeOver(reserved, bob, signature, pq);
+    }
+
     // ── Helpers ──
+
+    /// @dev Returns both halves of `candidate`'s admin key pair's signature over `digest`.
+    function _signedByAdmin(address candidate, bytes32 digest) internal pure returns (bytes memory, bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(_adminKey(candidate), digest);
+        return (abi.encodePacked(r, s, v), pqSign(_pqKeyId(vm.addr(_adminKey(candidate))), digest));
+    }
 
     function _moreDisputes() internal override returns (address[] memory more) {
         more = new address[](2);
-        // The game, which its deployer deploys after the extension.
-        more[0] = vm.computeCreateAddress(gameDeployer, vm.getNonce(gameDeployer) + 1);
+        // The game, which its deployer deploys after the take-over extension and the extension.
+        more[0] = vm.computeCreateAddress(gameDeployer, vm.getNonce(gameDeployer) + 2);
         more[1] = vm.computeCreateAddress(appealDeployer, vm.getNonce(appealDeployer));
     }
 
@@ -234,6 +312,19 @@ contract ReplayDisputeMemberTest is LivenessTest {
     /// challenges it with another root.
     function _challenge() internal returns (uint256 id) {
         return _challengeFrom(challenger);
+    }
+
+    /// @dev Challenges alice's checkpoint `SEQ` near the end of her turn, then hands the key to bob: the next turn, drawn
+    /// for him, starts, and his first head binds his assignment. The checkpoint still identifies alice.
+    function _challengeAndHandTheKeyToBob() internal returns (uint256 id) {
+        vm.warp(schedule.boundary(turn + 1) - 10 minutes);
+        id = _challenge();
+        _draw(turn + 1);
+        vm.warp(schedule.boundary(turn + 1));
+        _beat();
+        (, OperatorSchedule.Turn memory current) = schedule.turnAt(uint64(block.timestamp));
+        assertEq(current.candidate, bob, "bob holds the turn");
+        assertEq(schedule.turnOf(store.checkpointAt(SEQ).turn).candidate, alice, "the checkpoint identifies alice");
     }
 
     /// @dev Posts checkpoint `SEQ` under the turn's member and challenges it from `from`, claiming another root.

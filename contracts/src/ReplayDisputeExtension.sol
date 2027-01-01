@@ -9,39 +9,68 @@ import {Availability} from "./Availability.sol";
 import {BondEscrow} from "./BondEscrow.sol";
 import {BondHolds} from "./BondHolds.sol";
 import {ReplayDisputeState} from "./ReplayDisputeState.sol";
+import {ReplayDisputeTakeOver} from "./ReplayDisputeTakeOver.sol";
 import {Vault} from "./Vault.sol";
 
 /// @title ReplayDisputeExtension
 /// @notice `ReplayDispute`'s rarer calls: a publication's request and its resumption, the timeouts and settlements that
 /// end games and challenges, payments out, the horizon's raising and the reads. `ReplayDispute` delegates every call it
-/// does not know here, so each runs over its storage and its address; see `ReplayDispute` for the rules.
-/// @dev Deployed before `ReplayDispute`, which takes it and refuses one of other terms. The functions marked
-/// `delegated` revert `NotDelegated` when called on the extension's own address. Its public getters and `holdOf` read
-/// the extension's own storage, which holds no challenge, game or hold. `releaseHold` reverts there, because no hold
-/// exists.
+/// does not know here, so each runs over its storage and its address; see `ReplayDispute` for the rules. This contract
+/// in turn delegates every call it does not know to `takeOverExtension`, the take-over extension, which hands a
+/// reserved defence on.
+/// @dev The take-over extension is deployed first, then this contract, then `ReplayDispute`. This contract rejects a
+/// take-over extension deployed with other terms than its own, and the game rejects an extension deployed with other
+/// terms than the game's. The functions marked `delegated` and the fallback revert `NotDelegated` when called on the
+/// extension's own address. Its public getters and `holdOf` read the extension's own
+/// storage, which holds no challenge, game or hold. `releaseHold` reverts there, because no hold exists.
 contract ReplayDisputeExtension is ReplayDisputeState, BondHolds {
     using SafeERC20 for IERC20;
 
     /// @dev This contract's own address, which a delegated call never runs as.
     address private immutable self;
+    /// @notice The contract this one delegates the calls it does not know to, deployed before it with the same terms.
+    ReplayDisputeTakeOver public immutable takeOverExtension;
 
-    error NotDelegated();
-
+    /// @param takeOverExtension_ The take-over extension, deployed with the same vault, escrow, Availability, genesis
+    /// root, times and list weight.
+    /// @dev Reverts `WrongExtension` for a take-over extension deployed with other terms.
     constructor(
         Vault vault_,
         BondEscrow escrow_,
         Availability availability_,
+        ReplayDisputeTakeOver takeOverExtension_,
         bytes32 genesisRoot_,
         uint64[3] memory times,
         uint64 maxListWeight_
     ) ReplayDisputeState(vault_, escrow_, availability_, genesisRoot_, times, maxListWeight_) {
+        if (
+            takeOverExtension_.vault() != vault_ || takeOverExtension_.escrow() != escrow_
+                || takeOverExtension_.availability() != availability_
+                || takeOverExtension_.genesisRoot() != genesisRoot_ || takeOverExtension_.moveTime() != times[0]
+                || takeOverExtension_.proofWindow() != times[1] || takeOverExtension_.sessionTime() != times[2]
+                || takeOverExtension_.maxListWeight() != maxListWeight_
+        ) revert WrongExtension();
         self = address(this);
+        takeOverExtension = takeOverExtension_;
     }
 
     /// @dev Refuses a call made to this contract as itself, not delegated by `ReplayDispute`.
     modifier delegated() {
         if (address(this) == self) revert NotDelegated();
         _;
+    }
+
+    /// @notice Runs every call that neither the game nor this contract knows in `takeOverExtension`, over the game's
+    /// storage. The game's caller stays `msg.sender`.
+    fallback() external delegated {
+        address target = address(takeOverExtension);
+        assembly ("memory-safe") {
+            calldatacopy(0, 0, calldatasize())
+            let ok := delegatecall(gas(), target, 0, calldatasize(), 0, 0)
+            returndatacopy(0, 0, returndatasize())
+            if iszero(ok) { revert(0, returndatasize()) }
+            return(0, returndatasize())
+        }
     }
 
     /// @notice A side of `game` asks, once, for the disputed command to be published, from the defender's I to the end
@@ -83,7 +112,8 @@ contract ReplayDisputeExtension is ReplayDisputeState, BondHolds {
     /// resume from when it was answered with the time they had left. One that contradicts I, or none by the deadline,
     /// returns the deposit and loses the game for the defender, who posted the I; the request strikes nothing, as its
     /// prefixes are only the ones this defence posted. Once the vault no longer holds the checkpoint as challenged, the
-    /// challenge closes instead, with every bond and the deposit returned.
+    /// challenge closes instead, with every bond and the deposit returned. A move whose defence changed hands before
+    /// the request keeps that hand-over as its one (`takenOverAt`).
     /// @dev Reverts `NotRequested` unless the game waits on a publication, and `PublicationPending` while it is open
     /// before its deadline.
     function resume(uint256 game) external delegated {
@@ -119,8 +149,11 @@ contract ReplayDisputeExtension is ReplayDisputeState, BondHolds {
             claimable[command.publisher] += gas;
         }
         claimable[requester] += deposit - gas;
-        g.due = command.doneAt + g.remaining;
-        emit Resumed(game, g.due);
+        uint64 due = command.doneAt + g.remaining;
+        // The move goes on, so a defence it handed on stays handed on.
+        if (takenOverAt[game] == g.due) takenOverAt[game] = due;
+        g.due = due;
+        emit Resumed(game, due);
     }
 
     /// @notice Ends `game` past its due time: a missed move loses for the side whose move it was, and proving past its

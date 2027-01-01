@@ -6,13 +6,13 @@ use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::bail;
 
-use super::{Defender, reserved_digest};
+use super::{Defender, reserved_digest, take_over_digest};
 use crate::checkpoints::store::checkpointAtCall;
 use crate::dispute::alerts::LOST_REACH;
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
     ChallengeState, GameHead, GameTail, OPEN, challengeCountCall, challengeOfCall, checkpointSignerCall, gameAtCall,
-    reservedDigestCall, signerAtEpochCall, signerEpochCall, stage,
+    reservedDigestCall, signerAtEpochCall, signerEpochCall, stage, takeOverDigestCall, takenOverAtCall,
 };
 use crate::dispute::play::Deployment;
 use crate::standby_key::chain::{AgreedBlock, StandbyChain};
@@ -63,6 +63,14 @@ struct Game {
     struck: bool,
     /// When each challenge opened, by id, where not at 1,000.
     opened: std::collections::BTreeMap<u64, u64>,
+    /// The due time of the move in which the reserved game 4 last changed hands.
+    taken_over_at: u64,
+    /// Whether a take-over the relayer submits finds the holder's move landed first, which the game then refuses.
+    holder_moves_first: bool,
+    /// Whether a take-over the relayer submits lands only once the move's time has run out, which the game then refuses.
+    takes_over_late: bool,
+    /// Whether a take-over that lands late finds the game timed out against the defence.
+    ends_lost: bool,
 }
 
 /// The game every reader reads.
@@ -161,6 +169,13 @@ impl AgreedBlock for Block<'_> {
                 let id = u64::try_from(read.id)?;
                 game.digest.unwrap_or_else(|| reserved_digest(&DEPLOYMENT, id, read.defender)).abi_encode()
             }
+            takeOverDigestCall::SELECTOR => {
+                let read = takeOverDigestCall::abi_decode(&data)?;
+                let (at, last) = (u64::try_from(read.game)?, game.taken_over_at);
+                let digest = take_over_digest(&DEPLOYMENT, at, (read.from, read.to), last);
+                game.digest.unwrap_or(digest).abi_encode()
+            }
+            takenOverAtCall::SELECTOR => game.taken_over_at.abi_encode(),
             selector => bail!("an unexpected read {selector:?}"),
         };
         Ok(out.into())
@@ -213,6 +228,10 @@ fn defender_reading(
         current: (2, signer),
         struck,
         opened: Default::default(),
+        taken_over_at: 0,
+        holder_moves_first: false,
+        takes_over_late: false,
+        ends_lost: false,
     };
     let chain = Arc::new(Chain(Mutex::new(game)));
     let relayer = Relayer::new(&chain, refusing);
@@ -254,12 +273,16 @@ async fn a_reserved_defence_refused_is_tried_again_and_alerted_until_it_opens() 
     assert_eq!(chain.0.lock().unwrap().head.defender, RELAYER);
 }
 
+/// A challenge of another signer's checkpoint is watched while it is open, so a run that takes that key later finds
+/// it, but the node opens nothing for it and pages nothing.
 #[tokio::test]
 async fn a_challenge_of_another_signers_checkpoint_is_not_defended() {
     let (mut defender, chain, _key) = defender(0, false);
     chain.0.lock().unwrap().signer = Address::repeat_byte(0x77);
     poll(&mut defender).await;
-    assert!(defender.watched.open.is_empty());
+    assert_eq!(defender.watched.open.get(&1), Some(&None), "watched, not defended");
+    assert!(defender.shared.sends.sends.openings.lock().unwrap().is_empty(), "nothing opened");
+    assert!(defender.watched.alerted.is_empty(), "nothing paged");
     assert_eq!(defender.cursor.last_read(), 1);
 }
 
@@ -271,7 +294,7 @@ async fn a_challenge_a_reorganisation_replaced_is_read_again_until_settled() {
     let ours = chain.0.lock().unwrap().signer;
     chain.0.lock().unwrap().signer = Address::repeat_byte(0x77);
     poll(&mut defender).await;
-    assert!(defender.watched.open.is_empty(), "another signer's");
+    assert_eq!(chain.0.lock().unwrap().head.defender, Address::ZERO, "another signer's, not defended");
     chain.0.lock().unwrap().signer = ours;
     poll(&mut defender).await;
     assert_eq!(chain.0.lock().unwrap().head.defender, RELAYER, "the replaced challenge is defended");
@@ -292,7 +315,8 @@ async fn a_run_that_takes_the_key_opens_a_final_challenges_reserved_defence() {
     let held = key.send_replace(None);
     chain.0.lock().unwrap().final_count = 1;
     poll(&mut defender).await;
-    assert!(defender.watched.open.is_empty(), "nothing to do while following");
+    assert_eq!(defender.watched.open.get(&1), Some(&None), "watched while following");
+    assert_eq!(chain.0.lock().unwrap().head.defender, Address::ZERO, "nothing opened while following");
     key.send_replace(held);
     poll(&mut defender).await;
     assert_eq!(chain.0.lock().unwrap().head.defender, RELAYER, "the reserved defence opened");
@@ -460,4 +484,5 @@ fn lose(chain: &Chain) {
 
 mod plays;
 mod relayer;
+mod take_over;
 use relayer::Relayer;

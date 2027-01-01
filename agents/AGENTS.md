@@ -1421,7 +1421,8 @@ an index: load only the rule whose hint matches the current action.
   verified frame, however it ends, though not one held open on bare heads (`liveness/link/frames.rs`), and a client's
   file of answers and frames (`[prove.client]`, `watch/client.rs`: read as bytes, 16 lines that parse, 1,024 in
   all and 4 MiB a poll, how far kept in `client.json`, never past an answer not yet written nor a line memory
-  alone holds, which a restart reads again), each line kept only once the halves it carries verify under the
+  alone holds, which a restart reads again),
+  each line kept only once the halves it carries verify under the
   vault's signer of its epoch (`prove/v2.rs`), a line naming what is held, or older than every answer held once
   they are full, not checked, a line naming the copy's link, or at a seq past its tip, held in memory as the
   stream's frames are, judged again each poll as the copy advances and written once another history meets it at
@@ -1513,6 +1514,9 @@ an index: load only the rule whose hint matches the current action.
   `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its dev scenario is
   `scripts/dev-watch-quotes.sh`. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
   in `sequencer/recovery_scale/watch_bench.rs`.
+  With `[prove.client.listen]`, the watcher also accepts a client's v2 answer or frame on `POST /v1/evidence` over
+  HTTPS (`watch/submit/`). The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
+  gives the route's limits.
   `engine vote` (`vote/`, #1696) is a staker's voter in `PriceVote`'s challenges, a process of its own on the watcher's
   config (`[vote]`, which both processes check at load and only it acts on) and outside the enclave: at one agreed
   block a poll (`vote/chain.rs`, `custody/watch_reader/vote.rs`) it decides each open challenge from the watcher's
@@ -1579,16 +1583,16 @@ an index: load only the rule whose hint matches the current action.
   (`reserved_digest`), which the game's `reservedDigest` must match, from a relayer of its own for gas alone, the
   reserved defence posting no bond,
   the slot read at every poll and opened again once a read at or past its landing block shows it empty, tried again
-  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing; every
-  defence its relayer holds played from its log whoever holds the turn, so one whose opener stops past a move's time
-  loses, which no other holder can take over until #2238, and an earlier turn's checkpoint's reserved defence opened
-  only by the member holding the key now while a strike slashes the member the checkpoint names, which #2238 also
-  closes (the named member opening or taking over its own checkpoints' with its registry admin key pair); each game's
-  play, each reserved defence's opening (which plays the game once it opens) and the settling pass a task of its own,
-  which a poll starts and never waits for, with a reader of its own, at most `PLAYS_AT_ONCE`, openings first
-  (`defend/plays.rs`, `Did`), the relayer's sends (`defend/sends.rs`). The state store, `States` in
-  `dispute/states.rs`, stores the engine states that moves replay from. A `Follower` fills it as it follows the log, and
-  so do the replays. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
+  at each poll under Critical `replay_defence_failed`, another holder of the key's relayer in it paging nothing. The
+  node takes a stalled defence over, computing the holder's move first (`defend/stall.rs`, `defend/plays.rs`'s
+  `take_over`, `defend/plays/computed.rs`, `defend/digests.rs`), and watches every open challenge until it ends. It
+  plays every defence its relayer holds from its log, whoever holds the turn. `engine admin sign-take-over`
+  (`admin/take_over.rs`) signs a member's own hand-over. Each game's play, each reserved defence's opening (which plays
+  the game once it opens) and the settling pass are each a task of its own, which a poll starts and never waits for,
+  with a reader of its own, at most `PLAYS_AT_ONCE`, openings first (`defend/plays.rs`, `Did`), the relayer's sends
+  (`defend/sends.rs`). The state store, `States` in `dispute/states.rs`, stores the engine states that moves replay
+  from. A `Follower` fills it as it follows the log, and so do the replays. `LogClaims::copy` copies an engine through
+  its encoding for a step that needs two.
   `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);
@@ -1768,7 +1772,9 @@ an index: load only the rule whose hint matches the current action.
   naming the posting its caller judged and refused `PostingChanged` once the store holds another at the seq; up to four
   defences, the reserved one authorized by both halves of the signer pair of the checkpoint's epoch (`signerAtEpoch`,
   `signerPqAtEpoch`), or for an ended epoch's checkpoint of the signer in force (`checkpointSigner`, not retired),
-  over `reservedDigest`, and three open within the first move's time (#2172),
+  over `reservedDigest`, and three open within the first move's time (#2172). `takeOver` in
+  `src/ReplayDisputeTakeOver.sol` hands a stalled reserved defence to another defender, or opens an empty one for it.
+  Its rules are in the function's NatSpec (`test/ReplayDisputeTakeOver.t.sol`, `test/ReplayDisputeMember.t.sol`). The game has
   `defend(id, seq, epoch, postedAt, maxBond)` refused `NotTheChallenge` unless challenge `id` holds that posting, each open one
   bonded with the replay bond held by the game and the reserved one with none, the named member's self-bond behind it,
   so its key holder pays only gas for any number of concurrent challenges; per defence a 16-way dissection over the
@@ -1795,10 +1801,13 @@ an index: load only the rule whose hint matches the current action.
   multiplier), a game that ends, or a publication that resumes one, once the checkpoint no longer stands as challenged
   closing the challenge with every bond and deposit returned. It settles logs from `V116` on, which it
   does not check on chain; the launch log starts at the latest version. Its rarer calls
-  run in `src/ReplayDisputeExtension.sol`, deployed first and delegated to over the storage `src/ReplayDisputeState.sol`
-  gives both, for EIP-170 (`test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`, `ReplayInit.t.sol`,
-  `ReplayDisputePromotion.t.sol`, a pausing strike's promotion at the member limit within `PROMOTION_GAS`, the
-  stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`). `Availability.requestCommand`, for
+  run in `src/ReplayDisputeExtension.sol`. The calls the extension does not know run in `src/ReplayDisputeTakeOver.sol`.
+  Each is deployed before the contract that delegates to it, and all three share the storage layout of
+  `src/ReplayDisputeState.sol`. The split keeps each contract within EIP-170, which
+  `test_theGameAndEveryContractItRunsFitEip170` checks. Tests: `test/ReplayDispute.t.sol`, `ReplayDisputeInvariant.t.sol`,
+  `ReplayInit.t.sol` and `ReplayDisputePromotion.t.sol` (a pausing strike's promotion at the member limit within
+  `PROMOTION_GAS`), with the stand-ins `test/mocks/StepVerifierStandIn.sol` and `ReleaseProgramsStandIn.sol`.
+  `Availability.requestCommand`, for
   a dispute contract holding the checkpoint, and `publishCommand` publish one command in 64 KiB chunks and record
   whether its entry matches the request's I (`answered`, read at once by a later request of the same posting: the subject names the checkpoint's seq, epoch,
   `postedAt` and points), an entry whose framing fails
@@ -2963,7 +2972,7 @@ an index: load only the rule whose hint matches the current action.
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
   the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
-  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the release's
+  scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the documentation site's build, page check and prose check (`docs-site`, area `docs_site`, a fast job), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
   workflow with pinned actionlint 1.7.12 and the runner's shellcheck, with `scripts/release-test.sh`
   (`release-checks`), both in the `release` area, the browser verifier
@@ -2989,7 +2998,7 @@ an index: load only the rule whose hint matches the current action.
   need together.
   A draft PR runs only the fast jobs that its areas select. The fast jobs are `fmt`, `file-loc`, `clippy`,
   `test-core`, `test-rest`, `test-production`, `reference-examples`, `reference-logs`, `reference-logs-frozen`,
-  `cargo-deny`, `contracts`, `prose`, `papers` and the script tests (`release-checks`, `review-delta`,
+  `cargo-deny`, `contracts`, `prose`, `papers`, `docs-site` and the script tests (`release-checks`, `review-delta`,
   `merge-approval`, `ci-changes` and `snp-host`). The long jobs skip on a draft. They are every `dev-*` scenario, `engine-build`,
   `image`, `guest`, `wasm-verifier` and `release-dry-run`. The `if` of each long job requires the `changes` job's
   `draft` output not to be true. A PR also starts a run when it is marked ready, on the `ready_for_review` event,
@@ -3068,7 +3077,7 @@ an index: load only the rule whose hint matches the current action.
   failing on main", or comments on the open one, naming the run, its commit and the failed jobs; its
   body lists the likely causes of a failure: a timing guard or race, a timeout, a cancelled run, or a path its area misses.
   Actions are pinned by commit SHA, and the contract jobs install Foundry through `.github/actions/install-foundry`:
-  v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. `ci-passed` is the one CI check branch rules require: it passes
+  v1.8.3's release archive, pinned by SHA-256 and downloaded under `image/retry`. `cargo-deny` runs from its 0.19.8 release binary, pinned by SHA-256 and downloaded under `image/retry` the same way, with no container. The jobs that build or run images (`image`, the release's builds) call `.github/actions/docker-mirror`, which logs the runner out of the Docker Hub credentials its image carries, which Docker Hub refuses, and sets the daemon's `registry-mirrors` to `mirror.gcr.io`: a base is pulled from the mirror first, and anonymously from Docker Hub when the mirror lacks it, and the bases, pinned by digest, are the same bytes from either. The jobs that compile engine-node's library tests call `.github/actions/node-test-swap`, which grows the runner's compressed-memory swap (zram) from 3 to 12 GiB. Rustc takes about 15 to 17 GiB to check those tests, and a runner has about 14.4 GiB free. `ci-passed` is the one CI check branch rules require: it passes
   only when every other job succeeded or was skipped because its area did not change. On a draft PR, it also
   accepts a skipped long job, and the list `$long` in its step holds the long jobs. Each new job must be added to
   `ci-passed`'s `needs` and to the map `$area` in `ci-passed`'s step. Every path that a new job reads must be added
@@ -3143,6 +3152,18 @@ an index: load only the rule whose hint matches the current action.
   to run a watcher. It says what a watcher does and costs, and how its rewards are paid. It shows how to check the
   watcher image a release publishes, write the short config and start the watcher with one command. Keep it in step
   with `image/watcher/Dockerfile`, `crates/node/src/watch/short.rs` and the figures in the watcher runbook.
+  `guest/image/Dockerfile`, `scripts/build-prover-image.sh` and `engine-guest prove`.
+- **site/** — the documentation site for traders and integrators, built with Astro and Starlight. Its pages are
+  Markdown under `src/content/docs/` in three sections: Introduction, How it works (for traders) and How it is
+  built. A topic page runs 200 to 500 words on one topic and links `docs/` for depth. Where a page, `docs/` and the
+  code disagree, the code wins. A pull request that changes a rule or a figure also changes the site pages that
+  state it. The pages name price sources only through the generated price sources table. `scripts/generate.mjs` writes
+  the launch values page, including its price sources table, from `config/production-genesis.toml` on every
+  build. The other pages state their figures in prose and tables, so a reviewer checks them against the genesis and the code.
+  `scripts/check.mjs` holds each page to a title, a description and its word range. A page starts with front
+  matter, so it cannot carry the prose check's marker. CI's `docs-site` job therefore passes each page's path to
+  `scripts/check-prose.py`. The pages follow the readme-writing skill. The dependencies are pinned in
+  `package-lock.json`, and the Node version is pinned in `.node-version`. Nothing deploys the site.
 - **SECURITY.md** — the security policy: the private reporting channels, response times,
   containment, coordinated disclosure, safe harbour, the scope table, the findings that matter
   most, the operator-key rule, out of scope, what counts as a new finding, supported versions and
@@ -3164,6 +3185,10 @@ Run from the repo root:
 - File line cap: `./scripts/check-file-loc.sh` checks each opted-in package's Rust files against the cap on code
   lines. It needs bash, coreutils, find, xargs and awk. Its test, `./scripts/check-file-loc-test.sh`, runs the
   script in a scratch copy of the layout. The test also needs sed.
+- Documentation site, from `site/` with the Node version in `.node-version`: run `npm ci` once. Run `npm run dev` to
+  read the pages locally. Run `npm run build` to write the launch values page and build into `dist/`. Run
+  `npm run check` for the page check and `npm test` to test it. CI's `docs-site` job runs the tests, the build and
+  the check, then the prose check on every page. It builds a second time and requires the two builds to match.
 - Prose check: `python3 -I scripts/check-prose.py [page ...]` (the marked pages, or those named), and its test
   `scripts/check-prose-test.sh` (needs Python 3 and git)
 - Reference logs: `cargo test -p engine-core --test reference_logs` replays them, and
@@ -3668,6 +3693,10 @@ Run from the repo root:
   authorizationNonce(<admin key>)>`, offline, printing the digest for the configuration's registry and chain, the
   ML-DSA-65 public key and both signatures that `register` takes (`admin/registration.rs`,
   `ops/runbooks/operator-candidate.md`)
+- Sign a member's hand-over of a reserved defence to its relayer: `cargo run -p engine-node -- admin --config <config>
+  --ledger --pq-key-file <file> sign-take-over --game <game> --from <defender> --to <relayer> --last-hand-over <n>`.
+  It runs offline with both halves of the member's admin key pair. `ops/runbooks/deploy-and-rollback.md` gives the
+  values to read first.
 - Production secrets dev scenario: `./scripts/dev-production-secrets.sh` (the vault scenario's
   requirements; obviously fake values, private temporary data, and its own free ports)
 - Operator election dev scenario: `./scripts/dev-operator-election.sh` (starts Anvil, deploys the
