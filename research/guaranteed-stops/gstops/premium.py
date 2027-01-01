@@ -26,9 +26,13 @@ shows what each share would charge. The earnings releases of the shares are repo
 
 The module loads the premium for tail error. The loaded shortfall part is the 90th percentile of
 `E[shortfall | trigger]` over 400 resamples of the weeks. The bootstrap prices the sampling error of the sample's
-gaps. The shortfall part is also multiplied by the tail ratio of the long daily history (`gaps.tail_ratio`,
-never below 1). `stages.load` applies the ratio, because the hourly window covers a market for only two years.
-The ratio prices the chance that the sample's years are quieter or noisier than the long history.
+gaps.
+
+The shortfall part of each curve that the hourly window supplies is also multiplied by the tail ratio of the long
+daily history (`gaps.tail_ratio`, never below 1). `stages.loaded_curves` applies the ratio, because the window
+covers a market for only two years. The ratio prices the chance that the sample's years are quieter or noisier
+than the long history. The pooled gap-timed and earnings curves of the shares come from the daily history since
+2016, so `stages.loaded_curves` does not multiply them.
 
 This module does not simulate stops or fit the slope. `sim.py` and `stops.py` simulate stops, and `slope.py`
 fits the slope.
@@ -102,7 +106,7 @@ def mixture(cost_a, p_a, cost_g, p_g, selection: float) -> np.ndarray:
 
 
 def minimum_distance(curve_bps: np.ndarray, share: float = SHARE_OF_DISTANCE, floor: float = 0.0) -> int | None:
-    """Returns the index of the smallest distance that is at least `floor` and whose premium is within `share` of it.
+    """Returns the index of the smallest distance that is at least `floor` and whose premium is at most `share` times the distance.
 
     Returns `None` when no distance that the data prices meets both conditions. The argument `floor` is a
     fraction of the entry price.

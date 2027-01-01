@@ -6,7 +6,7 @@ dividend as cash and re-base a split.
 
 The grid has the same bar shape as the cap study's grid, with one step for each calendar day from `DAY0`.
 `gstops.sim` therefore reads it in the same way as it reads the hourly bars. Each step holds four log returns in
-millionths: the gap, and the high, low and close, each against the open. A day with no session holds `CLOSED`.
+millionths. They are the gap, and the high, low and close, each against the open. A day with no session holds `CLOSED`.
 
 The gap of an earnings release is the gap of the first session that opens after EDGAR accepted the issuer's Form
 8-K that carries Item 2.02. A session opens at 9:30 New York time. A release before 9:30 gaps into the session of

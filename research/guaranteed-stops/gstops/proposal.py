@@ -37,7 +37,7 @@ HEADER = """# PROPOSAL for the owner (#636). Nothing here is decided, and nothin
 
 
 def round_up(x: float, step: float) -> float:
-    """Returns `x` rounded up to a multiple of `step`, ignoring an excess of 1e-9 steps."""
+    """Returns `x` rounded up to a multiple of `step`, A quotient within 1e-9 above a whole number of steps is not rounded up."""
     return math.ceil(x / step - 1e-9) * step
 
 

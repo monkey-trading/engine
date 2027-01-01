@@ -27,7 +27,7 @@ from gstops.common import DAILY, FUTURES, SHARES
 from gstops.tracks import Track, day_of
 
 QUANTILES = (0.5, 0.9, 0.95, 0.99, 0.995)  # The quantiles that `tail_row` reports.
-WINDOW = (date(2024, 10, 28), date(2026, 10, 12))  # The first and last day of the hourly bars' window, both included.
+WINDOW = (date(2024, 10, 28), date(2026, 10, 12))  # The first and last dates that count as inside the hourly window, both included.
 
 
 def closure_gaps(track: Track) -> dict[str, np.ndarray]:
@@ -42,7 +42,7 @@ def closure_gaps(track: Track) -> dict[str, np.ndarray]:
 
 
 def tail_row(x: np.ndarray) -> dict:
-    """Returns the count of `x`, its mean absolute value, and quantiles of its downside and upside, all in bps.
+    """Returns the count of `x`, then its mean absolute value and the quantiles of its downside and upside, in bps.
 
     The downside is `-x`, which is the side on which long stops lose. The upside is `x`. Each row also holds the
     largest value on each side. The function returns only `{"n": 0}` when `x` is empty.
@@ -131,7 +131,8 @@ def tail_ratio(dates, symbols, x, symbol: str, q: float = 0.99) -> dict:
 
     The classes are `weekend` and `day`. The tail is the `q` quantile of the absolute closure-spanning return.
     The long history uses every span. The window uses only the spans that end inside `WINDOW`. Each class also
-    holds both quantiles and both counts. A class that has no span in either sample is left out.
+    holds both quantiles and both counts. A class is left out when the long history has no span of it or the window has none. A market with no
+    closures in its own hours, such as a crypto market, therefore has the `day` class only.
     """
     col = symbols.index(symbol)
     rows = spans(dates, x, col, FUTURES.get(symbol))

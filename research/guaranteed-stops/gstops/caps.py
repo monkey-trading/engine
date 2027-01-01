@@ -11,9 +11,8 @@ in log terms by the market's long-history tail ratio.
 Across markets, the weeks are the same calendar weeks. Gaps that cluster in one week therefore add up.
 
 The caps follow the stress levels. Stress level 1 starts when a market's exposure reaches the share `u1` of its
-cap. The launch genesis sets `u1` to 80%. The house therefore already accepts, from ordinary positions at `u1`
-of a market's cap, the loss that a gap `G` of that market costs, which is `u1 x cap x G`. A book of guaranteed
-stops may use a stated share `w` of that accepted loss. Its notional cap is `w x u1 x cap x G / h`, and never
+cap. The launch genesis sets `u1` to 80%. The house therefore already accepts a loss from ordinary positions at `u1` of a market's cap. A gap `G` of
+that market costs `u1 x cap x G`. A book of guaranteed stops may use a stated share `w` of that accepted loss. Its notional cap is `w x u1 x cap x G / h`, and never
 more than the market's own cap.
 
 The total cap is the same calculation over the worst joint week of the launch market mix. The design intends that the guaranteed
@@ -27,7 +26,7 @@ import numpy as np
 from gstops.tracks import Track, day_of
 
 SHARE_OF_LEVEL_ONE = 0.25   # `w` in the module documentation: the share of stress level 1's accepted loss that guaranteed stops may use.
-BOOK_SHARE = 0.25           # The share of positions that carry a guaranteed stop, in the book that `stages.stage_caps` simulates.
+BOOK_SHARE = 0.25           # The share of positions that carry a guaranteed stop in the launch book. It is the middle of the three shares that `stages.stage_caps` simulates.
 
 
 def side_shortfall(gap_log: np.ndarray, distance: float, side: str) -> np.ndarray:
@@ -80,7 +79,7 @@ def weekly_shortfall(track: Track, d_min: float, side: str, kappa: float = 1.0) 
     """Returns, for each calendar week, the largest shortfall of a stop at `d_min` among the week's closures.
 
     The log gaps are scaled by `kappa` first. A market with no closures uses the excursion of each open step
-    from its open instead, which is the low for a long stop and the high for a short stop. Each key is an ISO
+    from its open instead. The excursion is the step's low for a long stop and its high for a short stop. Each key is an ISO
     year and week number.
     """
     _, g, days = closures(track)

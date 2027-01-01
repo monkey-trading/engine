@@ -1,4 +1,4 @@
-"""Builds the shares' daily tracks, and reads two inputs of the premium stages: spreads and tail ratios.
+"""Builds the shares' daily tracks. It also gives the premium stages two inputs, the closing spread and the tail-ratio factor `kappa`.
 
 The hourly tracks of the launch markets come from `tracks.hourly_tracks`, not from this module.
 """

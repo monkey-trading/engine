@@ -1,12 +1,12 @@
 """Fits the sloped premium `premium(d) = base + slope x (d - dmin)`, and the maximum distance that it allows.
 
 A fixed premium at the minimum distance undercharges wider stops. The proposal therefore lets the premium rise
-with the distance. It uses the form that the engine would take, in tenths of a basis point, with the slope in
+with the distance. It uses the form that the engine would take. The premium is in tenths of a basis point and the slope is in
 milli:
 
     premium_tenth(d) = base_tenth + ceil(slope_milli x (d - dmin) / 1000)
 
-Here `d` and `dmin` are in bps. For a candidate maximum distance `D`, the slope is the smallest one at which
+Here `d` and `dmin` are in bps. For a candidate maximum distance `D`, the slope is the smallest one, and at least 1 milli, at which
 every priced grid distance in the range from `dmin`, excluded, to `D`, included, meets one condition. The
 premium times `(1 + TOLERANCE)` must be at least the loaded cost per trigger.
 

@@ -11,17 +11,17 @@ as a share of the position's entry notional.
 A step can trigger a stop in three ways. The simulation checks them in this order:
 
 - **gap**: the step opens past the level. The shortfall is the distance of the open past the level.
-- **jump**: the step's range is that of a jump step, which is `tracks.JUMP_RANGES` times the market's median
-  range, and the step's low is past the level for a long stop or its high for a short stop. The move may have
-  been continuous. The simulation nevertheless takes the whole excursion of the step as one tick, so the
-  shortfall is an upper bound.
+- **jump**: the step is a jump step, and its low is past the level for a long stop or its high is past the
+  level for a short stop. A jump step has a range of at least `tracks.JUMP_RANGES` times the market's median
+  range. The move may have been continuous. The simulation nevertheless takes the whole excursion of the step
+  as one tick, so the shortfall is an upper bound.
 - **session**: the step crosses the level in an ordinary move. The index, read at its quotes, is then past the
   level by the overshoot of a random walk that is monitored at discrete times. The overshoot is
   `0.5826 sigma sqrt(dt)`, which is Siegmund's correction. Here `dt` is the 1 s that the price rules'
   `max_age_ms` allows between quotes. The sigma comes from the step's own range, scaled by the ratio that was
   measured on the crypto grids.
 
-The simulation has three kinds of entry, and the argument `mode` of `entries_for` selects one:
+The simulation has three kinds of entry. The argument `mode` of `entries_for` selects one:
 
 - `all`: every open step, held for up to `HOLD_DAYS`;
 - `gap`: the last open step before each closure of 3 hours or more, held until the reopening;
@@ -60,8 +60,8 @@ class Result:
 def sigma_steps(track: Track) -> np.ndarray:
     """Returns the Parkinson sigma, in log terms, of each open step, and NaN for a closed step.
 
-    A sigma below the median of the market's positive sigmas is raised to that median. Every step therefore has
-    a positive sigma, including a flat step.
+    A sigma below the median of the market's positive sigmas is raised to that median. Every open step therefore
+    has a positive sigma, including a flat step.
     """
     rng = np.where(track.is_open, track.high - track.low, np.nan)
     sigma = rng / np.sqrt(4 * np.log(2))
@@ -116,7 +116,7 @@ def simulate(track: Track, entries: np.ndarray, limit: np.ndarray, side: str, di
 
     The array `limit` holds the last step to which each entry is watched. When `gap_only_last` is true, a stop
     that is watched to a reopening triggers at that last step only through the gap, and not through a jump or a
-    session move.
+    session move. A stop timed to a closure ends at the reopening and can only gap there.
     """
     sign = -1.0 if side == "long" else 1.0
     d = np.asarray(distances)
