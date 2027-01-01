@@ -67,7 +67,8 @@ async fn one_wallets_burst_holds_only_its_share_of_the_screening_slots() {
     // rejection uses the nonce, so the engine rejects every other request of the sequence for its nonce. That includes
     // the two requests that the source held. Under load, the API may admit a request of the burst only after the log
     // shows that its nonce is used. In protocol version `V126` and later, the API rejects such a request before the log
-    // (`admit_logged`). The API never rejects a held request that way, because it admitted both before screening them.
+    // (`admit_logged`). The API never rejects a held request that way, because it admitted the two held requests before
+    // it screened them.
     gate.add_permits(8);
     let answers = burst.await;
     // The burst's first four orders are the wallet's own, signed with nonce 2. Its last four are signed by the session
