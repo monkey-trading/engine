@@ -7485,9 +7485,9 @@ Known limits:
   fault. So does a copy fed only by an operator that withholds its log.
 - The watcher raises only the Warning `watch_log_missing` for a copy that cannot get a posting's
   commands, or receives them too slowly. The Warning comes once the copy has waited `log_grace`, a
-  setting in the watcher's configuration that is 2 minutes by default. The Warning comes at once when
-  the copy is still short of the commands at the time by which the copy must hold them, which
-  [Holds and availability challenges](#holds-and-availability-challenges) describes.
+  setting in the watcher's configuration that is 2 minutes by default. The Warning comes at once
+  when the copy is still short of the commands at the [set time](#holds-and-availability-challenges)
+  by which the copy must hold them.
 - A watcher that is catching up slowly, as after a restart, can find an honest checkpoint short and
   challenge it. The operator then pays the gas to publish the range, and the challenger loses its
   bond.
