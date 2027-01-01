@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Runs the staking reads scenario against an isolated Anvil: forty candidates register under a cap of
-# 100 and the timelock approves thirty-five, whom stakers delegate to; the node lists them at
-# GET /v1/operators through the registry lens, read at a final block through the custody quorum, with
-# the votes the chain shows; three distribution epochs close and GET /v1/monkey/distributions lists
-# them; stakers delegate again and a later list shows the new votes; a restart keeps the epoch list.
-# The scenario verifies every signed answer and saves it, and `engine verify-response` then verifies
+# Runs the staking reads scenario against an isolated Anvil chain.
+#
+# Forty candidates register under a cap of 100, and the timelock approves thirty-five of them. Stakers delegate
+# to the approved candidates. The scenario then checks the following:
+#   - The node lists the approved candidates at `GET /v1/operators` through the registry lens. It reads them at
+#     a final block through the custody quorum, with the votes that the chain shows.
+#   - Three distribution epochs close, and `GET /v1/monkey/distributions` lists them.
+#   - Stakers delegate again, and a later list shows the new votes.
+#   - A restart keeps the epoch list.
+# The scenario verifies every signed answer and saves it. The script then runs `engine verify-response` on
 # each saved answer on its own.
-# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+#
+# It needs Anvil, Forge, Python 3, Cargo and installed Soldeer dependencies. It uses no external RPC and no
+# keys.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 answers="$(mktemp -d)"
@@ -25,9 +31,10 @@ while IFS=$'\t' read -r n challenge path; do
     --challenge "$challenge" --path "$path" --headers "$answers/$n.headers" --body "$answers/$n.body"
   count=$((count + 1))
 done < "$answers/answers"
-# Each read the scenario makes on every run must be among the saved answers, whichever route it
-# is: the operator list before, after the delegation and after the restart, the epoch list before
-# and after the restart, and the two pages. Its polls for a state to arrive save more of the lists.
+# Each read that the scenario makes on every run must be among the saved answers, on whichever route. Those
+# reads are the operator list before the delegation, after it and after the restart, the epoch list before
+# and after the restart, and the two pages. The scenario's polls for a state to arrive save more of the lists.
+# The function fails the script when a route has fewer saved answers than the count `$1`.
 need() {
   local have
   have=$(cut -f3 "$answers/answers" | grep -cxF -- "$2" || true)

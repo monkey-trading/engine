@@ -1,32 +1,38 @@
 #!/usr/bin/env bash
-# Dev scenario for signed API answers, on a node with config/dev.toml's mocks, a quiet log (no mock
-# quotes, an hourly tick) and one-second stream heartbeats:
-#   1. read the enclave's hybrid identity, its address and ML-DSA-65 key, from /v1/attestation (a
-#      mock one here; a real client verifies the attestation first);
-#   2. GET /v1/markets with a fresh challenge verifies with both signatures through
-#      `engine verify-response`, under the key the attestation names and under the same key from a
-#      file; the same body with one byte changed fails, the same response checked under another
-#      challenge fails, and with its X-Engine-Signature-PQ stripped, altered, or swapped from another
-#      response it fails;
-#   3. a signed stream from the start of the log, 20 frames, verifies with `engine verify-frames`
-#      under the attested hybrid identity, at the times they arrived, with n 0..19 and its first frame
-#      an ML-DSA chain point; the same frames with one removed fail at the gap, and checked as the
-#      answer to a request from another start fail;
-#   4. a live signed stream on the quiet log gets a verifying heartbeat, a chain point, at least every
-#      interval; the same heartbeats with their points removed after the first fail at the first that
-#      arrives more than the interval and 2 s after the oldest unconfirmed one, and with one point
-#      swapped from another heartbeat fail at that heartbeat at once;
-#   5. with `X-Engine-Version: 2`, GET /v1/markets names its history (signer epoch, turn, position, a log
-#      head at or before X-Engine-Seq and its prefix) and verifies with `--answer-version 2`, but not as a
-#      v1 answer, nor with its prefix altered, and a v1 answer fails as a v2 one;
-#   6. a v2 signed stream (`version=2`) of 20 frames, each naming its history, verifies with
-#      `--answer-version 2`, and fails as a v1 connection and with one frame's head altered.
-# Passes with `PASS: responses verify with both signatures and frames with their chain points; tampering,
-# replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail; v2 answers and
-# frames name their history and verify only as v2`.
+# Runs the dev scenario of signed API answers, on a node with the mocks of `config/dev.toml`.
 #
-# Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
-# 18280 and 19564.
+# The node has a quiet log, with no mock quotes and an hourly tick, and it sends stream heartbeats every second.
+# The scenario has six parts:
+#   1. It reads the enclave's hybrid identity, which is its address and its ML-DSA-65 key, from
+#      `/v1/attestation`. The attestation is a mock one here. A real client verifies the attestation first.
+#   2. `GET /v1/markets` with a fresh challenge verifies with both signatures through `engine verify-response`.
+#      It verifies under the key that the attestation names, and under the same key read from a file. The
+#      check fails in each of these cases:
+#      - the same body with one byte changed;
+#      - the same response checked under another challenge;
+#      - the response with its `X-Engine-Signature-PQ` header stripped, altered, or swapped from another
+#        response.
+#   3. A signed stream from the start of the log delivers 20 frames. They verify with `engine verify-frames`
+#      under the attested hybrid identity, at the times they arrived. They have `n` from 0 to 19, and the
+#      first frame is an ML-DSA chain point. The check fails in each of these cases:
+#      - the same frames with one removed, which fails at the gap;
+#      - the same frames checked as the answer to a request from another start.
+#   4. A live signed stream on the quiet log delivers a heartbeat that verifies and is a chain point, with
+#      no more than two seconds between frames. Two variants fail:
+#      - The same heartbeats with their points removed after the first fail at the first heartbeat that
+#        arrives more than the interval plus 2 s after the oldest unconfirmed frame.
+#      - The same heartbeats with one point swapped from another heartbeat fail at that heartbeat at once.
+#   5. With `X-Engine-Version: 2`, `GET /v1/markets` names its history: the signer epoch, turn, position, a log
+#      head at or before `X-Engine-Seq`, and its prefix. It verifies with `--answer-version 2`. It does not
+#      verify as a v1 answer, and it does not verify with its prefix altered. A v1 answer fails as a v2 answer.
+#   6. A v2 signed stream (`version=2`) of 20 frames names its history in each frame. It verifies with
+#      `--answer-version 2`. It fails as a v1 connection, and it fails with one frame's head altered.
+# The script passes with `PASS: responses verify with both signatures and frames with their chain points;
+# tampering, replay, gaps, a removed point and a stripped, altered or swapped ML-DSA signature fail; v2 answers
+# and frames name their history and verify only as v2`.
+#
+# It needs curl, jq and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override the
+# default ports 18280 and 19564.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -52,9 +58,9 @@ fail() {
 # 32 random bytes as 64 hex characters.
 challenge() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
-# Saves the first `$2` text messages of the stream at `$1` (path and query) to `$3`, one a line,
-# and each one's arrival in milliseconds after the upgrade to `$4`. The node's certificate is
-# self-signed, so this skips the CA check as `curl -k` does.
+# Saves the first `$2` text messages of the stream at `$1`, a path and query, to the file `$3`, one a line.
+# Saves each message's arrival to the file `$4`, in milliseconds after the upgrade. The node's certificate is
+# self-signed, so this skips the CA check in the same way as `curl -k`.
 capture() {
   python3 -I - 127.0.0.1 "$api_port" "$@" <<'PY'
 import base64, os, socket, ssl, struct, sys, time
@@ -131,14 +137,15 @@ done
 chain_id="$(awk -F' = ' '/^chain_id = / { print $2; exit }' "$work/node.toml")"
 vault="$(awk -F'"' '/^vault = / { print $2; exit }' "$work/node.toml")"
 
-# The first trusted time sample may wait max_drift for a slow Roughtime server; genesis follows it.
+# The first trusted time sample can wait up to `max_drift` for a slow Roughtime server, and genesis follows the
+# sample. The readiness deadline is `max_drift` plus 15 s.
 max_drift="$(awk -F'"' '/^max_drift = / { print $2 }' "$root/config/dev.toml")"
 [[ "$max_drift" =~ ^[0-9]+s$ ]] || fail "expected time.max_drift in whole seconds, got '$max_drift'"
 ready_within="$(( ${max_drift%s} + 15 ))"
 
-# Waits until the node signs an answer. A restarted node serves its recovered markets before its first
-# trusted time sample, and signs only once trusted time bounds the host clock, so an answer asked for
-# earlier is unsigned.
+# Waits until the node signs an answer. A restarted node serves its recovered markets before its first trusted
+# time sample. It signs only once trusted time bounds the host clock, so an answer requested earlier is
+# unsigned.
 wait_until_signed() {
   local started
   started="$(date +%s)"
@@ -167,7 +174,7 @@ signer="$(jq -r .enclave_address "$work/attestation.json")"
 [[ "$signer" =~ ^0x[0-9a-f]{40}$ ]] || fail "no enclave address in the attestation: $signer"
 jq -r .pq_public_key "$work/attestation.json" > "$work/pq-key"
 [[ "$(tr -d '\n' < "$work/pq-key" | wc -c | tr -d ' ')" == 2604 ]] || fail "no ML-DSA-65 key in the attestation"
-# Answers and frames verify under both halves of the attested identity.
+# Both halves of the attested identity, ECDSA and ML-DSA, verify every answer and frame.
 answer=(--signer "$signer" --chain-id "$chain_id" --vault "$vault")
 hybrid=("${answer[@]}" --attestation "$work/attestation.json")
 
@@ -270,7 +277,8 @@ jq -se 'all(.[]; (.msg | fromjson | .type == "heartbeat" and (.head | test("^[0-
   --arrivals "$work/beat-arrivals" --heartbeat-interval-ms 1000 > "$work/beats.verified" \
   || fail "the heartbeats did not verify"
 grep -q "confirmed through n 6$" "$work/beats.verified" || fail "unexpected verdict: $(cat "$work/beats.verified")"
-# At most the one-second interval apart, with a second for a loaded machine.
+# Heartbeats must arrive at most two seconds apart. That is the one-second interval plus a second for a loaded
+# machine.
 awk 'NR == 1 && $1 > 2000 { exit 1 } NR > 1 && $1 - last > 2000 { exit 1 } { last = $1 }' "$work/beat-arrivals" \
   || fail "a heartbeat came late: $(tr '\n' ' ' < "$work/beat-arrivals")ms after the upgrade"
 
@@ -281,7 +289,8 @@ if out="$("$engine" verify-frames "${hybrid[@]}" --challenge "$live" --path "$li
   fail "heartbeats with their points removed verified: $out"
 fi
 grep -q "no ML-DSA signature confirmed frame 1 within 3000 ms" <<< "$out" || fail "unexpected refusal: $out"
-# The refusal comes at the first heartbeat past frame 1's deadline, not before it.
+# The rejected line must be the first heartbeat that arrives after the deadline of frame 1, and not an earlier
+# one. The deadline is 3000 ms after frame 1 arrived.
 line="$(sed -n 's/^Error: line \([0-9]*\).*/\1/p' <<< "$out")"
 [[ "$line" =~ ^[0-9]+$ ]] || fail "no failing line: $out"
 awk -v line="$line" 'NR == 2 { first = $1 } NR == line - 1 && $1 - first > 3000 { exit 1 }

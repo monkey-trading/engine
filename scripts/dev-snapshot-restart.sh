@@ -1,24 +1,30 @@
 #!/usr/bin/env bash
-# Dev scenario for restarting from checkpoint snapshots, on a node with config/dev.toml's mocks, a
-# synthetic signed access source, checkpoints every 100 commands, and `[snapshots]` added, capturing
-# every checkpoint:
-#   1. run the node, take its enclave address and ML-DSA key id from the attestation line and pin the pair,
-#      and check its ML-DSA key from `/v1/attestation`;
-#   2. sequence 400 dev deposits and a withdrawal, which mock custody approves and signs, let history
-#      catch up and the snapshot writer store the newest checkpoint, stop the node, and restart it
-#      from its newest paired cache, taken after the approval;
-#   3. sequence 3,600 more (a tenfold log and history), and stop and restart again the same way;
-#   4. corrupt the newest cache and restart once more.
-# Passes when every restart recovers from a cache past the approval and replays at most one
-# checkpoint interval, the log holds one authorization of the withdrawal after every start, history
-# serves every deposit and the approval once as soon as the API answers, the dashboard record says it begins
-# after the cache (`from_genesis` false), the corrupt cache raises a
-# `snapshot_rejected` Warning and recovery uses an earlier cache, and `engine replay` verifies every
-# checkpoint the node wrote, the ones after the fallback included. Restart times are printed, not
-# gated.
+# Runs the dev scenario of restarts from checkpoint snapshots, on a node with the mocks of `config/dev.toml`.
 #
-# Needs python3, curl, and jq. API_PORT and METRICS_PORT override 18280 and 19664, and
-# ACCESS_SOURCE_PORT a free port; SCENARIO_ARTIFACTS keeps the node logs.
+# The node has a synthetic signed access source and checkpoints every 100 commands. The script adds
+# `[snapshots]` to the config so that the node captures every checkpoint. The scenario has four steps:
+#   1. Run the node. Take its enclave address and its ML-DSA key id from the attestation line, and pin the
+#      pair. Check its ML-DSA key from `/v1/attestation`.
+#   2. Sequence 400 dev deposits and a withdrawal, which mock custody approves and signs. Let the history
+#      catch up and the snapshot writer store the newest checkpoint. Stop the node, and restart it from its
+#      newest paired cache, which was taken after the approval.
+#   3. Sequence 3,600 more deposits, which makes the log and the history ten times larger. Stop the node and
+#      restart it again in the same way.
+#   4. Corrupt the newest cache, and restart once more.
+# The script passes when all of the following hold:
+#   - Each of the restarts of steps 2 and 3 recovers from a cache past the approval and replays at most one
+#     checkpoint interval.
+#   - The log holds one authorization of the withdrawal after every start.
+#   - The history serves every deposit, and the approval once, as soon as the API answers.
+#   - The dashboard record says that it begins after the cache (`from_genesis` is false).
+#   - The corrupt cache raises a `snapshot_rejected` Warning, and the recovery uses an earlier cache that is
+#     still past the approval.
+#   - `engine replay` verifies every checkpoint that the node wrote, including those written after the
+#     fallback.
+# The script prints the restart times. It does not gate on them.
+#
+# It needs python3, curl and jq. API_PORT and METRICS_PORT override the default ports 18280 and 19664.
+# ACCESS_SOURCE_PORT sets a free port for the access source, and SCENARIO_ARTIFACTS keeps the node logs.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -27,7 +33,7 @@ api_port="${API_PORT:-18280}"
 metrics_port="${METRICS_PORT:-19664}"
 export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')}"
 vault="0x0000000000000000000000000000000000000000"
-# Anvil's published account 1, whose key signs the account's declaration and withdrawal.
+# Anvil's published account 1. Its key signs the account's declaration and withdrawal.
 account="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 account_key="59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
 interval=100
@@ -114,7 +120,7 @@ wait_for_log() {
   done
   fail "$1: no '$2' within ${sample_within}s"
 }
-# The history route answers 503 until history has taken the log the node recovered.
+# The history endpoint answers 503 until the history index has taken the log that the node recovered.
 history_status() {
   curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:$api_port/v1/accounts/$account/history?limit=1" || true
 }
@@ -126,8 +132,8 @@ wait_for_history() {
   done
   fail "history never served"
 }
-# The account's history events of kind `$1`, deposits unless given, paged with the cursors the route
-# returns.
+# Prints the number of the account's history events of kind `$1`, or of deposits when `$1` is not given. It
+# pages with the cursors that the endpoint returns.
 history_events() {
   python3 - "$api_port" "$account" "${1:-deposited}" <<'PY'
 import http.client, json, ssl, sys
@@ -147,7 +153,7 @@ while True:
 print(count)
 PY
 }
-# Sequences `$1` dev deposits over one keep-alive connection.
+# Sends `$1` dev deposits to the node over one keep-alive connection. The node sequences them.
 deposit() {
   python3 - "$api_port" "$account" "$1" <<'PY'
 import http.client, json, ssl, sys
@@ -161,8 +167,9 @@ for _ in range(n):
     assert response.status == 200, body
 PY
 }
-# Signs `$2`, the unsigned body of request kind `$1`, with the account's key, at the account's next
-# nonce, which the API answers once it serves reads.
+# Prints the signed request for `$2`, the unsigned body of a request of kind `$1`. It signs with the account's
+# key, at the account's next nonce. The API answers a nonce request only once it serves reads, so the function
+# retries for at least ten seconds.
 sign() {
   local nonce="" expires_at
   for _ in $(seq 1 200); do
@@ -174,11 +181,11 @@ sign() {
   expires_at="$(python3 -c 'import time; print(int(time.time() * 1000) + 60000)')"
   SIGNER_KEY="$account_key" "$access_signer" 31337 "$vault" "$nonce" "$expires_at" "$1" "$2"
 }
-# POSTs the JSON body `$2` to route `$1` and prints the events it answers with.
+# Posts the JSON body `$2` to route `$1` and prints the events in the answer.
 post() {
   curl -sk --max-time 10 "https://127.0.0.1:$api_port$1" -H 'content-type: application/json' -d "$2"
 }
-# Records the account's eligibility declaration, which its deposits wait for.
+# Records the account's eligibility declaration. The account's deposits wait for it.
 declare_eligibility() {
   local body signed events
   body="{\"account\":\"$account\",\"class\":\"professional\"}"
@@ -186,8 +193,8 @@ declare_eligibility() {
   events="$(post /v1/eligibility "$signed")"
   jq -e 'any(.[]; .type == "eligibility_attested")' <<< "$events" > /dev/null || fail "no declaration: $events"
 }
-# Requests a withdrawal of `$1` for the account, which mock custody approves and signs after the
-# checkpoint at its seq, and prints that seq once history serves the approval.
+# Requests a withdrawal of `$1` for the account. Mock custody approves it and signs it after the checkpoint at
+# its seq. The function prints that seq once the history serves the approval.
 withdraw() {
   local body signed events seq
   body="{\"account\":\"$account\",\"amount\":\"$1\"}"
@@ -202,7 +209,8 @@ withdraw() {
   done
   fail "history never served the approval"
 }
-# The account's withdrawal authorizations the log holds, read with the node stopped.
+# Prints the number of the account's withdrawal authorizations that the log holds. The function reads the log's
+# segment files, and the scenario calls it with the node stopped.
 authorizations() {
   python3 - "$work/log" "$account" <<'PY'
 import json, pathlib, sys
@@ -216,7 +224,8 @@ for segment in sorted(log.glob("[0-9]*.jsonl")):
 print(count)
 PY
 }
-# The recovery line's `snapshot_seq` and command count, as "<snapshot_seq> <commands>".
+# Prints the `snapshot_seq` and the command count of the last recovery line in node log `$1`, as
+# "<snapshot_seq> <commands>". The seq is `none` when the line has no `snapshot_seq`.
 recovery() {
   local line
   line="$(grep 'recovered from log' "$work/$1.log" | tail -n 1)"
@@ -226,7 +235,8 @@ recovery() {
   commands="$(sed -n 's/.*commands=\([0-9]*\).*/\1/p' <<< "$line")"
   echo "${seq:-none} $commands"
 }
-# Where the dashboard record begins, as "<from_genesis> <begins_seq>", once a command has reached it.
+# Prints where the dashboard record begins, as "<from_genesis> <begins_seq>". The function retries until a
+# command has reached the record.
 dashboard_begins() {
   local begins
   for _ in $(seq 1 100); do
@@ -237,7 +247,8 @@ dashboard_begins() {
   done
   fail "the dashboard record never began"
 }
-# A recovery from a cache replays only the suffix, so the record says it does not begin at genesis.
+# A recovery from a cache replays only the log after the cache. The dashboard record must therefore say that it
+# does not begin at genesis, and it must begin after the cache seq `$1`.
 expect_suffix_begin() {
   local from_genesis begins_seq
   read -r from_genesis begins_seq <<< "$(dashboard_begins)"
@@ -245,7 +256,8 @@ expect_suffix_begin() {
   (( begins_seq > $1 )) || fail "the dashboard record begins at $begins_seq, not after cache $1"
 }
 newest_cache() { find "$work/snapshots" -maxdepth 1 -name '[0-9]*-[0-9]*.json' | sort | tail -n 1; }
-# A burst can outrun history; the scenario restarts a node whose history has caught up.
+# Waits until the history holds `$1` deposits. A burst of deposits can outrun the history index, and the
+# scenario restarts a node only once its history has caught up.
 wait_for_events() {
   for _ in $(seq 1 1200); do
     [[ "$(history_events 2>/dev/null || echo 0)" == "$1" ]] && return 0
@@ -255,15 +267,15 @@ wait_for_events() {
   fail "history never reached $1 events"
 }
 
-# The seq of the newest checkpoint snapshot node log `$1` says it stored, or 0.
+# Prints the seq of the newest checkpoint snapshot that node log `$1` says it stored, or 0 when it names none.
 stored_seq() {
   { grep -o 'checkpoint snapshot stored seq=[0-9]*' "$work/$1.log" || true; } | sed 's/.*seq=//' | sort -n | tail -n 1 | grep . || echo 0
 }
-# The writer skips a checkpoint while the previous capture is in flight, and a stop in that window
-# leaves the newest cache more than a checkpoint interval behind. Waits until the newest checkpoint
-# the log holds is the one stored, which also means no capture is in flight. A burst can leave its
-# last checkpoint skipped, and nothing captures it before a stop, so each failed wait is followed by
-# one more checkpoint interval of deposits, which the idle writer stores.
+# The snapshot writer skips a checkpoint while the previous capture is in flight. A stop in that window
+# leaves the newest cache more than one checkpoint interval behind. This function waits until the newest
+# checkpoint of the log is the one that was stored, which also means that no capture is in flight. A burst can
+# leave its last checkpoint skipped, and nothing captures it before a stop. Each failed wait is therefore
+# followed by one more checkpoint interval of deposits, which the idle writer stores.
 wait_for_stored_checkpoint() {
   local newest stored
   for _ in $(seq 1 10); do
@@ -296,8 +308,9 @@ pin="trusted_signers = [{ address = \"$enclave\", pq_key_id = \"$pq_key_id\" }]"
 sed -i.bak "s|^trusted_signers = \[\]|$pin|" "$work/node.toml"
 grep -qF "$pin" "$work/node.toml" || fail "pin not written"
 
-# Fails unless the log holds the withdrawal's one authorization and history served its approval once,
-# after start `$1`, whose node log names no approval it found unsigned.
+# Fails unless the log holds exactly one authorization of the withdrawal and the history served its approval
+# once, after start `$1`. It also fails when the node log of that start says that it found an approved
+# withdrawal unsigned.
 expect_one_authorization() {
   [[ "$(authorizations)" == 1 ]] || fail "$1: the log holds $(authorizations) authorizations of the withdrawal"
   [[ "$approvals" == 1 ]] || fail "$1: history served the approval $approvals times"

@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
-# The daily snapshots' archive, on deterministic time with isolated temporary state and a loopback stand-in for the
-# bucket behind TLS from a test CA, which checks each upload's signature:
-#   1. a node writing launch flow on a small book across four UTC midnights publishes a daily snapshot each simulated
-#      day, and its uploader puts each into the bucket as it is published and reads it back;
-#   2. the snapshots stamped more than the window before the newest leave the host, but for the newest of them, the
-#      manifest still lists them, and `GET /v1/archive/snapshots/<file>` answers 308 to the bucket's object;
-#   3. `engine replay --snapshots <the node's URL>` downloads every listed snapshot, those gone from the host from the
-#      bucket, and replays the log in ranges to what the whole log replays to;
-#   4. a member's snapshot start takes a snapshot the node no longer holds from the bucket;
-#   5. a bucket object whose bytes are altered is refused by the replay and by the member's start.
-# Then the uploader's, the archive's and the readers' tests: never removed before it is confirmed, a mismatch or a
-# damaged file kept on the host, the lag alert, and a redirect followed only to the reader's own bucket.
-# Passes with `PASS: every daily snapshot is in the bucket, and the host keeps the window's`.
+# Runs the dev scenario of the daily snapshots' archive, on deterministic time with isolated temporary state.
+#
+# A loopback stand-in for the bucket, behind TLS from a test CA, checks the signature of each upload. The first
+# test of the list runs this scenario:
+#   1. A node writes launch flow on a small book across four UTC midnights. It publishes a daily snapshot for
+#      each simulated day, and its uploader puts each snapshot into the bucket as it is published and reads
+#      it back.
+#   2. The snapshots that are more than the window of 36 hours older than the newest leave the host, except the
+#      newest of them. The manifest still lists them, and `GET /v1/archive/snapshots/<file>` answers 308 to
+#      the bucket's object.
+#   3. `engine replay --snapshots <the node's URL>` downloads every listed snapshot. It takes those gone from
+#      the host from the bucket. It replays the log in ranges to the state that the whole log replays to.
+#   4. A member's snapshot start takes a snapshot that the node no longer holds from the bucket.
+#   5. A bucket object whose bytes are altered is rejected by the replay and by the member's start.
+# The remaining tests of the list cover the uploader, the archive and the readers:
+#   - a snapshot never leaves the host before the bucket confirms it;
+#   - a mismatch or a damaged file stays on the host;
+#   - the lag alert fires;
+#   - a redirect is followed only to the reader's own bucket.
+# The script passes with `PASS: every daily snapshot is in the bucket, and the host keeps the window's`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CARGO_INCREMENTAL=0
@@ -27,6 +34,7 @@ tests=(
 for test in "${tests[@]}"; do
   output=$(cargo test -p engine-node --lib --locked "$test" -- --exact --include-ignored --nocapture 2>&1) || { echo "$output"; exit 1; }
   echo "$output"
-  # A renamed or moved test would otherwise pass by running nothing.
+  # Fails the script when the test was renamed or moved. A filter that matches no test
+  # would otherwise run nothing and pass.
   grep -q '^test result: ok. 1 passed' <<<"$output" || { echo "the dev scenario test $test did not run" >&2; exit 1; }
 done
