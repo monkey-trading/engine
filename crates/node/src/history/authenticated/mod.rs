@@ -15,7 +15,8 @@
 //! becomes the new head.
 //!
 //! This module does not decide when commands are indexed, when retired versions are collected or when a head is
-//! signed.
+//! signed. The history owner (`history::runtime`) and the node's start (`history::startup`) index commands. The
+//! history owner collects retired versions and signs heads.
 
 mod state;
 pub use state::Head;

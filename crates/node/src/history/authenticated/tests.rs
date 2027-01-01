@@ -34,8 +34,7 @@ mod stored;
 const A: AccountId = AccountId([0xa; 20]);
 const B: AccountId = AccountId([0xb; 20]);
 const NAMESPACE: [u8; 32] = [0x37; 32];
-/// The number of one account's events that fill a stage and spill into the next. Each event writes four keys, and
-/// a stage commits at `STAGED_KEYS` keys.
+/// The number of one account's events that fill a stage and spill into the next.
 const PAST_A_STAGE: usize = STAGED_KEYS / 2;
 
 /// Reopens the packed `Store` at `path` read-only. Opening it does not build a root from what is on disk. The function

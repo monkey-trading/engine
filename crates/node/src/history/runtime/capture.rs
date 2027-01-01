@@ -1,8 +1,8 @@
 //! This module completes a checkpoint capture into a paired recovery cache, and raises an alert when completing the
 //! capture fails.
 //!
-//! A capture is normally completed when the owner reaches its checkpoint. When the owner is behind its input, the
-//! capture is completed before its checkpoint instead.
+//! A capture is normally completed when the owner reaches the capture's checkpoint. When the owner is behind its
+//! input, the capture is completed before the capture's checkpoint instead.
 //!
 //! This module does not collect what a capture holds. `sequencer::snapshots` collects it at the checkpoint.
 

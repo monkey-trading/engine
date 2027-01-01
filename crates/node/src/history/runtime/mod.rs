@@ -115,7 +115,7 @@ pub(crate) struct Config {
 }
 
 /// The history owner and the task that forwards its input. The node owns the forwarder. The forwarder's blocking
-/// child, the `Actor`, owns every change to the history and every certificate while the `Actor` runs.
+/// child, the `Actor`, owns every change to the history while the `Actor` runs.
 pub(crate) struct Runtime {
     actor: Actor,
     reader: Reader,
@@ -137,8 +137,8 @@ struct Actor {
     domain: CheckpointDomain,
     key: Arc<EnclaveKey>,
     pins: Pins,
-    /// The sequencer's next capture. The sequencer hands it over before it publishes the checkpoint at which the
-    /// capture is taken.
+    /// The sequencer's next capture. The sequencer hands the capture over before it publishes the checkpoint at
+    /// which the capture is taken.
     seals: mpsc::Receiver<Box<Capture>>,
     pending: Option<Box<Capture>>,
     /// Whether a `snapshot_write_failed` episode may be open. The sealing endpoint shares this value.

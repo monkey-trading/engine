@@ -15,13 +15,8 @@ use crate::history::authenticated::overlay::Overlay;
 use crate::history::authenticated::state::{STATE_KEY, State};
 
 /// The number of keys at which a stage commits, 4,096. The value is a storage preference, not a limit on
-/// commands, payloads, accounts or expiry.
-///
-/// The value exceeds the keys that one update of the history owner's `INDEX_BATCH` commands writes at 0.6 account
-/// events a command, counting appends and expiry. The test
-/// `an_owners_update_of_three_events_in_five_commands_is_one_stage` shows that such an update is one stage. The
-/// recovery benchmark writes a log at ten times the load expected at launch, and that log has 0.57 account events a
-/// command. Each stage is a SQLite transaction, whose commit runs SQLite's own sync of the database file.
+/// commands, payloads, accounts or expiry. Each stage is a SQLite transaction, whose commit runs SQLite's own sync of
+/// the database file.
 pub(super) const STAGED_KEYS: usize = 4096;
 
 /// The value bytes at which a stage commits, 32 payload chunks, whatever its number of keys. The count includes
