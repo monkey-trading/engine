@@ -100,7 +100,10 @@ def deviation(u, level_bps, start, end, window_ms):
 
 
 def interp(table, k):
-    """Returns the value of `table` at `k`, as `numpy.interp` does: straight between points, and constant outside them."""
+    """Returns the value of `table` at `k`, as `numpy.interp` does.
+
+    The value is linear between points, and constant outside the first and last ones.
+    """
     if k <= mpf(table[0][0]) / 10**4:
         return mpf(table[0][1]) / 10**4
     if k >= mpf(table[-1][0]) / 10**4:
@@ -220,7 +223,8 @@ def main():
     spots = {"BTC": [105_000, 60_000.5, 250_000, 31_337.123456789], "ETH": [3_100, 1_800.55, 5_000.25, 640.5]}
     levels = {"BTC": [1000, 2600, 3500, 5000, 6500, 8000, 12000, 17500, 25000], "ETH": [1000, 3000, 4500, 6000, 9000, 14000, 22500, 30000]}
     quotes = []
-    # The lives run from one minute to seven days. Some are not whole seconds.
+    # The lives run from one minute to seven days, and some are not whole seconds. Each life ends at the expiry, which
+    # is the Friday time above or up to one hour after it.
     lives = [60_000, 5 * 60_000, 20 * 60_000, 45 * 60_000, HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS + 1234, 6 * HOUR_MS, 11 * HOUR_MS + 1,
              17 * HOUR_MS, 23 * HOUR_MS, 24 * HOUR_MS, 30 * HOUR_MS, 48 * HOUR_MS + 999, 72 * HOUR_MS, 4 * 24 * HOUR_MS + 5 * HOUR_MS,
              5 * 86_400_000, 6 * 86_400_000 + 7 * HOUR_MS, 7 * 86_400_000]
@@ -271,7 +275,7 @@ def main():
         daily, weekly = expiry(u, "daily"), expiry(u, "weekly")
         for spot in ladder_spots[cur]:
             for level in levels[cur]:
-                # The listing is seven days before the Friday expiry. The daily deviation covers the day after the
+                # The listing is a Friday at 08:00 UTC, seven days before the expiry. The daily deviation covers the day after the
                 # listing, and the weekly deviation covers the seven days to the expiry. Both use the same level and a
                 # settlement window of zero.
                 listing = friday - 7 * 86_400_000
