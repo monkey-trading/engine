@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# The seven-day notice on the stress parameters and a listed market's markup, from protocol V49, on a
-# dev node through `engine admin`, the signed admin route and TLS on deterministic time with isolated
-# temporary state: each change is refused with no notice and before its time, applies at it, and the
-# public log replays to the same state. `engine admin` signs with both halves of the dev operator's hybrid key, from
-# protocol V108, and a command with the ECDSA half alone, or with another ML-DSA-65 key's signature, is refused as an
-# invalid signature.
+# Runs the seven-day notice scenario, which covers protocol version `V49` and later, on a dev node.
+#
+# The notice applies to the stress parameters and to the markup of a listed market. The scenario uses `engine admin`, the
+# signed admin route and TLS. It runs on deterministic time with isolated temporary state. Each change is rejected when
+# it has no notice, and is rejected before the time of its notice. It applies at that time. The public log replays to
+# the same state.
+#
+# In protocol version `V108` and later, `engine admin` signs with both halves of the dev operator's hybrid key. A command
+# with the ECDSA half alone, or with the signature of another ML-DSA-65 key, is rejected as an invalid signature.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::admin_tests::notice::dev_scenario_stress_parameters_and_a_markup_move_only_after_a_seven_day_notice

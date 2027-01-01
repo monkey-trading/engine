@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sourced after the ordinary Anvil deposit scenario, with the trader funded and eligible.
+# This file is sourced by `scripts/dev-vault-deposits.sh` after the ordinary Anvil deposit scenario, with the trader
+# funded and eligible.
 
 step "A signed stream gives the trader's executable quotes; an order at the ask fills within its bound"
 challenge="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"

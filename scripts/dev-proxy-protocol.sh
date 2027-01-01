@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Dev scenario for the client address behind a pass-through proxy, on a node with config/dev.toml's
-# mocks, a synthetic signed access source, and `[api.proxy_protocol] trusted = ["::1/128"]`. A
-# loopback forwarder stands in for the proxy: it connects from ::1, prepends a PROXY protocol v2
-# header naming the client its port stands for, and relays the bytes without reading them. Checked
-# with curl:
-#   1. two client addresses behind the forwarder are limited separately, and a request limit spent by
-#      one leaves the other served;
-#   2. an account whose declaration comes from an address the source places in the United States is
-#      refused in the public log, then admitted from an allowed address, and its order is refused
-#      from the US address and filled from the allowed one, whatever X-Forwarded-For says;
-#   3. a connection from the forwarder that opens with a LOCAL header, as a health check does, is
-#      served as the proxy's own;
-#   4. a connection from outside the trusted range that sends a header is closed, and so is one from
-#      the forwarder that sends none.
+# Runs the scenario for the client address behind a pass-through proxy.
 #
-# The limiter's bucket refills at one request a second, the slowest the config allows, and the limit
-# is probed over one connection, so a slow runner cannot refill it between requests unnoticed.
+# The node uses the mocks of `config/dev.toml`, a synthetic signed access source, and `[api.proxy_protocol] trusted =
+# ["::1/128"]`. A loopback forwarder stands in for the proxy. It connects from `::1`, prepends a PROXY protocol v2 header
+# that names the client that its port stands for, and relays the bytes without reading them. The scenario uses curl and
+# checks the following:
 #
-# Needs python3, curl, and jq, and the public Roughtime servers config/dev.toml names. API_PORT,
-# METRICS_PORT, ACCESS_SOURCE_PORT, and FORWARDER_PORT override 18480, 19864, 18846, and 18490 (the
-# forwarder takes that port and the next six); SCENARIO_ARTIFACTS keeps the logs.
+# 1. Two client addresses behind the forwarder have separate request limits. A client that spends its limit does not
+#    affect the other client, which is still served.
+# 2. An account declares from an address that the source places in the United States. The declaration is rejected in the
+#    public log. The account then declares from an allowed address, and the declaration is admitted. An order from the US
+#    address is rejected, and an order from the allowed address fills. The `X-Forwarded-For` header has no effect on
+#    any of this.
+# 3. A connection from the forwarder that opens with a LOCAL header, as a health check does, is served as the proxy's own
+#    connection.
+# 4. A connection from outside the trusted range that sends a header is closed. So is a connection from the forwarder
+#    that sends no header.
+#
+# The limiter's bucket refills at one request a second, which is the slowest rate that the config allows. The scenario
+# probes the limit over one connection, so that a slow runner cannot refill the bucket between two requests unnoticed.
+#
+# Needs python3, curl, and jq, and the public Roughtime servers that `config/dev.toml` names. The variables `API_PORT`,
+# `METRICS_PORT`, `ACCESS_SOURCE_PORT` and `FORWARDER_PORT` override the ports 18480, 19864, 18846 and 18490. The
+# forwarder takes the port in `FORWARDER_PORT` and the next six ports. `SCENARIO_ARTIFACTS` names a directory that keeps
+# the logs.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,7 +33,7 @@ metrics_port="${METRICS_PORT:-19864}"
 source_port="${ACCESS_SOURCE_PORT:-18846}"
 fwd="${FORWARDER_PORT:-18490}"
 vault="0x0000000000000000000000000000000000000000"
-# Anvil's published account 1; the node's mock TEE accepts published keys.
+# This is Anvil's published account 1. The node's mock TEE accepts published keys.
 trader_key="59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
 trader="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 node_pid=""
@@ -51,7 +55,7 @@ step() { echo "==> $*"; }
 fail() { echo "FAIL: $*" >&2; tail -n 40 "$work"/node.log >&2 || true; exit 1; }
 trap 'fail "the command at line $LINENO failed"' ERR
 
-# The forwarder's ports, each the proxy in front of one client address.
+# The forwarder's ports. Each port is a proxy in front of one client address.
 allowed_a=$fwd; allowed_b=$((fwd + 1)); us=$((fwd + 2)); spare_a=$((fwd + 3)); spare_b=$((fwd + 4)); headerless=$((fwd + 5)); local_check=$((fwd + 6))
 allowed_a_ip="203.0.113.7"; allowed_b_ip="203.0.113.9"; us_ip="198.51.100.5"
 
@@ -104,7 +108,8 @@ SIGNATURE = b"\r\n\r\n\x00\r\nQUIT\n"
 
 
 def header(client):
-    # Version 2, command PROXY, TCP over IPv4: the client, then the proxy-side address.
+    # The header is version 2 with the command PROXY, for TCP over IPv4. It holds the client's address, and then the
+    # proxy-side address.
     addresses = socket.inet_aton(client) + socket.inet_aton("192.0.2.1")
     ports = struct.pack("!HH", random.randint(1024, 65535), 443)
     return SIGNATURE + bytes([0x21, 0x11]) + struct.pack("!H", 12) + addresses + ports
@@ -125,7 +130,7 @@ def forward(client):
     async def handle(reader, writer):
         upstream_reader, upstream_writer = await asyncio.open_connection("::1", node_port)
         if client == "local":
-            # Command LOCAL, no addresses: the proxy's own connection.
+            # The command LOCAL carries no addresses. It marks the proxy's own connection.
             upstream_writer.write(SIGNATURE + bytes([0x20, 0x00]) + struct.pack("!H", 0))
         elif client != "none":
             upstream_writer.write(header(client))
@@ -174,16 +179,16 @@ marked() { curl --max-time 5 -sk "$direct/v1/markets" | jq -r '[.[]? | select(.i
 mark_set() { [[ "$(marked)" == none ]] && echo no || echo yes; }
 wait_for mark_set "" yes
 
-# A signed request body for the trader: kind, then the unsigned body. The signing nonce and
-# expiry come from the node and the clock.
+# Prints a signed request body for the trader. The argument `$1` is the kind of the request, and `$2` is the unsigned
+# body. The nonce to sign comes from the node, and the expiry comes from the clock.
 signed() {
   local nonce expires_at
   nonce="$(curl --max-time 5 -skf "$direct/v1/accounts/$trader/nonce" | jq -er .next_nonce)"
   expires_at="$(python3 -c 'import time; print(int(time.time() * 1000) + 60000)')"
   SIGNER_KEY="$trader_key" "$access_signer" 31337 "$vault" "$nonce" "$expires_at" "$1" "$2"
 }
-# Posts `$3` to path `$2` behind forwarder port `$1`. The forwarding headers claim loopback and an
-# allowed address; only the address in the proxy's header counts.
+# Posts the body `$3` to the path `$2` through the forwarder port `$1`. The forwarding headers claim loopback and an
+# allowed address, but only the address in the proxy's header counts.
 post_via() {
   curl --max-time 10 -skf "$(via "$1")$2" -H 'content-type: application/json' \
     -H 'x-forwarded-for: 127.0.0.1' -H 'forwarded: for=203.0.113.7' -d "$3"
@@ -217,10 +222,10 @@ events="$(post_via "$allowed_b" /v1/orders "$(signed order "$order")")"
 jq -e 'any(.[]; .type == "fill")' <<< "$events" > /dev/null || fail "an order from an allowed address did not fill: $events"
 
 step "clients behind one proxy have their own request limits"
-# One client spends its burst and is refused, and its next request, a moment later, is refused too.
-# Both run in one process over one connection: a token refills each second, so a request that follows
-# the refusal by less than that must be refused, and only a measured stall of a second or more may
-# excuse a served one, which a new probe then repeats.
+# One client spends its burst and is rejected, and its next request, a moment later, is rejected too.
+# Both requests run in one process over one connection. The bucket refills one token each second. A request that
+# follows the rejection by less than a second must therefore be rejected. A stall of a second or more, which the
+# probe measures, excuses a request that is served, and the probe then runs again.
 python3 - "$spare_a" "$burst" <<'PY' || fail "a client behind the proxy was not limited as configured"
 import http.client, ssl, sys, time
 
@@ -275,7 +280,8 @@ header = (
     + socket.inet_aton("192.0.2.1")
     + struct.pack("!HH", 40000, 443)
 )
-# From 127.0.0.1, which is not the proxy: the header is not read as one, and the connection ends.
+# These connections come from 127.0.0.1, which is not the proxy. The node does not read the header as a proxy header,
+# and the connection ends.
 for payload in (header, b"PROXY TCP4 %s 192.0.2.1 40000 443\r\n" % client.encode()):
     with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
         conn.sendall(payload)
@@ -283,7 +289,7 @@ for payload in (header, b"PROXY TCP4 %s 192.0.2.1 40000 443\r\n" % client.encode
             data = conn.recv(4096)
         except ConnectionResetError:
             data = b""
-        # An alert at most, then the end of the stream; never a response.
+        # The node may raise an alert, and then the stream ends. It never sends a response.
         assert b"HTTP/" not in data, data
         conn.settimeout(5)
         try:

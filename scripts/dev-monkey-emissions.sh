@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Runs the MONKEY emissions scenario against an isolated Anvil: pro-rata allocation of fixed
-# ten-minute budgets, cancelled empty periods, a restart across a period's finalisation, the first
-# halving, claims that mint each entitlement once, a proof refused until its checkpoint's challenge
-# window has passed and claimed after two later checkpoints post, and a retired and reinstalled signer
-# ending the claims on its roots.
+# Runs the MONKEY emissions scenario against an isolated Anvil.
+#
+# The scenario checks the following:
+# - Fixed ten-minute budgets are allocated pro rata.
+# - A period with no activity is cancelled.
+# - A restart across the finalisation of a period loses nothing.
+# - The first halving takes place.
+# - Claims mint each entitlement once.
+# - A proof is rejected until the challenge window of its checkpoint has passed, and is claimed after two later
+#   checkpoints post.
+# - A signer that is retired and then reinstalled ends the claims on its roots.
+#
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

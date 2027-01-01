@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Option series (protocol V104) on a node's sequencer under config/dev.toml's genesis, which names the option
-# bounds, on deterministic time with isolated temporary state:
-#  1. the operator lists a BTC-USD call struck at the money, expiring in 30 days, through a signed admin
-#     command: it has no mark yet and is never open;
-#  2. a surface outside the bounds is refused; one inside prices the call at BTC-USD's index;
-#  3. BTC-USD rises 3%: the call's mark follows the index; a day on, at the same index, a new price leaves
-#     the call worth less, as its time value falls;
-#  4. every mark equals the option price from the index, the surface and the sequenced time, and a restart
-#     replays the log to the same marks, surface and state root.
-# Needs only Cargo.
+# Runs the option series scenario, which covers protocol version `V104` and later, on a node's sequencer.
+#
+# The scenario uses the genesis of `config/dev.toml`, which sets the option limits. It runs on deterministic time with
+# isolated temporary state, and needs only Cargo. The scenario checks the following:
+#
+# 1. The operator lists a BTC-USD call through a signed admin command. The call is struck at the money and expires in 30
+#    days. It has no mark yet, and it is never open.
+# 2. A surface outside the limits is rejected. A surface inside the limits prices the call at BTC-USD's index.
+# 3. BTC-USD rises by 3%, and the call's mark follows the index. A day later, at the same index, a new price leaves the
+#    call worth less, because its time value falls.
+# 4. Every mark equals the option price that follows from the index, the surface and the sequencer's timestamp. A restart
+#    replays the log to the same marks, surface and state root.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(
