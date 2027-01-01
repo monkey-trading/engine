@@ -217,6 +217,25 @@ async fn the_paid_budget_running_out_is_an_alert_and_one_clients_refused_wallets
     assert_eq!(logs.count("alert=\"api_paid_declaration_budget_full\""), 1);
 }
 
+#[tokio::test]
+async fn a_declared_wallet_with_a_pending_deposit_spends_no_paid_budget() {
+    // Three shared tokens and five per client, none refilling within the test.
+    let node = limited(Node::start("pre-deposit-declared-paid", true).await, 3, 5);
+    let (first, second, later) = (key(1), key(2), key(3));
+    for (n, wallet) in [&first, &second, &later].into_iter().enumerate() {
+        deposit(&node, address(wallet), &format!("0xfunding:declared{n}")).await;
+    }
+    let declare =
+        |client, wallet, nonce| send(&node, client, Method::POST, "/v1/eligibility", declaration(wallet, nonce));
+    assert_eq!(declare(1, &first, 0).await.0, StatusCode::OK);
+    assert_eq!(declare(2, &second, 0).await.0, StatusCode::OK);
+    // A repeat declaration from a wallet that has declared spends nothing from the paid budgets, though its deposit is
+    // still pending: the wallet no longer counts as paid.
+    declare(3, &first, 1).await;
+    // A wallet with a deposit that has not declared still finds the paid shared budget's last token.
+    assert_eq!(declare(4, &later, 0).await.0, StatusCode::OK);
+}
+
 // ── Helpers ──
 
 /// `node` with fresh-account budgets of `shared` tokens and `share` per client, none refilling within
