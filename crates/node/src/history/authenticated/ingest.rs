@@ -1,4 +1,10 @@
-//! Complete commands publish once after bounded, proof-verified private expiry and append stages.
+//! This module indexes commands in the authenticated index.
+//!
+//! An update indexes a batch of consecutive commands. For each command, it first expires the events older than the
+//! horizon, then appends the command's account events. All of this work runs in stages, which `staging` limits in
+//! size. The update publishes one new head only when every command in the batch has been indexed.
+//!
+//! This module does not commit the stages itself. `staging` splits the update into stages and commits each one.
 
 use anyhow::{Context, Result, ensure};
 
@@ -15,36 +21,53 @@ use crate::history::derived::{Taken, indexed};
 use crate::log::{Offset, extend_command_prefix};
 
 impl Index {
-    /// Ingests parent-authenticated same-prefix input; no pending root is exposed or sealable.
+    /// Indexes `command`. The caller has already authenticated the prefix of the log that the command extends. No
+    /// pending root is exposed to readers or can be sealed into a snapshot.
     /// Error cases:
-    /// - invalid order/retry, failed proof/stage/durability, or a writer requiring fresh generation
+    /// - as for `ingest_taken`
     #[cfg(test)]
     pub fn ingest(&mut self, command: crate::log::CommandEntry) -> Result<()> {
         self.ingest_batch(std::slice::from_ref(&command))
     }
 
-    /// `ingest_taken` for commands that derive no rows.
+    /// Indexes `commands` in the same way as `ingest_taken`, for commands that derive no rows.
     /// Error cases:
-    /// - as `ingest_taken`
+    /// - as for `ingest_taken`
     #[cfg(test)]
     pub fn ingest_batch(&mut self, commands: &[crate::log::CommandEntry]) -> Result<()> {
         self.ingest_batch_observed(commands, |_, _, _| Ok(()))
     }
 
-    /// Ingests consecutive commands as one published update, so a batch costs one synced commit, its
-    /// complete stage's, plus one unsynced commit per full private stage, instead of one per command.
-    /// Each command's derived rows are stored after its logged events. Commands the head already covers
-    /// are skipped; a retry of the head's command must match it exactly.
+    /// Indexes consecutive `commands` as one published update.
+    ///
+    /// A batch with at least one command to index costs one synced commit, made by its complete stage, and one unsynced
+    /// commit for each full private stage. A batch with none commits nothing. Without batching, each command would cost
+    /// a synced commit. Each command's derived rows are stored after its logged events.
+    ///
+    /// Each command is compared with the last command accepted before it, which is the head's last command or an
+    /// earlier command in `commands`. A command whose seq is below that command's seq is skipped. A command at the
+    /// same seq must match that command exactly, and is then skipped. On any error, the published head is unchanged.
     /// Error cases:
-    /// - invalid order/retry, failed proof/stage/durability, or a writer requiring fresh generation,
-    ///   for any command in the batch; the published head is unchanged on error
+    /// - the writer requires a fresh generation
+    /// - the storage, the proof or the check of the head's state fails
+    /// - a command's seq is more than one above the last accepted command's seq
+    /// - a command's timestamp is below the last accepted command's timestamp
+    /// - the first command of an empty index is not at seq 0
+    /// - a command at the seq of the last accepted command differs from it
+    /// - a command's timestamp is negative
+    /// - a command's identity cannot be computed (`CommandId::of`)
+    /// - staging the update fails, as for `stage_commands`
+    /// - the lease on the new root is not admitted
+    /// - the new state is invalid or unproved
     pub(crate) fn ingest_taken(&mut self, commands: &[Taken]) -> Result<()> {
         self.ingest_with(commands, &mut |_, _, _| Ok(()))
     }
 
-    /// Drives the real staged pipeline with an observation/failure seam after private commits.
+    /// Runs the staged update for `commands`. After each private commit, it calls `observe`, which lets a test
+    /// inspect the commit or inject a failure.
     /// Error cases:
-    /// - the same validation/write failures as ingest, or the private test observer
+    /// - as for `ingest_taken`
+    /// - `observe` returns a failure
     fn ingest_with(
         &mut self,
         commands: &[Taken],
@@ -63,7 +86,8 @@ impl Index {
         for taken in commands {
             let command = &taken.command;
             if last.is_some_and(|last| command.sequenced.seq < last.seq) {
-                // The parent has already authenticated the same exact prefix; expired payloads are not replay authority.
+                // The caller has already authenticated the same prefix, so the older command is skipped. The index's
+                // payloads, which may have expired, are not an authority for checking a replayed command.
                 continue;
             }
             let identity = CommandId::of(command)?;
@@ -98,16 +122,19 @@ impl Index {
                 Ok(())
             }
             Err(error) => {
-                // Even acknowledged private stages cannot be retried from the older public root.
+                // A private stage that was acknowledged still cannot be retried from the older public root. The
+                // writer therefore requires a fresh generation.
                 self.requires_rebuild = true;
                 Err(error)
             }
         }
     }
 
-    /// Observes actual private commits while the public Index remains queryable at its old head.
+    /// Indexes `command` and calls `observe` after each private commit. Readers can still query the
+    /// index at its old head while the commits run.
     /// Error cases:
-    /// - actual ingest or observer failure
+    /// - the update fails
+    /// - `observe` fails
     #[cfg(test)]
     pub(super) fn ingest_observed(
         &mut self,
@@ -117,9 +144,10 @@ impl Index {
         self.ingest_batch_observed(std::slice::from_ref(&command), observe)
     }
 
-    /// As `ingest_observed`, for one update of `commands`.
+    /// Indexes `commands` in one update, in the same way as `ingest_observed`.
     /// Error cases:
-    /// - actual ingest or observer failure
+    /// - the update fails
+    /// - `observe` fails
     #[cfg(test)]
     pub(super) fn ingest_batch_observed(
         &mut self,
@@ -132,10 +160,17 @@ impl Index {
     }
 }
 
-/// Executes unbounded logical work using finite overlays, then writes the only complete state.
-/// Each command expires and appends against the state the commands before it left.
+/// Indexes `commands` in stages of limited size, then writes the one complete state, and returns its root and
+/// state. Each command expires and appends against the state that the commands before it left.
 /// Error cases:
-/// - identity/counter representation, serialization, proof, private stage or final durability failure
+/// - the lease on the starting root is not admitted
+/// - expiring the events older than the horizon fails, as for `expire`
+/// - an event's kind has no storage tag (`event_kind`)
+/// - an identity or counter does not fit its type
+/// - writing an event's payload fails, as for `write_event`
+/// - appending an event's header fails, as for `append`
+/// - the new queue ordinal is already occupied
+/// - the storage, a proof, a private stage or the final sync fails
 fn stage_commands(
     index: &Index,
     commands: &[(&Taken, CommandId)],
@@ -176,10 +211,17 @@ fn stage_commands(
     stage.finish()
 }
 
-/// Proves queue identity and both dense references before trusting one expiry decision, and returns the
-/// item and its event's header, which both lists hold at the item's ranks.
+/// Returns the queue item at `ordinal` and its event's header. Both lists hold that header at the item's ranks.
+/// The item and both list references are read through the overlay and checked before expiry uses them.
 /// Error cases:
-/// - missing/invalid queue, metadata, generation, rank or header
+/// - `ordinal` is outside the old state's queue range
+/// - the storage or a proof fails
+/// - the queue item is missing or invalid
+/// - the queue item's two lists share a generation
+/// - a list's metadata is missing or invalid
+/// - a list's generation does not match the queue item's
+/// - a list's rank is outside the list, missing or invalid, as `row` checks
+/// - the two lists hold different headers
 fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, Row)> {
     ensure!(old.queue_lo <= ordinal && ordinal < old.queue_hi, "queue ordinal outside old interval");
     let item: Queued = overlay.read(&queue_key(ordinal))?.context("missing chronological history queue item")?;
@@ -194,9 +236,12 @@ fn queued(overlay: &mut Overlay, old: &State, ordinal: u64) -> Result<(Queued, R
     Ok((item, rows.swap_remove(0)))
 }
 
-/// Deletes every strictly expired event and every payload piece, retaining exact horizon equality.
+/// Deletes every event timestamped before the horizon, with every chunk of its payload. An event timestamped exactly at
+/// the horizon stays in the index.
 /// Error cases:
-/// - inconsistent queue/order/list/payload, overflow, failed proof or private commit
+/// - the queue, its order, a list or a payload is inconsistent
+/// - a counter overflows
+/// - the storage, a proof or a private commit fails
 fn expire(stage: &mut Staged, old: &State, observe: &mut impl FnMut(&Root, StageInfo) -> Result<()>) -> Result<()> {
     let horizon = stage.state.horizon();
     let mut previous: Option<Row> = None;
