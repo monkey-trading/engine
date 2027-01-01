@@ -22,7 +22,7 @@ use crate::watch::links::LinkRoots;
 
 /// The operator's log after `count` ticks, a copy of it cut after its first checkpoint entry, and that entry's seq and
 /// root.
-async fn operator_and_copy(label: &str, count: usize) -> (PathBuf, PathBuf, (u64, B256)) {
+pub(super) async fn operator_and_copy(label: &str, count: usize) -> (PathBuf, PathBuf, (u64, B256)) {
     let operator = scratch_dir(&format!("{label}-operator"));
     ticks(&operator, count).await;
     let first = checkpoints(&operator)[0];
@@ -37,7 +37,7 @@ async fn operator_and_copy(label: &str, count: usize) -> (PathBuf, PathBuf, (u64
 
 /// The JSON lines of the operator's entries after the command at `after`, with `inserted`'s entry after every entry at
 /// or before its seq.
-fn tail(operator: &Path, after: u64, inserted: Option<(u64, &LogEntry)>) -> Vec<u8> {
+pub(super) fn tail(operator: &Path, after: u64, inserted: Option<(u64, &LogEntry)>) -> Vec<u8> {
     let (mut previous, mut bytes, mut placed) = (None, Vec::new(), inserted.is_none());
     let mut line = |entry: &LogEntry| {
         bytes.extend(serde_json::to_vec(entry).unwrap());
@@ -59,10 +59,24 @@ fn tail(operator: &Path, after: u64, inserted: Option<(u64, &LogEntry)>) -> Vec<
     bytes
 }
 
-/// A rebuilt link at `seq` over the checkpoint `parent`, signed by the test key at the root and logged prefix the
-/// operator's commands give there, and that claim.
+/// A rebuilt link at `seq` over the checkpoint `parent`, signed by the test key at the root, logged prefix, stamp and
+/// inputs digest the operator's commands give there, and that claim.
 fn link_at(operator: &Path, seq: u64, parent: (u64, B256)) -> (LogEntry, CommandClaim) {
-    let claim = LogClaims::new(operator).command_claims(&[seq + 1]).unwrap()[0];
+    link_signing(operator, seq, parent, Forged::default())
+}
+
+/// What a link signs other than what the operator's commands give at its seq. The replica refuses a link that signs
+/// another prefix, so the prefix is not among them.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Forged {
+    pub stamp: Option<u64>,
+    pub inputs: Option<B256>,
+}
+
+/// `link_at`, signing the fields `forged` names instead of the operator's.
+pub(super) fn link_signing(operator: &Path, seq: u64, parent: (u64, B256), forged: Forged) -> (LogEntry, CommandClaim) {
+    let (claim, inputs, _) = LogClaims::new(operator).command_states(&[seq + 1]).unwrap()[0];
+    let stamp = u64::try_from(crate::replay_audit::links::stamp_at(operator, seq).unwrap()).unwrap();
     let domain = log_entries(operator)
         .into_iter()
         .find_map(|entry| match entry {
@@ -74,8 +88,8 @@ fn link_at(operator: &Path, seq: u64, parent: (u64, B256)) -> (LogEntry, Command
     let parent = CheckpointParent { has_checkpoint: true, seq: parent.0, root: parent.1 };
     let v3 = CheckpointV3 {
         prefix: claim.logged,
-        stamp: 0,
-        inputs: B256::ZERO,
+        stamp: forged.stamp.unwrap_or(stamp),
+        inputs: forged.inputs.unwrap_or(inputs),
         epoch: 1,
         assignment: Assignment::default(),
         seal_link: B256::ZERO,

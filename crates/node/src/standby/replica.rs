@@ -174,6 +174,12 @@ impl Follower {
         &mut self.replica
     }
 
+    /// Has the copy hear a signed heartbeat of the operator naming `head`, as a stream's would, for a test.
+    #[cfg(test)]
+    pub(crate) fn hear_head(&mut self, head: Offset) -> bool {
+        self.copied.heartbeat(Some(head)).is_ok()
+    }
+
     /// The state root at the copy's tip, the last checkpoint's version kept for proofs (`LiveReplay::tip_root`).
     pub(crate) fn state_root(&mut self) -> B256 {
         self.replica.tip_root()

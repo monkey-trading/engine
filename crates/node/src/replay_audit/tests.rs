@@ -23,6 +23,7 @@ mod gaps_unproved;
 mod pq;
 mod ranges;
 mod ranges_keys;
+mod rebuilt_links;
 mod snapshot_history;
 use fixture::{Fixture, accepted, append_command, checkpoint, checkpoint_parent, seal_modes, write_file};
 
