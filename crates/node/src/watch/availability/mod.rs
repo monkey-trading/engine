@@ -327,6 +327,12 @@ impl Watch {
         Self { poll, ..self }
     }
 
+    /// The poll interval the challenger keeps in hand, for the test that the watcher's start sets it.
+    #[cfg(test)]
+    pub(in crate::watch) fn kept_poll(&self) -> Duration {
+        self.poll
+    }
+
     /// Whether a challenge the last read showed open or published names `subject`.
     fn is_challenged(&self, subject: &B256) -> bool {
         self.challenged.values().any(|held| held == subject)

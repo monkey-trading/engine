@@ -59,7 +59,7 @@ struct Found {
 async fn poll_window(name: &str, tip_at: impl Fn(u64) -> u64, first: u64, restart: Option<u64>) -> Found {
     let own = OwnLog::write(name);
     let fake = Fake::holding(&own);
-    let mut watch = challenger_watch(name);
+    let mut watch = challenger_watch(name).paced(Duration::from_secs(POLL));
     let posting = postings(&fake, &[(2499, POSTED)])[0];
     let record = fake.records.lock().unwrap()[&2499].clone();
     let lead = crate::watch::judge::lead(Duration::from_secs(POLL), Some(&section(None)));
@@ -69,7 +69,7 @@ async fn poll_window(name: &str, tip_at: impl Fn(u64) -> u64, first: u64, restar
     for elapsed in (first..WINDOW).step_by(POLL as usize) {
         if restart == Some(elapsed) {
             checks = Checks::new(LOG_GRACE);
-            watch = challenger_watch(&format!("{name}-restarted"));
+            watch = challenger_watch(&format!("{name}-restarted")).paced(Duration::from_secs(POLL));
         }
         let (now, time) = (start + Duration::from_secs(elapsed), POSTED + elapsed);
         let tip = tip_at(elapsed).min(2509);
@@ -145,9 +145,10 @@ async fn a_watcher_restarted_between_the_judgment_and_the_challenge_still_challe
 
 /// This test starts a watcher of the same copy 55 minutes on, after the time by which the copy must hold the
 /// checkpoint. The copy is judged missing at once. The full grace would end as the window closes. The challenger's
-/// grace therefore ends `CHALLENGE_MARGIN` before the window closes, at 57 minutes. The challenge goes out then.
+/// grace therefore ends `CHALLENGE_MARGIN` and two polls before the window closes, at 55 minutes. The challenge goes
+/// out at the first poll.
 #[tokio::test]
 async fn a_watcher_started_late_in_the_window_challenges_before_it_closes() {
     let found = poll_window("watch-judged-late", catching_up_then_trickling, 3_300, None).await;
-    assert_eq!(found, Found { missing: Some(POSTED + 3_300), challenged: Some(POSTED + 3_420) });
+    assert_eq!(found, Found { missing: Some(POSTED + 3_300), challenged: Some(POSTED + 3_300) });
 }
