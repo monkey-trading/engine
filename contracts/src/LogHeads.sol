@@ -22,9 +22,10 @@ function hybridHeadDigest(bytes32 digest, bytes32 pqHash) pure returns (bytes32)
 /// checkpoints do not reset, so a posted head commits to the whole history, not just the state since
 /// the last checkpoint. Every post names its parent — the previously accepted head of the same signer
 /// epoch — and the contract requires the parent to match what it holds, so a longer divergent copy
-/// cannot overwrite the anchor without extending it. The first post of an epoch carries no parent: a
-/// signer rotation isolates chains. A node restarting from a log the posted head does not hold
-/// refuses to start, naming the range.
+/// cannot overwrite the anchor without extending it. A signer rotation isolates chains: while an
+/// epoch holds no head, its held seq is the sentinel 0 and the contract does not check the parent a post names, and
+/// the first post of an epoch names the zero parent by convention. A node restarting from a log the posted head
+/// does not hold refuses to start, naming the range.
 /// @notice While a turn of the vault's registry's schedule names the operator, heads are
 /// `engine.log-head.v2` heartbeats: each binds the turn assignment whose keys the enclave holds and
 /// the time it was signed, which must be within the schedule's `headTolerance` of the block's, or,
@@ -197,8 +198,8 @@ contract LogHeads {
     /// @dev Anyone may relay the call; the signature, not the caller, is the authority. Gas is the
     /// relay incentive: a truncated log is the engine's and its clients' problem, and the post is
     /// what lets a restarted node refuse it. The parent requirement chains posts atomically: the
-    /// signer rotation starts a fresh chain, so no parent is required while the epoch's head is
-    /// empty.
+    /// signer rotation starts a fresh chain, so the parent is not checked while the epoch holds no head, which
+    /// the contract reads as a held seq of 0.
     function post(
         uint64 seq,
         bytes32 link,
