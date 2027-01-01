@@ -16,6 +16,7 @@ mod heads;
 mod inputs;
 mod late;
 mod operator_key;
+mod paced;
 mod poll;
 mod prove;
 mod read_instant;
