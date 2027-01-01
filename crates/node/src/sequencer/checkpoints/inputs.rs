@@ -41,6 +41,24 @@ pub(super) struct InputsHeld {
 
 /// Why the inputs hold a checkpoint of `engine`'s state, as the module states, if they do.
 pub(in crate::sequencer) fn input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
+    hold(engine, inputs, true)
+}
+
+/// Why the inputs hold a rebuilt link at its state, as `input_hold` does, but for the contracts other than the vault:
+/// the rebuild bounds those by the events its replay saw after the link and by the live frontier (`chain_held`), since
+/// the frontier's time at the link's state stands still while a lagging watcher mirrors nothing.
+pub(in crate::sequencer) fn link_input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
+    hold(engine, inputs, false)
+}
+
+/// The block time in seconds of the completed staking frontier, or zero with none, before which every chain event is
+/// consumed.
+pub(in crate::sequencer) fn frontier_secs(engine: &Engine) -> u64 {
+    let frontier = engine.staking().and_then(|staking| staking.completed_through).and_then(|through| through.time);
+    frontier.map_or(0, |ms| u64::try_from(ms / 1_000).unwrap_or_default())
+}
+
+fn hold(engine: &Engine, inputs: &InputHold, chain_state: bool) -> Option<String> {
     if engine.protocol_version() < ProtocolVersion::V121 {
         return None;
     }
@@ -67,10 +85,8 @@ pub(in crate::sequencer) fn input_hold(engine: &Engine, inputs: &InputHold) -> O
         };
         return Some(format!("the input proof can prove the {source}'s events at {why}"));
     }
-    let chain = InputSource::ALL[1..].iter().any(|source| counters.get(*source).is_some()).then(|| {
-        let frontier = engine.staking().and_then(|staking| staking.completed_through).and_then(|through| through.time);
-        frontier.map_or(0, |ms| u64::try_from(ms / 1_000).unwrap_or_default())
-    });
+    let chain = (chain_state && InputSource::ALL[1..].iter().any(|source| counters.get(*source).is_some()))
+        .then(|| frontier_secs(engine));
     let vault = counters.vault.map(|_| {
         let scanned = inputs.scanned.read().unwrap_or_default();
         engine.oldest_uncounted_deposit().map_or(scanned, |oldest| oldest.min(scanned))

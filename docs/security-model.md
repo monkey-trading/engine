@@ -1101,6 +1101,10 @@ signed over. The rebuild works as follows:
   a canonical scan.
 - The trading server bounds the vault's deposits that a link leaves uncounted. It uses the receipts
   that the replay saw after the link's instruction, and the receipts it holds now.
+- The trading server bounds the events of the other counted contracts that a link leaves out. It
+  uses the first such event that a command after the link's instruction mirrors. It also uses the
+  time of the newest staking block that the scan has completed now. A link whose state stood behind
+  a lagging watcher is therefore held only while the watcher still lags.
 - The replay's thread signs each link over the one before it, with both halves of the signing key.
   It also signs each link's deposit accounting.
 - The trading server waits for a member to confirm the last link's sequence number, as it does for

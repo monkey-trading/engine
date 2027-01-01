@@ -95,8 +95,8 @@ impl Rebuild {
         let end = last.map(|last| (last.seq, last.prefix));
         let count_through = last.and_then(|last| last.vault_count);
         let signed = links.into_iter().map(|link| {
-            let vault = link.vault;
-            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault, count_through, end })
+            let (vault, chain) = (link.vault, link.chain.clone());
+            Ok(Rebuilt { link: LinkEntry::sign(self.sign(link)?, &self.key)?, vault, chain, count_through, end })
         });
         signed.collect()
     }
@@ -188,7 +188,7 @@ impl Rebuild {
     /// Error cases:
     /// - the key fails to sign
     fn sign(&self, link: crate::sequencer::replay::links::TakenLink) -> anyhow::Result<Work> {
-        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work, vault: _ } = link;
+        let crate::sequencer::replay::links::TakenLink { seq, root, parent, v3, mut work, vault: _, chain: _ } = link;
         let (signature, pq_signature) = self.key.sign_checkpoint_v3(self.domain, seq, &root, parent, &v3)?.fields();
         work.checkpoint = Checkpoint {
             parent: Some(parent),
@@ -210,6 +210,8 @@ impl Rebuild {
 pub(in crate::sequencer) struct Rebuilt {
     pub link: LinkEntry,
     pub vault: Option<crate::sequencer::replay::links::Uncounted>,
+    /// What the replay saw of the other counted contracts' events the link leaves uncounted.
+    pub chain: Vec<crate::sequencer::replay::links::ChainUncounted>,
     pub count_through: Option<u64>,
     /// The last command the rebuild read, its seq and the command prefix after it, which the gate holds to its own.
     pub end: Option<(u64, B256)>,
@@ -337,7 +339,9 @@ impl crate::sequencer::Sequencer {
             // proof strike the link, as it would a checkpoint the gate holds for its inputs.
             let links = links.and_then(|links| {
                 for rebuilt in &links {
-                    if let Some(why) = deposits_held(&self.engine, &self.inputs, rebuilt) {
+                    let why = deposits_held(&self.engine, &self.inputs, rebuilt)
+                        .or_else(|| chain_held(super::frontier_secs(&self.engine), &self.inputs, rebuilt));
+                    if let Some(why) = why {
                         anyhow::bail!(
                             "the link at seq {} would sign input counters a proof could strike: {why}",
                             rebuilt.link.work.checkpoint.seq
@@ -514,6 +518,31 @@ pub(in crate::sequencer) fn deposits_held(
     let held_from = since.saturating_add(lag.as_secs()).saturating_sub(super::inputs::INPUT_LAG_MARGIN.as_secs());
     (held_from < stamp).then(|| {
         format!("a deposit from {since} s is uncounted at its state, and the allowed lag runs out before its stamp {stamp} s")
+    })
+}
+
+/// Why a proof could strike `rebuilt` for the events of the contracts other than the vault, if it could. The first
+/// event a link leaves out of each counted contract was emitted at the time of the mirrored command after the link
+/// that names it, or else after `frontier`, the time in seconds of the live completed staking frontier, before which
+/// every event is consumed. One emitted more than the allowed lag, less `INPUT_LAG_MARGIN`, before the link's stamp
+/// holds the link, as the gate holds a checkpoint (`checkpoints::inputs`). A link whose state stands still under a
+/// lagging watcher, with no event emitted, is therefore held only while the watcher lags.
+pub(in crate::sequencer) fn chain_held(
+    frontier: u64,
+    inputs: &crate::sequencer::InputHold,
+    rebuilt: &Rebuilt,
+) -> Option<String> {
+    let lag = inputs.lag?;
+    if rebuilt.chain.is_empty() {
+        return None;
+    }
+    let stamp = rebuilt.link.work.checkpoint.v3.as_ref().map_or(0, |v3| v3.stamp / 1_000);
+    let since = rebuilt.chain.iter().filter_map(|chain| chain.oldest).chain([frontier]).min()?;
+    let held_from = since.saturating_add(lag.as_secs()).saturating_sub(super::inputs::INPUT_LAG_MARGIN.as_secs());
+    (held_from < stamp).then(|| {
+        format!(
+            "an event from {since} s is uncounted at its state, and the allowed lag runs out before its stamp {stamp} s"
+        )
     })
 }
 

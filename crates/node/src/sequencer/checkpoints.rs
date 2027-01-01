@@ -501,7 +501,9 @@ mod handover;
 pub(crate) use handover::HandoverGate;
 mod hold_back;
 mod inputs;
+#[cfg(test)]
 pub(in crate::sequencer) use inputs::input_hold;
+pub(in crate::sequencer) use inputs::{frontier_secs, link_input_hold};
 mod interval;
 pub(super) mod publish;
 pub(in crate::sequencer) mod rebuild;

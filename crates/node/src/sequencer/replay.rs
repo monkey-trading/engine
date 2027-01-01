@@ -331,7 +331,7 @@ impl Replay {
                     self.captured_ts = Some(c.sequenced.ts);
                 }
                 self.commands += 1;
-                self.take_link(seq)?;
+                self.take_link(seq, &c.sequenced.cmd)?;
             }
             LogEntry::Withdrawal(w) => self.apply_withdrawal(w)?,
             LogEntry::Pq(seal) => self.origin.pq(seal)?,

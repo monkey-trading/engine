@@ -9,7 +9,9 @@
 //! (`apply_link`).
 
 use anyhow::{bail, ensure};
+use engine_core::command::Command;
 use engine_core::eip712::B256;
+use engine_core::inputs::InputSource;
 use engine_core::types::AccountId;
 
 use crate::checkpoints::Work;
@@ -52,6 +54,19 @@ pub(crate) struct TakenLink {
     pub work: Work,
     /// What the replay saw of the vault's deposits the link leaves uncounted, while the vault is counted.
     pub vault: Option<Uncounted>,
+    /// What the replay saw of the events of the other counted contracts the link leaves uncounted.
+    pub chain: Vec<ChainUncounted>,
+}
+
+/// The first event a link leaves out of a chain contract's count: `count` is the contract's count at the link's seq,
+/// and `oldest` the emission time in seconds of the event at index `count + 1`, once a mirrored command after the
+/// link's seq names it. While none has, the live staking frontier's time bounds it
+/// (`checkpoints::rebuild::chain_held`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChainUncounted {
+    pub source: InputSource,
+    pub count: u64,
+    pub oldest: Option<u64>,
 }
 
 /// The vault's deposits a link's state leaves uncounted, as far as the replay saw them. `count` is the vault's input
@@ -163,7 +178,7 @@ impl Replay {
     /// Error cases:
     /// - the replay does not reach the anchor's root, or passes a boundary before the anchor
     /// - the state at a boundary is one the gate withholds a checkpoint of, or its points cannot be computed
-    pub(super) fn take_link(&mut self, seq: u64) -> anyhow::Result<()> {
+    pub(super) fn take_link(&mut self, seq: u64, cmd: &Command) -> anyhow::Result<()> {
         let Some(mut taking) = self.taking.take() else { return Ok(()) };
         let prefix = B256::from(self.command_prefix);
         let plan = taking.plan;
@@ -172,6 +187,14 @@ impl Replay {
         for vault in taking.taken.iter_mut().filter_map(|link| link.vault.as_mut()) {
             let oldest = self.engine.oldest_deposit_from(vault.count);
             vault.oldest = vault.oldest.into_iter().chain(oldest).min();
+        }
+        // The first event of a chain contract a link leaves out, which a command after the link's seq mirrors.
+        if let Some((source, Some(input), _)) = cmd.mirrored_input() {
+            for chain in taking.taken.iter_mut().flat_map(|link| link.chain.iter_mut()) {
+                if chain.source == source && chain.oldest.is_none() && input.index == chain.count.saturating_add(1) {
+                    chain.oldest = Some(input.time);
+                }
+            }
         }
         // A tree on the replay's root thread comes back to the engine before a root is read from it.
         let at_anchor = plan.anchor.has_checkpoint && seq == plan.anchor.seq;
@@ -194,7 +217,7 @@ impl Replay {
                 Work::can_capture(self.accounting, &self.engine),
                 "the link at seq {seq} would sign a custody prefix that awaits a canonical scan or a finalised frontier"
             );
-            if let Some(why) = crate::sequencer::checkpoints::input_hold(&self.engine, &taking.inputs) {
+            if let Some(why) = crate::sequencer::checkpoints::link_input_hold(&self.engine, &taking.inputs) {
                 bail!("the link at seq {seq} would sign input counters a proof could strike: {why}");
             }
             let root = self.engine.state_root();
@@ -228,7 +251,15 @@ impl Replay {
                 count: counter.count,
                 oldest: self.engine.oldest_deposit_from(counter.count),
             });
-            taking.taken.push(TakenLink { seq, root, parent, v3, work, vault });
+            let chain = self.engine.input_counters().map_or_else(Vec::new, |counters| {
+                InputSource::ALL[1..]
+                    .iter()
+                    .filter_map(|&source| {
+                        Some(ChainUncounted { source, count: counters.get(source)?.count, oldest: None })
+                    })
+                    .collect()
+            });
+            taking.taken.push(TakenLink { seq, root, parent, v3, work, vault, chain });
             taking.parent = CheckpointParent { has_checkpoint: true, seq, root: B256::from(root) };
             taking.next = Some(seq + plan.max.max(1));
         }

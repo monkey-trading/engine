@@ -280,6 +280,55 @@ fn a_receipt_the_frontier_covered_after_a_links_seq_still_holds_the_link() {
     assert_eq!(link.vault.map(|vault| (vault.count, vault.oldest)), Some((0, Some(emitted))), "the replay saw it");
     assert!(deposits_held(&seq.engine, &seq.inputs, link).is_some(), "held by the receipt the replay saw");
     assert!(!link.covered_after_read(&seq.engine), "the replay read past the frontier that covered it");
-    let early = Rebuilt { link: link.link.clone(), vault: link.vault, count_through: Some(0), end: None };
+    let early = Rebuilt {
+        link: link.link.clone(),
+        vault: link.vault,
+        chain: link.chain.clone(),
+        count_through: Some(0),
+        end: None,
+    };
     assert!(early.covered_after_read(&seq.engine), "a frontier past the rebuild's last read");
+}
+
+/// A link whose state stands behind a lagging watcher's staking frontier is rebuilt, though a checkpoint there was
+/// held: no event was left out, so the live frontier alone bounds it. It is held while the live frontier is as stale,
+/// and released once the watcher has mirrored a recent block.
+#[test]
+fn a_link_is_held_by_the_live_frontier_and_not_by_the_frontier_at_its_own_state() {
+    use crate::sequencer::checkpoints::rebuild::{Rebuild, chain_held};
+    use crate::sequencer::checkpoints::{frontier_secs, input_hold};
+    use crate::sequencer::replay::links::LinkPlan;
+    let (dir, mut seq, _queued) = gated_with("checkpoint-inputs-chain-link", InputHold::new(Some(LAG)));
+    scan_staking(&mut seq, LAG - Duration::from_secs(5 * 60));
+    count(&mut seq);
+    for _ in 0..3 {
+        applied(&mut seq, Command::Tick);
+    }
+    seq.flush().unwrap();
+    assert!(input_hold(&seq.engine, &seq.inputs).is_some(), "a checkpoint at the link's state is held");
+    let through = seq.last_seq().unwrap();
+    let rebuild = Rebuild {
+        log: dir.clone(),
+        snapshots: None,
+        domain: crate::log::CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault },
+        key: seq.key.clone(),
+        plan: LinkPlan {
+            anchor: Default::default(),
+            max: through + 1,
+            through,
+            epoch: seq.signer_epoch,
+            assignment: Default::default(),
+        },
+        inputs: seq.inputs.clone(),
+        signers: Default::default(),
+        prefix: B256::from(seq.command_prefix),
+    };
+    let links = rebuild.run().expect("the link is no longer refused for a frontier that stood still");
+    let [link] = links.as_slice() else { panic!("one link") };
+    assert!(link.chain.iter().any(|chain| chain.oldest.is_none()), "no event after it was mirrored");
+    let stale = frontier_secs(&seq.engine);
+    assert!(chain_held(stale, &seq.inputs, link).is_some(), "held while the live frontier is as stale");
+    progress(&mut seq, Duration::from_secs(20 * 60));
+    let recent = frontier_secs(&seq.engine);
+    assert!(chain_held(recent, &seq.inputs, link).is_none(), "released once the watcher mirrors a recent block");
 }
