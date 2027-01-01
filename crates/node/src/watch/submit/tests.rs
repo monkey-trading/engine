@@ -2,7 +2,7 @@
 //! every line the route appends is whole. They also cover the route over TLS as a client meets it, with and without a
 //! PROXY protocol header.
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -11,14 +11,13 @@ use tokio::sync::mpsc;
 
 use super::server::Listener;
 use super::{Check, Intake, Verdict};
-use crate::config::ProxyProtocolSection;
 use crate::test_support::scratch_dir;
 use crate::watch::ListenSection;
 use crate::watch::client::{ClientFile, ClientKind, ClientRecord};
 
-const CLIENT: &str = "203.0.113.9";
+pub(super) const CLIENT: &str = "203.0.113.9";
 
-fn dir(name: &str) -> PathBuf {
+pub(super) fn dir(name: &str) -> PathBuf {
     let dir = scratch_dir(name);
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -26,7 +25,7 @@ fn dir(name: &str) -> PathBuf {
 
 /// A record naming `prefix`, whose signatures have the lengths of real ones: the route checks the signatures' lengths
 /// and leaves their verification to the watcher.
-fn record(prefix: u8, seq: u64) -> ClientRecord {
+pub(super) fn record(prefix: u8, seq: u64) -> ClientRecord {
     ClientRecord {
         kind: ClientKind::Answer,
         epoch: 1,
@@ -40,7 +39,7 @@ fn record(prefix: u8, seq: u64) -> ClientRecord {
     }
 }
 
-fn listen(dir: &std::path::Path) -> ListenSection {
+pub(super) fn listen(dir: &std::path::Path) -> ListenSection {
     ListenSection {
         address: "127.0.0.1:0".parse().unwrap(),
         certificate: dir.join("cert.pem"),
@@ -49,6 +48,7 @@ fn listen(dir: &std::path::Path) -> ListenSection {
         proxy_protocol: None,
         requests_per_minute: 10,
         bytes_per_minute: 256 * 1024,
+        connections_per_minute: 30,
         total_bytes_per_minute: 4 * 1024 * 1024,
         max_file_bytes: 1 << 30,
         max_body_bytes: 64 * 1024,
@@ -72,14 +72,14 @@ fn stand_in(mut received: mpsc::Receiver<Check>) {
     });
 }
 
-fn intake(dir: &std::path::Path, listen: &ListenSection) -> (Intake, PathBuf) {
-    let (sender, received) = super::service::queue();
+pub(super) fn intake(dir: &std::path::Path, listen: &ListenSection) -> (Intake, PathBuf) {
+    let (sender, received) = super::service::queue(64);
     stand_in(received);
     let answers = dir.join("client.jsonl");
     (Intake::new(listen, answers.clone(), sender), answers)
 }
 
-fn body(record: &ClientRecord) -> Vec<u8> {
+pub(super) fn body(record: &ClientRecord) -> Vec<u8> {
     serde_json::to_vec(record).unwrap()
 }
 
@@ -126,7 +126,7 @@ async fn a_submission_that_verifies_is_appended_and_every_other_stores_nothing()
 async fn a_route_with_no_watcher_behind_it_or_a_full_queue_answers_503_at_once() {
     let dir = dir("watch-submit-gone");
     let client: IpAddr = CLIENT.parse().unwrap();
-    let (sender, received) = super::service::queue();
+    let (sender, received) = super::service::queue(64);
     drop(received);
     let intake = Intake::new(&listen(&dir), dir.join("client.jsonl"), sender);
     assert_eq!(intake.submit(client, &body(&record(0xaa, 5))).await.status, 503);
@@ -232,7 +232,7 @@ async fn concurrent_submissions_append_whole_lines_a_poll_never_reads_in_halves(
 }
 
 /// A self-signed certificate for localhost, written as the PEM files the route reads.
-fn certificate(dir: &std::path::Path) {
+pub(super) fn certificate(dir: &std::path::Path) {
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
     std::fs::write(dir.join("cert.pem"), cert.pem()).unwrap();
@@ -281,194 +281,4 @@ async fn the_route_over_tls_answers_a_client_as_it_answers_the_intake() {
     let lines = std::fs::read_to_string(&answers).unwrap().lines().count();
     assert_eq!(lines, 2, "the two that verified and were allowed");
     drop(listener);
-}
-
-/// A TLS client config that trusts any certificate, for a test route's own.
-fn trusting() -> Arc<rustls::ClientConfig> {
-    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-    use rustls::{DigitallySignedStruct, Error, SignatureScheme};
-
-    #[derive(Debug)]
-    struct Anything;
-    impl ServerCertVerifier for Anything {
-        fn verify_server_cert(
-            &self,
-            _: &CertificateDer<'_>,
-            _: &[CertificateDer<'_>],
-            _: &ServerName<'_>,
-            _: &[u8],
-            _: UnixTime,
-        ) -> Result<ServerCertVerified, Error> {
-            Ok(ServerCertVerified::assertion())
-        }
-        fn verify_tls12_signature(
-            &self,
-            _: &[u8],
-            _: &CertificateDer<'_>,
-            _: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-        fn verify_tls13_signature(
-            &self,
-            _: &[u8],
-            _: &CertificateDer<'_>,
-            _: &DigitallySignedStruct,
-        ) -> Result<HandshakeSignatureValid, Error> {
-            Ok(HandshakeSignatureValid::assertion())
-        }
-        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-            crate::tls::provider().signature_verification_algorithms.supported_schemes()
-        }
-    }
-    let config = rustls::ClientConfig::builder_with_provider(crate::tls::provider())
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Anything))
-        .with_no_client_auth();
-    Arc::new(config)
-}
-
-/// Posts `record` to the route at `route` as the client a PROXY protocol header names, or with no header, and gives the
-/// status line's code.
-async fn post_behind_proxy(route: SocketAddr, client: Option<&str>, record: &ClientRecord) -> Option<u16> {
-    use ppp::v2::{Builder, Command, Protocol, Version};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-
-    let mut tcp = tokio::net::TcpStream::connect(route).await.ok()?;
-    if let Some(client) = client {
-        let client: SocketAddr = client.parse().unwrap();
-        let proxy_side: SocketAddr = "192.0.2.1:443".parse().unwrap();
-        let header =
-            Builder::with_addresses(Version::Two | Command::Proxy, Protocol::Stream, (client, proxy_side)).build();
-        tcp.write_all(&header.unwrap()).await.ok()?;
-    }
-    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
-    let mut tls = tokio_rustls::TlsConnector::from(trusting()).connect(name, tcp).await.ok()?;
-    let body = body(record);
-    let head = format!(
-        "POST /v1/evidence HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
-        body.len()
-    );
-    tls.write_all(head.as_bytes()).await.ok()?;
-    tls.write_all(&body).await.ok()?;
-    let mut answer = Vec::new();
-    // The route closes after one request, and a close without a TLS close notice is an error after the answer.
-    tls.read_to_end(&mut answer).await.ok();
-    String::from_utf8_lossy(&answer).split(' ').nth(1)?.parse().ok()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn behind_a_trusted_proxy_the_header_names_the_client_the_limits_count() {
-    let dir = dir("watch-submit-proxy");
-    certificate(&dir);
-    let proxy = ProxyProtocolSection { trusted: vec!["127.0.0.0/8".parse().unwrap()] };
-    let listen = ListenSection { proxy_protocol: Some(proxy), requests_per_minute: 3, ..listen(&dir) };
-    let (intake, answers) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
-    let route = listener.address;
-
-    // Every connection comes from the loopback, the proxy, yet three requests of a client are all it may send.
-    for seq in 0..3 {
-        let status = post_behind_proxy(route, Some("198.51.100.1:4000"), &record(0xaa, seq)).await;
-        assert_eq!(status, Some(204), "request {seq}");
-    }
-    let fourth = post_behind_proxy(route, Some("198.51.100.1:4001"), &record(0xaa, 3)).await;
-    assert_eq!(fourth, Some(429), "the header's client has used its share");
-    let other = post_behind_proxy(route, Some("198.51.100.2:4000"), &record(0xaa, 4)).await;
-    assert_eq!(other, Some(204), "another client behind the same proxy has its own");
-    // The proxy's own connection sends a header; one without a header is no connection to this route.
-    assert_eq!(post_behind_proxy(route, None, &record(0xaa, 5)).await, None, "a trusted peer with no header is closed");
-    assert_eq!(std::fs::read_to_string(&answers).unwrap().lines().count(), 4);
-    drop(listener);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_client_address_holds_a_few_connections_and_gives_them_back() {
-    let dir = dir("watch-submit-caps");
-    certificate(&dir);
-    let listen = listen(&dir);
-    let (intake, _) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
-    let mut held = Vec::new();
-    for _ in 0..8 {
-        held.push(tokio::net::TcpStream::connect(listener.address).await.unwrap());
-    }
-    // The ninth connection from the same address is closed unread: a read ends at once.
-    let mut ninth = tokio::net::TcpStream::connect(listener.address).await.unwrap();
-    let mut byte = [0u8; 1];
-    let closed =
-        tokio::time::timeout(std::time::Duration::from_secs(2), tokio::io::AsyncReadExt::read(&mut ninth, &mut byte));
-    assert!(matches!(closed.await, Ok(Ok(0) | Err(_))), "the ninth connection is closed");
-    // A place given back is taken again, which is seen as a connection that the route holds open.
-    held.pop();
-    let mut taken = false;
-    for _ in 0..50 {
-        let mut again = tokio::net::TcpStream::connect(listener.address).await.unwrap();
-        let wait = std::time::Duration::from_millis(200);
-        if tokio::time::timeout(wait, tokio::io::AsyncReadExt::read(&mut again, &mut byte)).await.is_err() {
-            taken = true;
-            break;
-        }
-    }
-    assert!(taken, "a connection is held open again once one is given back");
-    drop(listener);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_copies_of_one_record_are_appended_once_and_use_one_stored_record() {
-    let dir = dir("watch-submit-copies");
-    let listen = ListenSection { stored_per_minute: 2, ..listen(&dir) };
-    let (intake, answers) = intake(&dir, &listen);
-    let intake = Arc::new(intake);
-    let client: IpAddr = CLIENT.parse().unwrap();
-    let copies: Vec<_> = (0..10)
-        .map(|_| {
-            let intake = intake.clone();
-            tokio::spawn(async move { intake.submit(client, &body(&record(0xaa, 5))).await.status })
-        })
-        .collect();
-    for copy in copies {
-        assert_eq!(copy.await.unwrap(), 204);
-    }
-    assert_eq!(std::fs::read_to_string(&answers).unwrap().lines().count(), 1, "one line for ten copies");
-    assert_eq!(
-        intake.submit(client, &body(&record(0xaa, 6))).await.status,
-        204,
-        "one of the two stored records is left"
-    );
-    assert_eq!(std::fs::read_to_string(&answers).unwrap().lines().count(), 2);
-}
-
-#[tokio::test]
-async fn records_in_flight_count_against_an_addresss_few_records_that_do_not_verify() {
-    let dir = dir("watch-submit-inflight");
-    let (intake, _) = intake(&dir, &listen(&dir));
-    let client: IpAddr = "198.51.100.88".parse().unwrap();
-    for _ in 0..3 {
-        intake.admit(client, 100).expect("within its share");
-    }
-    assert_eq!(intake.admit(client, 100).unwrap_err().status, 429, "three are in flight, and a fourth waits");
-    // A record that verifies gives its place back.
-    assert_eq!(intake.submit(client, &body(&record(0xaa, 1))).await.status, 204);
-    intake.admit(client, 100).expect("a place is free again");
-}
-
-#[tokio::test]
-async fn a_full_file_is_answered_503_and_left_as_it_was() {
-    let dir = dir("watch-submit-fullfile");
-    let listen = ListenSection { max_file_bytes: 100, ..listen(&dir) };
-    let (intake, answers) = intake(&dir, &listen);
-    let client: IpAddr = CLIENT.parse().unwrap();
-    assert_eq!(
-        intake.submit(client, &body(&record(0xaa, 1))).await.status,
-        204,
-        "the first record fits the empty file"
-    );
-    let kept = std::fs::read(&answers).unwrap();
-    let full = intake.submit(client, &body(&record(0xaa, 2))).await;
-    assert_eq!((full.status, full.retry_after), (503, Some(30)));
-    assert_eq!(std::fs::read(&answers).unwrap(), kept, "nothing is appended");
 }

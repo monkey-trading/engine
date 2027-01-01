@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject as _;
 use tokio::sync::mpsc;
-use tracing::warn;
+use tracing::{Instrument as _, warn};
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
 use crate::custody::Observed;
@@ -19,18 +19,26 @@ use crate::watch::prove::Prover;
 use crate::watch::prove::artefact::Signed;
 use crate::watch::submit::limits::Window;
 use crate::watch::submit::server::Listener;
-use crate::watch::submit::{Check, Intake, UNREADABLE, Verdict};
+use crate::watch::submit::{Check, Intake, UNREADABLE, VERDICT_WAIT, Verdict};
 
-/// How many submissions wait for the poll loop at most. The route answers 503 to one that finds the queue full.
-const QUEUED: usize = 64;
+/// The most submissions that wait for the poll loop. The route answers 503 to one that finds the queue full.
+const MOST_QUEUED: usize = 256;
 /// How many submissions one poll answers at most, so a queue of checks cannot hold up the poll's proving.
 const PER_POLL: usize = 8;
 /// How long before its certificate expires the route raises its alert.
 const EXPIRING: Duration = Duration::from_secs(14 * 24 * 3600);
 
-/// Creates the queue between the route and the poll loop.
-pub(super) fn queue() -> (mpsc::Sender<Check>, mpsc::Receiver<Check>) {
-    mpsc::channel(QUEUED)
+/// Returns how many submissions can wait for the poll loop. The poll answers `PER_POLL` of them every `poll_interval`,
+/// so a longer queue holds submissions that the route would answer 503 after `VERDICT_WAIT` anyway. A queue that holds
+/// no more than the poll answers in that time refuses the rest at once.
+pub(super) fn queue_length(poll_interval: Duration) -> usize {
+    let polls = (VERDICT_WAIT.as_secs_f64() / poll_interval.as_secs_f64().max(0.001)).floor() as usize;
+    (polls * PER_POLL).clamp(PER_POLL, MOST_QUEUED)
+}
+
+/// Creates the queue between the route and the poll loop, which holds `length` submissions.
+pub(super) fn queue(length: usize) -> (mpsc::Sender<Check>, mpsc::Receiver<Check>) {
+    mpsc::channel(length)
 }
 
 /// What the watcher holds of the route: the submissions that wait for it, the chain calls they may spend, and the
@@ -48,8 +56,12 @@ impl Route {
     /// Binds the route `listen` describes, which appends verified records to `answers`.
     /// Error cases:
     /// - the listener cannot be bound, or its certificate and key cannot be read
-    pub(in crate::watch) async fn bind(listen: &ListenSection, answers: PathBuf) -> anyhow::Result<Self> {
-        let (sender, received) = queue();
+    pub(in crate::watch) async fn bind(
+        listen: &ListenSection,
+        answers: PathBuf,
+        poll_interval: Duration,
+    ) -> anyhow::Result<Self> {
+        let (sender, received) = queue(queue_length(poll_interval));
         let intake = Intake::new(listen, answers, sender);
         let listener = Listener::bind(listen, intake).await?;
         let not_after = expiry(&listen.certificate);
@@ -98,13 +110,16 @@ impl Route {
         &mut self,
         (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
         answers: &Answers,
+        attested: Option<&engine_wire::PqPublicKey>,
     ) {
         for _ in 0..PER_POLL {
             let Ok(check) = self.received.try_recv() else { return };
             if check.reply.is_closed() {
                 continue;
             }
-            let found = verdict((prover, chain, latest), answers, &check.signed, &mut self.reads).await;
+            let found = verdict((prover, chain, latest), answers, &check.signed, (&mut self.reads, attested))
+                .instrument(check.span.clone())
+                .await;
             // A route that gave up while the check ran has dropped its end.
             check.reply.send(found).ok();
             if found == Verdict::Unavailable(UNREADABLE) {
@@ -139,7 +154,7 @@ async fn verdict(
     (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
     answers: &Answers,
     signed: &Signed,
-    reads: &mut Window,
+    (reads, attested): (&mut Window, Option<&engine_wire::PqPublicKey>),
 ) -> Verdict {
     // A record that waits for its write is not stored yet, so its submission is checked and appended too.
     if answers.holds(signed) && !answers.writing() {
@@ -150,12 +165,21 @@ async fn verdict(
         return Verdict::Invalid("the watcher holds newer answers than this one, and passes over it");
     }
     let Some(observed) = latest else { return Verdict::Unavailable("the watcher has not read the chain yet") };
-    prover.submitted(chain, observed, signed, reads, Instant::now()).await
+    prover.submitted(chain, observed, signed, (reads, attested), Instant::now()).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_queue_holds_what_the_poll_answers_within_the_wait() {
+        let secs = Duration::from_secs;
+        assert_eq!(queue_length(secs(5)), 48, "six polls of eight in 30 seconds");
+        assert_eq!(queue_length(secs(30)), 8);
+        assert_eq!(queue_length(secs(120)), 8, "at least one poll's answers");
+        assert_eq!(queue_length(Duration::from_millis(100)), 256, "capped");
+    }
 
     #[test]
     fn a_certificate_is_expiring_for_its_last_fourteen_days_and_after() {

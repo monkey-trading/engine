@@ -49,6 +49,8 @@ pub(super) struct Proving {
     pub reads: AtomicUsize,
     /// Whether the vault's verifier rejects every ML-DSA half.
     pub pq_rejects: AtomicBool,
+    /// The ML-DSA key id the vault records for every epoch, when a test sets one.
+    pub pq_key_id: Option<B256>,
     /// The first block at which the vault names the test key for each epoch: before it, no signer.
     pub begun_at: u64,
 }
@@ -66,6 +68,7 @@ impl Proving {
             unreadable: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
             pq_rejects: AtomicBool::new(false),
+            pq_key_id: None,
             begun_at: 0,
         }
     }
@@ -112,7 +115,7 @@ impl WatchChain for Proving {
                 return Ok(signer.abi_encode().into());
             }
             if signerPqAtEpochCall::abi_decode(&data).is_ok() {
-                return Ok(B256::repeat_byte(0x99).abi_encode().into());
+                return Ok(self.pq_key_id.unwrap_or(B256::repeat_byte(0x99)).abi_encode().into());
             }
             if pqVerifierCall::abi_decode(&data).is_ok() {
                 return Ok(Address::repeat_byte(0xd5).abi_encode().into());

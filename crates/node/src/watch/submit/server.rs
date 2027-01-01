@@ -9,6 +9,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -31,20 +32,22 @@ use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_rustls::LazyConfigAcceptor;
-use tracing::{debug, info};
+use tracing::{Instrument as _, debug, info};
 
 use crate::config::ProxyProtocolSection;
 use crate::limits::{ConnectionCaps, ConnectionSlot, ThrottledAlert};
 use crate::watch::config::ListenSection;
 use crate::watch::submit::{Answer, Intake};
 
+/// The number of the next request, which names its span.
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
 /// The route's path.
 const PATH: &str = "/v1/evidence";
 /// How many connections are open at once, and how many one client address may hold.
 const CONNECTIONS: usize = 256;
 const PER_ADDRESS: usize = 8;
 /// How long a client has to finish the TLS handshake, send its headers and send its body.
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
+const READ_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(10) };
 /// How long a connection lasts at most, which bounds a client that stops reading the answer. A connection takes one
 /// request.
 const LIFETIME: Duration = Duration::from_secs(60);
@@ -216,6 +219,11 @@ async fn handshake(
             (client, shared.caps.claim(total, client.ip())?)
         }
     };
+    // An address that opens connections faster than its share is closed before the handshake, which costs the route most.
+    if !shared.intake.admit_connection(client.ip()) {
+        debug!("a client address opened more connections than its share");
+        return None;
+    }
     match accept(tcp, &shared.tls).await {
         Ok(stream) => Some((client, slot, stream)),
         Err(e) => {
@@ -238,7 +246,9 @@ async fn accept(tcp: TcpStream, (default, hybrid): &Configs) -> io::Result<tokio
 /// Answers one request.
 async fn handle(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Response<Full<Bytes>> {
     let listed = listed_origin(shared, req.headers()).then(|| req.headers().get(ORIGIN).cloned()).flatten();
-    let mut response = route(shared, client, req).await;
+    // One span for the request, which the check and the append log under. It names no address.
+    let span = tracing::info_span!("evidence", request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
+    let mut response = route(shared, client, req).instrument(span).await;
     // A listed origin may read the answer, refusals included.
     if let Some(origin) = listed {
         let headers = response.headers_mut();

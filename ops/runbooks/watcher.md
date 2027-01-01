@@ -615,7 +615,8 @@ A 503 has one of these causes:
 
 - the chain cannot be read, or has no finalized block, or the watcher has not read it yet;
 - the signer epoch has not begun at the watcher's last read, or at its last finalized block;
-- the minute's chain calls or stored records are spent, or the queue of checks is full;
+- the minute's chain calls or stored records are spent, or the queue of checks is full, which holds what
+  the poll answers in 30 seconds, at most 256 submissions;
 - the watcher did not answer within 30 seconds;
 - the client's file is full, is locked by another process, or cannot be written.
 
@@ -630,6 +631,7 @@ These settings of `[prove.client.listen]` bound what the route accepts. Each has
 | --- | --- | --- |
 | `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
 | `bytes_per_minute` | 262144 | Body bytes from one client address. |
+| `connections_per_minute` | 30 | Connections from one client address. The route closes a connection beyond it before its handshake. |
 | `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
 | `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
 | `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |
@@ -645,32 +647,36 @@ Each address may have three records in a minute that do not verify. A record tha
 checked counts too. An address gets one more allowance every 20 seconds, and `Retry-After` says
 when.
 
-The route holds each address to 8 connections and all clients to 256. A connection takes one request
+The route holds each address to 8 open connections and all clients to 256. A connection takes one request
 and lasts at most a minute. The Warning `watch_submit_connections_full` means all 256 were open.
 
 The watcher reads the vault's signing key for a signer epoch once, and stores it. After that it
 checks an answer's ECDSA signature with no read, so a forged signature costs no read. A frame that
 no chain point signs has no ML-DSA signature, so it costs no read after that.
 
-The vault's verifier checks an ML-DSA signature, which costs up to three calls of the chain. The
-watcher remembers the verdict for ten minutes, whether it accepted the signature or rejected it. A
-poll that reads the stored line within ten minutes does not ask again. A poll that reads it later
-asks again, outside the budget of chain calls.
+The watcher reads the operator's attested ML-DSA key once, at its start. When a signature is made under
+that key, and the vault records the key for the epoch, the watcher checks the signature itself. That
+costs one call of the chain for each epoch, and no more.
+
+For any other signature, the vault's verifier checks it, which costs up to three calls of the chain.
+The watcher remembers the verdict for ten minutes, whether it accepted or rejected
+the signature. A poll that reads the stored line within ten minutes does not ask again. A poll that
+reads it later asks again, outside the budget of chain calls.
 
 Some ways remain to use up what all clients share. Each makes genuine submissions wait with 503 or
 429 until the limit refills, and each raises the Warning `watch_submit_saturated`:
 
 - An attacker who holds one genuine answer can pair its ECDSA signature with forged ML-DSA
-  signatures, which uses the chain calls up. An address that does so is limited to three records a
-  minute.
-- Anyone can send answers that the trading server signed, and the public frames of its stream. Each
-  distinct answer costs up to three calls of the chain and a stored record. Each distinct frame costs
-  a stored record.
+  signatures that are not made under the operator's key. An address that does so is limited to three
+  records a minute.
+- Anyone can send the public frames of the operator's stream. Each distinct frame costs a stored
+  record.
 - Many addresses can each send a few records, which uses up the bytes, the stored records or the
   queue of checks.
 
-Checking ML-DSA signatures locally would remove the cost in calls of the chain, and needs the
-epoch's public key. It would leave the limit on stored records.
+Records that clients submit take at most a quarter of the 4,096 places in which the watcher holds
+evidence in memory. When a client sends a frame that the stream also carries, the stream's copy
+replaces it, so that the frame keeps the stream's place.
 
 To learn each client's real address, put the route behind a pass-through proxy and list the proxy:
 

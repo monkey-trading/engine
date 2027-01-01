@@ -154,13 +154,28 @@ fn a_clients_route_behind_a_proxy_trusts_only_ranges_a_proxy_can_have() {
 }
 
 #[test]
-fn a_production_run_trusts_no_proxy_range_that_holds_loopback_or_is_wider_than_a_proxys() {
+fn a_run_without_a_mock_trusts_no_proxy_range_that_holds_loopback_or_is_wider_than_a_proxys() {
+    use std::time::Duration;
+
     use crate::config::ProxyProtocolSection;
+    let five = "poll_interval = \"5s\"";
+    let route = |range: &str| {
+        let listen = format!("[prove.client.listen.proxy_protocol]\ntrusted = [\"{range}\"]\n");
+        WatchConfig::load(&with_route(&listen, five), true).unwrap().prove.unwrap().client.unwrap().listen.unwrap()
+    };
+    let poll = Duration::from_secs(5);
+    assert!(route("10.0.0.0/24").validate_for(false, poll).is_ok());
+    let loopback = format!("{:#}", route("127.0.0.0/8").validate_for(false, poll).unwrap_err());
+    assert!(loopback.contains("trusts no loopback range"), "{loopback}");
+    let wide = format!("{:#}", route("10.0.0.0/4").validate_for(false, poll).unwrap_err());
+    assert!(wide.contains("no range wider than /8"), "{wide}");
+    assert!(route("127.0.0.0/8").validate_for(true, poll).is_ok(), "a mock run may trust loopback");
+    // The records a route may store are bounded by what a poll reads.
+    let slow = route("10.0.0.0/24").validate_for(true, Duration::from_secs(30)).unwrap_err();
+    assert!(format!("{slow:#}").contains("more than a poll reads"), "{slow:#}");
+    // The ranges alone, as the trading server checks them.
     let range = |range: &str| ProxyProtocolSection { trusted: vec![range.parse().unwrap()] };
     let section = "prove.client.listen.proxy_protocol";
     assert!(range("10.0.0.0/24").refuse_unsafe_in(section).is_ok());
-    let loopback = format!("{:#}", range("127.0.0.0/8").refuse_unsafe_in(section).unwrap_err());
-    assert!(loopback.contains(&format!("{section}.trusted lists 127.0.0.0/8")), "{loopback}");
-    let wide = format!("{:#}", range("10.0.0.0/4").refuse_unsafe_in(section).unwrap_err());
-    assert!(wide.contains("no range wider than /8"), "{wide}");
+    assert!(format!("{:#}", range("127.0.0.0/8").refuse_unsafe_in(section).unwrap_err()).contains(section));
 }

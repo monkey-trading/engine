@@ -399,7 +399,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
         let route = match client.and_then(|client| client.listen.as_ref().map(|listen| (client, listen))) {
-            Some((client, listen)) => Some(submit::Route::bind(listen, client.answers.clone()).await?),
+            Some((client, listen)) => {
+                Some(submit::Route::bind(listen, client.answers.clone(), cfg.poll_interval).await?)
+            }
             None => None,
         };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
@@ -427,7 +429,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             heads: evidence::Heads::open(&dir.join("evidence"))?,
             head_rx,
             answers: evidence::Answers::open(&dir.join("evidence"))?,
-            frames: evidence::Frames::default(),
+            frames: evidence::Frames::shared(),
             frame_rx,
             client,
             route,
@@ -511,7 +513,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             anyhow::ensure!(!route.ended(), "the evidence route stopped, so clients can hand the watcher nothing");
             route.check_certificate(std::time::SystemTime::now());
             if let Some(prover) = self.prover.as_mut() {
-                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers).await;
+                let attested = self.following.attested_key();
+                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers, attested).await;
             }
         }
         // What could not be written is written at every poll, whatever the stream and the chain do.
