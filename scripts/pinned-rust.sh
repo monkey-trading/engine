@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Prints the Rust toolchain the enclave image builds the node with: the one default `image/Dockerfile` gives
-# `ARG RUST_VERSION=`. `test-production` checks the production build on it, and the image job runs this script, so a
-# Dockerfile change that leaves no single plain version fails on its own pull request. Exits 1, saying what it read,
-# otherwise.
+# This script prints the Rust toolchain version that the enclave image builds the node with. The version is the default
+# that `image/Dockerfile` gives `ARG RUST_VERSION=`.
+#
+# The `test-production` job checks the production build on that version, and the image job runs this script. A
+# Dockerfile change that leaves no single plain version therefore fails on its own pull request.
+#
+# The script exits with status 1, and prints what it read, unless the Dockerfile gives exactly one `ARG RUST_VERSION=`
+# line whose value is a plain `MAJOR.MINOR.PATCH` version.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 versions=$(sed -n 's/^ARG RUST_VERSION=//p' "$root/image/Dockerfile")

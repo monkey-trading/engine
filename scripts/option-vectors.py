@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
-"""Writes crates/core/tests/vectors/option_maths.json: the known answers `engine-core`'s fixed-point
-exp, ln, normal distribution and option prices are held to.
+"""Writes `crates/core/tests/vectors/option_maths.json`, the known answers that `engine-core`'s fixed-point `exp`, `ln`,
+normal distribution and option prices are held to.
 
-The reference is mpmath 1.3.0 (arbitrary-precision floating point, https://mpmath.org) at 60 digits,
-so each answer is exact far past the 18 decimals the engine computes at. Inputs are `Fixed` raw
-integers (nine decimals). Each answer is given as raw integers at 10^9 (`raw`) and at 10^18 (`wide`),
-rounded to nearest, halves up. The engine rounds halves away from zero, which differs only for a negative
-result, so its tests allow one unit.
+The reference is mpmath 1.3.0, which is arbitrary-precision floating point (https://mpmath.org), at 60 digits. Each
+answer is therefore exact far past the 18 decimals at which the engine computes. Each input is a `Fixed` raw integer
+with nine decimals, except the remaining time of a price, which is in milliseconds. Each answer is given as raw
+integers at 10^9 (`raw`) and at 10^18 (`wide`). Both are rounded to nearest, with halves rounded up.
 
-Run from a virtualenv with mpmath, outside the repo, from the repo root:
+The engine rounds halves away from zero, which differs from the reference only for a negative result. The tests in
+`crates/core/src/fixed/maths_tests.rs` therefore allow a difference of one unit in a `raw` answer. For `exp` they also
+allow a relative difference of 10^-15. They allow larger differences in a `wide` answer.
+
+The script takes its inputs from a fixed seed, so the file is the same on every run. Run it from the repository root,
+in a virtualenv outside the repository that has mpmath:
+
     python -I scripts/option-vectors.py
-The inputs come from a fixed seed, so the file is the same on every run.
+
+It does not check the mpmath version. The file records the version as text.
 """
 import json
 import random

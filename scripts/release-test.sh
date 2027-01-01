@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Checks the release workflow's logic with `gh` stubbed: scripts/release-gate.sh on a scratch repository,
-# a tag released only when it is a `v` and MAJOR.MINOR.PATCH, or MAJOR.MINOR.PATCH-rc.N for a staging
-# pre-release, naming the checked-out commit of main with a passing push, nightly or manual CI run, and a
-# dry run warning instead of refusing; and release.yaml's
-# step that creates the draft release, run as the workflow runs it, creating a draft, completing a
-# partial one, and refusing to touch a published release. Prints one line per case and exits 1 if any
-# fails. Needs git, jq and yq; touches nothing outside a temporary directory.
+# This script checks the release workflow's logic with `gh` stubbed. It tests two things:
+#   - `scripts/release-gate.sh`, on a scratch repository. A tag is released only when it is a `v` followed by
+#     `MAJOR.MINOR.PATCH`, or by `MAJOR.MINOR.PATCH-rc.N` for a staging pre-release. The tag must name the checked-out
+#     commit of `main`, and that commit must have a passing push, nightly or manual CI run. A dry run warns where a
+#     tag would be rejected.
+#   - The step of `release.yaml` that creates the draft release, run in the way the workflow runs it. The test covers
+#     creating a draft, completing a partial draft, flagging a pre-release, and rejecting a published release without
+#     touching it.
+#
+# The script prints one line for each case, and it exits with status 1 if any case fails. It needs git, jq and yq. It
+# touches nothing outside a temporary directory.
 #
 # Usage: scripts/release-test.sh
 set -euo pipefail
@@ -17,9 +21,11 @@ failed=0
 pass() { echo "ok   $1"; }
 fail() { echo "FAIL $1"; failed=1; }
 
-# `gh api` answers only a query of ci.yaml's runs, from $RUNS/<sha>.json or with no runs, keeping those
-# whose conclusion is the query's `status`; `gh release` acts on $RELEASE (none, draft or published).
-# Every call is logged to $CALLS.
+# The stub `gh` handles two commands and logs every call to `$CALLS`:
+#   - `gh api` answers only a query of the runs of `ci.yaml`. It reads the runs from `$RUNS/<sha>.json`, or uses no
+#     runs when that file is absent. It keeps the runs whose conclusion equals the query's `status`.
+#   - `gh release view` answers from `$RELEASE`, which is `none`, `draft` or `published`. Any other `gh release`
+#     call only gets logged.
 mkdir "$tmp/bin"
 cat > "$tmp/bin/gh" << 'EOF'
 #!/usr/bin/env bash
@@ -40,7 +46,8 @@ chmod +x "$tmp/bin/gh"
 export CALLS="$tmp/calls" RUNS="$tmp/runs" PATH="$tmp/bin:$PATH" GH_REPO=owner/engine
 mkdir "$RUNS"
 
-# main: first, second (origin/main); a side branch's commit that main does not hold.
+# The scratch repository's `main` (`origin/main`) holds the commits `first` and `second`. A side branch holds one
+# commit, `side`, that `main` does not hold.
 repo="$tmp/repo"
 git init -q -b main "$repo"
 commit() { git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1" && git -C "$repo" rev-parse HEAD; }
@@ -54,6 +61,7 @@ git -C "$repo" tag v0.3.0 "$first"
 git -C "$repo" tag v0.4.0 "$side"
 git -C "$repo" tag v0.4.0-rc.1 "$side"
 # runs <sha> <event>:<conclusion>...
+# Writes the `ci.yaml` runs that the stub returns for <sha>.
 runs() {
   jq -n --args '{workflow_runs: [$ARGS.positional[] | split(":") | {event: .[0], conclusion: .[1]}]}' "${@:2}" \
     > "$RUNS/$1.json"
@@ -62,6 +70,8 @@ runs "$second" pull_request:success push:success
 runs "$side" push:success
 
 # gate <case> <commit> <tag> <expected exit> <expected output>
+# Runs the gate on <commit> with TAG set to <tag>. The case passes when the exit status is as expected and the
+# expected text appears in the gate's output or in the values that it writes to `$GITHUB_OUTPUT`.
 gate() {
   local name=$1 at=$2 tag=$3 want=$4 expect=$5 out="$tmp/output" log="$tmp/log" got=0
   : > "$out"
@@ -98,12 +108,14 @@ gate "a dry run off main warns" "$side" "" 0 "::warning::$side is not a commit o
 gate "a dry run with no run warns" "$second" "" 0 "::warning::no ci.yaml run that ran every job passed"
 gate "a dry run's name" "$side" "" 0 "name=dry-run-${side:0:12}"
 
-# The publish job's step, under the shell an unnamed `run` gets: bash -e.
+# This is the publish job's step, run with `bash -e`, which is the shell that a `run` step gets when it names none.
 step=$(yq '.jobs.publish.steps[] | select(.name == "Create the draft release") | .run' \
   "$root/.github/workflows/release.yaml")
 mkdir -p "$tmp/publish/release/files"
 touch "$tmp/publish/release/files/vmlinuz" "$tmp/publish/release/files/release.toml" "$tmp/publish/release/notes.md"
 # publish <case> <release state> <expected exit> <expected call pattern> <forbidden call pattern> [tag]
+# Runs the step with `$RELEASE` set to <release state>. The case passes when the exit status is as expected, a logged
+# `gh` call matches the expected pattern, and no logged call matches the forbidden pattern.
 publish() {
   local name=$1 got=0
   : > "$CALLS"

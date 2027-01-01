@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Runs scripts/snp-host-check.sh against fixture hosts: a Siena host ready for the guests passes and
-# names the Genoa certificate chain, and each missing piece fails with its own line. The fixtures
-# stand in for /proc, /sys, /dev/cpu/0/cpuid, the kernel log, KVM's SEV features and QEMU. Needs
-# python3 and the tools the check uses; touches nothing outside a temporary directory.
+# This script runs `scripts/snp-host-check.sh` against fixture hosts, and checks each verdict. A Siena host that is
+# ready for the guests passes, and the check names the Genoa certificate chain for it. Each missing piece fails with
+# its own line, except the memory check, which only warns. The fixtures stand in for `/proc`, `/sys`,
+# `/dev/cpu/0/cpuid`, the kernel log, KVM's SEV features and QEMU.
+#
+# The script needs python3 and the tools that the check uses. It touches nothing outside a temporary directory.
 #
 # Usage: scripts/snp-host-check-test.sh
 
@@ -13,13 +15,16 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# The CPUID leaf 8000001Fh of an EPYC 8024P with SEV-SNP enabled (AMDESE/AMDSEV issue 246): SME, SEV,
-# SEV-ES, SEV-SNP, VMPL, Secure TSC and later features in EAX; C-bit 51, 6 bits of physical address
-# reduction and 4 VMPLs in EBX; 1006 encrypted guests; SEV-ES and SEV-SNP below ASID 256.
+# The CPUID leaf 8000001Fh of an EPYC 8024P with SEV-SNP enabled, as AMDESE/AMDSEV issue 246 reports it:
+#   - EAX sets the bits for SME, SEV, SEV-ES, SEV-SNP, VMPL, Secure TSC and later features.
+#   - EBX holds a C-bit position of 51, 6 bits of physical address reduction and 4 VMPLs.
+#   - ECX holds 1006 encrypted guests.
+#   - EDX holds 256, so SEV-ES and SEV-SNP guests use the ASIDs below 256.
 good_eax=$(((1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 8) | (1 << 10) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 24)))
 good_ebx=$((51 | (6 << 6) | (4 << 12)))
 
-# Writes a fixture host under $work/$1 from the variables below.
+# Writes a fixture host under `$work/$1`. Its contents come from the variables that `defaults` sets, and that a case
+# then changes.
 host() {
   local dir="$work/$1"
   rm -rf "$dir"
@@ -55,7 +60,7 @@ EOF
   chmod +x "$dir/bin/qemu"
 }
 
-# Sets the variables of a host ready for three guests.
+# Sets the variables of a fixture host that is ready for three guests.
 defaults() {
   family=25 model=160 flags="sev sev_es sev_snp" osrelease=7.0.0-42-generic cmdline_extra=
   mem_kib=$((192 * 1048576)) sev_snp=Y eax=$good_eax ebx=$good_ebx edx=256 features=0x200
@@ -63,7 +68,8 @@ defaults() {
   log=$'[    0.000000] tsc: Detected 2550.000 MHz processor\n[    4.120000] ccp 0000:02:00.5: SEV-SNP API:1.55 build:21\n[    4.300000] kvm_amd: SEV-SNP enabled (ASIDs 1 - 255)\n[    5.000000] tsc: Refined TSC clocksource calibration: 2549.998 MHz'
 }
 
-# Runs the check on host $1; expects exit status $2 and, when given, a line matching $3.
+# Writes fixture host $1 and runs the check on it. The case fails unless the check exits with status $2. When $3 is
+# given, the case also fails unless the check prints a line that matches the extended regular expression $3.
 expect() {
   local name="$1" want_status="$2" want_line="${3:-}" status=0 out
   host "$name"

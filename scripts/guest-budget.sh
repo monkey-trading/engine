@@ -1,51 +1,68 @@
 #!/usr/bin/env bash
-# Measures the replay dispute guest's per-step budget, on the SEV-SNP host (Linux on x86_64, 24 cores, about 93 GiB):
-# what the most expensive micro-step costs in SP1 cycles, in proving time and in memory, against the 250 million-cycle
-# budget and the 125 million-cycle design target (6 hours at 12,000 to 16,000 cycles a second).
-#   1. builds the guest and its host tool (`scripts/build-guest.sh`, `scripts/build-guest-host.sh`);
-#   2. writes the inputs with engine-core's ignored `guest_budget` tests, in release:
-#      - `fixed/`, the worst fixed part, a `Tick`'s first unit on a state with 256 markets at every size cap, a pending
-#        notice on each, and binary strikes up to the engine's cap, which every witness carries. Each part of the
-#        remaining state that has a leaf of its own is filled to its caps;
-#      - `scales/`, the same unit with those parts at a quarter, a half, all and twice the entries their caps allow,
-#        under the latest version and under `V122`, whose remaining-state leaf holds them. It also holds units of a
-#        `Tick` on the state with those parts at their caps. Every restriction lapses at that `Tick` in `units/`, and
-#        one does in `units-one/`. The same units are in `units-v126/` under `V126`, whose bounds leaves hold the
-#        pending listing notices. They are also in `units-without-notices/`, under the latest version with no pending
-#        notice. The units of three commands that read a market's bounds but not its pending notice are in
-#        `bounds-*/`, under the latest version and `V126`. These inputs are executed and never proved;
-#      - `families/`, the same state and two families of an owner and ten sub-accounts, each account holding every
-#        market and bets, and its tier's 250 order slots taken by levels on up to half and resting orders on the rest,
-#        in a unit whose two lists name one family each;
-#      - `active/<case>/`, on that state, the first unit and the unit that reads the most entries of each kind of an
-#        order, a crash that closes a family's account out and a rollover, for an account holding a position in every
-#        open market, hedged within the offset groups that name the state's equity markets;
-#      - `kinds/<case>/`, the first unit of each kind of micro-step, and the unit of each kind that reads the most
-#        entries, of an order, a crash, the close of an emission period, the close of a staking epoch and a rollover,
-#        on the launch book of GUEST_BUDGET_ACCOUNTS accounts;
-#   3. runs the guest on each input in SP1's executor for its cycles (<out dir>/results.jsonl), then proves the most
-#      expensive ones, compressed, one at a time under `/usr/bin/time -v` (<out dir>/proofs.jsonl);
-#   4. prints a table of each input's cycles, prove wall time, CPU time, peak memory, proof size, cycles per wall second
-#      and its verdict.
+# This script measures the replay dispute guest's per-step budget on the SEV-SNP host, which is Linux on x86_64 with 24
+# cores and about 93 GiB of memory. It reports what the most expensive micro-step costs in SP1 cycles, in proving time
+# and in memory. It compares the cycles with a budget of 250 million cycles and a design target of 125 million cycles.
+# At 12,000 to 16,000 cycles a second, the budget takes under 6 hours to prove.
 #
-# Reading it: a step pays `fixed` whatever it does, `families` less `fixed` is what two families add, and an `active`
-# input is a unit of the capped state for an account holding every market. A `kinds` input is a unit of the launch book,
-# which lists 34 markets, not 256, so it samples each kind's shape and bounds nothing on the capped state. A verdict
-# is `within target` at or under
-# 125 million cycles, `within budget` at or under 250 million and `OVER BUDGET` above. Cycles per wall second is the
-# prover's speed on this host with the worker settings below, which is what the 6 hours at launch scale rest on.
+# The script runs these steps:
+#   1. It builds the guest and its host tool with `scripts/build-guest.sh` and `scripts/build-guest-host.sh`.
+#   2. It writes the inputs with the ignored `guest_budget` tests of `engine-core`, which it runs in release. Each input
+#      is in one of these directories of `<out dir>/inputs/`:
+#      - `fixed/` holds the worst fixed part, which every witness carries. The input is the first unit of a `Tick` on a
+#        state with 256 markets at every size cap and a pending listing notice on each market. The state also has binary
+#        strikes up to the engine's cap. Each part of the remaining state that has a leaf of its own is filled to its
+#        caps.
+#      - `scales/` holds the same unit with those parts filled to a quarter, a half, all and twice the entries
+#        that their caps allow. It holds each under the latest protocol version and under `V122`, in which the
+#        remaining-state leaf holds the parts. It also holds units of a `Tick` on the state with the parts at
+#        their caps:
+#          - `units/` holds the units of a `Tick` at which every restriction lapses. `units-one/` holds the units of a
+#            `Tick` at which one restriction lapses.
+#          - `units-v126/` holds the same units under `V126`, in which each market's bounds leaf holds its pending
+#            listing notice. `units-without-notices/` holds them under the latest version, with no pending notice.
+#          - `bounds-*/` holds the units of three commands that read a market's bounds but not its pending listing
+#            notice, under the latest version and under `V126`.
+#        The script executes these inputs and never proves them.
+#      - `families/` holds the same state with two families. Each family is an owner and ten sub-accounts. Each account
+#        has a position in every market and bets. The volume tier's 250 order slots are taken by levels on up to half
+#        of them and by resting orders on the rest. The unit has two lists, one naming each family.
+#      - `active/<case>/` holds units of that state for an account that has a position in every open market, hedged
+#        within the offset groups of the state's equity markets. The cases are an order, a crash that closes
+#        out an account of a family, and a rollover. Each case has the first unit and the unit that reads the most
+#        entries of each kind.
+#      - `kinds/<case>/` holds the first unit of each kind of micro-step, and the unit of each kind that reads the most
+#        entries. The cases are an order, a crash, the close of an emission period, the close of a staking epoch and a
+#        rollover. They run on the launch book of `GUEST_BUDGET_ACCOUNTS` accounts.
+#   3. It executes the guest on each input in SP1's executor, which gives the cycles (`<out dir>/results.jsonl`). It
+#      then proves the most expensive inputs in compressed form, one at a time under `/usr/bin/time -v`
+#      (`<out dir>/proofs.jsonl`).
+#   4. It prints a table with one row for each input: its cycles, proving wall time, CPU time, peak memory, proof size,
+#      cycles for each wall second, and verdict.
 #
-# Every input is executed. Proving them all would take days, so the proofs are of `fixed`, `families` and the
-# GUEST_BUDGET_PROVE_TOP (8) `active` and `kinds` units with the most cycles, a proof's time following its cycles.
+# How to read the table: every step pays the `fixed` cost, whatever it does. The `families` cycles less the `fixed`
+# cycles are what two families add. An `active` input is a unit of the capped state, for an account that has a position
+# in every market. A `kinds` input is a unit of the launch book, which lists 34 markets and not 256. It therefore
+# samples the shape of each kind, and it sets no limit on the capped state. The verdict is `within target` at or under
+# 125 million cycles, `within budget` at or under 250 million cycles, and `OVER BUDGET` above that. Cycles for each
+# wall second are the prover's speed on this host with the worker settings below. The 6-hour limit rests on that
+# speed.
 #
-# Environment: GUEST_BUDGET_PROVE=0 only executes (no proof, no memory or time columns); GUEST_BUDGET_ACCOUNTS sizes the
-# launch book (100,000); GUEST_BUDGET_SCALE (per cent) shrinks the fixed part and the families for a check on a small
-# machine; GUEST_HOST_TARGET_DIR sets the host tool's target directory. SP1's prover reads its worker settings from
-# SP1_WORKER_*, which default as `scripts/dev-guest.sh` has them, one worker of each kind and small buffers; set them
-# for the host's 24 cores to measure its speed. A compressed proof needs about 28 GiB with those defaults.
+# Every input is executed. Proving all of them would take days, so the script proves `fixed`, `families` and the
+# `GUEST_BUDGET_PROVE_TOP` (8 by default) `active` and `kinds` units that have the most cycles. A proof's time follows
+# its cycles.
 #
-# Needs what `scripts/dev-guest.sh` needs, jq, column and GNU time (`/usr/bin/time -v`) for proofs. Nothing here
-# touches a chain, a key or the host's configuration.
+# Environment:
+#   - `GUEST_BUDGET_PROVE=0` executes the inputs and proves none, so the table shows `-` in its proving, time and
+#     memory columns.
+#   - `GUEST_BUDGET_ACCOUNTS` sets the size of the launch book. It is 100,000 by default.
+#   - `GUEST_BUDGET_SCALE` is a percentage. It shrinks the fixed part and the families, for a check on a small machine.
+#   - `GUEST_HOST_TARGET_DIR` sets the host tool's target directory.
+#   - SP1's prover reads its worker settings from `SP1_WORKER_*`. They default to the values that `scripts/dev-guest.sh`
+#     uses, which are one worker of each kind and small buffers. Set them for the host's 24 cores to measure its speed.
+#     A compressed proof needs about 28 GiB of memory with the defaults.
+#
+# The script needs what `scripts/dev-guest.sh` needs, and also `jq`, `column` and GNU time (`/usr/bin/time -v`) for the
+# proofs. It does not touch a chain, a key or the host's configuration.
 #
 # Usage: scripts/guest-budget.sh [out dir]
 set -euo pipefail
@@ -86,7 +103,7 @@ mapfile -t inputs < <(find "$out/inputs" -name '*.input' | sort)
 export SP1_WORKER_NUM_CORE_WORKERS SP1_WORKER_CORE_BUFFER_SIZE SP1_WORKER_NUM_SPLICING_WORKERS \
   SP1_WORKER_SPLICING_BUFFER_SIZE SP1_WORKER_NUM_RECURSION_PROVER_WORKERS SP1_WORKER_RECURSION_PROVER_BUFFER_SIZE
 
-# Seconds in a GNU time elapsed field, `h:mm:ss` or `m:ss.ss`.
+# Converts a GNU time elapsed field, in the form `h:mm:ss` or `m:ss.ss`, to seconds.
 seconds() { awk -F: '{ t = 0; for (i = 1; i <= NF; i++) t = t * 60 + $i; print t }' <<<"$1"; }
 
 echo "==> 3. each input executed in SP1's executor"
@@ -116,8 +133,8 @@ for input in "${inputs[@]}"; do
 done
 
 if [[ "$prove" != 0 ]]; then
-  # The worst fixed part and the worst families, and the kinds whose units cost most: proving every kind's unit would
-  # take days, and a unit's proving time follows its cycles.
+  # The inputs to prove are `fixed`, `families`, and the `active` and `kinds` inputs with the most cycles, up to `top`.
+  # Proving every unit would take days, and a unit's proving time follows its cycles.
   top="${GUEST_BUDGET_PROVE_TOP:-8}"
   mapfile -t chosen < <(jq -rs --argjson top "$top" '
     map(select(.cycles)) as $ran

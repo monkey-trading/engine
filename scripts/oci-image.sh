@@ -1,27 +1,30 @@
 # shellcheck shell=bash
-# Sourced by scripts/build-prover-image.sh and scripts/build-watcher-image.sh, from the repository's root. It builds an
-# image for linux/amd64 from a commit, and writes it as an OCI archive with the image's digest.
+# This file defines `oci_image`, a function that builds an image for linux/amd64 from a commit. The function writes the
+# image as an OCI archive, together with the image's digest. `scripts/build-prover-image.sh` and
+# `scripts/build-watcher-image.sh` source this file, from the repository's root.
 #
-# Only the commit's files and one directory that the caller names go into the build. SOURCE_DATE_EPOCH is the commit's
+# Only the commit's files and one directory that the caller names go into the build. `SOURCE_DATE_EPOCH` is the commit's
 # time. The same commit and directory therefore give the same archive and digest on any machine. The digest is the
 # SHA-256 of the image's OCI manifest. A registry that the archive is copied to identifies the image by that digest.
 #
-# Docker's classic image store cannot load an archive that holds only an OCI image layout. BuildKit's `docker` exporter
-# therefore writes the archive, with both the OCI layout and Docker's `manifest.json`. skopeo copies the archive as an
-# `oci-archive:`, and `docker load` reads it with either of Docker's image stores. `oci-mediatypes=true` keeps the
-# image's manifest an OCI manifest, so its digest is the one the `oci` exporter gives, and the check below accepts it.
+# Docker's classic image store cannot load an archive that holds only an OCI image layout. The build therefore uses
+# BuildKit's `docker` exporter, which writes an archive with both the OCI layout and Docker's `manifest.json`. The
+# `skopeo` tool can copy the archive as an `oci-archive:`, and `docker load` can read it with either of Docker's image
+# stores. The option `oci-mediatypes=true` keeps the image's manifest an OCI manifest. The digest is then the one that
+# the `oci` exporter gives, and the check at the end of the function accepts it.
 #
-# An archive's bytes depend on the version of BuildKit that writes it. The build therefore runs in a BuildKit builder
-# of its own, at a pinned version. The function creates the builder, and removes it with its cache when it returns. It
-# changes no other builder and no Docker setting. The builder pulls from Docker Hub through the registry mirrors that
-# the Docker daemon is configured with, in the same way as the daemon's own builds.
+# The bytes of an archive depend on the version of BuildKit that writes it. The build therefore runs in a BuildKit
+# builder of its own, at a pinned version. The function creates the builder, and removes it with its cache when it
+# returns. It changes no other builder and no Docker setting. The builder pulls from Docker Hub through the registry
+# mirrors that the Docker daemon is configured with, in the same way as the daemon's own builds.
 #
-# Needs Docker with buildx, git and jq.
+# The function needs Docker with buildx, git and jq. It does not push the image to a registry.
 
-# Builds the image that the Dockerfile <dockerfile> describes from the commit <commit>, with the directory <dir> as the
-# build context <context>. Writes the image to <out-dir>/<name>.tar, writes its digest, `sha256:<hex>`, to
-# <out-dir>/<name>.digest, and prints the digest. <out-dir> must exist. It runs in a subshell of its own, so that its
-# cleanup runs however it ends and leaves the caller's traps alone.
+# Builds the image that <dockerfile> describes from the files of the commit <commit>. <dockerfile> is the path of a
+# Dockerfile in those files. The directory <dir> is a second build context, which the Dockerfile names <context>.
+# The function writes the image to <out-dir>/<name>.tar, writes its digest, `sha256:<hex>`, to <out-dir>/<name>.digest,
+# and prints the digest. The directory <out-dir> must exist. The function runs in a subshell of its own. Its cleanup
+# therefore runs however it ends, and it leaves the caller's traps alone.
 #
 # Usage: oci_image <name> <dockerfile> <commit> <context> <dir> <out-dir>
 oci_image() (
@@ -36,7 +39,8 @@ oci_image() (
   echo "oci-image: building $name from $commit (SOURCE_DATE_EPOCH=$epoch)" >&2
 
   # The daemon lists each mirror as a URL, such as https://mirror.gcr.io/. BuildKit's configuration expects a host
-  # name, such as mirror.gcr.io. jq writes the host names as a JSON array of strings, which is also a TOML array.
+  # name, such as mirror.gcr.io. The sed command removes the scheme and trailing slashes. The jq command writes the
+  # host names as a JSON array of strings, which is also a TOML array.
   mirrors=$(docker info --format '{{range .RegistryConfig.Mirrors}}{{println .}}{{end}}' \
     | sed -E 's#^[a-z]+://##; s#/+$##')
   printf '[registry."docker.io"]\nmirrors = %s\n' "$(jq -cRn '[inputs | select(length > 0)]' <<< "$mirrors")" \
@@ -44,8 +48,9 @@ oci_image() (
   docker buildx create --name "$builder" --driver docker-container --driver-opt "image=$buildkit" \
     --buildkitd-config "$scratch/buildkitd.toml" --bootstrap > /dev/null
 
-  # Git writes each file's mode with its `tar.umask` taken away, which a user's git config may set. The umask is fixed
-  # here, so files are 0644, directories and executables 0755, and an image that copies them does not depend on it.
+  # Git removes the bits of `tar.umask` from the mode of each file in the archive, and a user's git config may set
+  # `tar.umask`. The command sets it to 0022, so files are 0644 and directories and executables are 0755. An image
+  # that copies them therefore does not depend on the user's setting.
   git -c tar.umask=0022 archive --format=tar "$commit" |
     docker buildx build --builder "$builder" \
       --platform linux/amd64 \
@@ -57,6 +62,7 @@ oci_image() (
       -
 
   # A build for one platform, without attestations, exports one image manifest. That manifest's digest is the image's.
+  # The query fails unless the archive's index lists exactly one OCI image manifest.
   digest=$(tar -xOf "$scratch/$name.tar" index.json | jq -r '
     if (.manifests | length) == 1 and .manifests[0].mediaType == "application/vnd.oci.image.manifest.v1+json"
     then .manifests[0].digest else error("the archive does not hold exactly one image manifest") end')

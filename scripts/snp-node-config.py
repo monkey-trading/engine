@@ -1,9 +1,21 @@
-"""Writes an SEV-SNP guest's node.toml from config/anvil.toml for scripts/snp-local-chain.sh: real
-attestation with sealed keys and delivered secrets, the Siena CPU model under the given product name
-as the one a peer guest's quote may come from, paths under /data, listeners on every address,
-the chain reached over TLS at <rpc-host> on four ports (three custody providers and the checkpoint
-endpoint), deposits credited at `latest`, and the given vault, token, MONKEY minter, checkpoint relayer
-and operator key. crates/node/tests/snp_guest_config.rs loads what it writes.
+"""Writes the `node.toml` of an SEV-SNP guest from `config/anvil.toml`, for `scripts/snp-local-chain.sh`.
+
+The script takes `config/anvil.toml` and replaces these settings:
+- The TEE provider becomes `configfs_tsm` with the given processor, for real attestation. Its keys are sealed under
+  `/data/keys`, and the operator delivers secrets on a listener at `0.0.0.0:9472`.
+- The CPU model that a peer guest's quote may come from is Siena, under the given product name. Its minimum TCB
+  values are all zero.
+- Each path that starts with `data/anvil/` moves under `/data/`.
+- The API and the metrics listener listen on every address.
+- The three custody providers and the checkpoint endpoint are reached over TLS at the given RPC host, on four ports.
+- A deposit is credited at the `latest` finality tag.
+- The given vault, USDC token, MONKEY minter, checkpoint relayer and operator public key replace the source's.
+- The Critical alert URL is read from the delivered secret `alerts_critical_url`.
+- A `[checkpoints]` section is appended. It sets the checkpoint endpoint to the fourth port, the relayer, a retry
+  interval of 5 s and an RPC timeout of 5 s.
+
+The script stops with an assertion error when `config/anvil.toml` lacks a setting that it replaces.
+`crates/node/tests/snp_guest_config.rs` loads the file that the script writes.
 
 Usage: python3 -I scripts/snp-node-config.py <anvil.toml> <out> <rpc-host> <vault> <usdc> <minter>
        <relayer> <operator-public-key> <processor> <product-name> <custody-port> <custody-port>
@@ -37,7 +49,8 @@ for literal, replacement in {
     '"http://127.0.0.1:8546"': '"https://%s:%s"' % (host, ports[1]),
     '"http://127.0.0.1:8547"': '"https://%s:%s"' % (host, ports[2]),
     'url_env = "ENGINE_ALERTS_CRITICAL_URL"': 'url_secret = "alerts_critical_url"',
-    # Real attestation credits a deposit at `latest`, after the confirmations.
+    # The node credits a deposit once its block is `confirmations` blocks below the finality tag, and a production
+    # build requires the tag `latest`.
     'finality_tag = "safe"': 'finality_tag = "latest"',
     '[metrics]\nlisten = "127.0.0.1:9464"': '[metrics]\nlisten = "0.0.0.0:9464"',
 }.items():

@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
-# Checks, without changing anything, that this host can launch the enclave image as an AMD SEV-SNP
-# guest with Secure TSC (ops/runbooks/sev-snp-host.md): the processor and its generation, the CPUID
-# bits for SEV-SNP and Secure TSC, the C-bit position the launch flags name, the SEV-SNP guests the
-# firmware leaves room for, a kernel whose KVM offers Secure TSC, SEV-SNP initialised with the IOMMU
-# on, the TSC, and a QEMU whose sev-snp-guest object has `secure-tsc`. Prints one line per check
-# (`ok`, `warn` or `FAIL`), then the processor name the guest's `tee.processor` and
-# `engine verify-attestation --processor` take, and exits 1 if any check failed.
+# This script checks that this host can launch the enclave image as an AMD SEV-SNP guest with Secure TSC
+# (`ops/runbooks/sev-snp-host.md`). It changes nothing. It checks these things:
+#   - the processor and its generation;
+#   - the CPUID bits for SEV-SNP and Secure TSC, and the C-bit position that the launch flags name;
+#   - the number of SEV-SNP guests that the firmware leaves room for;
+#   - a kernel whose KVM offers Secure TSC, and SEV-SNP initialised with the IOMMU on;
+#   - the devices `/dev/kvm` and `/dev/sev`;
+#   - the TSC, and a QEMU whose `sev-snp-guest` object has `secure-tsc`;
+#   - the host's memory.
 #
-# Run it as root: it reads /dev/cpu/0/cpuid (`modprobe cpuid` first), /dev/kvm and the kernel log.
-# Needs python3. GUESTS (3) is the number of SEV-SNP guests the host must run at once, GUEST_MEMORY_GIB
-# (16) the memory each takes, and QEMU the QEMU binary (qemu-system-x86_64).
+# The script prints one line for each check, which starts with `ok`, `warn` or `FAIL`. The memory check only warns.
+# It then prints the processor name that the guest's `tee.processor` and `engine verify-attestation --processor` take.
+# It exits with status 1 if any check failed.
 #
-# For scripts/snp-host-check-test.sh only: SNP_CHECK_ROOT puts every /proc, /sys and /dev path under a
-# fixture tree, DMESG names a command that prints the kernel log, and SNP_CHECK_KVM_FEATURES stands in
-# for the value /dev/kvm reports.
+# Run the script as root. It reads `/dev/cpu/0/cpuid`, so run `modprobe cpuid` first. It also reads `/dev/kvm` and the
+# kernel log. It needs python3. The variable `GUESTS` is the number of SEV-SNP guests that the host must run at once,
+# and is 3 by default. `GUEST_MEMORY_GIB` is the memory that each guest takes, and is 16 by default. `QEMU` is the QEMU
+# binary, and is `qemu-system-x86_64` by default.
+#
+# Three more variables are for `scripts/snp-host-check-test.sh` only. `SNP_CHECK_ROOT` puts every `/proc`, `/sys` and
+# `/dev` path under a fixture tree. `DMESG` names a command that prints the kernel log. `SNP_CHECK_KVM_FEATURES`
+# stands in for the value that `/dev/kvm` reports.
 #
 # Usage: sudo scripts/snp-host-check.sh
 
@@ -47,7 +54,7 @@ elif [[ "$family" == 25 ]] && ((model <= 0x0f)); then
   processor=Milan
   ok "processor: AMD family 19h model $(printf '%02xh' "$model"), Milan"
 elif [[ "$family" == 25 ]] && { ((model >= 0x10 && model <= 0x1f)) || ((model >= 0xa0 && model <= 0xaf)); }; then
-  # Genoa, Bergamo and Siena share the key distribution service's Genoa certificate chain.
+  # Genoa, Bergamo and Siena processors all use the Genoa certificate chain of the key distribution service.
   processor=Genoa
   ok "processor: AMD family 19h model $(printf '%02xh' "$model"), Genoa, Bergamo or Siena"
 elif [[ "$family" == 26 ]]; then
@@ -57,7 +64,8 @@ else
 fi
 
 # --- CPUID Fn8000_001F: what the processor supports and what its firmware set aside --------------
-# Prints EAX EBX ECX EDX of the leaf, read through the cpuid driver at the leaf's offset.
+# Prints the EAX, EBX, ECX and EDX registers of the CPUID leaf $1. The function reads them through the cpuid driver, at
+# an offset equal to the leaf number.
 cpuid_leaf() {
   python3 -I - "$root/dev/cpu/0/cpuid" "$1" <<'PY'
 import os, struct, sys
@@ -84,7 +92,8 @@ else
   else
     fail "cpuid: C-bit position $cbitpos; scripts/snp-launch.sh and image/README.md launch with cbitpos=51"
   fi
-  # SEV-ES and SEV-SNP guests take ASIDs 1 to MinSevNoEsAsid - 1, which the BIOS sets.
+  # SEV-ES and SEV-SNP guests use the ASIDs from 1 to MinSevNoEsAsid - 1. The BIOS sets MinSevNoEsAsid, and EDX holds
+  # it. The number of those ASIDs is therefore EDX - 1.
   snp_asids=$((edx > 0 ? edx - 1 : 0))
   if ((snp_asids >= guests)); then
     ok "cpuid: $snp_asids ASIDs for SEV-ES and SEV-SNP guests, at least the $guests needed"
@@ -139,7 +148,7 @@ if asids=$(grep -o 'SEV-SNP enabled (ASIDs [0-9]* - [0-9]*)' <<< "$log" | tail -
   ok "kvm_amd: $asids"
 fi
 if mhz=$(grep -oE 'tsc: (Refined TSC clocksource calibration:|Detected) [0-9]+' <<< "$log" | tail -n 1 | grep -oE '[0-9]+$'); then
-  # KVM launches a Secure TSC guest at the host's TSC frequency, and the guest refuses under 1000 MHz.
+  # KVM launches a Secure TSC guest at the host's TSC frequency, and the guest rejects a frequency under 1000 MHz.
   if ((mhz >= 1000)); then
     ok "tsc: $mhz MHz, at least the 1000 MHz the guest requires"
   else
@@ -155,7 +164,8 @@ else
 fi
 
 # --- KVM: the SEV features it accepts for a guest's VMSA -----------------------------------------
-# KVM_GET_DEVICE_ATTR on /dev/kvm, group KVM_X86_GRP_SEV (1), attribute KVM_X86_SEV_VMSA_FEATURES (0).
+# Prints the SEV features that KVM accepts for a guest's VMSA. The function calls KVM_GET_DEVICE_ATTR on /dev/kvm,
+# with the group KVM_X86_GRP_SEV (1) and the attribute KVM_X86_SEV_VMSA_FEATURES (0).
 kvm_vmsa_features() {
   if [[ -n "${SNP_CHECK_KVM_FEATURES:-}" ]]; then
     echo "$SNP_CHECK_KVM_FEATURES"
