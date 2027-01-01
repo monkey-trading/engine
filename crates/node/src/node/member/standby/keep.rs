@@ -34,7 +34,8 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
         }
         let mut pending = None;
         if standby.is_none() {
-            match self.resume_promoted().await {
+            // On the heap, as the promoted start below: the member's wait holds no frame of either.
+            match Box::pin(self.resume_promoted()).await {
                 Ok(Resumed::Start(start)) => return Ok(Kept::Start(start)),
                 Ok(Resumed::Wait) => return Ok(Kept::Wait),
                 Ok(Resumed::None) => {}
@@ -131,7 +132,7 @@ impl<C: crate::checkpoints::CheckpointChain, H: PostedHead, T: Sampling> Member<
                 },
             };
             let standby = standby.take().expect("open above");
-            let start = self.start_promoted(standby, promotion, opened, operator).await?;
+            let start = Box::pin(self.start_promoted(standby, promotion, opened, operator)).await?;
             return Ok(Kept::Start(Box::new(start)));
         }
         // A member makes its standby key promotable only over a copy its start would serve under this config.
