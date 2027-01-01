@@ -13,7 +13,7 @@ A signed answer is an API answer that carries the enclave's signatures. A reques
 | `X-Engine-Epoch` | The vault's signer epoch. The vault starts a new signer epoch each time it installs a signing key. |
 | `X-Engine-Turn`, `X-Engine-Position` | The daily operator turn that the enclave holds and its position in it, or 0 while no turn runs. |
 | `X-Engine-History-Seq` | The sequence number of the log head that the answer identifies. |
-| `X-Engine-Prefix` | The cumulative command prefix after the command at that sequence number. |
+| `X-Engine-Prefix` | A hash of the log up to the command at that sequence number. |
 
 See [the reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#version-2-answers) and `crates/wire` for the exact digest and the order of its fields. The command `engine verify-response --answer-version 2` checks a saved answer and prints the history that it identifies.
 
@@ -23,7 +23,7 @@ The enclave's key signed the history that the answer identifies. A checkpoint, l
 
 ## When an answer is unsigned
 
-See docs/api.md: Signed answers, When an answer is unsigned for the exact cases. A client treats an unsigned answer on a signed route as no answer.
+docs/api.md, section When an answer is unsigned, has the exact cases. A client treats an unsigned answer on a signed route as no answer.
 
 ## Confirming a rejection
 

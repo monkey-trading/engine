@@ -3,7 +3,7 @@ title: Placing orders
 description: How a client places and cancels orders and closes positions, with the request body, the order kinds and the events that the answer holds.
 ---
 
-A client places and cancels orders, and closes positions, by signing a request and posting it to a route below. The trading server records the request in the log and answers with the events that it produced, including events about other accounts that it produced at the same time. A client finds its own outcome by `account` and `client_id`.
+A client places and cancels orders, and closes positions, by signing a request and posting it to a route below. The request body carries the account, the order and the `auth` object, which [request signing](/reference/api/request-signing/) describes. The trading server records the request in the log and answers with the events that it produced, including events about other accounts that it produced at the same time.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ An accepted order produces `order_accepted` with its `client_id` and `order_id`,
 
 ## Cancelling
 
-`/v1/orders/cancel` produces `order_cancelled` with the reason `client`, or `order_rejected` with the reason `unknown_order`. See docs/api.md: Cancelling orders for the events that `/v1/orders/cancel-all` produces, including for linked orders.
+`/v1/orders/cancel` produces `order_cancelled` with the reason `client`, or `order_rejected` with the reason `unknown_order`. docs/api.md, section Cancelling orders, describes the events that `/v1/orders/cancel-all` produces, including for linked orders.
 
 ## Closing positions
 

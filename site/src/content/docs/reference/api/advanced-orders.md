@@ -17,17 +17,17 @@ Each route takes a signed body, as [placing orders](/reference/api/placing-order
 
 | Route | Body | Behaviour |
 | --- | --- | --- |
-| `/v1/orders/oco` | `account`, two `legs`, `auth`. Each leg holds `client_id`, `market`, `side`, `qty`, `kind` and `reduce_only`. | Both legs are placed, or neither. See docs/api.md: Linked orders for how a fill or a cancel of one leg affects the other. |
+| `/v1/orders/oco` | `account`, two `legs`, `auth`. Each leg holds `client_id`, `market`, `side`, `qty`, `kind` and `reduce_only`. | Both legs are placed, or neither. docs/api.md, section Linked orders, says how a fill or a cancel of one leg affects the other. |
 | `/v1/orders/multi` | `account`, `legs`, optional `reduce_only` and `max_slippage_bps`, `auth`. Each leg holds `market`, `side`, `qty` and `quoted`. | The legs run in the listed order, and the margin is checked once after the last. A rejection produces `multi_order_rejected` with the `leg`, and changes no trading state. |
-| `/v1/positions/levels` | `account`, `market`, optional `take_profit`, `stop_loss`, `trail_bps`, `guaranteed_stop`, and `auth`. | The position holds exactly the levels that the request sets. See docs/api.md: Take profit and stop loss for the rejection reasons. A knock-out position allows only a take profit afterwards. |
+| `/v1/positions/levels` | `account`, `market`, optional `take_profit`, `stop_loss`, `trail_bps`, `guaranteed_stop`, and `auth`. | The position holds exactly the levels that the request sets. docs/api.md, section Take profit and stop loss, has the rejection reasons and the distances. |
 
 A multi-leg order takes ten legs at most, and a larger request is rejected with 400. A logged rejection uses the request's nonce, and the order changes no trading state.
 
 ## Guaranteed stops and knock-outs
 
-A guaranteed stop is a stop loss with a fixed execution level. A market offers them when its entry in the markets endpoint shows `guaranteed_stop`. See docs/api.md: Guaranteed stop for the rules.
+A guaranteed stop is a stop loss with a fixed execution level. A market offers them when its entry in the markets endpoint shows `guaranteed_stop`. docs/api.md, section Guaranteed stop, has the rules.
 
-A knock-out market is a bull or bear market of an underlying market. See docs/api.md: Knock-outs for how to open a position.
+A knock-out market is a bull or bear market of an underlying market. docs/api.md, section Knock-outs, has the rules.
 
 ## Trailing stops
 

@@ -3,7 +3,7 @@ title: Admission and session keys
 description: The checks that a signed request passes before it reaches the log, the eligibility declaration of a new account, and session key requests.
 ---
 
-Before a signed request reaches the log, the trading server checks it. See docs/api.md: Screening for which rejections reach the log. A new wallet declares its eligibility first. An account may then authorise session keys, which are short-lived keys that trade for it without a wallet prompt for each order.
+Before a signed request reaches the log, the trading server checks it. docs/api.md, section Screening, says which rejections reach the log. A new wallet declares its eligibility first. An account may then authorise session keys, which are short-lived keys that trade for it without a wallet prompt for each order.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -31,6 +31,6 @@ A session key can sign trading requests such as orders, cancels and levels. It c
 | Item | Value |
 | --- | --- |
 | Live keys per account | 10 |
-| Key lifetime | Set by `expires_at`. See docs/api.md: Session keys for the limit. |
+| Key lifetime | Set by `expires_at`. docs/api.md, section Session keys, gives the limit. |
 
-See [the reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#session-keys) for the reasons that a registration past a limit produces. The answer to a registration or revocation holds the events `session_key_registered`, `session_key_revoked` or `session_key_rejected`. A revoked or expired key's request is rejected with 401. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#session-keys) gives the details.
+See [the reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#session-keys) for the reasons that a registration past a limit produces. The answer to a registration or revocation holds the events `session_key_registered`, `session_key_revoked` or `session_key_rejected`.

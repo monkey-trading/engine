@@ -23,11 +23,11 @@ The operating status is a summary of whether the server is running normally. The
 | `log_rollback` | A log head posted on chain is ahead of the server's own log, or differs from it. |
 | `trace_horizon_stalled` | A catch-up reached the limit on one instruction's work. |
 
-The answer also holds `trusted_time`, a `venues` list with a state for each venue and symbol, and `unpriced_markets`. A hold is separate from the checks that admission applies to a request. See docs/api.md: Operating status for when this answer is signed. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operating-status) gives the details.
+The answer also holds `trusted_time`, a `venues` list with a state for each venue and symbol, and `unpriced_markets`. A hold is separate from the checks that admission applies to a request. docs/api.md, section Operating status, says when this answer is signed. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operating-status) gives the details.
 
 ## Status notice
 
-The notice is part of the state of the trading server, set and cleared by signed commands in the public log. Its text is 1 to 280 characters of plain text with no markup. After a rollback, the answer also holds `rollback`. It gives the checkpoint that the log was cut back to, the span rolled back and the resume time. After it appears or changes, a client compares its own record with the account endpoint. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#status-notice) describes the fields.
+The notice is part of the state of the trading server, set and cleared by signed commands in the public log. Its text is 1 to 280 characters of plain text with no markup. After a rollback, the answer also holds `rollback`. Its fields are in the reference. After it appears or changes, a client compares its own record with the account endpoint. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#status-notice) describes the fields.
 
 ## Benchmark rates
 

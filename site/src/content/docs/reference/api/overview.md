@@ -35,7 +35,7 @@ A rejected request has a body of the form `{"error": "<message>"}`. The status c
 | 429 | A rate limit applies, and `Retry-After` gives the wait. |
 | 503 | The server cannot answer now. |
 
-A request can be rejected before or after it reaches the log, and the two cases differ in whether the nonce is used. See docs/api.md: Errors for the exact rules. A client reads the events in a 200 answer to learn the outcome.
+A request can be rejected before or after it reaches the log, and the two cases differ in whether the nonce is used. docs/api.md, section Errors, has the exact rules. A client reads the events in a 200 answer to learn the outcome.
 
 Routes that return pages say so on their own pages, and return `next` to pass back as the cursor. Other routes, such as the markets endpoint, return one answer.
 

@@ -19,9 +19,9 @@ Each object holds the market's specification and its live state. A basis point (
 | `id`, `symbol`, `asset_class` | The market's number, its name such as `BTC-USD`, and its asset class. |
 | `margin_tiers`, `spread_tiers` | The bands that set margin in bps, and spread in tenths of a basis point, by position value in US dollars. |
 | `price_rules` | How many venues must quote, how recently, and how closely they must agree. |
-| `max_slippage_bps` | The limit on how far a market order's price may be from its quoted price. See docs/api.md: Markets for how it applies. |
+| `max_slippage_bps` | The slippage limit of market orders. docs/api.md, section Markets, says how it applies. |
 | `financing` | The benchmark rate that financing follows, and its markup. Financing is the daily charge for holding a position. |
-| `house_cap_bps`, `house_cap_floor` | The cap on the house's net exposure. See docs/api.md: Markets for how markets that share an underlying count. The house is the account that takes the other side of every trade. |
+| `house_cap_bps`, `house_cap_floor` | The cap on the house's net exposure. docs/api.md, section Markets, says how markets that share an underlying count. The house is the account that takes the other side of every trade. |
 | `min_level_distance_bps` | How far beyond the closing price a take profit or stop loss must lie. |
 | `guaranteed_stop`, `knock_out`, `option` | Present for a market that offers guaranteed stops, is a knock-out market, or is an option series. |
 | `open`, `reduce_only`, `pre_open` | Whether the market trades now, whether it accepts only trades that reduce a position, and its pre-open window if it is in one. |

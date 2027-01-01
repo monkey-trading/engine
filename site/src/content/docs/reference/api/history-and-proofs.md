@@ -30,8 +30,8 @@ A daily rollover that charges at least one account logs one `financing_applied` 
 
 The financing route returns, for each rollover, the `event` position in the log, the time `at`, the `root`, and the account's `proof`. The proof is `null` when the rollover charged the account nothing. A binary settlement works in the same way, and its route returns `settlements` with a `root` and a `proof`.
 
-The server keeps the newest 16 commands that ran a rollover or paid binary holders in memory and stores older ones for the retention period. Both routes answer 404 when the command is not yet durable, charged nothing, or is no longer held. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#financing-charges) describes the proofs.
+Both routes can answer 404. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#financing-charges) describes the proofs.
 
 ## Proof of an account
 
-The answer to `/proof` names the checkpoint's `seq` and `root`. It holds the account's leaf, which is its entry in the state, with sibling hashes, and each position with its proof. A client checks `root` against the signed checkpoint at `seq` in the log. It then verifies the proof with `AccountProof::verify` in `engine-core`. An account credited since the latest checkpoint gets 404 until the next checkpoint. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#proof-of-an-account) gives the details.
+The answer to `/proof` names the checkpoint's `seq` and `root`. It holds the account's leaf, which is its entry in the state, with sibling hashes, and each position with its proof. A client checks `root` against the signed checkpoint at `seq` in the log. It then verifies the proof with `AccountProof::verify` in `engine-core`. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#proof-of-an-account) gives the details.
