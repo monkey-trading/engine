@@ -46,8 +46,8 @@
 # The second leg is the successor-fallback leg. It runs on its own Anvil chain, with a take window of two slots.
 #   - B is stopped. The holder A trades through the window, and the members' callers skip the turn to C, whose head
 #     latches it.
-#   - B then takes the keys late from C. Its head latches nothing once a skip names D, which passes over C, because
-#     C's release signed the newest head. D's head latches within a slot.
+#   - B then takes the keys late from C. A skip names D, passing over C, whose release signed the newest head. B's head
+#     then latches nothing, and D's head latches within a slot.
 #   - Across a paused chain, no skip or promotion is due in the first block after the chain resumes.
 #   - A refuses every successor. A stops by its own clock before the promotion past it, and that promotion lands
 #     within the bound. A's checkpoint is rejected.
