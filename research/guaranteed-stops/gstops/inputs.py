@@ -1,4 +1,6 @@
-"""Builds the shares' daily tracks. It also gives the premium stages two inputs, the closing spread and the tail-ratio factor `kappa`.
+"""Builds the shares' daily tracks.
+
+The module also gives the premium stages the closing spread and the tail-ratio factor `kappa`.
 
 The hourly tracks of the launch markets come from `tracks.hourly_tracks`, not from this module.
 """

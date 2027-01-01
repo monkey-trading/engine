@@ -42,11 +42,14 @@ def closure_gaps(track: Track) -> dict[str, np.ndarray]:
 
 
 def tail_row(x: np.ndarray) -> dict:
-    """Returns a row of statistics of `x`. The keys are `n`, the count, and `mean_abs_bps`, the mean absolute value.
-    The keys `down_q<k>` and `up_q<k>` hold the quantiles, and `down_max` and `up_max` hold the largest values.
-    Each value but `n` is in bps. The digits `k` are the quantile times 1000.
+    """Returns a row of statistics of `x`, in bps unless stated.
 
-    The downside is `-x`, which is the side on which long stops lose. The upside is `x`. The function returns only `{"n": 0}` when `x` is empty.
+    The key `n` holds the count, and `mean_abs_bps` holds the mean absolute value.
+    The keys `down_q<k>` and `up_q<k>` hold the quantiles, where `k` is the quantile times 1000.
+    The keys `down_max` and `up_max` hold the largest values.
+
+    The downside is `-x`, which is the side on which long stops lose. The upside is `x`.
+    The function returns only `{"n": 0}` when `x` is empty.
     """
     if len(x) == 0:
         return {"n": 0}
@@ -109,7 +112,7 @@ def load_daily() -> tuple[list[date], list[str], np.ndarray]:
 
 
 def spans(dates: list[date], x: np.ndarray, col: int, kind: str | None = None) -> list[tuple[date, str, float]]:
-    """Returns the returns across consecutive closes of the market in column `col`.
+    """Returns the returns across consecutive available closes of the market in column `col`.
 
     Each item holds the end date, the class and the log return. The class is `weekend` when the earlier close is
     on a Friday and the later close is at least 3 days after it, and `day` otherwise. When `kind` is given, a
@@ -132,7 +135,9 @@ def tail_ratio(dates, symbols, x, symbol: str, q: float = 0.99) -> dict:
 
     The classes are `weekend` and `day`. The tail is the `q` quantile of the absolute closure-spanning return.
     The long history uses every span. The window uses only the spans that end inside `WINDOW`. Each class also
-    holds both quantiles and both counts. A class is left out when the long history has no span of it or the window has none. A market with no
+    holds both quantiles and both counts. The default `q` is 0.99.
+
+    A class is left out when the long history has no span of it or the window has none. A market with no
     closures in its own hours, such as a crypto market, therefore has the `day` class only.
     """
     col = symbols.index(symbol)

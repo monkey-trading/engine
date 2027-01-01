@@ -4,7 +4,7 @@ The engine's index adds each roll's gap to the older contract, so the index has 
 (`config/production-genesis.toml`). The public front-month series that this study reads do have one. It is the
 calendar spread between the two contracts. A closure across a roll is therefore not a gap that the engine would
 see. The rules below are the ones in the genesis header. `tests/test_rolls.py` checks that every roll time that the
-genesis lists is one that the rules give. The genesis lists roll times from 2026 to 2028.
+genesis lists is one that the rules give. The genesis lists roll times from late 2024 through early 2028.
 
 Each rule gives a roll day and a time of day in UTC. The time is 14:30 for every kind but `index_yen`, which rolls
 at 01:00.
@@ -18,7 +18,7 @@ at 01:00.
                 business days before the 25th of the month before delivery, or 4 when the 25th
                 is not a business day; delivery every month
 
-A business day is a weekday that is not a day that `holidays` returns. Those are CME's holidays.
+A business day is a weekday that is not in `holidays` for its own year or the next year. Those are CME's holidays.
 
 This module does not read any price data. `tracks.py` uses its roll days to flag the closures that a roll touches.
 """
@@ -92,7 +92,7 @@ def roll_days(kind: str, years: range) -> list[date]:
     """Returns, in date order, the days on which the index rolls under the rule of `kind`.
 
     The days are those for contracts that deliver in `years`. The function raises `ValueError` for an unknown
-    `kind`.
+    `kind` when `years` is not empty.
     """
     out = []
     for y in years:

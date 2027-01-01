@@ -42,7 +42,7 @@ def milli_up(slope_bps: float) -> int:
 def premium_tenth(base_bps: float, slope_milli: int, d: float, d_min: float) -> int:
     """Returns the premium at distance `d` in tenths of a bp, in the engine form that the proposal uses.
 
-    The base premium `base_bps` is in bps, and the function rounds it to the nearest tenth. The distances `d` and
+    The base premium `base_bps` is in bps, and the function rounds it to a whole number of tenths. The distances `d` and
     `d_min` are in bps.
     """
     return round(base_bps * 10) + math.ceil(slope_milli * (d - d_min) / 1000 - 1e-9)

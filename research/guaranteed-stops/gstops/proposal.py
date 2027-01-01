@@ -45,7 +45,7 @@ def round_up(x: float, step: float) -> float:
 
 
 def three_figures(x: float) -> int:
-    """`x` rounded down to three significant figures."""
+    """Returns `x` rounded down to three significant figures, or 0 when `x` is not positive."""
     if x <= 0:
         return 0
     step = 10 ** (int(math.floor(math.log10(x))) - 2)
@@ -60,8 +60,9 @@ def proposal_toml() -> str:
     market's own house cap, and the total cap is the total ratio times the genesis's total house cap. Each cap in
     bps is truncated to a whole number. Each cap
     floor is rounded down to three significant figures. The multiples of the minimum distance at stress levels
-    1 and 2 are 1 when the stress stage has no value for the market's asset class. A multiple is written in bps, so
-    10000 means 1 times the minimum distance, and the multiple at stress level 0 is always 10000.
+    1 and 2 are 1 when the stress stage has no value, or a value that is not finite, for the market's asset class. A
+    multiple is written in bps. The value 10000 means 1 times the minimum distance. The multiple at stress level 0
+    is always 10000.
     """
     g = genesis()
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}

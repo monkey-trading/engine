@@ -119,8 +119,8 @@ def minimum_distance(curve_bps: np.ndarray, share: float = SHARE_OF_DISTANCE, fl
 def maximum_distance(curve_bps: np.ndarray, at: int, tolerance: float = TOLERANCE) -> int:
     """Returns the index of the widest distance that the premium at index `at` covers.
 
-    The search starts after `at` and stops at the first distance that the data does not price, or whose cost
-    is more than `tolerance` above the premium at `at`.
+    The search starts after `at` and stops at the first distance that the data does not price. It also stops at the first
+    distance whose cost is more than the fraction `tolerance` above the premium at `at`.
     """
     last = at
     for i in range(at + 1, len(GRID)):

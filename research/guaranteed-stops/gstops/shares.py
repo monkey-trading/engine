@@ -138,7 +138,7 @@ def derive() -> None:
 
     The file `share_days.npz` holds the bar grid, a flag for each release's gap, the symbols and `DAY0`. The grid
     ends on 2026-10-16. The file `ex_dividends.csv` holds each share's ex-dividend fractions. The file
-    `earnings_gaps.csv` holds each release's acceptance time, gap session and gap in bps.
+    `earnings_gaps.csv` holds each kept release's acceptance time, gap session and gap in bps.
     """
     n_days = (date(2026, 10, 17) - DAY0).days
     grid = np.full((n_days, len(SHARES), 4), CLOSED, dtype=np.int32)

@@ -15,9 +15,8 @@ cap. The launch genesis sets `u1` to 80%. The house therefore already accepts a 
 that market costs `u1 x cap x G`. A book of guaranteed stops may use a stated share `w` of that accepted loss.
 Its notional cap is `w x u1 x cap x G / h`, and never more than the market's own cap.
 
-The total cap is the same calculation over the worst joint week of the launch market mix. The design intends that
-the guaranteed stops
-alone never reach stress level 1.
+The total cap is the same calculation over the worst joint week of the launch market mix. The total cap therefore keeps the
+guaranteed stops alone from reaching stress level 1.
 """
 
 from datetime import date
@@ -43,7 +42,7 @@ def closures(track: Track, minimum_hours: float = 3.0) -> tuple[np.ndarray, np.n
     """Returns the reopening steps, their log gaps and their dates, for every closure that is not a daily break.
 
     A daily break is a closure shorter than `tracks.BREAK_HOURS`, which is 3 hours. The argument `minimum_hours`
-    is not read. A track from `tracks.hourly_tracks` has already had its roll-flagged gaps replaced.
+    is not read. For a futures market, `tracks.hourly_tracks` has replaced the roll-flagged gaps before this function runs.
     """
     ks = [k for k in np.flatnonzero(track.reopen >= 0) if track.kind[k] != "break"]
     return np.array(ks), np.array([track.open[k] - track.close[track.reopen[k]] for k in ks]), [day_of(track.stamp[k]) for k in ks]

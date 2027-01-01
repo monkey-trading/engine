@@ -54,7 +54,8 @@ def earnings_window(share_days: list[Track]) -> list[dict]:
 def largest_gaps(track: Track, daily: Track | None = None) -> list[dict]:
     """Returns the `LARGEST` closure gaps in the window by absolute size, from the hourly `track`.
 
-    Each row also holds the gap of the same session in the daily track `daily`, which is NaN when `daily` is
+    Each row has `step`, `date`, `hourly_gap_bps` and `daily_gap_bps`.
+    The last one is the gap of the same session in the daily track `daily`, which is NaN when `daily` is
     `None` or has no gap on that date.
     """
     in_window = {k: g for k, g in closure_gaps(track).items() if WINDOW[0] <= day_of(track.stamp[k]) <= WINDOW[1]}
@@ -79,7 +80,7 @@ def market_tracks(symbol: str) -> tuple[Track, Track]:
 def repriced(symbol: str, track: Track, deltas: dict[int, float], index_rows: list[dict], tail: list[dict], sigma: dict) -> dict:
     """Returns the market's proposed row after `deltas` are added to the gaps at the given reopening steps.
 
-    The function prices `symbol` again from its changed hourly track. It keeps every other row of
+    The function prices `symbol` again from its changed hourly track. It reuses every other row of
     `index_rows`, including the pooled rows.
     """
     t = copy.deepcopy(track)
