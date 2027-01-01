@@ -12,8 +12,9 @@ the sum of the two costs. The charge of a pure close is clamped to the market's 
 spread stays under the price. The engine rejects a reversal whose charge is over the ceiling.
 
 The models cover price formation only. They do not cover admission, margin, profit fees or the selection of
-positions to liquidate. `tests/test_execution.py` checks each model against the engine's `Engine::apply` fills in
-`fixtures/engine-v17.json` and `fixtures/engine-v52.json`.
+positions to liquidate. A model must agree with `Engine::apply` before it is used to recommend a ceiling.
+`tests/test_execution.py` checks that agreement against the engine's fills in `fixtures/engine-v17.json` and
+`fixtures/engine-v52.json`.
 """
 
 from decimal import Decimal

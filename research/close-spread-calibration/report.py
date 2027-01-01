@@ -5,7 +5,7 @@ write. It writes `results/report.md`, `results/ceilings_vs_need.png` and `result
 no proposed ceiling is marked as blocked in the report and is left out of both figures.
 
 The module does not compute the results, which `calibrate.py` does. It states and plots what the result files hold,
-and it derives only counts, shares and maxima from them.
+and it derives summary figures from them, such as counts, shares, maxima and ratios.
 """
 
 import csv

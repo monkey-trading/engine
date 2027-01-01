@@ -71,7 +71,7 @@ def rfc3339_ns(value):
     return (delta.days * 86400 + delta.seconds) * SECOND + int((fraction or "").ljust(9, "0"))
 
 
-# Parses the JSON in `body`, with numbers that have a fraction read as `Decimal`.
+# Parses the JSON in `body`, with numbers that have a fraction or an exponent read as `Decimal`.
 #
 # Raises `ValueError` for a repeated key in an object and for a non-finite number such as `NaN`.
 def strict_json(body):
@@ -91,7 +91,8 @@ def strict_json(body):
 # Returns the bars in a Binance response as a list of rows.
 #
 # The format in `metadata` says how the bars are written: a REST response in milliseconds, or an archive CSV in
-# milliseconds or, from 2025, in microseconds. Each bar needs twelve fields, consistent prices, and bounds that
+# milliseconds or in microseconds. An archive CSV is in microseconds when its bar opens on or after 2025-01-01, and
+# in milliseconds before then. Each bar needs twelve fields, consistent prices, and bounds that
 # are in order and do not overlap. The symbol must be BTCUSDT, ETHUSDT or SOLUSDT. Each row records the bar's
 # bounds and no arrival time. Raises `ValueError` for any other input.
 def binance(body, metadata):

@@ -54,7 +54,7 @@ class WriteCsvTests(unittest.TestCase):
 
 
 def effects_row(symbol, band, case, shortfall="100", cost_bps=13):
-    """Returns one row of the gap effects, as `calibrate.effects` writes it, with the fields that the comparison reads."""
+    """Returns one row of the gap effects, with the fields of `calibrate.effects` that the comparison reads."""
     return {"symbol": symbol, "margin_band": band, "case": case,
             "house_cash_shortfall_usd_zero_capital": shortfall, "close_cost_bps": cost_bps}
 

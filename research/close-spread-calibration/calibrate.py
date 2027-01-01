@@ -35,7 +35,7 @@ RUN = load("run")
 OPEN_FRACTIONS = PATHS.OPEN_FRACTIONS
 # The price jump, as a fraction of the index, that the gap scenarios apply.
 GAP_SHOCK = D("0.05")
-# The stress minimum, in bps, that the uncapped case gives an operator who charges as much as the rules allow.
+# The stress minimum, in bps, that the operator requests in every gap scenario.
 ATTACK_BPS = 100
 
 
@@ -73,6 +73,7 @@ def effects(items, rows, params):
     or the larger of twice the band's lower limit and 100,000 for the last band. In both cases the operator
     requests a close charge of `ATTACK_BPS` plus the top toxicity add-on. In case `at_ceiling` the market's ceiling
     caps the charge. In case `no_cap_operator_attack` the cap is 9,999 bps, the engine's largest ceiling.
+    Each row also gives the close charges that the house collects from the two accounts.
 
     Each row gives the cost of closing, as bps, in USD and as a percentage of the band's initial margin. It also
     gives the bad debt and the house's cash shortfall, with no house capital, when two opposite positions close
@@ -213,9 +214,10 @@ def write_csv(path, rows):
 def build():
     """Returns the whole result, which `__main__` writes to the results directory.
 
-    The result holds the input hashes, the objective, each market's row, the comparison of the registry with a
-    global value, the reversal summaries with the proposed ceilings and with every ceiling at its floor, the gap
-    comparison, the rounding evidence, and the reversal and effect rows.
+    The result holds the input hashes and the engine revision, the objective, each market's row, the comparison of
+    the registry with a global value, the reversal summaries with the proposed ceilings and with every ceiling at
+    its floor, the gap comparison, and the rounding evidence. It also holds the reversal rows and the effect rows,
+    which `__main__` writes to their own CSV files and leaves out of `ceilings.json`.
     """
     statistics = json.loads((ROOT / "results/market_statistics.json").read_text())
     params = statistics["protocol_params"]

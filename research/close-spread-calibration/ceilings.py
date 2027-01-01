@@ -1,7 +1,8 @@
 """Computes each market's close-spread ceiling from its price rules, its hourly tail move and the launch parameters.
 
-A close-spread ceiling is the most that a close can pay in spread, in basis points (bps) of the index price. The
-ceiling is a fixed limit on the operator's power. It is not a forecast of price moves.
+A close-spread ceiling is the most that a close can pay in spread, in basis points (bps) of the index price. It is
+the most that an operator could ever legitimately need to charge. The ceiling is a fixed limit on the operator's
+power. It is not a forecast of price moves.
 
 In protocol version `V52` and later, a close pays a stress minimum, a toxicity add-on and the size spread on the
 slice that it closes. A liquidation does not pay the add-on. The minimum and the add-on cover one risk: the index

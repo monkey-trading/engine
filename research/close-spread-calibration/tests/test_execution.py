@@ -136,7 +136,7 @@ class V52Tests(unittest.TestCase):
         self.assertEqual(result["adjustment_raw"], raw("0.16"))
 
     def test_pure_close_clamps_to_its_ceiling_before_the_price_check(self):
-        # With no ceiling, the close costs three times the price, so the order fails. The ceiling clamps the charge to
+        # With no ceiling, the close costs three times the price ($1,200 a unit against $400), so the order fails. The ceiling clamps the charge to
         # its exact bound, which is the index times the ceiling in bps over 10,000, rounded down to a raw unit.
         steep = [(raw("1000"), 10), (None, 100_000)]
         arguments = dict(mid=raw("400"), current=raw("10"), quantity=raw("10"), tiers=steep, minimum_bps=10,
