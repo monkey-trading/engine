@@ -14,6 +14,9 @@ type Kept = (Track, Vec<Vec<u8>>, Vec<u8>);
 /// What runs once a publisher has made a number of publish calls.
 type Hook = (Address, usize, Box<dyn FnOnce() + Send>);
 
+/// What runs at the block read of that number, before the read returns, so every read of the block sees its change.
+type ReadHook = (usize, Box<dyn FnOnce(&mut Contract) + Send>);
+
 /// The contract the fake keeps: the block's time and number, the challenges and each publisher's track. With
 /// `stands_after`, the challenge's range stands once that publisher has made that many publish calls, as if another
 /// publisher's range had landed between them.
@@ -31,6 +34,7 @@ struct Contract {
     fail_after: Option<(Address, usize)>,
     /// Runs once that publisher has made that many publish calls.
     on_publish: Option<Hook>,
+    on_read: Option<ReadHook>,
 }
 
 #[derive(Clone, Default)]
@@ -48,7 +52,12 @@ impl Pin for Shared {
     type Block<'a> = At;
 
     async fn latest(&self) -> anyhow::Result<At> {
-        self.0.lock().unwrap().reads += 1;
+        let mut contract = self.0.lock().unwrap();
+        contract.reads += 1;
+        if contract.on_read.as_ref().is_some_and(|(at, _)| *at == contract.reads) {
+            let (_, hook) = contract.on_read.take().expect("checked");
+            hook(&mut contract);
+        }
         Ok(At(self.0.clone()))
     }
 }
@@ -284,3 +293,5 @@ async fn a_responder_with_no_log_reads_and_sends_nothing() {
     copy.step().await.unwrap();
     assert!(shared.0.lock().unwrap().challenges[0].bounded, "answered once a writer hands it the copy");
 }
+
+mod rechecks;

@@ -1,0 +1,684 @@
+\section{Commitments}
+\label{sec:commitments}
+
+Three commitments let anyone check the trading server. The state root commits to the engine's whole state. The command
+prefix commits to every command in the log, with its events and its seal. A checkpoint and a log head are signed
+statements that bind a prefix to a state root, or to a position in the log. This section defines each of them.
+
+\subsection{The state tree}
+\label{sec:tree}
+
+The state root is the root of a binary sparse Merkle tree~\citep{merkle-1987, dahlberg-2016} over Keccak-256. Each
+entry of the state has a 32-byte key and a 32-byte value hash. A contract can check a proof from the root to one
+entry.
+
+\begin{definition}[Key and path]\label{def:key}
+The key of an entry of kind $k$, a byte, with identifier $\iota$, a byte string, is
+\[
+  \kappa(k, \iota) = \kec(\be{1}(k) \cat \iota).
+\]
+The bit of a key $\kappa$ at depth $d$, for $0 \le d < 256$, is $\beta_d(\kappa) = \lfloor \kappa / 2^{255-d} \rfloor
+\bmod 2$, reading $\kappa$ as a big-endian integer. The bits, the most significant first, are the key's path from the
+root. Bit $d$ chooses the child at depth $d + 1$, with 0 the left child and 1 the right.
+\end{definition}
+\source{crates/core/src/merkle/mod.rs}
+
+\begin{definition}[Leaf and node hashes]\label{def:leaf-node}
+The hash of the leaf at key $\kappa$ with value hash $v$, and the hash of a node over the children $\ell$ and $r$, are
+\[
+  \mathrm{leaf}(\kappa, v) = \kec(\mathtt{0x00} \cat \kappa \cat v), \qquad
+  \mathrm{node}(\ell, r) = \kec(\mathtt{0x01} \cat \ell \cat r).
+\]
+\end{definition}
+\source{crates/core/src/merkle/mod.rs}
+
+\begin{definition}[Tree hash]\label{def:tree-hash}
+Let $T$ be a finite map from keys to value hashes. For a depth $d$ and a bit string $p$ of length $d$, let $T_{d,p}$ be
+the entries of $T$ whose first $d$ bits are $p$. The hash of the subtree at $(d, p)$ is
+\[
+  h_T(d, p) =
+  \begin{cases}
+    0^{32} & \text{if } T_{d,p} \text{ is empty,} \\
+    \mathrm{leaf}(\kappa, v) & \text{if } T_{d,p} = \{\kappa \mapsto v\}, \\
+    \mathrm{node}\bigl(h_T(d+1, p \cat 0), h_T(d+1, p \cat 1)\bigr) & \text{otherwise.}
+  \end{cases}
+\]
+The root of $T$ is $h_T(0, \varepsilon)$, for the empty bit string $\varepsilon$. A subtree with exactly one entry
+therefore hashes to that entry's leaf. Each leaf sits at the least depth at which its key's path parts from every
+other key.
+\end{definition}
+\source{crates/core/src/merkle/mod.rs}
+
+\begin{definition}[Membership proof]\label{def:membership}
+A membership proof for key $\kappa$ and value hash $v$ is a list of sibling hashes $\sigma_0, \ldots, \sigma_{m-1}$,
+with
+$m \le 256$, from the root down. It verifies against a root $\rho$ if $x_0 = \rho$, where $x_m = \mathrm{leaf}(\kappa,
+v)$ and, for $d = m - 1$ down to 0,
+\[
+  x_d =
+  \begin{cases}
+    \mathrm{node}(x_{d+1}, \sigma_d) & \text{if } \beta_d(\kappa) = 0, \\
+    \mathrm{node}(\sigma_d, x_{d+1}) & \text{if } \beta_d(\kappa) = 1.
+  \end{cases}
+\]
+\end{definition}
+\source{crates/core/src/merkle/mod.rs}
+\source{contracts/src/StateTree.sol}
+
+\begin{definition}[Absence proof]\label{def:absence}
+An absence proof for key $\kappa$ is a list of at most 256 sibling hashes $\sigma_0, \ldots, \sigma_{m-1}$ and an
+optional witness $(\kappa', v')$. The witness is a leaf of another key that shares the first $m$ bits of $\kappa$.
+The proof verifies against $\rho$ if the fold of Definition~\ref{def:membership} gives $x_0 = \rho$ from a starting
+value $x_m$. With no witness, $x_m = 0^{32}$. With a witness, $x_m = \mathrm{leaf}(\kappa', v')$, and the witness must
+satisfy $\kappa' \neq \kappa$ and $\beta_d(\kappa') = \beta_d(\kappa)$ for every $d < m$.
+\end{definition}
+\source{crates/core/src/merkle/mod.rs}
+
+The Solidity check of a membership proof in \texttt{StateTree.sol} uses the same prefixes, the same bit order and the
+same limit of 256 siblings as the engine's.
+
+\begin{proposition}[Binding]\label{prop:binding}
+Under Assumption~\ref{as:hash}, no efficient adversary can find a root $\rho$, a key $\kappa$ and either of the
+following:
+\begin{enumerate}
+  \item two membership proofs for $\kappa$ that verify against $\rho$ with different value hashes;
+  \item a membership proof and an absence proof for $\kappa$ that both verify against $\rho$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+Take two proofs for $\kappa$ that verify against $\rho$, of lengths $m$ and $n$, with folds $x_d$ and $y_d$. Let
+$j = \min(m, n)$. Both folds give $x_0 = y_0 = \rho$. Suppose $x_d = y_d$ for some $d < j$. Both values are node hashes
+of children whose order is fixed by the same bit $\beta_d(\kappa)$. Their preimages are therefore equal, or the
+adversary has a collision of $\kec$. Equal preimages give $x_{d+1} = y_{d+1}$. By induction, $x_j = y_j$ unless a
+collision has been found. Now consider depth $j$.
+
+In case 1, if $m = n$, then $x_j = \mathrm{leaf}(\kappa, v)$ and $y_j = \mathrm{leaf}(\kappa, v')$ with $v \neq v'$,
+which is a collision. If $m < n$, then $x_j$ is a leaf hash and $y_j$ a node hash. Their preimages differ in the first
+byte, $\mathtt{0x00}$ against $\mathtt{0x01}$, so $x_j = y_j$ is a collision. The case $m > n$ is symmetric.
+
+In case 2, let the membership proof have length $m$ and the absence proof length $n$. If the absence proof has no
+witness, it starts from $0^{32}$. When $m = n$, $\mathrm{leaf}(\kappa, v) = 0^{32}$ gives a preimage of $0^{32}$. When
+$m < n$, the absence fold's $y_m$ is a node hash equal to a leaf hash, a collision. When $m > n$, $x_n$ is a node hash
+equal to $0^{32}$, a preimage of $0^{32}$. Now let the absence proof have a witness $(\kappa', v')$ with $\kappa'
+\neq \kappa$. The same three cases give $\mathrm{leaf}(\kappa, v) = \mathrm{leaf}(\kappa', v')$, a leaf hash equal to
+a node hash, or a node hash equal to a leaf hash. Each is a collision. Assumption~\ref{as:hash} rules out every case.
+\end{proof}
+
+\begin{definition}[State root]\label{def:state-root}
+Let $T(S)$ be the map from the key of each entry of the state $S$ to that entry's value hash, for the kinds of
+Section~\ref{sec:leaf-kinds}. In protocol version V9 and later, the state root $R(S)$ is the root of $T(S)$. In
+earlier versions, it is $\kec(\json(S))$.
+\end{definition}
+\source{crates/core/src/merkle/state.rs}
+
+The engine computes each root by rehashing only the leaves that changed since the last root, and the nodes above them.
+The root it computes is the root of Definition~\ref{def:tree-hash} whichever leaves changed, which the repository's
+tests check against a reference tree.
+\source{crates/core/src/merkle/tree/mod.rs}
+
+\paragraph{Position leaves.} An account has a position leaf of kind 7 for each of three kinds of holding:
+\begin{itemize}
+  \item a position in a market for contracts for difference, with its quantity and entry price;
+  \item a holding in a binary market, with its quantity and a synthetic entry price, which is 0 for a holding of yes
+    contracts, with a positive quantity, and 1 for a holding of no contracts;
+  \item a holding of senior notes, at the notes' own market identifier $2^{32} - 1$, with its claim as the quantity and
+    an entry price of 0.
+\end{itemize}
+The account leaf's field $\field{openPositions}$ counts all of them. A binary holding also has a leaf of kind 43, which
+holds the price its contracts were bought at. The notes' market leaf, once the senior notes are initialised, is marked
+at a note's value, so the exit values a notes holding at its claim times that value.
+\source{crates/core/src/merkle/binaries.rs}
+\source{crates/core/src/merkle/notes.rs}
+\source{crates/core/src/merkle/state/leaves.rs}
+
+\paragraph{Account proofs.} An account's proof proves its leaf, each of its position leaves, the market leaf of each
+position's market, and each position's take-profit and stop-loss leaf, or its absence. The proof holds only if the
+positions' markets are strictly increasing, and their number equals the account leaf's $\field{openPositions}$. A
+proof cannot therefore show one position twice in place of another, or leave a position out.
+\source{crates/core/src/merkle/proof.rs}
+
+\subsection{The kinds of leaf}
+\label{sec:leaf-kinds}
+
+Tables~\ref{tab:leaves-trading}, \ref{tab:leaves-custody} and~\ref{tab:leaves-other} list every kind of leaf in
+protocol version V124. For each kind, they give the kind byte $k$, the identifier $\iota$ that follows it in the key,
+and the value hash. In the identifiers, an address is its 20 bytes, an unsigned integer its big-endian bytes at its
+stated width, and a reference its UTF-8 bytes. In the value hashes, $\kec(\json(\cdot))$ is the Keccak-256 of the JSON
+encoding of the record in the row, and $\kec(\abienc(\cdot))$ of the ABI encoding of the stated values. An amount in
+an ABI value is a raw fixed-point value, except where the text says otherwise. An amount in a JSON record is a decimal
+string.
+\source{crates/core/src/merkle/leaf/mod.rs}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}rp{0.22\linewidth}p{0.36\linewidth}p{0.25\linewidth}@{}}
+    \toprule
+    $k$ & Identifier $\iota$ & Value hash & Entry \\
+    \midrule
+    0 & none & $\kec(\json(\cdot))$ of the remaining state & Every field no other leaf holds \\
+    1 & address & $\kec(\abienc(\mathit{AccountLeaf}))$, with a suffix below & Account \\
+    2 & \texttt{uint32} market & $\kec(\abienc(\mathit{MarketLeaf}))$ & Market \\
+    3 & address & $\kec(\abienc(\texttt{uint64}\ n))$, the next nonce & Request nonce \\
+    5 & \texttt{uint64} index & $\kec(\json(\cdot))$ & Pending markout \\
+    6 & \texttt{uint64} order & $\kec(\json(\{\field{account}, \field{order}\}))$ & Resting order \\
+    7 & address, \texttt{uint32} & $\kec(\abienc(\texttt{int128}\ q, \texttt{int128}\ e))$ & Position \\
+    16 & address & $\kec(\json(\cdot))$ & Session keys \\
+    25 & address & $\kec(\json(\cdot))$ & Toxicity score \\
+    26 & \texttt{uint32} market & $\kec(\json(\cdot))$ & Markout spread history \\
+    27 & address, \texttt{uint32} & $\kec(\abienc(\texttt{int64}\ t))$ & Position's open time \\
+    28 & address & $\kec(\json(\cdot))$ & Volume book \\
+    29 & address, \texttt{uint32} & $\kec$ of the ABI form in \texttt{merkle/levels.rs} & Take profit and stop loss \\
+    32 & address & $\kec(\json(\cdot))$ & Eligibility declaration \\
+    40 & address & $\kec(\json(\cdot))$ & Sub-account's owner and index \\
+    43 & address, \texttt{uint32} & $\kec(\json(\cdot))$ & Binary holding \\
+    44 & address & $\kec(\abienc(\texttt{uint32} \times 3))$: orders, markouts, bets & Account's counts \\
+    50 & \texttt{uint32} market & $\kec(\json(\cdot))$ & Trailing-stop peaks \\
+    \bottomrule
+  \end{tabular}
+  \caption{Leaves of accounts, markets and trading.}
+  \label{tab:leaves-trading}
+\end{table}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}rp{0.22\linewidth}p{0.36\linewidth}p{0.25\linewidth}@{}}
+    \toprule
+    $k$ & Identifier $\iota$ & Value hash & Entry \\
+    \midrule
+    4 & reference & $\kec(\text{the reference's bytes})$ & Credited reference \\
+    10 & reference & $\kec(\json(\cdot))$ & Custody receipt \\
+    11 & transaction reference & $\kec(\json(\cdot))$ of a reference & Transaction's receipt \\
+    12 & reference & $\kec(\json(\cdot))$ & Legacy principal \\
+    24 & none & $\kec(\abienc(\cdot))$, Definition~\ref{def:exit-terms} & Exit terms \\
+    32 & address, \texttt{uint64} nonce & $\kec(\abienc(\cdot))$, below & Withdrawal approval \\
+    33 & \texttt{uint64} request & $\kec(\abienc(\cdot))$, below & Queued withdrawal \\
+    33 & reference & receipt form below, else $\kec(\json(\cdot))$ & Held deposit \\
+    34 & reference & receipt form below, else $\kec(\json(\cdot))$ & Pending deposit \\
+    35 & reference & receipt form below & Unfinalised credit \\
+    36 & address & $\kec(\json(\cdot))$ & Reversed deposits' count \\
+    38 & reference & $\kec(\json(\cdot))$ & Pending deposit's record \\
+    39 & reference & $\kec(\json(\cdot))$ & Held deposit's record \\
+    56 & address, \texttt{uint64} & $\kec(\json(\cdot))$ & Reversed deposit \\
+    58 & none & $\kec(\json(\cdot))$ & Custody state \\
+    59--66 & see the source & $\kec(\json(\cdot))$ & Custody indexes \\
+    \bottomrule
+  \end{tabular}
+  \caption{Leaves of custody and payouts. The amount in a withdrawal approval's ABI value is in USDC base units.}
+  \label{tab:leaves-custody}
+\end{table}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}rp{0.22\linewidth}p{0.36\linewidth}p{0.25\linewidth}@{}}
+    \toprule
+    $k$ & Identifier $\iota$ & Value hash & Entry \\
+    \midrule
+    8 & address & $\kec(\abienc(\texttt{uint256}))$ & Cumulative MONKEY entitlement \\
+    9 & address & $\kec(\abienc(\texttt{int128} \times 3))$: realised, losses, written off & Emission period result \\
+    13 & address & $\kec(\abienc(\texttt{uint256}))$, in USDC base units & Cumulative USDC distribution \\
+    14 & address & $\kec(\abienc(\texttt{uint256}))$ & Staked MONKEY \\
+    15 & reference & $\kec(\text{the reference's bytes})$ & Staking mirror reference \\
+    21 & UTF-8 identifier & $\kec(\json(\cdot))$ & Pending corporate action \\
+    22 & UTF-8 identifier & $\kec(\json(\cdot))$ of the identifier & Retained corporate identity \\
+    23 & address & $\kec(\abienc(\texttt{int128}\ \mathit{earned}, \texttt{int128}\ \mathit{debt}))$ &
+      Emission ledger \\
+    37 & \texttt{uint64} award & $\kec(\json(\cdot))$ & Bug bounty award \\
+    41 & address & $\kec(\json(\cdot))$ & Senior notes holding \\
+    42 & \texttt{uint64} ticket & $\kec(\json(\cdot))$ & Senior notes redemption \\
+    45--57 & see the source & $\kec(\json(\cdot))$ & Operator, governance, binary and listing records, except kinds 50
+      and 56 \\
+    70 & address, UTF-8 identifier & $\kec(\abienc(\texttt{int128}))$ & Holder's quantity at a corporate capture \\
+    71 & \texttt{uint8} tag, then the part's identifier & $\kec(\json(\cdot))$ & Large part of the remaining state \\
+    \bottomrule
+  \end{tabular}
+  \caption{Leaves of MONKEY, staking, governance and the other records.}
+  \label{tab:leaves-other}
+\end{table}
+\source{crates/core/src/merkle/relaid.rs}
+\source{crates/core/src/merkle/custody.rs}
+\source{crates/core/src/merkle/lodged.rs}
+
+\paragraph{The account, position and market leaves.} The account, position and market leaves are ABI encodings of
+these Solidity structures, with every amount and price a raw fixed-point value:
+\par\noindent\begin{minipage}{\linewidth}
+\begin{verbatim}
+struct AccountLeaf { int128 balance; uint64 withdrawalNonce;
+                     int64 toxicityBps; uint32 openPositions; }
+struct PositionLeaf { int128 qty; int128 entry; }
+struct MarketLeaf { bool marked; int128 mark; uint8 quoteCurrency;
+                    uint32 fxMarket; bool fxMarked; int128 fxMark;
+                    int128 clientQty; int128 clientCost; bytes32 stateHash; }
+\end{verbatim}
+\end{minipage}
+
+An account leaf's value hash depends on three values: the toxicity score's fraction of a basis point $f$, the
+score's history $h$, and the unfinalised principal $u$.
+\begin{itemize}
+  \item With $u \neq 0$, the value hash is $\kec(\abienc(\mathit{AccountLeaf}) \cat \abienc(\texttt{int128}\ f,
+    \texttt{int128}\ h, \texttt{int128}\ u))$.
+  \item With $u = 0$ and $f$ or $h$ not zero, it is $\kec(\abienc(\mathit{AccountLeaf}) \cat \abienc(\texttt{int128}\
+    f, \texttt{int128}\ h))$.
+  \item With all three zero, it is $\kec(\abienc(\mathit{AccountLeaf}))$.
+\end{itemize} In a market leaf, $\field{stateHash}$ is the Keccak-256 of the JSON
+encoding of the rest of the market's state, which begins with its listing and its venue quotes.
+\source{crates/core/src/merkle/leaf/mod.rs}
+\source{crates/core/src/merkle/leaf/market.rs}
+
+\paragraph{Withdrawal leaves.} A withdrawal approval's value hash is
+\[
+  \kec(\abienc(\texttt{address}\ \mathit{account}, \texttt{uint256}\ \mathit{amount}, \texttt{uint64}\ \mathit{nonce},
+  \texttt{uint64}\ \mathit{approvedSeq})),
+\]
+with the amount in whole USDC base units. A queued withdrawal's value hash is
+\[
+  \begin{aligned}
+    \kec(\abienc(&\texttt{address}\ \mathit{account}, \texttt{int128}\ \mathit{amount}, \texttt{int128}\
+    \mathit{remaining}, \\ &\texttt{uint64}\ \mathit{requestedSeq}, \texttt{uint64}\ \mathit{ticket})),
+  \end{aligned}
+\]
+with the amounts as raw fixed-point values. The vault's payment and its exit read these forms.
+\source{crates/core/src/merkle/withdrawal.rs}
+
+\paragraph{Deposit leaves in receipt form.} Three kinds of leaf share one ABI form: a pending deposit that a custody
+receipt backs, a held deposit that one backs, and an unfinalised credit. The form's value hash is
+\[
+  \kec(\abienc(\texttt{uint64}\ \mathit{depositId}, \texttt{address}\ \mathit{account}, \texttt{address}\
+  \mathit{payer}, \texttt{int128}\ \mathit{amount})),
+\]
+with the zero address for the house and for a missing payer. The vault's exit reads this form. The source gives the
+conditions under which a held deposit is hashed in this form.
+\source{crates/core/src/merkle/exit.rs}
+\source{crates/core/src/merkle/state/leaves.rs}
+
+\paragraph{Leaves every root writes.} Every root writes the remaining-state leaf, the exit terms leaf, the custody
+state leaf, and each part of the remaining state that has a leaf of its own. Once the senior notes are initialised,
+every root also writes their market leaf. The other leaves are written when their entry changes, and removed when it is
+removed.
+\source{crates/core/src/merkle/state.rs}
+
+\paragraph{Shared kind bytes.} Two kind bytes are shared by two kinds of entry. Kind 32 holds both an eligibility
+declaration, keyed by a 20-byte address, and a withdrawal approval, keyed by an address and a nonce of 28 bytes. Kind
+33 holds both a queued withdrawal, keyed by an 8-byte sequence number, and a held deposit, keyed by its reference.
+
+\begin{lemma}[Distinct keys]\label{lem:distinct-keys}
+In protocol version V124, let two distinct entries of the state share a kind byte other than 7. Their identifiers
+differ. Under Assumption~\ref{as:hash}, their keys therefore differ, except with negligible probability.
+\end{lemma}
+
+\begin{proof}
+Within one kind other than 7, the identifier is an injective encoding of the entry's own key in the engine's maps.
+Fixed-width integers and addresses encode injectively, a UTF-8 string encodes injectively, and a pair of a 20-byte
+address and a string is injective because the address has a fixed width. Kind 71 prefixes each part's identifier with a
+tag that differs between parts. For kind 32, the two identifiers have lengths 20 and 28, so they differ. For kind 33, a
+queued withdrawal's identifier has length 8. In protocol version V124 the engine rejects every command that would record
+a custody reference of exactly 8 bytes, which are \texttt{Deposit}, \texttt{HouseCapital}, \texttt{AccessDeposit} and
+\texttt{RetryDepositScreening}. A custody receipt's reference is built by the engine and is at least 156 bytes long.
+The activation of V124 checks the held and pending deposits that an earlier version recorded. No held deposit's
+identifier therefore has length 8. Distinct preimages of $\kec$ with equal images would be a collision.
+\end{proof}
+\source{crates/core/src/bounds/input.rs}
+\source{crates/core/src/merkle/leaf/mod.rs}
+
+Kind 7 holds entries from three maps: positions, binary holdings and holdings of senior notes. This draft does not
+prove that no account has entries in two of them at one market.
+\source{crates/core/src/merkle/state/leaves.rs}
+\source{crates/core/src/merkle/binaries.rs}
+\source{crates/core/src/merkle/notes.rs}
+
+\subsection{The input counters}
+\label{sec:inputs}
+
+The engine mirrors events from six contracts: the vault's deposit records, the staking contract, the operator
+registry, its schedule, the parameter vote and the fault proof contract. Each contract counts the events the engine
+mirrors, and stores a running hash of them. In protocol version V121 and later, the engine stores the same count and
+hash
+of the events its log has consumed. It starts once the trading server has recorded their starting values.
+
+\begin{definition}[Input record and running hash]\label{def:input-record}
+The record of a mirrored event is
+\[
+  r = \kec\bigl(\mathit{topic}_0 \cat \be{32}(\mathit{block}) \cat \be{32}(\mathit{time}) \cat
+  \abienc(\mathit{fields})\bigr),
+\]
+where $\mathit{topic}_0$ is the Keccak-256 of the event's signature. The values $\mathit{block}$ and $\mathit{time}$
+are the number and the timestamp in seconds of the block that emitted it. The values $\mathit{fields}$ are the event's
+fields, indexed ones included, in their declared order. The running hash is $0^{32}$ before any event, and $h_n =
+\kec(h_{n-1} \cat r_n)$ after the $n$-th.
+\end{definition}
+\source{contracts/src/InputRecords.sol}
+\source{crates/core/src/inputs/mod.rs}
+
+\begin{definition}[Inputs digest]\label{def:inputs-digest}
+The inputs digest of a state is $0^{32}$ while no counters are recorded. Otherwise it is
+\[
+  \kec\Bigl(\str{engine.inputs.v1} \cat \mathop{\big\|}_{i=1}^{6} \bigl(\be{8}(n_i) \cat h_i\bigr)\Bigr),
+\]
+over the sources in the order vault, staking, registry, schedule, vote and fault proof. A source the log does not
+count contributes $n_i = 0$ and $h_i = 0^{32}$.
+\end{definition}
+\source{crates/core/src/inputs/mod.rs}
+\source{contracts/src/InputProof.sol}
+
+\subsection{The log}
+\label{sec:log}
+
+The trading server records the log as a sequence of entries, each one line of JSON. An entry is one of six kinds:
+\begin{itemize}
+  \item a \emph{command} entry: a sequenced command, the events it produced, and its seal;
+  \item a \emph{checkpoint} entry: a signed checkpoint, Section~\ref{sec:checkpoints};
+  \item a \emph{withdrawal} entry: a signed withdrawal authorisation;
+  \item a \emph{pq} entry: a post-quantum seal over the commands before it;
+  \item a \emph{mac} entry: the enclave's message authentication code over the entries before it;
+  \item a \emph{signer} entry: a signer's ML-DSA-65 public key.
+\end{itemize}
+Only command entries extend the command prefix.
+\source{crates/node/src/log/mod.rs}
+
+\paragraph{Durability.} The trading server writes each batch of entries to disk, and waits for the write to complete.
+Only then does any reply, stream message or withdrawal authorisation that the batch produced leave the sequencer. A
+failed
+write stops the trading server. This rule binds an honest server, as Section~\ref{sec:introduction} explains.
+\source{crates/node/src/sequencer/pipeline.rs}
+
+\subsection{The command prefix}
+\label{sec:prefix}
+
+\begin{definition}[Command bytes]\label{def:command-bytes}
+The bytes $B(c)$ of the command entry $c$ are the JSON encoding of the entry's members, as the type
+\texttt{CommandEntry} declares them. The encoding carries no entry tag and no line break. The seal's signature is
+written as
+\texttt{0x} followed by 130 lower-case hexadecimal digits.
+\end{definition}
+\source{crates/node/src/log/commitment.rs}
+\source{crates/node/src/log/command_seal.rs}
+\source{crates/node/src/log/mod.rs}
+
+\begin{definition}[Command identity]\label{def:identity}
+Let $N = 65{,}536$. Split $B(c)$ into chunks $b_1, \ldots, b_k$ of $N$ bytes, the last of which may be shorter, with $k
+= \lceil |B(c)| / N \rceil$. The identity of a command whose seal has version 2 is $\mathit{id}(c) = g_k$, where
+\[
+  g_1 = \sha(\str{engine.log.command.v2} \cat b_1), \qquad g_i = \sha(g_{i-1} \cat b_i) \text{ for } 1 < i \le k.
+\]
+The identity of a command with an older seal, or none, is $\sha(\str{engine.log.command.v1} \cat B(c))$.
+\end{definition}
+\source{crates/node/src/log/commitment.rs}
+\source{crates/core/src/machine/digest.rs}
+
+The engine computes the same identity when it runs a command one unit at a time. It streams the command's events
+into the hash, at most 64 KiB in each unit. A command's identity is therefore the value that the last unit of the
+command gives, and a dispute can refer to it.
+
+\begin{definition}[Command prefix]\label{def:prefix}
+The command prefix before any command is $P_{-1} = 0^{32}$. After the command with sequence number $n$, it is
+\[
+  P_n = \sha(\str{engine.log.command-prefix.v1} \cat P_{n-1} \cat \mathit{id}(c_n)).
+\]
+The prefix never resets.
+\end{definition}
+\source{crates/node/src/log/commitment.rs}
+
+\subsection{Command seals}
+\label{sec:seals}
+
+The enclave seals every command it sequences with an ECDSA signature. The seals form a chain of links, which restarts
+at each checkpoint.
+
+\begin{definition}[Seal link]\label{def:link}
+The link before the first command of the log is $L = 0^{32}$. After a checkpoint entry at sequence number $s$ with root
+$\rho$, the link restarts at
+\[
+  L = \kec(\str{engine.command-origin.checkpoint.v1} \cat \be{8}(s) \cat \rho).
+\]
+The link after the command $c_n$ is
+\[
+  L_n = \kec\bigl(\str{engine.command-origin.link.v1} \cat L_{n-1} \cat \kec(\json([c_n^{\circ}, E_n]))\bigr),
+\]
+where $c_n^{\circ}$ is the sequenced command, with its members \texttt{seq}, \texttt{ts} and \texttt{cmd}, and $E_n$
+its events. The seal itself is not part of the link.
+\end{definition}
+\source{crates/node/src/log/command_seal.rs}
+
+\begin{definition}[Command seal]\label{def:seal}
+A command seal of version 2 records the chain identifier $\chi$, the vault's address $V$, the signer's address and the
+signer epoch $\epsilon$. It carries an ECDSA signature over the digest
+\[
+  \kec(\str{engine.command-origin.seal.v2} \cat \be{8}(\chi) \cat V \cat \be{8}(n) \cat \be{8}(\epsilon) \cat L_n).
+\]
+The signature must recover the recorded signer.
+\end{definition}
+\source{crates/node/src/log/command_seal.rs}
+\source{contracts/src/FaultProof.sol}
+
+A seal of version 2 binds a command to its sequence number, its signer epoch, and, through the link, every command
+since the last checkpoint. It does not bind the command prefix.
+
+\subsection{Post-quantum seals, signer entries and MACs}
+\label{sec:pq-seals}
+
+\begin{definition}[Post-quantum seal]\label{def:pq-seal}
+A post-quantum seal over the command at sequence number $n$ records the signer's address $a$, the chain identifier
+$\chi$ and the vault's address $V$. It records the link $L_n$ and the prefix $P_n$. It also records the sequence number
+$n'$ of the
+signer's previous post-quantum seal, if there is one. Its digest is
+\[
+  \kec(\str{engine.log.pq-seal.v1} \cat \be{8}(\chi) \cat V \cat a \cat \be{8}(n) \cat L_n \cat P_n \cat \pi),
+\]
+where $\pi = \mathtt{0x00}$ with no previous seal, and $\pi = \mathtt{0x01} \cat \be{8}(n')$ otherwise. The entry
+carries the ML-DSA-65 signature over $M_Q$ of the digest, in base64.
+\end{definition}
+\source{crates/node/src/log/journal.rs}
+
+Because a post-quantum seal signs the prefix $P_n$, it covers every command up to $n$. The trading server asks for a
+seal over its last command a second or more after it last asked for one. While commands arrive, it also asks for a
+seal that follows the command it covers with no command between. It asks for one only while no earlier seal request
+is outstanding. It also waits until 5 seconds have passed since the last such seal. The server also writes a seal
+before every checkpoint entry, and
+before a drain or a stop ends the log. These timings bind an honest server, and no deadline bounds a signing.
+A signer entry carries the signer's ML-DSA-65 public key, and precedes the signer's first post-quantum seal in each
+segment of the log.
+\source{crates/node/src/sequencer/journal.rs}
+
+A MAC entry carries the first 16 bytes of an HMAC-SHA-256. The HMAC covers the chain, the vault, the entry's own place
+in the log and the current link. It also covers a running SHA-256 of the raw lines since the previous MAC. Its key is
+derived from a journal key
+that only the enclave holds. A MAC therefore lets the enclave detect a host that altered its own copy of the log. It
+proves nothing to anyone else.
+\source{crates/node/src/log/journal.rs}
+
+\subsection{Prefix points}
+\label{sec:points}
+
+A prefix point is a pair $(s, P_s)$. The trading server records one after every 1,000 commands, or once the commands
+since the last point reach 1 MiB of command bytes $B(c)$, whichever comes first. It also records one at every
+checkpoint. The points of a checkpoint at $s$ over a parent checkpoint at $s_p$ are the parent's point, every point
+strictly between $s_p$ and $s$, and $(s, P_s)$. A checkpoint with no parent starts from the point $(0, 0^{32})$.
+\source{crates/node/src/log/points.rs}
+
+\begin{definition}[Points root]\label{def:points-root}
+For points $(s_1, p_1), \ldots, (s_m, p_m)$, let the leaves be
+\[
+  \lambda_i = \kec(\str{engine.checkpoint.point.v1} \cat \be{8}(s_i) \cat p_i).
+\]
+Pad the leaves with $0^{32}$ to the next power of two, $2^{\lceil \log_2 m \rceil}$. Hash each
+level in pairs with $\kec(\ell \cat r)$ until one value $\tau$ is left. The points root is
+\[
+  \kec(\str{engine.checkpoint.points.v1} \cat \be{8}(m) \cat \tau).
+\]
+\end{definition}
+\source{crates/node/src/log/points.rs}
+\source{contracts/src/Availability.sol}
+
+\subsection{Checkpoints}
+\label{sec:checkpoints}
+
+A checkpoint is the enclave's signed statement that the log up to a sequence number produces a given state root.
+
+\begin{definition}[Checkpoint]\label{def:checkpoint}
+A checkpoint at sequence number $s$ holds these fields:
+\begin{itemize}
+  \item $\mathit{seq} = s$ and $\mathit{root} = R(S_s)$, the state root after the command $c_s$;
+  \item the parent, $(\mathit{hasParent}, \mathit{parentSeq}, \mathit{parentRoot})$, which is $(1, s_p, \rho_p)$ for
+    the previous checkpoint at $s_p$ with root $\rho_p$, and $(0, 0, 0^{32})$ for the first;
+  \item $\mathit{prefix} = P_s$;
+  \item $\mathit{stamp}$, the engine's time after $c_s$. This is the timestamp of $c_s$, unless the trace horizon
+    rejected $c_s$ before it ran, when it is the engine's time before $c_s$;
+  \item $\mathit{inputs}$, the inputs digest of $S_s$;
+  \item $\mathit{epoch}$, the signer epoch that the seal of $c_s$ signs;
+  \item the assignment $(\mathit{turn}, \mathit{position}, \mathit{release}, \mathit{generation})$, which gives the
+    operator's turn, its position in the turn's order, the release whose keys sign, and the key generation;
+  \item $\mathit{sealLink} = L_s$, the link after $c_s$;
+  \item $\mathit{points}$, the points root of the checkpoint's points.
+\end{itemize}
+Its digest is the Keccak-256 of the packed encoding, 323 bytes long, of
+\begin{gather*}
+  \str{engine.checkpoint.v3},\ \chi,\ V,\ \mathit{seq},\ \mathit{root},\ \mathit{hasParent},\ \mathit{parentSeq},\
+  \mathit{parentRoot},\ \mathit{prefix}, \\
+  \mathit{stamp},\ \mathit{inputs},\ \mathit{epoch},\ \mathit{turn},\ \mathit{position},\ \mathit{release},\
+  \mathit{generation},\ \mathit{sealLink},\ \mathit{points},
+\end{gather*}
+where $\chi$ is the chain identifier as a \texttt{uint64} and $V$ the vault's address. The fields $\mathit{seq}$,
+$\mathit{parentSeq}$, $\mathit{stamp}$, $\mathit{epoch}$, $\mathit{turn}$ and $\mathit{generation}$ are \texttt{uint64},
+$\mathit{position}$ is \texttt{uint16}, $\mathit{hasParent}$ is one byte, and the rest are 32 bytes. The enclave signs
+the digest with a hybrid signature (Definition~\ref{def:hybrid}).
+\end{definition}
+\source{contracts/src/CheckpointStore.sol}
+\source{crates/node/src/tee/digests.rs}
+\source{crates/node/src/sequencer/checkpoints/sign.rs}
+
+The digest is not EIP-712 typed data. It binds the vault's address, so a checkpoint signed for one vault cannot be
+posted to another.
+
+\begin{definition}[Accepted checkpoint]\label{def:accepted}
+The checkpoint store accepts a checkpoint only if all of these hold, checked in this order:
+\begin{enumerate}
+  \item the exit has not started;
+  \item $\mathit{seq} < 2^{64} - 1$ and, if a checkpoint is held, $\mathit{seq}$ is greater than the latest;
+  \item the parent equals the latest checkpoint held, or $(0, 0, 0^{32})$ if none is held;
+  \item the interval, $\mathit{seq} - \mathit{parentSeq}$, or $\mathit{seq} + 1$ with no parent, is at most the
+    store's maximum interval;
+  \item $\mathit{epoch}$ is the vault's current signer epoch;
+  \item $\mathit{stamp} \le 1000 \cdot (\tau_B + \theta)$, where $\tau_B$ is the block's time in seconds and $\theta$
+    the store's tolerance;
+  \item $\mathit{stamp} \ge 1000 \cdot (\tau_B - \theta)$, unless the interval equals the maximum interval;
+  \item $\mathit{stamp}$ is at least the latest checkpoint's stamp;
+  \item the ECDSA half recovers the vault's current signer from the digest;
+  \item the ML-DSA-65 half verifies under the PQ key id of the checkpoint's epoch.
+\end{enumerate}
+\end{definition}
+\source{contracts/src/CheckpointStore.sol}
+
+The checkpoint store records each accepted checkpoint's fields, except the parent, with its signer and the time it was
+posted. The
+constructor bounds the maximum interval to at most $2^{20} = 1{,}048{,}576$ commands, and the tolerance to between
+60 seconds and 30 days. The launch deployment sets a tolerance of 900 seconds and the largest
+interval~\citep{src-deployment}.
+\source{contracts/src/CheckpointStore.sol}
+
+\begin{definition}[Settled checkpoint]\label{def:settled}
+A checkpoint is settled once both hold:
+\begin{enumerate}
+  \item its challenge window has passed since it was posted;
+  \item no dispute contract holds it or an earlier checkpoint.
+\end{enumerate}
+A checkpoint is young until a fixed period, longer than the window, has passed since it was posted.
+\end{definition}
+\source{contracts/src/CheckpointStore.sol}
+\source{contracts/src/CheckpointHolds.sol}
+
+The constructor bounds the challenge window to between 1 second and 12 hours, and the young period to at most 7 days.
+The launch deployment sets a window of 3,600 seconds and a young period of 86,400 seconds~\citep{src-deployment}.
+Section~\ref{sec:withdrawals} gives the cap on payments against young checkpoints.
+
+\paragraph{Strikes.} A dispute contract on the vault's list may strike a signer epoch. A strike finds the first
+checkpoint after the latest settled one whose epoch is at least the struck epoch. If that checkpoint's epoch is the
+struck epoch, the strike removes it and every checkpoint after it, and the latest checkpoint moves back to the last one
+left. The store then retires the vault's current signer and pauses payments in either of two cases:
+\begin{itemize}
+  \item the struck epoch's signer is the signer of the current epoch;
+  \item the strike removed a checkpoint.
+\end{itemize}
+The pause lasts until the latest settled checkpoint belongs to an epoch later than the one current at the strike.
+\source{contracts/src/CheckpointStore.sol}
+
+\subsection{Log heads}
+\label{sec:log-heads}
+
+A log head is the enclave's signed statement of its newest released position in the log. It states a sequence number
+$s$ and the command prefix $P_s$, which the contract calls the head's link. The trading server posts heads to the
+\texttt{LogHeads} contract, which stores the highest head of each signer epoch. A head that the contract holds lets
+anyone detect a host that cut the log back.
+
+\begin{definition}[Log head]\label{def:log-head}
+A log head of version 1 for signer epoch $\epsilon$ states $(s, \ell)$, where $\ell = P_s$, and the head it extends,
+$(s_p, \ell_p)$. Its digest is the Keccak-256 of the packed encoding of
+\[
+  \str{engine.log-head.v1},\ \chi,\ V,\ \epsilon,\ s,\ \ell,\ s_p,\ \ell_p,
+\]
+with $\chi$, $\epsilon$, $s$ and $s_p$ as \texttt{uint64}. A log head of version 2 adds the assignment's turn,
+position, release and generation, and the last command's timestamp. It also adds the signing time, a hold code, the
+confirming member's address, and an Arbitrum block's number and hash. Its digest is the Keccak-256 of the packed
+encoding of
+$\str{engine.log-head.v2}$, $\chi$, $V$, $\epsilon$ and those fields, 261 bytes in all, in the order the source gives.
+\end{definition}
+\source{contracts/src/LogHeads.sol}
+\source{crates/node/src/tee/digests.rs}
+\source{crates/node/src/log_heads/v2/mod.rs}
+
+\begin{definition}[Hybrid head signature]\label{def:head-signature}
+Let $d$ be a head's digest, and $\sigma_Q$ the ML-DSA-65 signature over $M_Q(d)$. The ECDSA half of the head's
+signature is over
+\[
+  \kec(\str{engine.log-head.hybrid.v1} \cat d \cat \kec(\sigma_Q)).
+\]
+\end{definition}
+\source{contracts/src/LogHeads.sol}
+\source{crates/node/src/log_heads/hybrid.rs}
+
+The ECDSA half therefore binds the exact ML-DSA-65 half. No relayer can pair a head with another ML-DSA-65 signature.
+
+\paragraph{Acceptance.} The contract checks the ECDSA half against the vault's current signer. It treats an epoch whose
+held head has sequence number 0 as holding no head, and accepts any head for it. The trading server never posts a head
+at sequence number 0. For an epoch that holds a head, the contract accepts a new head only if its parent is the held
+head and its sequence number is greater.
+The one exception is a version 2 head with a hold code other than live, which may repeat the held head exactly. A
+version 2 head must also be fresh. A live head's signing time must be later than the held head's, and within the
+contract's tolerance of the block's time. A held head must name a recent Arbitrum block. The contract stores the
+Keccak-256 of the ML-DSA-65 half with each head. It verifies that half when the head is posted only in the cases the
+source lists. Anyone may later submit the half of the newest head, which the contract verifies against
+the stored hash and the epoch's PQ key.
+\source{contracts/src/LogHeads.sol}
+
+\subsection{What each commitment binds}
+\label{sec:binds}
+
+Table~\ref{tab:binds} summarises what each signed or hashed commitment binds. ``Vault'' means the chain identifier and
+the vault's address.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.2\linewidth}p{0.5\linewidth}p{0.22\linewidth}@{}}
+    \toprule
+    Commitment & Binds & Signed by \\
+    \midrule
+    State root & Every entry of the state & None; a checkpoint signs it \\
+    Command prefix $P_n$ & Every command up to $n$, with its events and seal & None; post-quantum seals, checkpoints
+      and log heads sign it \\
+    Command seal & The vault, the sequence number, the signer epoch and the link & ECDSA \\
+    Post-quantum seal & The vault, the signer, the sequence number, the link, the prefix and the previous seal &
+    ML-DSA-65 \\
+    Checkpoint & The vault, the root, the parent, the prefix, the timestamp, the inputs, the epoch, the assignment, the
+      link
+      and the points & Both halves \\
+    Log head & The vault, the epoch, a sequence number and its prefix, the parent head, and in version 2 the
+      assignment and timing &
+      Both halves, bound together \\
+    \bottomrule
+  \end{tabular}
+  \caption{What each commitment binds.}
+  \label{tab:binds}
+\end{table}

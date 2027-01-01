@@ -34,10 +34,12 @@ use tracing::{error, info, warn};
 use crate::checkpoints::Takeover;
 use crate::standby::archive::ArchiveClient;
 
+mod answering;
 pub(crate) mod archive;
 pub(crate) mod backfill;
 pub(crate) mod catch_up;
 pub(crate) mod chain;
+use answering::AnsweredCopy;
 mod cut;
 #[cfg(test)]
 pub(crate) use cut::pending_rollback;
@@ -167,14 +169,9 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
     let snapshots = cfg.daily_snapshots.as_ref().map(|daily| daily.dir.as_path());
     let trust = async || backfill::read_trust(cfg, &chain, &operator, (dir, snapshots), domain).await;
     backfill::prepare(&archive, &operator, dir, (domain, cfg.node.replay_workers), trust).await?;
-    let (mut writer, mut copied) =
-        open_copy(dir, cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave))?;
-    // The availability responder answers from the copy that the writer holds open, until the guard beside it goes.
-    let answer_from = |writer: &LogWriter| {
-        let log = crate::availability::LogSource::copy(dir.to_path_buf(), writer.subscribe_manifest());
-        crate::availability::HandedLog::new(feed, log)
-    };
-    let mut answering = answer_from(&writer);
+    let (writer, mut copied) = open_copy(dir, cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave))?;
+    // The availability responder answers from the copy while it is open.
+    let mut copy = AnsweredCopy::new(dir, writer, feed);
     info!(operator = %operator.origin, enclave = %operator.enclave, "standby following the operator in effect");
     // When the followed operator last moved: its successor may take a while to serve.
     let mut moved_at: Option<std::time::Instant> = None;
@@ -195,9 +192,8 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
                     sleep(standby.poll_interval).await;
                     continue;
                 };
-                writer.flush().context("flushing the copy before the takeover")?;
-                drop(answering);
-                drop(writer);
+                copy.writer().flush().context("flushing the copy before the takeover")?;
+                drop(copy);
                 let checked = (domain, (signers, backfill::identities(cfg, operator.enclave)), cfg.node.replay_workers);
                 let origins = operator.archive();
                 let taken = (&takeover, crate::handover::accepted_before(&chain, snapshots, takeover.seq).await);
@@ -239,11 +235,11 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
         copied.admit(operator.enclave);
         // The copy's last command is the resume point, so an error mid-stint never duplicates
         // appends: the next stint re-requests from it.
-        let followed = follow::standby_stint(&mut writer, &mut copied, cfg, (&mut keys, &operator), STINT).await;
+        let followed = follow::standby_stint(copy.writer(), &mut copied, cfg, (&mut keys, &operator), STINT).await;
         if let Err(e) = &followed
             && catch_up::before_served(e)
         {
-            let caught = catch_up_copy(cfg, (&chain, &archive), &operator, (&mut writer, &mut copied)).await;
+            let caught = catch_up_copy(cfg, (&chain, &archive), &operator, (copy.writer(), &mut copied)).await;
             let pause = if caught.is_ok() { Duration::from_secs(1) } else { standby.poll_interval };
             match caught {
                 Ok(()) => {}
@@ -291,11 +287,8 @@ async fn serve(cfg: &NodeConfig, standby: &StandbySection, feed: &crate::availab
             StintAction::Rollback(evidence) => {
                 // A promotion went on from the outgoing signer's last clean seal: the copy's tail past it is provisional.
                 if let Some(seq) = cut::standby_cut(&mut provisional, dir, operator.enclave, &copied) {
-                    drop(answering);
-                    drop(writer);
                     let (segments, followed) = (cfg.node.segment_commands.max(1), Chain::new(domain, operator.enclave));
-                    (writer, copied) = cut::reopen_at_seal(dir, seq, segments, followed)?;
-                    answering = answer_from(&writer);
+                    (copy, copied) = copy.reopen(|| cut::reopen_at_seal(dir, seq, segments, followed))?;
                     continue;
                 }
                 if let Some(paged) = follow_failed.take() {

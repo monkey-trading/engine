@@ -1,0 +1,223 @@
+\section{Sequencing and time}
+\label{sec:sequencing}
+
+The sequencer is the part of the trading server that turns requests, price updates and chain events into commands.
+It gives each command its sequence number and its timestamp, and applies it to the engine. This section states the
+rules for both numbers, and the limit that trusted time puts on a timestamp. It then states how prices enter the log,
+and how a log moves from one protocol version to the next.
+
+\subsection{Sequence numbers}
+
+The sequencer numbers commands consecutively from 0. The engine enforces the numbering. It rejects a command whose
+sequence number is not one more than the last applied with an error, and changes nothing
+(Definition~\ref{def:successor}).
+A log therefore holds exactly one command at each sequence number from 0 to its last.
+
+A request that fails an admission check before it reaches the sequencer, such as a malformed signature or a rate
+limit, never receives a sequence number. A request that the engine rejects does receive one, and its rejection is an
+event in the log.
+\source{crates/core/src/machine/driver.rs}
+
+\subsection{Timestamps}
+\label{sec:timestamps}
+
+The engine reads no clock. Its only source of time is each command's timestamp, which the sequencer assigns. The engine
+rejects a timestamp earlier than its current time, or later than $T_{\max}$. Within those limits, the engine accepts any
+timestamp. Whether a timestamp is close to true time is a rule that the trading server enforces, with the trusted time
+of Section~\ref{sec:trusted-time}.
+\source{crates/core/src/machine/driver.rs}
+
+\paragraph{The trading server's clock.} The trading server keeps one clock for its whole run, which every timestamp
+is read from. Until the first trusted time sample of Section~\ref{sec:trusted-time}, this clock follows the host's wall
+clock. After it, the clock reads the enclave's monotonic clock, moved onto true time as the samples place it. It
+corrects its rate and its offset only within fixed limits, and never runs backwards between samples. Its reading is
+written $t_c$.
+\source{crates/node/src/trusted_time/discipline.rs}
+\source{crates/node/src/node/run.rs}
+
+\paragraph{How the sequencer chooses a timestamp.} The sequencer reads the trading server's clock, $t_c$, and gives the
+command the timestamp
+\[
+  t = \max\bigl(t_c,\ t_{\mathrm{last}},\ \min(f,\ u)\bigr),
+\]
+where $t_{\mathrm{last}}$ is the last timestamp given, $f$ is the pace floor and $u$ is the latest time the current
+sample admits, Definition~\ref{def:admission}. The pace floor keeps the timestamps advancing with the enclave's
+monotonic clock if the trading server's clock stalls or steps back. Sequencing halts for drift, or when no sample is
+recent enough. The first timestamp after such a halt is $\max(t_c, t_{\mathrm{last}})$.
+\source{crates/node/src/trusted_time/gate.rs}
+\source{crates/node/src/clock.rs}
+
+\paragraph{Prices timestamped ahead.} A venue timestamps each quote with its own clock. The engine rejects a quote
+timestamped more than 1,000 milliseconds after the engine's time. It keeps a quote timestamped less far ahead, with its
+timestamp replaced by the engine's time, so that a venue whose clock leads still counts. The engine also rejects a
+quote unless its market stays open from the quote's timestamp to the engine's time.
+\source{crates/core/src/price.rs}
+\source{crates/core/src/marks.rs}
+
+\subsection{Trusted time}
+\label{sec:trusted-time}
+
+The host controls the enclave's network and wall clock. The trading server bounds the host's clock with signed
+readings from Roughtime servers~\citep{roughtime}. The host can delay or drop a reply, but cannot forge one.
+
+\begin{definition}[Reply bounds]\label{def:reply}
+A Roughtime reply carries a midpoint $m$ and a radius $r$, both in whole seconds, and arrives a round trip $\Delta$
+after its request left. At its arrival, it places true time in the interval $[1000(m - r),\ 1000(m + r) +
+\lceil\Delta\rceil]$, in milliseconds.
+\end{definition}
+\source{crates/node/src/trusted_time/mod.rs}
+
+\begin{definition}[Sample]\label{def:sample}
+The trading server queries its $N$ configured servers in rounds. A round makes a sample only if a strict majority
+$\lfloor N/2 \rfloor + 1$ of the servers reply, and some instant lies in at least two replies. Each reply's interval is
+carried forward to the last reply's arrival by the monotonic time elapsed since its own arrival. The sample $(a, e,
+\ell)$
+is the last arrival's monotonic instant $a$, and the least and greatest instants $e$ and $\ell$ that at least $c$ of the
+carried intervals contain. Here $c$ is the number of replies less the number of servers outside the majority. A round
+makes no sample if $\ell - e$ exceeds $D - 1000$, where $D$ is the drift limit in milliseconds.
+\end{definition}
+\source{crates/node/src/trusted_time/mod.rs}
+
+The drift limit is at least 4 seconds. The production configuration lists three servers, run by int08h, TimeNL and
+txryan, and sets $D = 15$ seconds and a round every 10 seconds~\citep{src-node-template}.
+\source{ops/runbooks/production-node.toml}
+
+\begin{assumption}[Trusted time]\label{as:time}
+At the instant $a$ of each sample $(a, e, \ell)$, true time lies in $[e, \ell]$. Let the enclave's monotonic clock
+advance by $\delta$ over an interval. Then true time advances by an amount that differs from $\delta$ by at most
+$\rho\,\delta$,
+for a constant $\rho \ge 0$.
+\end{assumption}
+
+The module that makes samples argues for the first part of the assumption. It holds when every server that signs a
+wrong time is outside a strict majority. This paper takes that argument as an assumption. The guest launches with
+Secure TSC, so the host cannot scale the monotonic clock's rate~\citep{src-enclave}. The value of $\rho$ is the
+processor's own timestamp counter's error.
+\source{crates/node/src/trusted_time/mod.rs}
+\source{crates/node/src/clock.rs}
+
+\begin{definition}[Admission]\label{def:admission}
+Let $(a, e, \ell)$ be the latest sample, and $\tau$ the monotonic instant at which the sequencer gives a command its
+timestamp. Let $\delta = \tau - a$ in milliseconds. The trading server admits the timestamp $t$, chosen from the clock
+reading $t_c$, only if three conditions hold:
+\begin{enumerate}
+  \item a sample has been taken since the trading server started;
+  \item the sample is at most 60 seconds old, so $\delta \le 60{,}000$;
+  \item both $t$ and $t_c$ lie in $[\ell + \lceil\delta\rceil - D,\ e + \lfloor\delta\rfloor + D]$.
+\end{enumerate}
+A timestamp that is not admitted halts sequencing until a timestamp is admitted again.
+\end{definition}
+\source{crates/node/src/trusted_time/gate.rs}
+
+\begin{theorem}[Timestamp accuracy]\label{thm:time}
+Under Assumption~\ref{as:time}, every timestamp $t$ that the trading server admits at monotonic instant $\tau$
+satisfies
+\[
+  |t - T(\tau)| \le D + \rho\,\delta \le D + 60{,}000\,\rho,
+\]
+where $T(\tau)$ is true time at $\tau$, in milliseconds, and $\delta = \tau - a$ as in Definition~\ref{def:admission}.
+\end{theorem}
+
+\begin{proof}
+Let $\Delta = T(\tau) - T(a)$ be the true time elapsed between the sample and the timestamp. By the assumption on the
+monotonic clock, $|\Delta - \delta| \le \rho\,\delta$. By the assumption on the sample, $e \le T(a) \le \ell$. Hence
+\[
+  e + \Delta \le T(\tau) \le \ell + \Delta.
+\]
+Admission gives $t \le e + \lfloor\delta\rfloor + D \le e + \delta + D$. So $t - T(\tau) \le (e + \delta + D) - (e +
+\Delta) = D + (\delta - \Delta) \le D + \rho\,\delta$. Admission also gives $t \ge \ell + \lceil\delta\rceil - D \ge
+\ell
++ \delta - D$. So $T(\tau) - t \le (\ell + \Delta) - (\ell + \delta - D) = D + (\Delta - \delta) \le D + \rho\,\delta$.
+Finally, $\delta \le 60{,}000$ by admission.
+\end{proof}
+
+The theorem bounds timestamps that an honest trading server admits. It does not bind a dishonest one. A replay cannot
+check it, because the log does not record the samples. The engine's own checks on a timestamp are only those of
+Definition~\ref{def:successor}. The checkpoint store checks each checkpoint's timestamp against the block's time, as
+Definition~\ref{def:accepted} gives.
+
+\subsection{Prices as inputs}
+\label{sec:prices}
+
+Prices enter the log only as \texttt{Prices} commands, each carrying one market's venue quotes. A quote records its
+source, its mid price and its venue timestamp. In protocol version V122 and later, a market whose listing specifies its
+sources rejects a quote from any other source.
+\source{crates/core/src/price.rs}
+\source{crates/core/src/market/sources.rs}
+
+\begin{definition}[Index]\label{def:index}
+Let a market hold one quote from each source. Let its price rules give a maximum age $A$, a maximum divergence
+$\Theta$ in basis points and a minimum number of sources $k$. At engine time $t$, the fresh quotes are those timestamped
+at most $t$ and at least $t - A$. The market has no index if fewer than $k$ quotes are fresh. Otherwise, let $x_1 \le
+\cdots \le x_n$ be the fresh quotes' mids. The index is their median, which is $x_{(n+1)/2}$ for odd $n$, and $(x_{n/2}
++
+x_{n/2+1}) / 2$, truncated toward zero, for even $n$. The divergence is $x_n - x_1$ in whole basis points of the index,
+truncated. The market has no index if the divergence exceeds $\Theta$.
+\end{definition}
+\source{crates/core/src/price.rs}
+
+A market priced from futures contracts computes this index over its front contract's quotes, and adds an adjustment
+for each roll from one contract to the next.
+\source{crates/core/src/futures.rs}
+
+The launch markets take their quotes from these sources~\citep{src-genesis}:
+\begin{itemize}
+  \item the crypto markets from Coinbase and Kraken, with $k = 2$;
+  \item the foreign-exchange, index and commodity markets from Massive's forex and futures feeds, with $k = 1$;
+  \item the US shares from Alpaca's consolidated feed, with $k = 1$.
+\end{itemize}
+Each of the 34 markets that the launch genesis lists has a maximum age of 1,000 milliseconds. A market with one
+source has no cross-check on its prices.
+\source{config/production-genesis.toml}
+
+\subsection{Protocol versions and activation}
+\label{sec:versions}
+
+The protocol versions are totally ordered, from V2 to V124. Every log starts under V2. A log moves to a newer version
+with an activation, an administrative instruction that specifies the version. The instruction is
+\texttt{ActivateProtocol}, or \texttt{ActivateCustodyFinality} for an activation that also brings legacy deposits
+under the receipt rules.
+\source{crates/core/src/protocol/versions.rs}
+\source{crates/core/src/protocol.rs}
+
+\begin{definition}[Activation]\label{def:activation}
+An activation to version $w$ applies only if all of these hold:
+\begin{enumerate}
+  \item $w$ is newer than the current version;
+  \item for $w \ge \mathrm{V3}$, the log has recorded how it authorises client requests;
+  \item for $w \ge \mathrm{V8}$, the log has recorded its operator;
+  \item for $w \ge \mathrm{V108}$, the log has recorded the PQ key id of the operator's ML-DSA-65 key;
+  \item the parameters and listings satisfy the checks that the new versions add.
+\end{enumerate}
+An activation that applies runs a migration. The migration is the sequence of steps that each version between the old
+and the new one requires, in a fixed order. A step that processes a population, such as every account, processes one
+member in each unit. A
+migration that rejects the activation stops at that step. The steps before it keep their effects, and the version
+does not change.
+\end{definition}
+\source{crates/core/src/admin/activation/mod.rs}
+\source{crates/core/src/admin/activation/checks.rs}
+
+Activation is one way. A build that does not implement a version cannot decode a log that activated it.
+
+\paragraph{When the trading server activates.} A trading server, once started, sequences the commands that the log
+still lacks before anything else. They include these:
+\begin{itemize}
+  \item the record of how client requests are authorised;
+  \item the record of the operator, and of the PQ key id of the operator's ML-DSA-65 key;
+  \item the activation of the newest version that the server may activate;
+  \item the records of the configured screening source, vote contract, fault proof contract and sub-account factory;
+  \item a \texttt{Tick}, where the record of the operator's PQ key id needs one.
+\end{itemize}
+The newest version the server may activate is V124 when its configuration sets the operator's ML-DSA-65 key, and V107
+otherwise. On a new log, these commands precede the genesis commands, which credit the house's starting capital last.
+None of these commands credits cash. A new log whose
+configuration sets the operator's ML-DSA-65 key therefore runs under V124 before it credits any cash.
+\source{crates/node/src/sequencer/required.rs}
+\source{crates/node/src/sequencer/required/hybrid.rs}
+\source{crates/core/src/admin/unsigned.rs}
+
+\paragraph{Reference logs.} The repository holds one reference log for each protocol version, written once and never
+changed. Continuous integration replays every one to its recorded state roots and events. A change of rules therefore
+ships as a new version with its own reference log.
+\source{crates/core/tests/reference_logs.rs}

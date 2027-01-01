@@ -1,0 +1,313 @@
+\section{State and transitions}
+\label{sec:state}
+
+The engine is a state machine. Its state holds every account, position, order, market and parameter. A command is
+one instruction with a sequence number and a timestamp. The transition function applies a command to a state and
+returns the next state and the events that the command produced. This section defines the three.
+
+\subsection{The state}
+\label{sec:state-record}
+
+\begin{definition}[State]\label{def:state}
+The engine's state $S$ is the record whose components are the fields of the Rust structure \texttt{Engine} that its
+encoding carries. A field that the structure marks to be skipped by the encoding is not part of the state.
+\end{definition}
+\source{crates/core/src/engine/mod.rs}
+
+Table~\ref{tab:state} groups the components by area. The sections that follow define the components that the
+commitments and the custody rules read.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.2\linewidth}p{0.74\linewidth}@{}}
+    \toprule
+    Area & Components \\
+    \midrule
+    Rules and clock & \texttt{protocol\_version}, \texttt{last\_seq}, \texttt{now}, \texttt{params},
+      \texttt{next\_rollover}, \texttt{sessions\_at} \\
+    Accounts & \texttt{accounts}, \texttt{request\_nonces}, \texttt{session\_keys}, \texttt{sub\_accounts},
+      \texttt{sub\_account\_factory}, \texttt{eligibility}, \texttt{next\_order\_id}, \texttt{markouts},
+      \texttt{markout\_base}, \texttt{toxicity\_scores}, \texttt{markout\_spreads}, \texttt{volumes} \\
+    Markets & \texttt{markets}, \texttt{benchmarks}, \texttt{benchmark\_history}, \texttt{global\_stress\_floor},
+      \texttt{global\_reduce\_only}, \texttt{close\_spread\_ceilings}, \texttt{pending\_ceiling}, \texttt{options},
+      \texttt{binaries}, \texttt{corporate\_actions}, \texttt{corporate\_refs}, \texttt{corporate\_holdings},
+      \texttt{snapshot\_split} \\
+    House & \texttt{house\_cash}, \texttt{house\_loss}, \texttt{notes}, \texttt{awards}, \texttt{award\_cap} \\
+    Custody & \texttt{credited\_refs}, \texttt{deposits}, \texttt{deposit\_transactions}, \texttt{legacy\_deposits},
+      \texttt{unfinalised\_house\_deposits}, \texttt{reversed\_deposits}, \texttt{custody\_checkpoint},
+      \texttt{held\_deposits}, \texttt{pending\_deposits}, \texttt{access\_policy}, \texttt{custody\_indexes},
+      \texttt{input\_counters} \\
+    Payouts & \texttt{withdrawal\_cash}, \texttt{withdrawal\_queue}, \texttt{withdrawal\_next\_ticket},
+      \texttt{withdrawal\_approvals}, \texttt{distributions} \\
+    MONKEY and staking & \texttt{emissions}, \texttt{period\_results}, \texttt{entitlements},
+      \texttt{emission\_ledgers}, \texttt{staking}, \texttt{staked}, \texttt{staking\_refs}, \texttt{carried\_from},
+      \texttt{carry} \\
+    Operators and governance & \texttt{client\_auth}, \texttt{operator}, \texttt{operator\_bounds},
+      \texttt{operator\_election}, \texttt{daily\_turns}, \texttt{governance}, \texttt{operator\_faults},
+      \texttt{notice}, \texttt{rollback} \\
+    Activation cursors & \texttt{relayout}, \texttt{counts\_walk}, \texttt{lodging} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The components of the engine's state, by area.}
+  \label{tab:state}
+\end{table}
+
+\paragraph{Accounts.} The component \texttt{accounts} maps each account's address to an account record.
+
+\begin{definition}[Account]\label{def:account}
+An account $a$ holds:
+\begin{itemize}
+  \item its balance $b_a$, the account's cash, a fixed-point number that may be negative;
+  \item its unfinalised principal $u_a \ge 0$, the principal of its credited deposits that has not reached finality;
+    the account cannot withdraw it;
+  \item its positions, at most one in each market, each a pair $(q, e)$ of a signed quantity $q \neq 0$ and an entry
+    price $e$; $q > 0$ is long and $q < 0$ is short;
+  \item its resting orders, by order identifier;
+  \item its withdrawal nonce $n_a$, the number of withdrawal approvals the account has received;
+  \item its toxicity score, the open time and the take-profit and stop-loss levels of each position, and its holdings
+    in binary markets.
+\end{itemize}
+\end{definition}
+\source{crates/core/src/account.rs}
+
+A position's cost is $e \cdot q$, the basic product. Each market stores the sum of its clients' quantities,
+$\field{client\_qty}$. It also stores the sum of their costs, $\field{client\_cost}$. The house's position in a market
+is $-\field{client\_qty}$.
+\source{crates/core/src/engine/market.rs}
+
+\paragraph{The house.} The house takes the other side of every trade. Its cash is the component \texttt{house\_cash},
+written $H$. The house's net asset value is its cash less its clients' unrealised profit and loss at the markets'
+marks. In each market, the clients' profit and loss is the mark times their total quantity, truncated toward zero,
+less their total cost. For a market quoted in another currency, the conversion of that amount to USD rounds up.
+\source{crates/core/src/engine/house.rs}
+\source{crates/core/src/engine/market.rs}
+\source{crates/core/src/market/mod.rs}
+
+\paragraph{Payouts.} Four components hold what the engine owes outside its ledger of balances:
+\begin{itemize}
+  \item $W$, the component \texttt{withdrawal\_cash}, is the payout capacity. It is the final cash that no approval or
+    distribution has yet taken. Section~\ref{sec:capacity} states it as an invariant.
+  \item The queue $Q$, the component \texttt{withdrawal\_queue}, holds each withdrawal request still waiting. An entry
+    records the account, the amount reserved, the amount still to approve, and the sequence number of the request.
+    It also records its ticket, which is its place in first-in, first-out order. The amount reserved is the amount
+    requested, truncated to whole USDC base units.
+  \item The approvals $\mathcal{A}$, the component \texttt{withdrawal\_approvals}, hold every withdrawal approval the
+    engine has made. An approval records the account, a whole number of USDC base units, the account's withdrawal
+    nonce and the sequence number of the command that approved it. No approval is ever removed.
+  \item The distributions $X$, the component \texttt{distributions}, hold each account's cumulative USDC distribution,
+    in USDC base units. An entry only grows.
+\end{itemize}
+\source{crates/core/src/withdrawal.rs}
+\source{crates/core/src/staking/close.rs}
+
+\subsection{Commands}
+\label{sec:commands}
+
+\begin{definition}[Sequenced command]\label{def:command}
+A sequenced command is a triple $c = (s, t, x)$. Its sequence number $s$ is an unsigned 64-bit integer. Its timestamp
+$t$ is in milliseconds. Its instruction $x$ is a value of the Rust type \texttt{Command}.
+\end{definition}
+\source{crates/core/src/command/mod.rs}
+
+Table~\ref{tab:commands} lists every kind of instruction, grouped by where it comes from. An administrative
+instruction carries a value of the type \texttt{AdminCommand}. It arrives either signed by the operator, as
+\texttt{SignedAdmin}, or unsigned from the trading server, as \texttt{Admin}. In protocol version V8 and later, the
+engine rejects an unsigned operator command once it has credited any custody reference. It also rejects one once it
+has recorded any custody receipt, credited or not.
+\source{crates/core/src/admin/unsigned.rs}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.2\linewidth}p{0.74\linewidth}@{}}
+    \toprule
+    Source & Instructions \\
+    \midrule
+    Client requests & \texttt{PlaceOrder}, \texttt{CancelOrder}, \texttt{CancelAll}, \texttt{Withdraw},
+      \texttt{RegisterSessionKey}, \texttt{RevokeSessionKey}, and, with the screening evidence the API read,
+      \texttt{AttestEligibility}, \texttt{AccessOrder}, \texttt{AccessWithdraw}, \texttt{AccessCloseAll},
+      \texttt{AccessMultiOrder}, \texttt{AccessSetPositionLevels}, \texttt{AccessPlaceOco},
+      \texttt{AccessOpenSubAccount}, \texttt{AccessTransferFunds}, \texttt{AccessSubscribeNotes},
+      \texttt{AccessRedeemNotes} \\
+    Prices and time & \texttt{Prices}, \texttt{Tick} \\
+    Custody & \texttt{Deposit}, \texttt{AccessDeposit}, \texttt{RetryDepositScreening},
+      \texttt{AccessCustodyDeposit}, \texttt{AccessCustodyReplacement}, \texttt{CustodyDeposit},
+      \texttt{CustodyReorganisation}, \texttt{CustodyFinalised}, \texttt{HouseCapital} \\
+    Chain mirrors & \texttt{StakingProgress}, \texttt{Stake}, \texttt{Unstake}, \texttt{Slash},
+      \texttt{SwitchRotation}, \texttt{ElectOperator}, \texttt{InstallOperator}, \texttt{AdoptRotationSet},
+      \texttt{AssignTurn}, \texttt{PassProposal}, \texttt{ProveFault}, \texttt{ApplyProposal} \\
+    Trading server records & \texttt{TurnTaken}, \texttt{ResumeAfterRollback} \\
+    Administration & \texttt{Admin}, \texttt{SignedAdmin} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The instructions a command carries, by source.}
+  \label{tab:commands}
+\end{table}
+
+\paragraph{Events.} Applying a command produces a list of events, values of the Rust type \texttt{Event}. A request
+that the engine rejects produces a rejection event, and the command still uses its sequence number. A rejection is
+therefore an outcome of the transition, not a failure of it.
+\source{crates/core/src/event/mod.rs}
+
+\paragraph{Authorisation of client requests.} In protocol version V124, every client request must carry a signature over
+its typed data, a nonce and an expiry. The signature is under the request domain of Section~\ref{sec:notation}. The
+domain's chain and vault are those of the log's record of client authorisation, or those of the recorded operator when
+that record specifies none. The engine accepts a request only if all of these conditions hold:
+\begin{itemize}
+  \item the request carries no ML-DSA-65 signature;
+  \item the signature recovers one of three signers: the account itself, the owner of the sub-account that the request
+    acts for, or a session key that the account registered;
+  \item the signer is not the operator's key;
+  \item the nonce equals the next nonce of the sequence that the signer uses;
+  \item for a session key, the key is not revoked, the engine's time is at most the key's expiry, and the request's
+    scope allows a session key;
+  \item the expiry $t_e$ satisfies $t \le t_e \le t + 300{,}000$, where $t$ is the engine's time.
+\end{itemize}
+An account signing for itself uses its own sequence. An owner signing for its sub-account uses the sub-account's
+sequence. A session key uses a sequence of its own. Each sequence starts at 0. A request whose signature and nonce
+pass uses its nonce, even if the engine then rejects it. A request therefore cannot be replayed from the log once it
+would succeed. The source gives the other cases in which a rejected request uses a nonce.
+\source{crates/core/src/auth.rs}
+\source{crates/core/src/access/engine.rs}
+
+\subsection{The transition function}
+\label{sec:transition}
+
+\begin{definition}[Successor condition]\label{def:successor}
+Let $S$ be a state whose last applied sequence number is $s_{\mathrm{last}}$, or none, and whose engine time is $t_S$.
+A sequenced command $(s, t, x)$ may follow $S$ if and only if all three of these hold:
+\begin{enumerate}
+  \item $s = s_{\mathrm{last}} + 1$, or $s = 0$ when no command has applied;
+  \item $t \ge t_S$;
+  \item $t \le T_{\max}$.
+\end{enumerate}
+\end{definition}
+\source{crates/core/src/machine/driver.rs}
+
+\begin{definition}[Transition]\label{def:apply}
+The transition function $\mathrm{apply}$ receives a state $S$ and a sequenced command $c = (s, t, x)$. If $c$ may not
+follow $S$, it returns an error and leaves $S$ unchanged. Otherwise it returns the next state $S'$ and the list of
+events $E$. If the trace horizon rejects $c$ before it runs, as Section~\ref{sec:horizon} describes, the engine sets
+its last sequence number to $s$ and changes nothing else. $E$ is then the single event \texttt{TraceHorizonRefused}.
+Otherwise the engine computes $S'$ and $E$ as follows.
+\begin{enumerate}
+  \item The engine sets its last sequence number to $s$ and its time to $t$.
+  \item It runs the command's phases in the fixed order of Table~\ref{tab:phases}. Each phase may do nothing for a
+    given command, and a phase may end the command early.
+  \item The events are those the phases produced, in the order produced.
+\end{enumerate}
+\end{definition}
+\source{crates/core/src/machine/driver.rs}
+\source{crates/core/src/machine/program.rs}
+
+The instruction's own effect applies in the phase \texttt{Dispatch}, with three exceptions:
+\begin{itemize}
+  \item \texttt{TurnTaken} and \texttt{ResumeAfterRollback} apply in the phase \texttt{Alone}, and their command runs
+    no later phase;
+  \item an \texttt{ActivateProtocol} applied when the current version is V23 or later, and a batch of benchmark
+    rates, apply in the phase \texttt{Early};
+  \item a \texttt{Prices} instruction stores its quotes in the phase \texttt{Prices}.
+\end{itemize}
+An \texttt{ActivateCustodyFinality}, and an activation applied when the current version is V22 or earlier, apply in
+\texttt{Dispatch}.
+\source{crates/core/src/engine/alone.rs}
+\source{crates/core/src/machine/early.rs}
+\source{crates/core/src/admin/activation/mod.rs}
+\source{crates/core/src/command/predicates.rs}
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}rl@{\hspace{2em}}rl@{\hspace{2em}}rl@{}}
+    \toprule
+    1 & \texttt{Begin} & 9 & \texttt{Timeline} & 17 & \texttt{StressBegin} \\
+    2 & \texttt{EmissionWeigh} & 10 & \texttt{Prices} & 18 & \texttt{StressMarkets} \\
+    3 & \texttt{EmissionAllocate} & 11 & \texttt{CorporateTail} & 19 & \texttt{StressEnd} \\
+    4 & \texttt{EmissionClose} & 12 & \texttt{Rollovers} & 20 & \texttt{Markouts} \\
+    5 & \texttt{NotesSettle} & 13 & \texttt{Dispatch} & 21 & \texttt{Withdrawals} \\
+    6 & \texttt{StakingClose} & 14 & \texttt{ToxicityClamp} & 22 & \texttt{NoteTerms} \\
+    7 & \texttt{Alone} & 15 & \texttt{LateRollovers} & 23 & \texttt{NotePayments} \\
+    8 & \texttt{Early} & 16 & \texttt{FilledCheck} & 24 & \texttt{Binaries} \\
+    \bottomrule
+  \end{tabular}
+  \caption{The phases of a command, in the order they run. The machine also has an input phase before
+    \texttt{Begin} and a halt after \texttt{Binaries}, which only a command run one unit at a time uses.}
+  \label{tab:phases}
+\end{table}
+
+\paragraph{Engine time and command time.} The engine uses two times. The command time is the command's timestamp
+$t$. It does not change while the command applies. The engine time \texttt{now} is set to $t$ in the phase
+\texttt{Begin}. The phase \texttt{Timeline} may then move it back to the engine's time before the command. It steps
+it forward through each scheduled boundary up to $t$, such as a daily rollover or a corporate action. The phase ends
+with the engine time at $t$. A catch-up that the engine defers, as Section~\ref{sec:horizon} describes, also sets it
+to $t$. After every command that the horizon does not reject, the engine time is therefore the command's timestamp.
+\source{crates/core/src/corporate/timeline.rs}
+
+\paragraph{Withdrawal approvals.} In the phase \texttt{Withdrawals}, a command approves the head of the withdrawal
+queue, again and again, while payout capacity allows. It makes at most 16 approvals. Section~\ref{sec:withdrawals}
+gives the rule.
+\source{crates/core/src/machine/program.rs}
+
+\subsection{Determinism and totality}
+\label{sec:determinism}
+
+The protocol rests on $\mathrm{apply}$ being a function of its arguments alone. The engine is written so that it
+is. It reads no clock, performs no input or output, and draws no random numbers. It uses no floating-point arithmetic,
+and iterates only over ordered maps. The repository checks this property by replaying a reference log of every protocol
+version to its recorded state roots, on two processor architectures, in continuous integration. This paper does not
+prove it, as it is a property of the implementation rather than of the definitions.
+\source{crates/core/src/lib.rs}
+
+\begin{definition}[Well-formed input]\label{def:well-formed}
+A sequenced command is well formed for a state $S$ if two conditions hold. It decodes from its log encoding as a
+value of the type \texttt{Sequenced}, and it may follow $S$ by Definition~\ref{def:successor}.
+\end{definition}
+\source{crates/core/src/command/mod.rs}
+
+On well-formed input, $\mathrm{apply}$ returns a next state and events. A request the rules reject gives a rejection
+event, as above. The engine halts instead of returning in two cases:
+\begin{enumerate}
+  \item a fixed-point result falls outside the raw range (Definition~\ref{def:fixed});
+  \item an internal assertion fails, which the code uses only for conditions that its own rules should keep true.
+\end{enumerate}
+A halt repeats on every replay of the same log, so it stops the protocol rather than forking it. This draft does not
+prove that no well-formed input reaches either case. That proof is an open obligation.
+
+\subsection{Resumable units}
+\label{sec:units}
+
+For disputes, a command runs as a fixed sequence of resumable units. The function $\mathrm{apply}$ runs every unit of
+a command in one call. The function \texttt{Engine::step} runs one unit, from the state that a root commits and a
+continuation that holds everything else the next unit reads. A phase that processes a population, such as every
+account at a staking epoch's close, processes one member in each unit. Section~\ref{sec:disputes} lists what a
+later revision of this paper will specify about units, continuations and the claims a dispute posts.
+\source{crates/core/src/machine/mod.rs}
+
+\subsection{The trace horizon}
+\label{sec:horizon}
+
+Every command's trace must fit within $2^{32}$ units, the horizon. A restore point is a state to which a command can
+return. The state before the command is one. A command may also keep one at the start of a boundary of its catch-up
+after the first, under conditions that the source gives. The horizon guard is the check that decides when a command
+returns to a restore point. The engine counts a command's units only when an upper limit on them reaches one sixteenth
+of the horizon, or a lower floor that the guard sets.
+
+The guard falls due once the count reaches the horizon less $2^{12}$ units, which are held back for the command's end.
+When the latest restore point is at a boundary, the guard falls due 4,096 units earlier for each account that fills
+had touched at that point. A command at which the guard falls due has one of three outcomes:
+\begin{itemize}
+  \item A command that kept a restore point at a boundary returns to the latest such point. It is deferred there with
+    the event \texttt{CatchUpDeferred}, and later commands process the remaining boundaries.
+  \item A command that kept no such point is rejected with the event \texttt{TraceHorizonRefused}, which gives its
+    first boundary, in two cases. One is a command that reached the guard inside its first boundary. The other is a
+    command that had begun two or more boundaries. No later command passes that boundary either.
+  \item Any other command is rejected with the event \texttt{TraceHorizonRefused}, which gives no boundary.
+\end{itemize}
+A rejected command uses its sequence number and changes nothing else. The trading server halts sequencing after a
+rejection that gives a boundary, or after a rejected \texttt{Tick}. The horizon applies in protocol version V120 and
+later.
+\source{crates/core/src/machine/horizon/mod.rs}
+\source{crates/core/src/machine/horizon/count.rs}
+\source{crates/core/src/machine/horizon/continuation.rs}
+\source{crates/node/src/sequencer/alerts/horizon.rs}

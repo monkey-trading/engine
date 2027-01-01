@@ -1,0 +1,30 @@
+\section{Disputes}
+\label{sec:disputes}
+
+A dispute proves on chain that a signed statement of the trading server is false, and strikes the signer epoch that
+signed it. This draft outlines the disputes and does not yet specify them. Two limits that they rest on are fixed in
+the code. A checkpoint covers at most $16^{5} = 1{,}048{,}576$ commands, five rounds of a 16-way dissection. A
+command's trace fits within $2^{32}$ units,
+eight more such rounds.
+\source{contracts/src/CheckpointStore.sol}
+\source{crates/core/src/machine/horizon/mod.rs}
+
+\begin{outlined}
+This section is an outline. A later revision will define the following, and prove the properties listed last.
+\begin{enumerate}
+  \item The replay dispute. A challenger and the defender of a checkpoint bisect its interval to one command, and then
+    the command's trace to one unit. Each side posts claims, each a root and a continuation's hash, within each move's
+    deadline.
+  \item A unit's witness. It holds the part of the state tree and the entries that one unit reads. The section will
+    say how the witness is checked against the claim's root, and define the step statement that a proof commits to.
+  \item The guest, the program that runs one unit from its witness inside a zero-knowledge virtual
+    machine~\citep{sp1}. The release record binds a checkpoint to the guest's program.
+  \item The on-chain verification of a compressed proof across several transactions.
+  \item The other fault proofs. One proves two conflicting signed statements of one epoch at one sequence number.
+    Others prove a withheld range of a checkpoint's log, a false logged price, or input counters that contradict a
+    source contract's own records.
+  \item The proofs. An honest side that holds the log never loses a replay dispute. Every dispute ends within a limit
+    on its time and its moves. A unit run from its witness gives the same result as the same unit run on the whole
+    state.
+\end{enumerate}
+\end{outlined}

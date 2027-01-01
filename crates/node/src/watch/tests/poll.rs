@@ -134,6 +134,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         observed: None,
         inputs: None,
         quotes: Default::default(),
+        answering: None,
     }
 }
 

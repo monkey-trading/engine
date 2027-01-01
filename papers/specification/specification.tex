@@ -1,31 +1,62 @@
-% This file is the protocol's technical specification. `scripts/build-papers.sh` builds it into specification.pdf.
+% This file is the protocol's technical specification. `scripts/build-papers.sh` builds it into specification.pdf. Each
+% chapter is a file under sections/. Each definition gives, in a `\source` line after it, the source file that
+% implements it.
 \documentclass[11pt]{article}
 \usepackage{monkeytrading}
 
+% The specification's theorem environments. The shared package defines `definition` and `assumption`, which the
+% whitepaper also uses. These are the specification's own, so the whitepaper's numbering does not change.
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}{Lemma}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+% `\source{path}` ends a definition with the repository path of the code that implements it. The path is set as a URL,
+% so it may break at a slash and may hold underscores.
+\newcommand{\source}[1]{\par\noindent{\small Source: \path{#1}.}\par}
+
+% Notation used throughout. Section 2 defines each symbol.
+\newcommand{\cat}{\mathbin{\|}}
+\newcommand{\kec}{\mathrm{K}}
+\newcommand{\sha}{\mathrm{H}}
+\newcommand{\be}[1]{\mathrm{be}_{#1}}
+\newcommand{\json}{\mathrm{J}}
+\newcommand{\abienc}{\mathrm{enc}}
+\newcommand{\packed}{\mathrm{pack}}
+\newcommand{\str}[1]{\text{\texttt{#1}}}
+\newcommand{\field}[1]{\mathit{#1}}
+
 \title{monkeytrading: technical specification}
 \author{William Stanley Jevons}
-\date{Draft}
+\date{Draft, January 2027}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-This specification will define the monkeytrading engine's state, the commands that change it, and the signatures
-and proofs that let anyone check it. This draft holds only the placeholder that tests the papers' build.
+This specification defines the monkeytrading protocol at protocol version V124. It gives the engine's state as a typed
+structure, the commands that change it and the transition function that applies them. It defines the commitments
+that let anyone check the state. These are the sparse Merkle tree and each kind of leaf in it, the command prefix, the
+seals over the log, checkpoints and log heads. It states how commands are sequenced and timestamped, and the limit that
+trusted time puts on a timestamp. It defines custody: deposits and their finality, withdrawals and their approval,
+and the exit. It states the invariants that conserve cash and payout capacity, and proves them from the code's
+transitions. The disputes are outlined, and not yet specified. Each definition gives the source file that implements
+it.
 \end{abstract}
 
-\section{Overview}
+\tableofcontents
 
-The trading server signs each checkpoint twice, with ECDSA and with ML-DSA-65~\citep{fips-204}, and the vault
-checks both signatures. Figure~\ref{fig:overview} shows the parts of the system and what passes between them.
-
-\begin{figure}[ht]
-  \centering
-  \input{figures/overview}
-  \caption{The trading server publishes every instruction it processes, and posts signed checkpoints of its state
-    to the vault.}
-  \label{fig:overview}
-\end{figure}
+\input{sections/introduction}
+\input{sections/notation}
+\input{sections/state}
+\input{sections/commitments}
+\input{sections/sequencing}
+\input{sections/custody}
+\input{sections/invariants}
+\input{sections/disputes}
 
 \bibliographystyle{plainnat}
 \bibliography{references}

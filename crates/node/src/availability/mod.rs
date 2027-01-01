@@ -216,11 +216,18 @@ impl<C: Pin, S: Sending> Responder<C, S> {
     }
 
     /// Runs one poll. It reads the open challenges, raises and resolves their alerts, and answers each one its log can
-    /// answer. It does nothing while no writer hands it a log. A copy answers once a third of the deadline has passed.
+    /// answer. A copy answers once a third of the deadline has passed.
+    ///
+    /// While no writer hands it a log, it sends nothing and raises nothing. It still reads the challenges while one of
+    /// its alerts is open, so it resolves the alert once the challenge ends. With no alert open, it reads nothing.
     /// Error cases:
     /// - the chain cannot be read
     pub(crate) async fn step(&mut self) -> anyhow::Result<()> {
-        let Some(role) = self.refresh_log() else { return Ok(()) };
+        let role = self.refresh_log();
+        let alerting = !(self.challenged.is_empty() && self.unanswered.is_empty() && self.copied.is_empty());
+        if role.is_none() && !alerting {
+            return Ok(());
+        }
         let contract = self.contract;
         let (time, closed, fenced) = {
             let Self { chain, book, landed, .. } = &mut *self;
@@ -236,6 +243,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         for (id, challenge) in closed {
             self.closed(id, &challenge);
         }
+        let Some(role) = role else { return Ok(()) };
         let deadline = self.book.deadline.context("the deadline is read with the challenges")?;
         let ids: Vec<u64> =
             self.book.open.iter().filter(|(_, c)| c.status == OPEN && c.dueAt > time).map(|(id, _)| *id).collect();

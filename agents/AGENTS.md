@@ -1141,8 +1141,9 @@ an index: load only the rule whose hint matches the current action.
   the process's life (`availability::spawn`, `node/run.rs`). It answers from the log that a writer sends through the
   process's `Feed`. The serving run sends its log, which the responder answers from as the poster (`node/start.rs`). A
   following member or a standby sends its copy, which the responder answers from as a copy
-  (`Follower::answer_availability`, `standby/mod.rs`, `copy.rs`, `tests/copies.rs`). The responder reads the open
-  challenges through the custody quorum (`book.rs`). It publishes each range from `availability.relayer` through the
+  (`Follower::answer_availability`, `standby/answering.rs`, `copy.rs`, `tests/copies.rs`). The responder reads the open
+  challenges through the custody quorum (`book.rs`), and with no log still reads them while one of its alerts is open,
+  so it resolves the alert (`tests/copies/rechecks.rs`). It publishes each range from `availability.relayer` through the
   checkpoint endpoint (`range.rs`, `pieces.rs`, `chain.rs`). Its alerts are in `alerts.rs`. A replay dispute game's
   command requests are in `command.rs` (`tests/commands.rs`). `published.rs` reads a range back from its publish calls,
   keeps it with its posting and checks a log against kept ranges (`engine replay --published`)), the price vote watch (`price_challenges.rs`,
@@ -1495,7 +1496,8 @@ an index: load only the rule whose hint matches the current action.
   until two hours past its deadline, a start refused on a challenger account that another of its senders uses
   (`watch/availability/`). With `[availability.responder]` it answers challenges from its copy as a copy. The
   watcher's responder, which reuses the node's `Responder`, runs in a task of its own and sends from an account of its
-  own (`watch/availability/respond.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  own (`watch/availability/respond.rs`). Each step hands it the copy the step leaves open (`Watcher::step`,
+  `tests/answering.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
   `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the
@@ -3248,9 +3250,9 @@ Run from the repo root:
 - New protocol version's reference log:
   `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`, then
   the node's from it: `cargo run -p engine-node --example reference_log --
-  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`. A version that changes the rules
-  of a log that records `RequireDepositReceipts` also writes a vault log, `v<N>-vault.jsonl`, with `--vault`, as
-  step 3 of `crates/core/README.md` says.
+  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`. A version that changes any rule
+  that a log recording `RequireDepositReceipts` runs under also writes a vault log, `v<N>-vault.jsonl`, with
+  `--vault`. Step 3 of `crates/core/README.md` says which versions these are.
 - Supply chain: `cargo deny check` (CI runs it; install `cargo-deny` to run it locally)
 - Run a local node: `cargo run -p engine-node -- run --config config/dev.toml` (or set
   `CONFIG_PATH`); the API is served over TLS on `https://127.0.0.1:8080` with a self-signed
