@@ -1,4 +1,14 @@
-"""The checks that stand apart: crisis days, the alternatives, the bounds and the outages."""
+"""This module runs five checks that stand apart from the groups stage.
+
+- `crisis_days` compares the worst days of the long history with a hedged pair's requirement.
+- `alternatives` compares per-position margin with three other requirements.
+- `bounds` gives the shocks under stricter standards, and how far the shocks would have to rise before a
+  hedged pair needs its per-position requirement.
+- `outage` measures the house's result when one member of a hedged pair is shut.
+- `implied_horizon` gives the horizon that each market's first margin band stands for.
+
+This module does not fit the groups, which `groups` does. The `checks` and `outage` stages of `run.py` call it.
+"""
 
 import numpy as np
 
@@ -8,9 +18,15 @@ from pm.groups import test_sizes
 
 
 def crisis_days(ctx: Ctx, params: model.Params, top: int = 12) -> list[dict]:
-    """Each kept group's worst days of the long history (by the factor, and by a pair's hedge residual):
-    the day's move of the factor and of a loading-hedged pair per unit of its long leg, against the
-    pair's requirement and its equity at the trigger, at the first band's size."""
+    """Returns the `top` worst days of the history from 2016 for each group in `params`.
+
+    The days are ranked by the factor's move and by a pair's hedge residual.
+
+    The pair is the first two members, hedged by loading. A row gives the day's move of the factor and of the
+    pair per unit of its long leg. It also gives the pair's loss on that day, as a multiple of its equity at the
+    close-out trigger, of its requirement and of its per-position requirement. The pair's size is the upper limit
+    of the first band. An extra row per group gives the 99.5% quantile of each move over the whole history.
+    """
     dates, syms, x = daily.load()
     rows = []
     for g in params.groups:
@@ -36,9 +52,14 @@ def crisis_days(ctx: Ctx, params: model.Params, top: int = 12) -> list[dict]:
 
 
 def alternatives(ctx: Ctx, params: model.Params) -> list[dict]:
-    """On hedged pairs: per-position margin, a spread credit on it (half of the smaller leg's), the factor
-    grid, and a full historical scenario requirement (the horizon's empirical quantile loss with the
-    closing cost, over the level), with each one's loss past balance rate at the horizon and the hour."""
+    """Compares, on hedged pairs, the per-position requirement with three other requirements.
+
+    The pair is the first two members, hedged by loading, at the first three test sizes. The other requirements
+    are the per-position requirement less half of the smaller leg's, the factor grid (`model.requirement`), and
+    a scenario requirement. The scenario requirement is the empirical `q` quantile of the loss over the horizon,
+    with the fills' spread cost, divided by the close-out level and capped at the per-position requirement.
+    Each row gives the rate and the excess of loss past the balance at the horizon and at one hour.
+    """
     rows = []
     for g in params.groups:
         _, rr = ctx.hr.joint_hours(g.members)
@@ -65,8 +86,14 @@ def alternatives(ctx: Ctx, params: model.Params) -> list[dict]:
 
 
 def bounds(ctx: Ctx, params: model.Params) -> list[dict]:
-    """Candidate stricter bounds for D11: each kept group's shocks at stricter standards, and the multiple
-    of its shocks at which a hedged pair at the first band's size needs its per-position requirement."""
+    """Returns the shocks of each group under stricter standards, and the multiple of the shocks that reaches the
+    per-position requirement.
+
+    The shocks are computed as `calibrate.hourly_fit` computes them, for each pair of quantile and horizon in the
+    loop. The multiple is the factor by which the shock part of the grid would have to rise. At that point a
+    hedged pair at the first band's upper limit needs its per-position requirement. The quantile and horizon
+    pairs are those in the loop.
+    """
     tab = horizon.table()
     rows = []
     for g in params.groups:
@@ -89,12 +116,23 @@ def bounds(ctx: Ctx, params: model.Params) -> list[dict]:
 
 
 def outage(ctx: Ctx, params: model.Params, lengths=(4, 24, 72, 168), accounts: int = 600) -> list[dict]:
-    """One member shut for `L` hours (an outage, a halt or a blocked corporate action) while the other trades:
-    a loading-hedged pair held by one account and its opposite by another, opened at one of many starts.
-    The shut leg counts at its last mark and cannot close; the other leg closes by its threshold, leaving
-    the shut leg alone. Reported: the pair's house result per gross (positive is the house's gain, with the
-    clients' losses capped at their balances) over all starts (the mean) and at the
-    start an operator picking the timing would choose (the lowest), and the share of starts with a loss past balance."""
+    """Returns the house's result when the second member of a hedged pair is shut.
+
+    The function runs each length in `lengths`, in hours.
+
+    A member can be shut by an outage, a halt or a blocked corporate action. One account holds a pair hedged by
+    loading, and another account holds its opposite. The function draws `accounts` start hours at random. Both
+    accounts open at each start hour.
+
+    While the member is shut, its leg stays at its last mark and cannot close. The other leg closes when its
+    account's equity falls below the close-out level's share of the requirement. The shut leg then stays open
+    alone. The shut leg's moves arrive when the outage ends, and both legs close by the normal rule from then on.
+
+    A row gives the pair's house result per gross notional. A positive result is a gain of the house. A client's
+    loss is capped at its balance. The row gives the mean over all start hours, and the lowest, which is the
+    start that an operator who picked the timing would choose. It also gives the share of start hours with a
+    loss past a balance, and the mean loss past balance per gross notional.
+    """
     rows = []
     rng = np.random.default_rng(SEED)
     for g in params.groups:
@@ -118,9 +156,13 @@ def outage(ctx: Ctx, params: model.Params, lengths=(4, 24, 72, 168), accounts: i
 
 
 def implied_horizon(ctx: Ctx) -> list[dict]:
-    """For every market, the horizon over which the `q` quantile of its move equals the close-out level's
-    share of its first margin band, i.e. what today's lone-position band stands for, taking a move over
-    `s` seconds as the hour's times the square root of `s / 3600` (the grids' ratio is below it)."""
+    """Returns, for each market, the horizon over which the `q` quantile of its move equals the close-out level's
+    share of its first margin band.
+
+    That horizon is what the lone-position band stands for. The function takes a move over `s` seconds to be
+    the hour's move times the square root of `s / 3600`. It does not use the ratio from the grids. The result is
+    at most 10 hours, or 36,000 seconds.
+    """
     rows = []
     for s, spec in ctx.specs.items():
         r = ctx.hr.hour_ret[:, ctx.hr.index[s]]

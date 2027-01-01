@@ -1,4 +1,4 @@
-"""Puts this directory on the import path for the tests."""
+"""This file adds the study's directory to the import path, so that the tests can import the `pm` package."""
 
 import sys
 from pathlib import Path
