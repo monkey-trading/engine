@@ -123,9 +123,9 @@ impl QuotesSection {
 }
 
 /// Returns the challenger's account. The account must be apart from the accounts that `[prove]`,
-/// `[availability.challenger]` and `[dispute]` send from, because two senders at one account would take each other's
-/// nonces. The voter's key is not read here. The voter rejects the challenger's account itself
-/// (`vote::config::account`).
+/// `[availability.challenger]`, `[availability.responder]` and `[dispute]` send from, because two senders at one
+/// account would take each other's nonces. The voter's key is not read here. The voter rejects the challenger's
+/// account itself (`vote::config::account`).
 /// Error cases:
 /// - A key file cannot be read or holds no key.
 /// - The challenger's account is another section's.
@@ -138,6 +138,10 @@ pub(crate) fn account(cfg: &WatchConfig, challenger: &QuoteChallenger) -> anyhow
             .as_ref()
             .and_then(|section| section.challenger.as_ref())
             .map(|challenger| ("[availability.challenger]", &challenger.key_file)),
+        cfg.availability
+            .as_ref()
+            .and_then(|section| section.responder.as_ref())
+            .map(|responder| ("[availability.responder]", &responder.key_file)),
         cfg.dispute.as_ref().map(|dispute| ("[dispute]", &dispute.key_file)),
     ];
     for (section, path) in others.into_iter().flatten() {

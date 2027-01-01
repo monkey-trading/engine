@@ -135,7 +135,7 @@ fn the_challenger_refuses_an_account_another_sender_uses_and_never_reads_the_vot
         dir.join(name).display().to_string()
     };
     let (ours, same, other) = (key("quotes.key", "42"), key("same.key", "42"), key("other.key", "43"));
-    let config_with = |name: &str, prove: &str, challenger: &str, vote: &str, dispute: &str| {
+    let config_with = |name: &str, prove: &str, challenger: &str, vote: &str, dispute: &str, responder: &str| {
         let sections = format!(
             r#"
 [quotes]
@@ -156,6 +156,8 @@ min_balance = "0.05"
 contract = "0x00000000000000000000000000000000000000f2"
 [availability.challenger]
 key_file = "{challenger}"
+[availability.responder]
+key_file = "{responder}"
 
 [dispute]
 contract = "0x00000000000000000000000000000000000000f3"
@@ -177,21 +179,36 @@ base_url = "https://api.coinbase.com"
         let challenger: &QuoteChallenger = cfg.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
         account(&cfg, challenger).err().map(|e| format!("{e:#}")).expect("the account refused")
     };
-    let (third, fifth) = (key("third.key", "44"), key("fifth.key", "46"));
-    let prove = refused(config_with("quotes-account-prove", &same, &other, &other, &third));
+    let (third, fifth, sixth) = (key("third.key", "44"), key("fifth.key", "46"), key("sixth.key", "47"));
+    let prove = refused(config_with("quotes-account-prove", &same, &other, &other, &third, &sixth));
     assert!(prove.contains("[quotes.challenger] names the account [prove] sends from"), "{prove}");
-    let availability = refused(config_with("quotes-account-availability", &other, &same, &other, &third));
+    let availability = refused(config_with("quotes-account-availability", &other, &same, &other, &third, &sixth));
     assert!(availability.contains("[availability.challenger] sends from"), "{availability}");
-    let dispute = refused(config_with("quotes-account-dispute", &other, &third, &other, &same));
+    let dispute = refused(config_with("quotes-account-dispute", &other, &third, &other, &same, &sixth));
     assert!(dispute.contains("[quotes.challenger] names the account [dispute] sends from"), "{dispute}");
+
+    let responder = refused(config_with("quotes-account-responder", &other, &third, &other, &fifth, &same));
+    assert!(
+        responder.contains("[quotes.challenger] names the account [availability.responder] sends from"),
+        "{responder}"
+    );
 
     // The voter's own key is not the challenger's concern here. That holds even when the voter's key is the same
     // account, or cannot be read.
-    let shared_with_voter = config_with("quotes-account-vote", &other, &third, &same, &fifth);
+    let shared_with_voter = config_with("quotes-account-vote", &other, &third, &same, &fifth, &sixth);
     let challenger = shared_with_voter.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
     assert!(account(&shared_with_voter, challenger).is_ok());
     let fourth = key("fourth.key", "45");
-    let unreadable = config_with("quotes-account-vote-missing", &other, &fourth, "/no/such/vote.key", &fifth);
+    let unreadable = config_with("quotes-account-vote-missing", &other, &fourth, "/no/such/vote.key", &fifth, &sixth);
     let challenger = unreadable.quotes.as_ref().unwrap().challenger.as_ref().unwrap();
     assert!(account(&unreadable, challenger).is_ok(), "the voter's key file is never read");
+
+    // With all five senders configured, the start's check refuses the responder and the quote challenger at one
+    // account, though their key files are two, and takes distinct accounts.
+    let copy = key("copy.key", "42");
+    let shared = config_with("quotes-apart-shared", &other, &third, &fifth, &fourth, &copy);
+    let refusal = format!("{:#}", crate::watch::availability::apart(&shared).unwrap_err());
+    assert!(refusal.contains("[quotes.challenger] names the account [availability.responder] sends from"), "{refusal}");
+    let distinct = config_with("quotes-apart-distinct", &other, &third, &fifth, &fourth, &sixth);
+    crate::watch::availability::apart(&distinct).unwrap();
 }
