@@ -1,7 +1,7 @@
 """Measures how a close charge changes the house's loss when a price gaps, for two opposite positions.
 
-The scenarios are conditional. Each one takes two accounts that already hold opposite positions of equal size, one
-unobserved price jump, and a cap on the close charge, and it works out the house's cash afterwards. The module
+The scenarios are conditional. Each one takes two accounts that hold opposite positions of equal size. It applies
+one unobserved price jump and a cap on the close charge, and it works out the house's cash afterwards. The module
 sweeps the cap, the charge that the operator requests, the size of the jump and the house's capital.
 
 The scenario counts are not probabilities. The module does not simulate admission, cross-margin or how often gaps
@@ -49,8 +49,9 @@ def paired_gap(*, notional, margin_bps, move, cap_bps, minimum_bps, toxicity_bps
     profit after the close charge. The house's cash is `capital` plus the close charges and profit fees, less the
     bad debt.
 
-    The result gives the largest account cost, the initial margin of one account, the total close cost, the number
-    of liquidations, the bad debt, the profit fees, and the house's cash and shortfall after the close.
+    The result gives the largest account cost, the initial margin of one account, and the total close cost. It also
+    gives the number of liquidations, the bad debt and the profit fees. Finally, it gives the house's cash and
+    shortfall after the close.
 
     `self_quoted_jpy` is true for USD-JPY, whose profit in yen converts at its own moved index. The position's
     notional in USD then stays constant, and a move of `m` is worth `m / (1 + m)` of it. The function assumes that
@@ -97,9 +98,9 @@ def paired_gap(*, notional, margin_bps, move, cap_bps, minimum_bps, toxicity_bps
 def frontier(market, profit_fee_bps, closeout_level_bps, toxicity_bps):
     """Returns one row for each combination of scenario inputs for one market.
 
-    The combinations are each margin band of the market, each candidate cap in `CANDIDATES_BPS`, each requested
-    stress minimum of 0, 10 and 100 bps, each shock, and house capital of 0, 1% and 10% of the two legs' gross
-    notional. The notional of a band is the middle of the band, or the larger of twice its lower limit and 100,000
+    The combinations have five parts. They are each margin band of the market and each candidate cap in
+    `CANDIDATES_BPS`. They also include each requested stress minimum of 0, 10 and 100 bps, and each shock. The
+    last part is house capital of 0, 1% and 10% of the two legs' gross notional. The notional of a band is the middle of the band, or the larger of twice its lower limit and 100,000
     for the last band.
 
     The shocks are synthetic moves of 0, 1% and 5% up and down. They also include the largest hourly move and the

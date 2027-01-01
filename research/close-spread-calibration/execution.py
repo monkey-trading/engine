@@ -78,8 +78,8 @@ def staircase(tiers, start, stop, up):
 def convert(amount, currency, fx, to_usd, up):
     """Converts `amount` between `currency` and USD at the FX index `fx`, rounding up when `up` is true.
 
-    `to_usd` gives the direction. EUR and GBP amounts convert to USD by multiplying by `fx`, and JPY amounts by
-    dividing by it. A USD amount is returned as it is.
+    `to_usd` gives the direction. To USD, EUR and GBP amounts multiply by `fx`, and JPY amounts divide by it. From
+    USD, EUR and GBP amounts divide by `fx`, and JPY amounts multiply by it. A USD amount is returned as it is.
 
     Raises `ValueError` for a currency other than USD, EUR, GBP and JPY, or when `fx` is missing or not positive.
     """
@@ -179,8 +179,9 @@ def adjustment_v52(*, mid, current, quantity, buy, tiers, minimum_bps, toxicity_
     uses the clamped charge. A reversal whose charge is over the ceiling raises `CeilingRefusal`, even when the
     charge would also reach the price. A trade with no closing slice pays what it is priced at.
 
-    Raises `ValueError` for an invalid price, quantity or rate, for a ceiling outside 0 to 9,999 bps, for a
-    reduce-only order that does not reduce the position, and when the truncated spread reaches the price.
+    Raises `ValueError` for an invalid price, quantity or rate, and for a ceiling outside 0 to 9,999 bps. It also
+    raises it for a reduce-only order that does not reduce the position, and when the truncated spread reaches the
+    price.
     """
     if mid <= 0 or quantity <= 0 or min(minimum_bps, toxicity_bps, multiplier_bps) < 0:
         raise ValueError("invalid price, quantity or spread")

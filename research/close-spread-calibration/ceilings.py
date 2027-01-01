@@ -158,9 +158,9 @@ def exceedance(rows, unit, divergence_bps, max_age_ms, ceiling_bps):
 def propose(item, params):
     """Returns the results row for one market, from its statistics `item` and the genesis parameters `params`.
 
-    The row has status `blocked_pending_evidence`, no proposed ceiling and confidence `none` when the calibration
-    sample has no bootstrap interval, when it has fewer than `MIN_CALIBRATION_HOURS` active hours, or when the
-    validation sample has fewer than `MIN_VALIDATION_HOURS`.
+    The row has status `blocked_pending_evidence`, no proposed ceiling and confidence `none` in three cases. The
+    calibration sample may have no bootstrap interval. It may have fewer than `MIN_CALIBRATION_HOURS` active hours.
+    The validation sample may have fewer than `MIN_VALIDATION_HOURS`.
 
     Otherwise the calibration need uses the upper end of the bootstrap interval of the hourly p99, and the
     validation need uses the validation sample's hourly p99. The proposed ceiling rounds up the larger of the two

@@ -1,8 +1,8 @@
 """Tests that the reversal blending and rounding evidence of `closing_paths.py` agree with the price models.
 
 The reversal tests use the `V52` model, and the rounding tests use the `V17` model and the engine fills in
-`fixtures/engine-v17.json`. The tests check the blended spread of a reversal by hand calculation, its ceiling flags,
-the reading of the stress levels from the parameters, and the size of the rounding excess.
+`fixtures/engine-v17.json`. The tests check the blended spread of a reversal by hand calculation and its ceiling
+flags. They also check the reading of the stress levels from the parameters and the size of the rounding excess.
 """
 
 import importlib.util

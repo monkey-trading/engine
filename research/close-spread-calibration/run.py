@@ -5,8 +5,9 @@ The study calibrates close-spread ceilings from hourly bars that the exposure-ca
 a calibration sample, the first 78 weeks, and a validation sample, the remaining 24 weeks. For each market and
 sample it computes the active hours, the hourly tail of the in-bar move, and a bootstrap interval of that tail.
 
-Every input is pinned by a SHA-256 digest. The module raises `ValueError` when an input differs from its pin, so a
-result never silently comes from other data.
+The hourly bars, the genesis inventory and three files of the exposure-cap study are each pinned by a SHA-256
+digest. The module raises `ValueError` when one of them differs from its pin, so a result never silently comes from
+other data.
 
 Run as a script, the module writes `results/market_statistics.json` and `results/conditional_gap_sweep.csv.gz`.
 

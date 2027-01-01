@@ -73,7 +73,9 @@ def effects(items, rows, params):
     or the larger of twice the band's lower limit and 100,000 for the last band. In both cases the operator
     requests a close charge of `ATTACK_BPS` plus the top toxicity add-on. In case `at_ceiling` the market's ceiling
     caps the charge. In case `no_cap_operator_attack` the cap is 9,999 bps, the engine's largest ceiling.
-    Each row also gives the close charges that the house collects from the two accounts.
+
+    The `close_cost` fields of each row give that capped charge. The bad debt, the shortfall and the spread revenue
+    come from `sweep.paired_gap`. In it, an account that is liquidated does not pay the toxicity add-on.
 
     Each row gives the cost of closing, as bps, in USD and as a percentage of the band's initial margin. It also
     gives the bad debt and the house's cash shortfall, with no house capital, when two opposite positions close
@@ -115,8 +117,9 @@ def comparisons(rows):
 
     The global value is the largest proposed ceiling, and the strictest ceiling is the smallest. The result lists
     the markets whose global ceiling would exceed `BURDEN_LIMIT_PERCENT` of their smallest initial margin. It gives
-    the number of markets whose ceiling is above the strictest, and for each asset class its range of ceilings and
-    the headroom over the strictest ceiling that rejecting a value above the strictest would strand.
+    the number of markets whose ceiling is above the strictest. For each asset class, it gives the range of the
+    class's ceilings. It also gives the headroom over the strictest ceiling that rejecting a higher value would
+    strand.
     """
     live = [row for row in rows if row["proposed_ceiling_bps"] is not None]
     global_value = max(row["proposed_ceiling_bps"] for row in live)
@@ -176,9 +179,9 @@ def gap_comparison(rows):
 def reversal_summary(rows):
     """Returns, for each stress level, how many reversal rows exceed their ceiling and how many pure closes clamp.
 
-    For each level the result has the number of rows, the number and share whose blended spread exceeds the
-    ceiling, the largest blended spread, and the number and share of pure closes that the ceiling clamps. It also
-    gives the share and the largest blended spread for each asset class.
+    For each level the result has the number of rows. It has the number and share of rows whose blended spread
+    exceeds the ceiling, and the largest blended spread. It also has the number and share of pure closes that the
+    ceiling clamps. For each asset class, the result gives the share and the largest blended spread.
     """
     out = {}
     for level in ("calm", "elevated", "top"):
@@ -214,10 +217,12 @@ def write_csv(path, rows):
 def build():
     """Returns the whole result, which `__main__` writes to the results directory.
 
-    The result holds the input hashes and the engine revision, the objective, each market's row, the comparison of
-    the registry with a global value, the reversal summaries with the proposed ceilings and with every ceiling at
-    its floor, the gap comparison, and the rounding evidence. It also holds the reversal rows and the effect rows,
-    which `__main__` writes to their own CSV files and leaves out of `ceilings.json`.
+    The result holds the input hashes, the engine revision, the objective and each market's row. It holds the
+    comparison of the registry with a global value, and the reversal summaries with the proposed ceilings and with
+    every ceiling at its floor. It also holds the gap comparison and the rounding evidence.
+
+    The result holds the reversal rows and the effect rows too. `__main__` writes them to their own CSV files, and it
+    leaves them out of `ceilings.json`.
     """
     statistics = json.loads((ROOT / "results/market_statistics.json").read_text())
     params = statistics["protocol_params"]

@@ -1,8 +1,9 @@
 """Tests that `calibrate.py` writes one CSV schema for all rows and handles blocked markets.
 
-The tests check that the CSV writer gives a blocked market an empty value in the columns that it lacks, and that
-the gap comparison falls back to another market or skips when EUR-USD has no rows. They also check that the
-exceedance shares read each market's own column of the bars, and that the report states the fallback.
+The CSV tests check that the writer gives a blocked market an empty value in the columns that it lacks. The gap
+comparison tests check that it falls back to another market, or skips, when EUR-USD has no rows. The exceedance
+test checks that each market reads its own column of the bars. The report tests check that the report states the
+fallback.
 """
 
 import csv

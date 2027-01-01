@@ -4,8 +4,9 @@ A reversal closes a position and opens one in the opposite direction. The choice
 a reversal pays the blended spread of its closing and opening slices, and is rejected when that spread is over the
 ceiling. This module prices a grid of reversals at each stress level and compares each with the market's ceiling.
 
-The rounding choice is whether the engine floors a close's adjustment to the exact bound. This module compares
-the rounded-up charge with the exact bound for a range of index values.
+The rounding choice is whether the ceiling clamps a pure close's adjustment down to the exact bound, with no allowance
+of one raw unit for upward rounding. This module compares the rounded-up charge with the exact bound for a range of
+index values.
 
 The reversal grid uses `execution.adjustment_v52`, and the rounding evidence uses `execution.adjustment`, the
 `V17` path. `tests/test_execution.py` checks each against `Engine::apply` on their shared vectors.
@@ -114,8 +115,9 @@ def rounding_rows(charge_bps=13, mids=(1, 10, 777, 7_777, 77_777, 777_777, 77_77
     """Returns one row for each index value in `mids`, comparing the rounded-up charge with the exact bound.
 
     The charge is `charge_bps` of the index. The engine rounds the charge up to a raw unit. The exact bound is the
-    charge rounded down. Each row gives the excess of the rounded-up charge, in raw units and in bps, and whether
-    flooring to the exact bound would make the close free, which happens when the bound is zero. The default `mids`
+    charge rounded down. Each row gives the excess of the rounded-up charge, in raw units and in bps.
+    The row also says whether flooring to the exact bound would make the close free, which happens when the bound
+    is zero. The default `mids`
     are raw index values from very small to typical.
     """
     rows = []
