@@ -30,7 +30,7 @@ A server with an archive bucket also keeps the log there, in ranges of **10,000*
 
 ## Daily snapshots
 
-A server configured with `[daily_snapshots]` keeps the engine's state at the first checkpoint that it writes on a UTC day. The server writes one only for days on which it writes checkpoints. `GET /v1/archive/snapshots/manifest.jsonl` lists each snapshot with `file`, `seq`, `index`, `ts`, `root`, `bytes` and `sha256`.
+A server configured with `[daily_snapshots]` keeps the engine's state at the first checkpoint that it writes on a UTC day.  `GET /v1/archive/snapshots/manifest.jsonl` lists each snapshot with `file`, `seq`, `index`, `ts`, `root`, `bytes` and `sha256`.
 
 `GET /v1/archive/snapshots/{file}` returns one snapshot as a JSON object. It holds the `engine` state, a `checkpoint`, and the enclave's `signature` and `pq_signature`. `engine replay --snapshots` downloads and checks them.
 

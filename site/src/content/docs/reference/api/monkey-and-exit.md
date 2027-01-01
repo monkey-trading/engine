@@ -19,11 +19,11 @@ MONKEY is the protocol's token. A staking period is the interval for which USDC 
 
 The emissions proof is the input of the minter's `claimEmissions`, and the distributions proof is the input of the vault's `claimDistribution`. The two answers have the same form.
 
-An answer gives `seq` and `root`, the checkpoint that the proof is against, with `entitled`, the cumulative amount in base units, and `siblings`. `claimable` says whether the vault has recorded that checkpoint. `payable_from` is a Unix time in seconds. A `later` proof can sit at a newer checkpoint. See [claim proofs](https://github.com/monkey-trading/engine/blob/main/docs/api.md#claim-proofs) for the signing-key condition. A 404 means no checkpoint holds an amount for the account yet.
+An answer gives `seq` and `root`, the checkpoint that the proof is against, with `entitled`, the cumulative amount in base units, and `siblings`. `claimable`, `payable_from` and `later` are described in [claim proofs](https://github.com/monkey-trading/engine/blob/main/docs/api.md#claim-proofs) for the signing-key condition. A 404 means no checkpoint holds an amount for the account yet.
 
 ## The exit
 
-If the enclave stops posting checkpoints for long enough, anyone can start the vault's exit. `GET /v1/accounts/{address}/exit` returns the proofs for the exit's checkpoint: `terms`, `account`, `approvals`, `queued`, `distribution`, `pending_deposits` and `unfinalised_credits`. The account registers its claim with the vault during the claim window, and the vault pays registered claims from its client pool and its distribution pool. See [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#the-exit) for the pools.
+If the enclave stops posting checkpoints for long enough, anyone can start the vault's exit. `GET /v1/accounts/{address}/exit` returns the proofs for the exit's checkpoint: `terms`, `account`, `approvals`, `queued`, `distribution`, `pending_deposits` and `unfinalised_credits`. The account registers its claim with the vault during the claim window,. See [the exit](https://github.com/monkey-trading/engine/blob/main/docs/api.md#the-exit) for how claims are paid.
 
 `engine exit-proof` builds the same proofs from the published log.
 

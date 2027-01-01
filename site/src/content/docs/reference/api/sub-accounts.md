@@ -14,15 +14,15 @@ A wallet, the owner, can open a limited number of sub-accounts. Each sub-account
 
 `POST /v1/sub-accounts` takes the owner's `account`, the `index` to open and `auth`, signed by the owner's own key. The index is the owner's next, counting from 0. An owner may open **10** sub-accounts.
 
-The answer is `sub_account_opened` with the new `sub_account` address, or `sub_account_rejected` with a reason such as `sub_account_index`, `too_many_sub_accounts` or `not_credited`.
+The answer is `sub_account_opened` with the new `sub_account` address, or a rejection. See [sub-accounts](https://github.com/monkey-trading/engine/blob/main/docs/api.md#sub-accounts) for the reasons.
 
-A sub-account is a clone of the `SubAccount` contract that the sub-account factory deploys. The owner's `sub_accounts` field in the account endpoint lists its address once it is open.
+A sub-account's address is derived from the owner and the index. The owner's `sub_accounts` field in the account endpoint lists its address once it is open.
 
 ## Transfers
 
 `POST /v1/transfers` takes the source `account`, the destination `to`, the `amount` and `auth`. The owner's own key signs it, on the source's nonce. Both accounts belong to the owner.
 
-The amount is normally between **1 USDC** and the source's `withdrawable` cash. The answer is `funds_transferred` and `funds_received`, or `transfer_rejected` with a reason such as `insufficient_funds` or `below_minimum_transfer`.
+The amount is normally between **1 USDC** and the source's `withdrawable` cash. The answer is `funds_transferred` and `funds_received`, or a rejection. See [sub-accounts](https://github.com/monkey-trading/engine/blob/main/docs/api.md#sub-accounts).
 
 ## Signing and standing
 

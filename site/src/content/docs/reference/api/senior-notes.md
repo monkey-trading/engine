@@ -19,7 +19,7 @@ A subscription moves `amount` of the account's withdrawable cash into notes at p
 
 A redemption queues `amount` of the claim until the redemption notice has run. The answer holds `notes_redemption_queued` with a `ticket` and the time it is `due`. `whole: true` redeems the whole claim, including coupon that accrues while the redemption waits. A client that wants the whole claim sets `whole`.
 
-A request that the trading server rejects produces `notes_rejected` with a reason such as `notes_refused`, `insufficient_funds` or `access`.
+See [senior notes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#senior-notes) for rejections.
 
 ## The notes endpoint
 

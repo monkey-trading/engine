@@ -25,7 +25,7 @@ A `quote` message gives the `market`, whether it is `open` and `reduce_only`, it
 
 A step that the account cannot open carries `declined` with a rejection reason such as `insufficient_margin` or `house_capacity`. Margin and house-capacity checks can differ between two steps, so a client previews the exact size of an order that falls between steps.
 
-`close` gives the price of closing the account's whole position, or `null` when the account holds none. When the market has no price, `unavailable` gives the reason and `ask` and `bid` are empty.
+`close` gives the price of closing the account's position. See [executable quotes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#executable-quotes) for its quantity. When the market has no price, `unavailable` gives the reason and `ask` and `bid` are empty.
 
 ## Filling against a quote
 

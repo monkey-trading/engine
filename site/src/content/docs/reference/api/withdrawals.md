@@ -17,7 +17,7 @@ A withdrawal request takes the amount out of the account's cash and joins a publ
 
 `POST /v1/withdrawals` takes `account`, `amount` and `auth`, signed by the account's own key. The amount is normally at least **10 USDC** and at most the account's `withdrawable` cash. A sub-account does not withdraw directly, because its owner withdraws from the main account.
 
-The answer holds `withdrawal_queued` with `requested_seq`, and `withdrawal_approved` with a payout `nonce` for any approval made at once. A request that the trading server rejects produces `withdrawal_rejected` with a reason such as `insufficient_funds` or `below_minimum_withdrawal`.
+The answer holds `withdrawal_queued` with `requested_seq`, and `withdrawal_approved` with a payout `nonce` for any approval made at once. See [withdrawals](https://github.com/monkey-trading/engine/blob/main/docs/api.md#withdrawals) for rejections.
 
 ## The queue and payouts
 

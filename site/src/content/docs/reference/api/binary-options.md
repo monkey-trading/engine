@@ -17,13 +17,13 @@ Each strike is a market of its own, with an `id` from `1073741824` upwards. `GET
 - A `sell` adds to a no holding, or reduces a yes holding, at the yes bid.
 - The order's `kind.quoted` is the yes price that the client expects.
 
-A binary accepts market orders only. A fill produces `binary_filled` with the yes `price`, the change in `cash` and the contracts `held`, positive for yes and negative for no. A rejected order produces an `order_rejected` event.
+A binary accepts market orders only. A fill produces `binary_filled` with the yes `price`, the change in `cash` and the contracts `held`, positive for yes and negative for no. See [binary options](https://github.com/monkey-trading/engine/blob/main/docs/api.md#binary-options) for rejections.
 
 ## The binaries endpoint
 
 The answer lists `underlyings`. Each underlying gives its `market`, `symbol`, its operator-set `volatility` level and its `expiries`. Each expiry gives `kind` (`daily` or `weekly`), `expiry_ms`, `cutoff_ms` and its `strikes`.
 
-Each strike gives `market`, `symbol`, `strike`, and `yes` and `no` prices with `bid`, `ask` and `mid` in US dollars. `tradable` says whether the strike trades now. Fields such as prices and `capacity` can be absent. When it does not, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `capacity` gives the whole contracts that a buy of each side may still take.
+Each strike gives `market`, `symbol`, `strike`, and `yes` and `no` prices with `bid`, `ask` and `mid` in US dollars. `tradable` says whether the strike trades now. Fields such as prices and `capacity` can be absent. When a strike does not trade, `reason` is `past_cutoff`, `no_level`, `stale_level`, `no_index`, `no_quote` or `reduce_only`. `capacity` gives the whole contracts that a buy of each side may still take.
 
 A client reads each strike's `tradable` and `reason`. See [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#binary-options) for which orders a strike accepts when `tradable` is false.
 

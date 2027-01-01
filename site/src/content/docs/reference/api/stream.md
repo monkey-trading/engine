@@ -26,7 +26,7 @@ Without `from` or `after`, the stream starts with the next message. A client res
 
 ## Messages
 
-Each message has an `offset` and a `type`:
+Each message has a `type`, and log messages have an `offset`:
 
 | `type` | Content |
 | --- | --- |

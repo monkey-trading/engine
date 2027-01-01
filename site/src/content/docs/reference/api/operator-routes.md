@@ -16,7 +16,7 @@ The operator runs the trading server. Two routes serve the operator and the oper
 
 The answer lists the command's events, ending in `admin_applied` or `admin_rejected`. See [the API reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operator-routes) for browser access.
 
-A request that the server rejects with a 4xx status does not reach the log. The cases include a command that only the server may issue, a signature that is not the operator's, an expired request and a nonce other than the operator's next.
+See [operator routes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operator-routes) for the rejections of an admin request.
 
 ## The hybrid signature
 
@@ -35,7 +35,7 @@ The `pq.public_key` is the operator's ML-DSA-65 public key in base64, and `pq.si
 
 ## What the operator does
 
-The operator lists markets, changes settings and publishes benchmark rates. While rotation is on, votes decide listings and settings. See [operator routes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operator-routes). It can raise a market's stress level and make markets reduce-only. A reduce-only market still accepts orders but blocks executions that increase a position.
+The operator lists markets, changes settings and publishes benchmark rates. See [operator routes](https://github.com/monkey-trading/engine/blob/main/docs/api.md#operator-routes) for who can change listings and settings. The operator can also raise a market's stress level and make markets reduce-only. A reduce-only market still accepts orders but blocks executions that increase a position.
 
 ## The standby vouch
 
