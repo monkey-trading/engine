@@ -262,7 +262,7 @@ impl Deriver {
         Self { terms: Some(terms), ..self }
     }
 
-    /// Returns this deriver, whose replays start from the daily snapshots in `dir`, when `dir` is given.
+    /// Returns this deriver with the daily snapshots in `dir`, when `dir` is given.
     pub(crate) fn with_snapshots(self, dir: Option<PathBuf>) -> Self {
         Self { snapshots: dir, ..self }
     }

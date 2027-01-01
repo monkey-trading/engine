@@ -6,13 +6,8 @@
 //! # The file
 //!
 //! The store is a file in `history.dir`. It holds one line for each listing, and every so often a marker of how far
-//! the log was read. The store is filled from each command that the history index receives (`Deriver::rows`). It fills
-//! a gap before that command in one of two ways:
-//!
-//! - When the store holds no command yet, it is first seeded with the live strikes of a daily snapshot, which
-//!   `terms_start` in `derived/start.rs` chooses. It is then filled from the log on the host after that snapshot.
-//!   When no snapshot is used, it is filled from the log's start.
-//! - When the store stops short of the command, it is filled from the log on the host, from where it stops.
+//! the log was read. The store is filled from each command that the history index receives (`Deriver::rows`).
+//! `Deriver::observe_terms` fills a gap before that command.
 //!
 //! # Tags
 //!

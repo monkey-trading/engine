@@ -82,9 +82,9 @@ fn oldest(dir: &Path, fits: impl Fn(&Listed) -> bool) -> Option<Listed> {
         .find(|listing| fits(listing) && daily_snapshots::canonical(listing) && dir.join(&listing.file).exists())
 }
 
-/// Returns up to `ATTEMPTS` of the newest snapshots listed in `dir`, newest first. Each snapshot returned `fits`, is
-/// listed under its canonical name and has its file on the host. Returns an empty list, and raises a warning, when
-/// the listing cannot be read.
+/// Returns up to `ATTEMPTS` of the newest snapshots listed in `dir`, newest first. `fits` is the caller's test of a
+/// listing, and each snapshot returned passes it. Each snapshot returned is also listed under its canonical name, and
+/// its file is on the host. Returns an empty list, and raises a warning, when the listing cannot be read.
 pub(crate) fn newest(dir: &Path, fits: impl Fn(&Listed) -> bool) -> Vec<Listed> {
     match daily_snapshots::read_manifest(dir) {
         Ok(listed) => listed
