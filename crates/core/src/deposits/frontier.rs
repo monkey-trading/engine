@@ -27,9 +27,11 @@ pub(crate) struct FrontierAdvance {
 }
 
 impl Engine {
-    /// Records the finalised frontier `checkpoint`, from `V121` once the vault's counter has passed each deposit id
-    /// it passes, and once every receipt below it has settled, the advance kept in `walk`: from `V119` one id counted
-    /// or one receipt covered a unit when `stepping`. Done once the frontier is recorded or refused.
+    /// Records the finalised frontier `checkpoint`, or refuses it with `AdminRejected` unless it may advance
+    /// (`frontier_advances_to`: no receipt at or below its block is still unfinalised). While the vault is counted
+    /// (from `V121`) it first counts each deposit id below the frontier's deposit count, refusing the frontier if an
+    /// id cannot be counted, then covers the receipts at or below its block. `walk` keeps the advance between units:
+    /// when `stepping`, one id counted or one receipt covered is a unit. Done once the frontier is recorded or refused.
     pub(crate) fn advance_frontier(
         &mut self,
         checkpoint: CustodyCheckpoint,

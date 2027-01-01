@@ -136,7 +136,9 @@ contract ExitVerifier {
     mapping(address account => uint256 claimed) public exitClaimed;
     /// @notice Whether the vault has registered each account's equity, which its credits wait for.
     mapping(address account => bool registered) public exitRegistered;
-    /// @notice The unfinalised credits counted into a claim, by vault deposit id, each once.
+    /// @notice The unfinalised credits counted into a claim, by vault deposit id, each once. A credit's leaf is
+    /// proven by its chain reference, so counting by deposit id relies on the engine keeping at most one live
+    /// receipt per deposit id (`deposits/conflicts.rs`): two leaves for one id would count once.
     mapping(uint64 depositId => bool counted) public creditCounted;
 
     error InvalidAccountProof();
@@ -209,7 +211,9 @@ contract ExitVerifier {
     /// principal of each credit whose deposit the vault's records match in payer, amount and
     /// beneficiary, recovering first any shortfall its equity had. A credit a reorganisation orphaned
     /// or moved counts and adds nothing, and one already counted is passed over, so batches may
-    /// overlap. Credits register in any batches, so no list need fit one transaction, and anyone may
+    /// overlap. A credit is counted once by its deposit id while its leaf is proven by its chain reference, which
+    /// is sound because the engine keeps at most one live receipt per deposit id (`deposits/conflicts.rs`).
+    /// Credits register in any batches, so no list need fit one transaction, and anyone may
     /// submit them, since a credit only ever adds to its own account.
     /// Reverts with `NotVault` for any caller but the vault, `UnregisteredAccount` before the account's
     /// equity is registered, and `InvalidAccountProof` for an uncounted credit that does not prove or

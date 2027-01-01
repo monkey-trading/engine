@@ -48,8 +48,8 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x33a0c63755b842bb1a0e4d22b0
 /// distribution claims, and freezes the latest settled checkpoint as the exit's, which no challenge holds. For
 /// `claimWindow`, accounts register what its root proves them owed: their equity at its marks, their unpaid
 /// approvals and queued requests, and, ranked behind those, their unpaid
-/// distributions. Then each class is paid the same fraction of what the vault holds beyond the
-/// refunds it owes and the held principal it keeps, and the timelock may release the rest. Deposits
+/// distributions. Then what the vault holds beyond the refunds it owes and the held principal it keeps
+/// pays client claims first, then distribution claims, each at most in full, and the timelock may release the rest. Deposits
 /// the root does not hold, or holds pending, are refunded to their payers. Neither pause nor the
 /// signer epoch applies to the exit.
 /// @notice Each signer epoch's signer is a pair: the enclave's address and the PQ key id of its ML-DSA-65
@@ -836,9 +836,10 @@ contract Vault is ReentrancyGuardTransient {
     /// already paid, once `siblings` prove that distribution against the root of checkpoint
     /// `checkpointSeq` (see `claimRoot`), counting against the cap while that checkpoint is young
     /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`. It names, in this
-    /// order, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`, `NothingToClaim`,
-    /// `WithdrawalsPaused`, `ChallengeWindowOpen`, `CheckpointHeld` and `YoungCheckpointCapReached`: every refusal
-    /// that the checkpoint's ageing and its challenges' resolution do not end before those that they do.
+    /// order, `ExitActive`, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`,
+    /// `NothingToClaim`, `WithdrawalsPaused`, `ChallengeWindowOpen`, `CheckpointHeld`, `StrikePaused` and
+    /// `YoungCheckpointCapReached`: every refusal that the checkpoint's ageing and its challenges' resolution do not
+    /// end before those that they do.
     /// @return amount The USDC base units paid.
     function claimDistribution(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -1117,8 +1118,9 @@ contract Vault is ReentrancyGuardTransient {
 
     /// @dev Assigns the next deposit id to `amount` from `payer`, none for a booked surplus, records
     /// both, and the running totals through it, and counts it in `depositInputs` as a deposit to
-    /// trader account `account`, or to the house when `account` is zero. `amount` is at most
-    /// `MAX_DEPOSIT`, so it fits a `uint96`.
+    /// trader account `account`, or to the house when `account` is zero. `amount` is what the vault received,
+    /// not what the caller asked for, and the cast to `uint96` is unchecked: a deposit asks for at most
+    /// `MAX_DEPOSIT` and the collateral token delivers what it is asked, so it fits.
     function _record(uint256 amount, address payer, address account) private returns (uint256 id) {
         id = depositCount++;
         depositInputs.record(id, account, payer, amount);

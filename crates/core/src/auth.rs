@@ -39,7 +39,9 @@ pub const MAX_EXPIRY_AHEAD_MS: Millis = 5 * 60 * 1000;
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientAuth {
-    /// Anyone may act for any account. Development logs only.
+    /// Anyone may act for any account. Development logs only, and only under the rules before access screening
+    /// (`ProtocolVersion::supports_access`): `V24` and from `V26` every client request needs a signature whatever a log
+    /// records here.
     Unsigned,
     /// Each request carries the account's EIP-712 signature under the domain of `vault` on
     /// `chain_id`, the account's next nonce, and an expiry.

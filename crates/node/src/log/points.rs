@@ -28,7 +28,8 @@ use crate::log::CheckpointParent;
 
 /// The commands after the last point that place the next one.
 pub(crate) const POINT_COMMANDS: u64 = 1_000;
-/// The bytes of command entries after the last point that place the next one: 1 MiB.
+/// The bytes after the last point that place the next one: 1 MiB. Each command counts the length of the canonical
+/// bytes its identity hashes (`Identity::len`), not the length of its log entry.
 pub(crate) const POINT_BYTES: u64 = 1 << 20;
 
 /// How many kept prefixes a walk retains: a seal signer's runs end rarely, so as many as cover years of them.
