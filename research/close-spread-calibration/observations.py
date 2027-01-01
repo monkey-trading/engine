@@ -231,6 +231,7 @@ def dukascopy(body, metadata, limits):
 # The result is all or nothing. A decoded result holds every observation, and an incomplete one holds none and gives
 # a `reason`. Decoded means that the payload is valid. It does not mean that the data covers the dataset.
 def audit(body, metadata, *, limits=None):
+    """Return decoded or incomplete atomically; decoded means payload validity, not dataset coverage."""
     result = dict(status="incomplete", observations=[], manifest=metadata, computed_sha256=None,
                   client_arrival_utc=None, scope="payload_validation_only")
     try:
