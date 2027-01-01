@@ -312,24 +312,37 @@ async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() 
 }
 
 /// A checkpoint entry between a link and its command, at the link's seq with another root, keeps the link from standing
-/// as the vault's checkpoint: the cut is due, and a new key's walk takes no anchor there. With no checkpoint in the log
-/// at all, another key's commands after the vault's checkpoint are due a cut too.
+/// as the vault's checkpoint: the cut is due, and a new key's walk takes no anchor there. One at the link's seq and
+/// root, as a cut to the link keeps another key's, leaves the link standing: no cut is due, and the walk ends at the
+/// link. With no checkpoint in the log at all, another key's commands after the vault's checkpoint are due a cut too.
 #[test]
 fn a_checkpoint_between_a_link_and_its_command_keeps_it_from_anchoring() {
-    let dir = log("takeover-link-between", &[(1, OUTGOING, 1), (3, OUTGOING, 9)]);
-    let mut writer = open_writer(&dir);
-    writer.append(&link(3, OUTGOING, 3)).unwrap();
-    writer.flush().unwrap();
-    drop(writer);
-    assert_eq!(cut_due(&dir, OURS, (3, root(3))).unwrap().map(|to| to.seq), Some(3), "the link does not stand");
+    let linked = |label: &str, byte: u8| {
+        let dir = log(label, &[(1, OUTGOING, 1), (3, AccountId([0x44; 20]), byte)]);
+        let mut writer = open_writer(&dir);
+        writer.append(&link(3, OUTGOING, 3)).unwrap();
+        writer.flush().unwrap();
+        dir
+    };
     let key = EnclaveKey::generate();
     let journal = key.journal_mac_key();
     let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
     let own = crate::log::journal::frontier::Own { key: &journal, signer: OURS, pq: key.pq_public_key(), domain };
     let checkpoints = vec![(3, root(3).parse().unwrap())];
     let anchors = crate::log::journal::frontier::Anchors { checkpoints, named: Some(3), ..Default::default() };
+
+    let dir = linked("takeover-link-between", 9);
+    assert_eq!(cut_due(&dir, OURS, (3, root(3))).unwrap().map(|to| to.seq), Some(3), "the link does not stand");
     let refused = crate::log::journal::frontier::recover_tail(&dir, &own, &anchors).unwrap_err();
     assert!(refused.is::<crate::log::journal::frontier::TailUnauthenticated>(), "{refused:#}");
+
+    let beside = linked("takeover-link-beside", 3);
+    assert_eq!(cut_due(&beside, OURS, (3, root(3))).unwrap(), None, "the link stands");
+    assert_eq!(crate::log::journal::frontier::recover_tail(&beside, &own, &anchors).unwrap(), None, "nothing to cut");
+    // The link's own signer's walk takes it as the anchor too, where no MAC after another key's checkpoint does.
+    let signer = crate::log::journal::frontier::Own { signer: OUTGOING, ..own };
+    assert_eq!(crate::log::journal::frontier::recover_tail(&beside, &signer, &anchors).unwrap(), None, "its signer's");
+    assert!(matches!(log_entries(&beside).last(), Some(LogEntry::Link(_))), "the link stays");
 
     let bare = scratch_dir("takeover-no-checkpoint");
     let manifest = tokio::sync::watch::channel(Manifest::default()).0;

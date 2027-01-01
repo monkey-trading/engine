@@ -147,6 +147,15 @@ impl Replay {
         self.unheld.last_sealer = sealer;
     }
 
+    /// Takes a link `signer` signed at the last command's seq, which the replay authenticated, as the log going on past
+    /// a superseded key's checkpoint that the vault never accepted. The link vouches for the commands through it, as a
+    /// later key's command after that checkpoint would. A takeover's cut to a link keeps no later key's commands.
+    pub(super) fn continued_by_link(&mut self, signer: AccountId) {
+        if self.unheld.superseded.is_some_and(|(_, by)| by != signer) {
+            self.unheld.superseded = None;
+        }
+    }
+
     /// Refuses a recovery whose log ends in a superseded key's checkpoint the vault never accepted
     /// with no command a later key sealed after it: a promotion's copy continues past such a checkpoint
     /// under the promoted key, while a log a rotation left behind ends there.

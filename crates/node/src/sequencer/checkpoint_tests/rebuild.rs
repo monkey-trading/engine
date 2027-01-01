@@ -173,9 +173,10 @@ fn a_restart_while_the_vault_holds_a_link_anchors_on_its_signed_checkpoint() {
     assert_eq!(anchored(&last), Some(link.seq), "the log ends at the link");
 }
 
-/// A takeover's cut to a checkpoint the copy holds as a rebuilt link ends the copy at the link's command with the links
-/// after it in order, the last one last, though a checkpoint entry shares its seq and root: one the vault refused, which
-/// the cut drops. The rollback it keeps beside the copy stands against what the cut leaves.
+/// A takeover's cut to a checkpoint that the copy holds as a rebuilt link ends the copy at the link's command, with the
+/// links after it in order and the last one last. A checkpoint entry at the same seq and root that the vault refused,
+/// logged after later commands, goes with them. The rollback that the cut keeps beside the copy stands against what the
+/// cut leaves.
 #[test]
 fn a_cut_to_a_link_ends_the_copy_at_its_command_and_the_links() {
     let mut node = capped(Node::new("interval-links-cut"));

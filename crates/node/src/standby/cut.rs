@@ -20,7 +20,8 @@ use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 /// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker. The copy may hold that checkpoint as
 /// a rebuilt link, as when the outgoing operator failed after the vault took a link and before it took the checkpoint
 /// over it. The copy then ends after the entries at the link's seq, with the links the cut keeps after them and that
-/// link last (`log::truncate::truncate_to_link`). The marker carries the links, so a cut a crash interrupts is finished from it.
+/// link last (`log::truncate::truncate_to_link`). The marker carries the links, so a cut a crash interrupts is finished
+/// from it.
 /// Error cases:
 /// - the copy cannot be read for a link at `to`'s seq and root
 /// - the marker cannot be written, synced or removed, or the truncation fails

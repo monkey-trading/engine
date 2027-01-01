@@ -157,7 +157,7 @@ fn a_third_keys_recovery_passes_over_a_copy_the_vault_replaced() {
 }
 
 /// Returns `checkpoint` signed with both halves of `key`, as `key`'s copy of it.
-fn signed(checkpoint: &Checkpoint, key: &EnclaveKey, domain: CheckpointDomain) -> Checkpoint {
+pub(super) fn signed(checkpoint: &Checkpoint, key: &EnclaveKey, domain: CheckpointDomain) -> Checkpoint {
     let root: B256 = checkpoint.root.parse().unwrap();
     let (parent, v3) = (checkpoint.parent.unwrap(), checkpoint.v3.as_ref().unwrap());
     let (signature, pq_signature) =

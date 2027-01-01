@@ -251,10 +251,11 @@ pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Opt
     Ok((!chain.is_empty()).then_some(chain))
 }
 
-/// Truncates the log in `dir` after the entries at `seq`, dropping every later entry. The entries at `seq` are the command
-/// there and the lines after it up to the next command, as every copy of the outgoing log holds them. A link line among
-/// them ends them. The cut then appends `lines`, the rebuilt links it keeps (`link_lines`), with the link at `seq` last.
-/// This is a takeover's cut to a link (`standby::cut_marked`). Its start takes that link as the vault's checkpoint
+/// Truncates the log in `dir` after the entries at `seq`, dropping every later entry. The entries at `seq` are the
+/// command there and the lines after it up to the next command, as every copy of the outgoing log holds them. A link
+/// line among them ends them, and a checkpoint entry at `seq` may be one of them (`log::LinkPlace`). The cut then
+/// appends `lines`, the rebuilt links it keeps (`link_lines`), with the link at `seq` last. This is a takeover's cut to
+/// a link (`standby::cut_marked`). Its start takes that link as the vault's checkpoint
 /// (`journal::frontier`).
 ///
 /// The command's segment loses its listing, if it has one, and stands as the open one, as if its writer had stopped
@@ -350,8 +351,8 @@ pub(crate) fn cut_after(dir: &Path, files: &[(u64, std::path::PathBuf)], index: 
     cut_at(dir, files, index, end, false)
 }
 
-/// Truncates as `cut_after` does. With `reopen`, the segment at `index` also loses its listing when it keeps every byte.
-/// The segment a later line is appended to then stands as the open one.
+/// Truncates as `cut_after` does. With `reopen`, the segment at `index` also loses its listing when it keeps every
+/// byte. The segment a later line is appended to then stands as the open one.
 /// Error cases:
 /// - as `cut_after`
 fn cut_at(dir: &Path, files: &[(u64, std::path::PathBuf)], index: usize, end: u64, reopen: bool) -> anyhow::Result<()> {

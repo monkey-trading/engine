@@ -20,8 +20,7 @@ pub(crate) enum Tail {
     /// the replay's there (`Cover::seal`).
     Seal(PqSeal),
     /// Another signer's checkpoint an anchor names, or the `mac` line right after it (`frontier::AfterAnchor`). The
-    /// checkpoint is an entry, or a rebuilt link that follows the command at its own seq with no command or checkpoint
-    /// entry between them.
+    /// checkpoint is an entry, or a rebuilt link where it stands as the checkpoint at its seq (`log::LinkPlace`).
     AfterAnchor,
     /// Any other entry, or a seal another command separates from the one it names.
     Other,

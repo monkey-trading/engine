@@ -314,7 +314,8 @@ impl Cover {
 
     /// Takes a rebuilt link at `seq`, the last command taken. The replay checked that `signer` signed it on both
     /// halves, over the seal link and the prefix the replay holds there, under the identity the replay requires of
-    /// `signer`. A takeover's cut to a link leaves it so, with no `pq` seal after the command (`standby::cut_marked`).
+    /// `signer`. A takeover's cut to a link leaves it so (`standby::cut_marked`). The outgoing key's `pq` seal may
+    /// follow the command there, where one of its batches ended, and the link ends the run where none does.
     ///
     /// The link covers that command as a seal there would. The open run may end on it, and a log head may stand there.
     /// A link by a signer that the replay was given no identity for covers nothing, since the key it carries is the

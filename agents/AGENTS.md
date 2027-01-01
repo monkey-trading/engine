@@ -1227,9 +1227,9 @@ an index: load only the rule whose hint matches the current action.
   state its replica took at the link's seq (`LiveReplay::want_link_roots`), or by a replay of its copy
   (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link ends
   the copy after the entries at the link's seq and writes back the chain of links the vault took
-  (`log::truncate::truncate_to_link`). A
-  new key's start anchors on that link (`journal::frontier`), and a replay takes it as the outgoing key's seal there
-  (`Cover::cover_by_link`).
+  (`log::truncate::truncate_to_link`). A new key's start anchors on that link where it stands as the checkpoint at its
+  seq (`log::LinkPlace`, `journal::frontier`), and a replay takes it as the outgoing key's seal there where no `pq`
+  seal follows the command (`Cover::cover_by_link`).
   From #594, the log check before withdrawals (`log_check/`, `sequencer/log_check.rs`, `node/log_check.rs`):
   while a daily turn is in effect whose set names two or more members, which turning rotation off leaves
   until an installation ends the turns, a withdrawal is signed only for an approval at or below the head the last check verified, #14's posted root still

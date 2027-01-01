@@ -10,7 +10,7 @@ use tracing::error;
 
 use crate::checkpoints::Takeover;
 use crate::config::NodeConfig;
-use crate::log::{Checkpoint, LogEntry, Offset, SegmentedLog};
+use crate::log::{Checkpoint, LinkPlace, LogEntry, Offset, SegmentedLog};
 use crate::tee::EnclaveKey;
 
 /// On a takeover's first start under the new signer, cuts the log to the vault's finalized
@@ -176,10 +176,11 @@ fn last_command(dir: &Path) -> anyhow::Result<Option<Option<AccountId>>> {
 /// refuses a checkpoint this key did not sign. A cut writes the log, so it is decided on a read of every segment it
 /// could cut, from the one holding the vault's checkpoint's command on, which refuses one that does not open, or a
 /// checkpoint whose signer is not an address, before anything is cut; the segments before it need not be on this host.
-/// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A cut to a link
-/// leaves it after the command at its own seq, with no command or checkpoint entry between them (`standby::cut_marked`).
-/// Such a link counts as a checkpoint there. A link the gate logged after later commands counts for nothing here. Another key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key
-/// that never posted a checkpoint fails and a third takes over.
+/// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A cut to a
+/// link leaves it where it stands as the checkpoint at its seq (`log::LinkPlace`, `standby::cut_marked`), and such a
+/// link counts as a checkpoint there. A link the gate logged after later commands counts for nothing here. Another
+/// key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key that never posted a
+/// checkpoint fails and a third takes over.
 /// Error cases:
 /// - the log cannot be read from the vault's checkpoint's command on, or a checkpoint's signer there is not an
 ///   address
@@ -189,21 +190,21 @@ fn cut_due(dir: &Path, signer: AccountId, (seq, root): (u64, String)) -> anyhow:
     if newest.as_ref().map(signer_of).transpose()? == Some(signer) {
         return Ok(None);
     }
-    // The last checkpoint from the vault's on, the last command no checkpoint follows, and whether a command after the
-    // vault's checkpoint carries another key's seal.
-    let (mut last, mut tip, mut foreign): (Option<Checkpoint>, Option<u64>, bool) = (None, None, false);
+    // The last checkpoint from the vault's on, where a link stands as the checkpoint at its seq, and whether a command
+    // after the vault's checkpoint carries another key's seal.
+    let (mut last, mut place, mut foreign): (Option<Checkpoint>, LinkPlace, bool) = (None, LinkPlace::default(), false);
     SegmentedLog::open_from(dir, Offset::start_of(seq), |entry| {
+        let stands = place.take(&entry);
         match entry {
             LogEntry::Command(command) => {
                 let sealer = command.seal.as_ref().map(|seal| seal.signer);
                 foreign |= command.sequenced.seq > seq && sealer.is_some_and(|sealer| sealer != signer);
-                tip = Some(command.sequenced.seq);
             }
             LogEntry::Checkpoint(checkpoint) => {
                 signer_of(&checkpoint)?;
-                (last, tip) = (Some(checkpoint), None);
+                last = Some(checkpoint);
             }
-            LogEntry::Link(link) if tip == Some(link.work.checkpoint.seq) => {
+            LogEntry::Link(link) if stands => {
                 signer_of(&link.work.checkpoint)?;
                 last = Some(link.work.checkpoint);
             }
@@ -212,7 +213,7 @@ fn cut_due(dir: &Path, signer: AccountId, (seq, root): (u64, String)) -> anyhow:
         Ok(())
     })?;
     // With no checkpoint at all, another key's commands after the vault's checkpoint still call for the cut.
-    let Some(last) = last.or(newest) else { return Ok(foreign.then(|| Takeover { seq, root, signer })) };
+    let Some(last) = last.or(newest) else { return Ok(foreign.then_some(Takeover { seq, root, signer })) };
     if signer_of(&last)? == signer || (last.seq <= seq && last.root == root && !foreign) {
         return Ok(None);
     }

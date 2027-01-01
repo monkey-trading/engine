@@ -158,8 +158,8 @@ fn a_copy_reads_no_pq_seal_in_its_unaccepted_tail() {
     assert_eq!(origin.first_untrusted(), Some((0, Some(AccountId(forger.address())))));
 }
 
-/// A rebuilt link at the last command's seq vouches for the commands through it as a checkpoint entry would: the
-/// commands another key sealed become trusted in a recovery, and a copy that holds a command no accepted signer sealed is
+/// A rebuilt link at the last command's seq vouches for the commands through it as a checkpoint entry would. The
+/// commands another key sealed become trusted in a recovery. A copy that holds a command no accepted signer sealed is
 /// refused, as a checkpoint over it refuses it.
 #[test]
 fn a_link_at_the_tip_vouches_for_the_commands_through_it() {

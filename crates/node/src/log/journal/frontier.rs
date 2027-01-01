@@ -10,8 +10,9 @@
 //! - at a checkpoint an outside anchor names with its root, as the log holds it (`anchored_at`);
 //! - at the command one of this enclave's `pq` seals names, whose signature nobody without its key can make.
 //!
-//! A checkpoint the log holds is an entry, or a rebuilt link that follows the command at its own seq with no command or
-//! checkpoint entry between them. From there it chains each command's link as a replay does and takes each line's bytes
+//! A checkpoint the log holds is an entry, or a rebuilt link where it stands as the checkpoint at its seq
+//! (`log::LinkPlace`): right after the command at its own seq, with no command between them and no checkpoint entry at
+//! another seq or root. From there it chains each command's link as a replay does and takes each line's bytes
 //! (`lines`), and checks each MAC at its own offset over the link before it and the lines it binds, and each end the
 //! sealed keys name, at its offset with the link after it and the lines through it: a promoted member's copy, which it
 //! verified before it wrote anything there. It starts at the earliest such place in the segments it reads, so it checks
@@ -33,7 +34,9 @@ use engine_wire::PqPublicKey;
 use crate::log::command_seal::{checkpoint_link, command_link};
 use crate::log::journal::lines::Lines;
 use crate::log::segments::list_segments;
-use crate::log::{CheckpointDomain, JournalKey, JournalMac, LogEntry, Offset, offset_of, parse_line, read_lines};
+use crate::log::{
+    Checkpoint, CheckpointDomain, JournalKey, JournalMac, LogEntry, Offset, offset_of, parse_line, read_lines,
+};
 use crate::sequencer::origin::tail::Tail;
 
 mod after_anchor;
@@ -195,8 +198,9 @@ pub(crate) struct ReadEnd<'a> {
 /// - the MAC right after such a checkpoint when another signer wrote both (`AfterAnchor`), where a takeover hands a new
 ///   key the log.
 ///
-/// Where a takeover cut the log to a rebuilt link, that checkpoint is the link. The link follows the command at its own
-/// seq with no command or checkpoint entry between them. The seal link chains every command since the last checkpoint,
+/// Where a takeover cut the log to a rebuilt link, that checkpoint is the link. The link stands right after the command
+/// at its own seq, with no command between them and no checkpoint entry at another seq or root (`log::LinkPlace`). The
+/// seal link chains every command since the last checkpoint,
 /// whose root binds the state before it. A seal of `own`'s binds the commands before it but no line since the MAC
 /// before it, so a read that ends on one does not stand. Every MAC in a run of `own`'s writes the read held must have
 /// verified, so each binds the lines before it to the one before that. The read must also reach every end the sealed
@@ -373,13 +377,18 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
             let link = checkpoint_link(checkpoint).ok()?;
             Some(Start { line: Some(index), link, own: by_own })
         }
-        // A link restarts no seal chain. The seal link after it is its command's, which the link signs.
+        // A link restarts no seal chain. The seal link after it is its command's, which the link signs, or the link of
+        // the checkpoint entry at its seq and root nearest before it, which restarted the chain.
         LogEntry::Link(link)
             if anchored_at(lines, index, anchors)
                 && let Some(v3) = &link.work.checkpoint.v3 =>
         {
             let by_own = link.work.checkpoint.signer.parse::<AccountId>().is_ok_and(|by| by == own.signer);
-            Some(Start { line: Some(index), link: v3.seal_link, own: by_own })
+            let link = match link_place(lines, index, &link.work.checkpoint).flatten() {
+                Some(entry) => checkpoint_link(entry).ok()?,
+                None => v3.seal_link,
+            };
+            Some(Start { line: Some(index), link, own: by_own })
         }
         LogEntry::Pq(seal) if own.seals(seal) => {
             let before = lines[..index].iter().rev().find_map(|line| match &line.entry {
@@ -393,26 +402,40 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
 }
 
 /// Returns whether `lines[index]` is a checkpoint an anchor names with its root, as the log holds it. That is a
-/// checkpoint entry, or a rebuilt link that follows the command at its own seq with no command or checkpoint entry
-/// between them. A takeover's cut to a link puts it so (`standby::cut_marked`). The replay checks such a link's root
-/// against its state, as it checks a checkpoint entry's. A link the gate logged after later commands binds none of
-/// them, so it anchors nothing.
+/// checkpoint entry, or a rebuilt link where it stands as the checkpoint at its seq (`link_place`). A takeover's cut to
+/// a link puts it so (`standby::cut_marked`). The replay checks such a link's root against its state, as it checks a
+/// checkpoint entry's. A link the gate logged after later commands binds none of them, so it anchors nothing.
 fn anchored_at(lines: &[Line], index: usize, anchors: &Anchors) -> bool {
     match &lines[index].entry {
         LogEntry::Checkpoint(checkpoint) => anchors.names(checkpoint.seq, &checkpoint.root),
         LogEntry::Link(link) => {
             let checkpoint = &link.work.checkpoint;
-            let before = lines[..index].iter().rev().find_map(|line| match &line.entry {
-                LogEntry::Command(command) => Some(Some(command.sequenced.seq)),
-                LogEntry::Checkpoint(_) => Some(None),
-                _ => None,
-            });
-            before.flatten() == Some(checkpoint.seq) && anchors.names(checkpoint.seq, &checkpoint.root)
+            link_place(lines, index, checkpoint).is_some() && anchors.names(checkpoint.seq, &checkpoint.root)
         }
         LogEntry::Command(_) | LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {
             false
         }
     }
+}
+
+/// Returns where the link `checkpoint` at `lines[index]` stands as the checkpoint at its seq, the rule
+/// `log::LinkPlace` reads line by line. It is `Some` with the checkpoint entry at the link's seq and root nearest
+/// before the link, if any, and `None` where the link does not stand there.
+fn link_place<'a>(lines: &'a [Line], index: usize, checkpoint: &Checkpoint) -> Option<Option<&'a Checkpoint>> {
+    let mut nearest = None;
+    for line in lines[..index].iter().rev() {
+        match &line.entry {
+            LogEntry::Command(command) => return (command.sequenced.seq == checkpoint.seq).then_some(nearest),
+            LogEntry::Checkpoint(held)
+                if held.seq == checkpoint.seq && held.root.eq_ignore_ascii_case(&checkpoint.root) =>
+            {
+                nearest = nearest.or(Some(held));
+            }
+            LogEntry::Checkpoint(_) => return None,
+            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
+        }
+    }
+    None
 }
 
 /// The last line after `start` the walk from it verifies: a MAC under `own`'s key over the link before it and the

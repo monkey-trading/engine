@@ -1,10 +1,11 @@
-//! A new signing key's start in the window after the vault took a rebuilt link and before it took the checkpoint over
-//! it, end to end. The node runs on a vault whose checkpoint store's cap is a couple of hundred commands. As in the
+//! A new signing key's start, end to end, in the window after the vault took a rebuilt link and before it took the
+//! checkpoint over it. The node runs on a vault whose checkpoint store's cap is a couple of hundred commands. As in the
 //! rebuild leg, it stops at an interval's end, and its restart rebuilds the link there and posts it. The chain then
-//! stops making blocks, so the link is not final and the checkpoint over it waits, and the node fails. The timelock
-//! installs a new enclave's key, whose start cuts the log back to the link's command, keeps the link after it, and goes
-//! on: its first checkpoint over the link posts, the withdrawal approved before the stop pays under the new key, and the
-//! log replays across the change of key.
+//! stops making blocks, so the link is not final and the checkpoint over it waits. Then the node fails.
+//!
+//! The timelock installs a new enclave's key. The new key's start cuts the log back to the link's command and keeps the
+//! link after it. Its first checkpoint over the link posts, and the withdrawal approved before the stop pays under the
+//! new key. The log replays across the change of key.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -112,15 +113,27 @@ pub(super) async fn a_new_key_starts_from_a_link() -> anyhow::Result<()> {
     (node.chain.signer, node.chain.signer_pq) = (enclave, pq.clone());
     node.wait_api().await?;
 
-    // The start cut the log back to the link's command and kept the link after it, then went on.
+    // The start cut the log back to the link's command and kept the link after it, then went on. The cut keeps the
+    // entries the outgoing log held after the command, such as its batch's MAC, so the link stands as the checkpoint
+    // at its seq where only those lie between it and its command.
     let held = entries(&log)?;
     let at = held.iter().position(|entry| matches!(entry, LogEntry::Link(kept) if kept.work.checkpoint == link));
     let at = at.context("the new key's log lacks the link")?;
+    let command = held[..at].iter().rposition(|entry| matches!(entry, LogEntry::Command(_)));
+    let command = command.context("no command before the link")?;
     ensure!(
-        matches!(&held[at - 1], LogEntry::Command(command) if command.sequenced.seq == boundary),
+        matches!(&held[command], LogEntry::Command(command) if command.sequenced.seq == boundary),
         "the link does not follow its command"
     );
-    let over = |entry: &LogEntry| matches!(entry, LogEntry::Checkpoint(cp) if cp.seq > boundary && cp.signer.parse::<AccountId>().is_ok_and(|by| by == outgoing));
+    let between = |entry: &LogEntry| match entry {
+        LogEntry::Checkpoint(checkpoint) => checkpoint.seq == boundary && checkpoint.root == link.root,
+        _ => true,
+    };
+    ensure!(held[command + 1..at].iter().all(between), "a checkpoint at another seq or root before the link");
+    let over = |entry: &LogEntry| match entry {
+        LogEntry::Checkpoint(cp) => cp.seq > boundary && cp.signer.parse::<AccountId>().is_ok_and(|by| by == outgoing),
+        _ => false,
+    };
     ensure!(!held.iter().any(over), "a checkpoint of the outgoing key's past the link is still in the log");
     let text = std::fs::read_to_string(node.dir.join("node.log"))?;
     ensure!(!text.contains("log_tail_unauthenticated"), "the new key's start refused the log's tail");
@@ -140,8 +153,8 @@ pub(super) async fn a_new_key_starts_from_a_link() -> anyhow::Result<()> {
     node.stop().await?;
     println!("PASS: a new key started from the link, posted its checkpoint over it, and paid the withdrawal");
 
-    // The log replays across the change of key, each key held to its ML-DSA identity: the link stands for the outgoing
-    // key's seal on its command, which no `pq` seal follows since the cut.
+    // The log replays across the change of key, each key held to its ML-DSA identity. Where no `pq` seal of the
+    // outgoing key's follows the link's command, the link stands for that key's seal there.
     let domain = Some(CheckpointDomain { chain_id: 31337, vault: AccountId(node.chain.vault.into()) });
     let attested = BTreeSet::from([outgoing, enclave]);
     let identities = BTreeMap::from([(outgoing, Expected::Key(outgoing_pq)), (enclave, Expected::Key(pq))]);

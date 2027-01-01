@@ -328,11 +328,13 @@ impl Replay {
             );
             // At the last command's seq, where a takeover's cut puts it, the link vouches for every command through it,
             // as a checkpoint entry there would. It covers that command as a `pq` seal there would, once it signs the
-            // replay's seal link and prefix there.
+            // replay's seal link and prefix there. A superseded key's checkpoint before it that the vault never took no
+            // longer ends the log, as a later key's command after that checkpoint would show.
             if !superseded {
                 if self.trusted_signer.is_some() || self.attested.is_some() {
                     self.origin.authenticate(cp, domain)?;
                 }
+                self.continued_by_link(signer);
                 if v3.seal_link == self.tip_link && self.holds_prefix() {
                     self.origin.cover_by_link(cp.seq, signer);
                 }

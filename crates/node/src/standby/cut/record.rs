@@ -1,10 +1,13 @@
-//! The rollback a cut back to a checkpoint makes, kept beside the copy from before the cut until the log records it: a
-//! start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`), so a crash anywhere between
-//! the cut and that record, or a standby's cut before the start under the new key, still reopens every market through
-//! its rollback window. The record is host storage: it is honoured only for a checkpoint the copy holds at its root, as
-//! an entry or a rebuilt link, or, where it holds none at that seq as after a promotion's cut, a seal the copy holds
-//! there, at the stamp its command carries, with nothing but the node's own admin commands after it, so a host that
-//! forges one can at most hold the markets in a window and name its span, as stopping the node would.
+//! The rollback that a cut back to a checkpoint makes. It is kept beside the copy from before the cut until the log
+//! records it. A start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`). So every market
+//! still reopens through its rollback window after a crash anywhere between the cut and that record. It does so too
+//! after a standby's cut before the start under the new key.
+//!
+//! The record is host storage, so it is honoured only where the copy holds its anchor. That is a checkpoint at its
+//! root, as an entry or a rebuilt link. Where the copy holds none at that seq, as after a promotion's cut, it is a seal
+//! the copy holds there. The command there must carry the record's stamp, with nothing but the node's own admin
+//! commands after it. A host that forges a record can then at most hold the markets in a window and name its span, as
+//! stopping the node would.
 
 use std::cmp::Ordering;
 use std::path::Path;

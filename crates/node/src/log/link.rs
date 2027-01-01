@@ -80,6 +80,46 @@ fn digest(encoded: &[u8], pq_key_id: B256) -> [u8; 32] {
     sha3::Digest::finalize(hash).into()
 }
 
+/// Reads the log line by line to find where a rebuilt link stands as the checkpoint at its seq. A link stands there
+/// when it follows the command at its own seq, with nothing between them but entries that are no command and checkpoint
+/// entries at the link's seq and root. A takeover's cut to a link puts it there, after the entries that every copy of
+/// the outgoing log holds at the seq (`standby::cut_marked`). Those entries may include a checkpoint entry at that seq
+/// and root that another key signed and the vault replaced with the link. A link after a checkpoint entry at another
+/// seq or root does not stand there, since that entry stands for other state. Nor does a link the gate logged after
+/// later commands, since it binds none of them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LinkPlace {
+    /// The seq of the last command read, and the root of the checkpoint entries read at that seq since it. It is
+    /// `None` once a checkpoint entry at another seq, or at a second root, follows the command.
+    tip: Option<(u64, Option<String>)>,
+}
+
+impl LinkPlace {
+    /// Takes `entry`, the next line read, and returns whether it is a link that stands as the checkpoint at its seq.
+    pub(crate) fn take(&mut self, entry: &crate::log::LogEntry) -> bool {
+        use crate::log::LogEntry;
+        match entry {
+            LogEntry::Command(command) => self.tip = Some((command.sequenced.seq, None)),
+            LogEntry::Checkpoint(checkpoint) => {
+                self.tip = self.tip.take().and_then(|(seq, root)| match root {
+                    _ if seq != checkpoint.seq => None,
+                    Some(root) if !root.eq_ignore_ascii_case(&checkpoint.root) => None,
+                    _ => Some((seq, Some(checkpoint.root.clone()))),
+                });
+            }
+            LogEntry::Link(link) => {
+                let checkpoint = &link.work.checkpoint;
+                return self.tip.as_ref().is_some_and(|(seq, root)| {
+                    *seq == checkpoint.seq
+                        && root.as_ref().is_none_or(|root| root.eq_ignore_ascii_case(&checkpoint.root))
+                });
+            }
+            LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
+        }
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

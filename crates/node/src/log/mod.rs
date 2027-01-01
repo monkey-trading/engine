@@ -53,6 +53,7 @@ mod segments;
 pub(crate) use segments::{list_segments, segment_name, segment_seq};
 mod link;
 pub use link::LinkEntry;
+pub(crate) use link::LinkPlace;
 mod local;
 pub(crate) use local::{NotLocal, Pairing, ensure_local};
 mod malformed;

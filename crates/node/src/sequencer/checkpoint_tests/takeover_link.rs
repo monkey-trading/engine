@@ -14,6 +14,7 @@ use tokio::sync::{broadcast, mpsc};
 use super::hold_back::{Node, config};
 use super::interval::{CAP, capped};
 use super::rebuild::{rebuilt, withhold};
+use super::replaced::signed;
 use crate::checkpoints::{AcceptedCheckpoint, Registry, SignerHistory, Takeover};
 use crate::log::journal::frontier::{
     Anchors, Own, OwnJournal, ReadEnd, TailUnauthenticated, authenticate_end, recover_tail,
@@ -132,6 +133,102 @@ fn a_new_key_starts_from_a_rebuilt_link_and_keeps_its_commands_at_a_restart() {
     assert!(format!("{refused:#}").contains("no pq seal on its last command"), "{refused:#}");
 }
 
+/// A new key starts from a link where the cut keeps a checkpoint entry at the link's seq and root after the link's
+/// command. The outgoing key, A, signed that entry, and a promoted key, B, signed the link again, and the vault took B's
+/// copy. The vault's records also leave out A's checkpoint at the anchor, as they leave out one that a promotion's chain
+/// passes over. The new key's walk cuts nothing and its replay anchors on B's link, past which the log goes on. Its
+/// restart keeps its commands.
+#[test]
+fn a_new_key_starts_from_a_link_beside_a_checkpoint_the_vault_replaced() {
+    let mut node = capped(Node::new("takeover-link-replaced"));
+    let skipped = node.anchor.clone();
+    withhold(&mut node, 2 * CAP + 2, CAP);
+    let link = rebuilt(&mut node).pop().unwrap();
+    node.seq.sequence(Command::Tick).unwrap().unwrap();
+    node.seq.flush().unwrap();
+    let Node { seq, dir, clock, .. } = node;
+    let domain = CheckpointDomain { chain_id: seq.chain_id, vault: seq.vault };
+    drop(seq);
+    let (outgoing, promoted, new) = (EnclaveKey::test_key(), EnclaveKey::generate(), Arc::new(EnclaveKey::generate()));
+    let again = crate::checkpoints::Work { checkpoint: signed(&link.checkpoint, &promoted, domain), ..link.clone() };
+    let again = crate::log::LinkEntry::sign(again, &promoted).unwrap();
+    // A's entry goes right after the link's command, where A's gate logged it, and B's link at the log's end.
+    let line = |entry: LogEntry| serde_json::to_string(&entry).unwrap();
+    let (entry, copy) = (line(LogEntry::Checkpoint(link.checkpoint.clone())), line(LogEntry::Link(again.clone())));
+    let command = |text: &str| matches!(serde_json::from_str(text), Ok(LogEntry::Command(c)) if c.sequenced.seq == link.checkpoint.seq);
+    edit_lines(&dir, |lines| {
+        let at = lines.iter().position(|text| command(text))?;
+        lines.insert(at + 1, entry.clone());
+        Some(())
+    });
+    edit_lines(&dir, |lines| (lines.last().is_some_and(|text| !text.is_empty())).then(|| lines.push(copy.clone())));
+
+    let to =
+        Takeover { seq: link.checkpoint.seq, root: link.checkpoint.root.clone(), signer: AccountId(new.address()) };
+    crate::standby::keep_rollback(&dir, &to).unwrap();
+    crate::standby::cut_marked(&dir, &to).unwrap();
+    let entries = log_entries(&dir);
+    assert!(entries.contains(&LogEntry::Checkpoint(link.checkpoint.clone())), "A's entry, kept after its command");
+    assert_eq!(entries.last(), Some(&LogEntry::Link(again.clone())), "B's link ends the log");
+    let journal = new.journal_mac_key();
+    let own = Own { key: &journal, signer: AccountId(new.address()), pq: new.pq_public_key(), domain };
+    let anchors = anchors(&link.checkpoint);
+    assert_eq!(recover_tail(&dir, &own, &anchors).unwrap(), None, "the link stands past A's entry");
+
+    // The vault took A's checkpoints and links through the link's seq but the two left out, in epoch 1, and B's link.
+    let (a, b, c) = (AccountId(outgoing.address()), AccountId(promoted.address()), AccountId(new.address()));
+    let records = |entries: &[LogEntry]| {
+        let checkpoints = entries.iter().filter_map(|entry| match entry {
+            LogEntry::Checkpoint(checkpoint) => Some(checkpoint),
+            LogEntry::Link(link) => Some(&link.work.checkpoint),
+            _ => None,
+        });
+        let accepted = checkpoints.filter_map(|checkpoint| {
+            let signer: AccountId = checkpoint.signer.parse().unwrap();
+            let kept = checkpoint.seq <= link.checkpoint.seq && *checkpoint != skipped;
+            let epoch = match signer {
+                _ if !kept || (signer == a && checkpoint.seq == link.checkpoint.seq) => return None,
+                _ if signer == b => 2,
+                _ => 1,
+            };
+            let root = checkpoint.root.clone();
+            Some(AcceptedCheckpoint { seq: checkpoint.seq, root, signer, signer_epoch: epoch })
+        });
+        (accepted.collect(), BTreeMap::from([(1, a), (2, b), (3, c)]))
+    };
+    let parent = CheckpointParent {
+        has_checkpoint: true,
+        seq: link.checkpoint.seq,
+        root: link.checkpoint.root.parse().unwrap(),
+    };
+    let log = recovered_under(&dir, &new, parent, domain, records(&entries)).expect("the log goes on past A's");
+    authenticate_end(&read_end(&log), &own, &anchors).expect("the read ends at B's link");
+    let anchor = log.replayed.recovery_anchor_work.as_ref().map(|work| &work.checkpoint);
+    assert_eq!(anchor, Some(&again.work.checkpoint), "the recovery anchors on B's link");
+    let (sink, _queued) = mpsc::channel(64);
+    let cfg = SequencerConfig {
+        checkpoint_parent: parent,
+        checkpoint_max_interval: Some(CAP),
+        checkpoint_every: u64::MAX,
+        ..config(&dir, &clock, sink, Registry::default(), None)
+    };
+    let (withdrawals, _signed) = mpsc::unbounded_channel();
+    let mut seq = Sequencer::recover_from(log, cfg, new.clone(), broadcast::channel(16).0, withdrawals).unwrap();
+    seq.trust(sample_around(clock.as_ref())).unwrap();
+    for _ in 0..3 {
+        seq.sequence(Command::Tick).unwrap().unwrap();
+    }
+    seq.flush().unwrap();
+    let tip = seq.last_seq().unwrap();
+    drop(seq);
+
+    // The restart's walk starts at A's entry, where the seal chain restarts, and verifies the new key's MACs.
+    assert_eq!(recover_tail(&dir, &own, &anchors).unwrap(), None, "the new key's commands stand");
+    let log = recovered_under(&dir, &new, parent, domain, records(&log_entries(&dir))).unwrap();
+    authenticate_end(&read_end(&log), &own, &anchors).expect("the read ends at the new key's MAC");
+    assert_eq!(log.replayed.engine.last_seq(), Some(tip));
+}
+
 /// A cut a crash interrupted is finished from its marker, which carries the links: before the truncation, after it with
 /// the last link's line torn, and after the links went back but before the marker went.
 #[test]
@@ -171,8 +268,8 @@ fn an_interrupted_cut_to_a_link_is_finished_from_its_marker() {
     interrupted("takeover-link-crash-after", &dir, &|_| {});
 }
 
-/// The cut keeps the chain of links the vault took up to its target, and no others. A cut to the first of two links keeps it
-/// alone, and a target at a link's seq with another root is no link the log holds. A standby's takeover resumes from
+/// The cut keeps the chain of links the vault took up to its target, and no others. A cut to the first of two links
+/// keeps it alone, and a target at a link's seq with another root is no link the log holds. A standby's takeover resumes from
 /// the newest checkpoint of its copy that extends the vault's link. That is the checkpoint over the link when the copy
 /// holds it, and else the link, which the standby's cut then keeps after its command. From the checkpoint over the
 /// link, the new key's start then cuts back to the link.
@@ -244,8 +341,17 @@ fn the_cut_keeps_only_the_chain_of_links_the_vault_took() {
         ..first.clone()
     };
     let key = EnclaveKey::generate();
-    let again = crate::log::LinkEntry::sign(last.clone(), &key).unwrap();
-    node.seq.record(LogEntry::Link(crate::log::LinkEntry::sign(off, &key).unwrap())).unwrap();
+    let domain = CheckpointDomain { chain_id: node.seq.chain_id, vault: node.seq.vault };
+    // Another key's copy of each, its checkpoint signed by that key too.
+    let sign = |work: crate::checkpoints::Work| {
+        let work = crate::checkpoints::Work { checkpoint: signed(&work.checkpoint, &key, domain), ..work };
+        let entry = crate::log::LinkEntry::sign(work, &key).unwrap();
+        entry.verify(None).expect("both halves under the key the entry carries");
+        crate::checkpoints::signature::verify_domain(&entry.work.checkpoint, domain).expect("the key's checkpoint");
+        entry
+    };
+    let again = sign(last.clone());
+    node.seq.record(LogEntry::Link(sign(off))).unwrap();
     node.seq.record(LogEntry::Link(again.clone())).unwrap();
     node.seq.flush().unwrap();
     let Node { seq, dir, .. } = node;
@@ -255,6 +361,7 @@ fn the_cut_keeps_only_the_chain_of_links_the_vault_took() {
     let [LogEntry::Link(on), LogEntry::Link(at)] = &kept[..] else { panic!("two links: {kept:?}") };
     assert_eq!(on.work.checkpoint, first.checkpoint, "the parent the chain names, not the link beside it");
     assert_eq!(*at, again, "the later signing of the link at the target");
+    assert_eq!(at.work.checkpoint.signer.parse::<AccountId>().unwrap(), AccountId(key.address()), "the other key's");
 }
 
 // ── Helpers ──
@@ -274,7 +381,7 @@ fn recovered(
     parent: CheckpointParent,
     domain: CheckpointDomain,
 ) -> ReplayedLog {
-    let (old, ours) = (AccountId(outgoing.address()), AccountId(new.address()));
+    let old = AccountId(outgoing.address());
     let accepted = |checkpoint: &Checkpoint| AcceptedCheckpoint {
         seq: checkpoint.seq,
         root: checkpoint.root.clone(),
@@ -287,6 +394,22 @@ fn recovered(
         _ => None,
     });
     let checkpoints = checkpoints.filter(|checkpoint| checkpoint.seq <= parent.seq).map(accepted).collect();
+    let epochs = BTreeMap::from([(1, old), (2, AccountId(new.address()))]);
+    recovered_under(dir, new, parent, domain, (checkpoints, epochs)).unwrap()
+}
+
+/// The log in `dir` replayed as the start of `new`, the vault's signer, which recovers it from `parent`. The vault's
+/// records are `checkpoints`, and its signers by epoch are `epochs`.
+/// Error cases:
+/// - the replay refuses the log
+fn recovered_under(
+    dir: &Path,
+    new: &EnclaveKey,
+    parent: CheckpointParent,
+    domain: CheckpointDomain,
+    (checkpoints, epochs): (Vec<AcceptedCheckpoint>, BTreeMap<u64, AccountId>),
+) -> anyhow::Result<ReplayedLog> {
+    let ours = AccountId(new.address());
     let journal = OwnJournal {
         key: new.journal_mac_key(),
         domain,
@@ -296,12 +419,12 @@ fn recovered(
     };
     let history = SignerHistory {
         checkpoints,
-        epochs: BTreeMap::from([(1, old), (2, ours)]),
+        epochs,
         own_pq: Some(new.pq_public_key().clone()),
         own_journal: Some(Box::new(journal)),
     };
     let workers = ReplayWorkers::available();
-    let replayed = Sequencer::read_log_with_authorities(
+    Sequencer::read_log_with_authorities(
         dir,
         Some(domain),
         Some(ours),
@@ -312,8 +435,7 @@ fn recovered(
         None,
         None,
         workers,
-    );
-    replayed.unwrap()
+    )
 }
 
 /// Where `log`'s replay ended, as a start checks it.
@@ -339,6 +461,25 @@ fn drop_lines(dir: &Path, dropped: impl Fn(&str) -> bool) {
             let listings = manifest.segments.iter().filter(|listed| listed.file != name);
             let text: String = listings.map(|listed| serde_json::to_string(&listed).unwrap() + "\n").collect();
             std::fs::write(dir.join(crate::log::MANIFEST), text).unwrap();
+        }
+    }
+}
+
+/// Edits the lines of the log in `dir`'s segments with `edit`, which changes a segment's lines where it returns `Some`.
+/// A segment it changes loses its listing, as `drop_lines` leaves it.
+fn edit_lines(dir: &Path, edit: impl Fn(&mut Vec<String>) -> Option<()>) {
+    let segments = crate::log::list_segments(dir).unwrap();
+    for (_, path) in segments.iter().rev() {
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+        if edit(&mut lines).is_some() {
+            std::fs::write(path, lines.join("\n") + "\n").unwrap();
+            let manifest = crate::log::Manifest::load(dir).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let listings = manifest.segments.iter().filter(|listed| listed.file != name);
+            let text: String = listings.map(|listed| serde_json::to_string(&listed).unwrap() + "\n").collect();
+            std::fs::write(dir.join(crate::log::MANIFEST), text).unwrap();
+            return;
         }
     }
 }

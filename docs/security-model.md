@@ -1145,11 +1145,14 @@ checkpoint of the copy that extends the vault's latest, which may be the checkpo
 A start under the new signing key then cuts the log back to the link's instruction. So does a
 promotion past a strike whose fixed checkpoint is a link.
 
-The cut keeps that instruction and the entries after it up to the next instruction, as every copy of
-the outgoing log holds them, and drops everything later. The trading server logs each link after the
-instructions that follow its sequence number, so the cut drops the links too. It then writes back
-the chain of links the vault took on the way to that link. The chain starts at that link, and each
-link before it is the one its successor names as its parent.
+The cut keeps that instruction and the entries after it up to the next instruction or link, as every
+copy of the outgoing log holds them, and drops everything later. Those entries may include a
+checkpoint entry at the same sequence number and root that another key signed and the vault replaced
+with the link.
+
+The trading server logs each link after the instructions that follow its sequence number, so the cut
+drops the links too. It then writes back the chain of links the vault took on the way to that link.
+The chain starts at that link, and each link before it is the one its successor names as its parent.
 
 The cut writes them after the entries it keeps, in order of sequence number, with the vault's latest
 checkpoint last. So the new log still holds every link that a challenge of its range may ask about.
@@ -1157,12 +1160,15 @@ A link off that chain stays out, such as one an outgoing key logged and never po
 key signed it again.
 
 The new key's start anchors its log on that last link, as it anchors on a checkpoint entry that the
-vault names. Its replay holds the link's root to the state at the link's instruction. The link signs
-that instruction's command prefix and seal link with both halves of the outgoing key.
+vault names. The link stands there when only entries that are no instruction, and checkpoint entries
+at its own sequence number and root, lie between it and its instruction. Its replay holds the link's
+root to the state at the link's instruction. The link signs that instruction's command prefix and
+seal link with both halves of the outgoing key.
 
-No `pq` seal follows that instruction after the cut. A replay that holds the outgoing key to its
-ML-DSA identity takes the link as that key's seal on the instruction. The instruction is then a
-clean place, where log heads, confirmations and a promotion's start may stand.
+A `pq` seal of the outgoing key follows that instruction where one of its batches ended there. Where
+none does, a replay that holds the outgoing key to its ML-DSA identity takes the link as that key's
+seal on the instruction. The instruction is then a clean place, where log heads, confirmations and a
+promotion's start may stand.
 
 A rebuild that fails raises the Critical `interval_links_rebuild_failed`. The next rebuild starts a
 minute later, and each further failure in a row doubles the wait, up to an hour. While a rebuild
