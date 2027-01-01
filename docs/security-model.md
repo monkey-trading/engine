@@ -7483,8 +7483,9 @@ Known limits:
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
-- A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
-  `log_grace`.
+- A copy that cannot get a posting's commands, or receives them too slowly, raises only the Warning
+  `watch_log_missing`. It raises the Warning after `log_grace`, or at once when the copy is still
+  short after the set time.
 - A watcher that is catching up slowly, as after a restart, can find an honest checkpoint short and
   challenge it. The operator then pays the gas to publish the range, and the challenger loses its
   bond.

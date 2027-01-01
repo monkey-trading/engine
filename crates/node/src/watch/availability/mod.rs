@@ -81,7 +81,8 @@ const READS_PER_POLL: u64 = 64;
 const LAND_WAIT: Duration = Duration::from_secs(60);
 /// The time the watcher keeps in hand before a checkpoint's challenge window closes, for its own challenge to land. It
 /// is three minutes. An approval of the bond can go first, and the watcher waits up to `LAND_WAIT` for each
-/// transaction. The third minute leaves room for the polls between them and for a retry after a send that fails.
+/// transaction. The third minute leaves room for slow reads and estimates, and for a retry at a later poll after a send
+/// that fails.
 pub(crate) const CHALLENGE_MARGIN: Duration = Duration::from_secs(180);
 /// How long a posting must stay settled before the watcher stops reading it, past any reorganisation: two hours.
 const SETTLED_FOR: u64 = 7_200;
@@ -210,8 +211,8 @@ pub(crate) struct Watch {
     lower_due: BTreeSet<B256>,
     /// When a poll first found the copy short of a posting inside its window, while it still is.
     short_since: Option<u64>,
-    /// The watcher's poll interval, zero until `paced` sets it. A poll acts on a chain time read at its start, a poll
-    /// interval before it acts, and the next poll acts a poll interval later again. The grace therefore ends two poll
+    /// The watcher's poll interval. It is zero until `paced` sets it. A poll acts on a chain time read at its start, a
+    /// poll interval before it acts. The next poll acts a poll interval later again. The grace therefore ends two poll
     /// intervals earlier than `CHALLENGE_MARGIN` alone asks.
     poll: Duration,
     /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps

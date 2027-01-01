@@ -77,7 +77,8 @@ impl WatchChain for Counting {
             let source = if call.source == 0 && self.shown.is_some() { COUNTER } else { Address::ZERO };
             return Ok(source.abi_encode().into());
         }
-        // The vault's challenge window, which every poll reads until a read succeeds, is not read in these tests.
+        // Every poll tries to read the vault's challenge window until a read succeeds. This fake rejects the read, so
+        // these tests judge with no time by which a copy must hold a posting's seq.
         anyhow::ensure!(
             crate::checkpoints::store::challengeWindowCall::abi_decode(&data).is_err(),
             "no challenge window"

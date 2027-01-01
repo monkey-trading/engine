@@ -73,8 +73,9 @@ impl Watch {
                 continue;
             }
             // The grace never runs past the last time a challenge can still land inside the window. A copy found
-            // short late, as after a restart, is therefore challenged in time. The poll acts on a chain time read a poll
-            // interval earlier, and the next poll comes a poll interval later, so two poll intervals are kept too.
+            // short late, as after a restart, is therefore challenged in time. A poll acts on a chain time read a poll
+            // interval before it acts. The next poll acts a poll interval later again. Two poll intervals are therefore
+            // kept in hand beside `CHALLENGE_MARGIN`.
             let kept = CHALLENGE_MARGIN + self.poll * 2;
             let last = record.postedAt + window.saturating_sub(crate::watch::check::whole_secs(kept));
             let due = (record.postedAt.max(since) + self.grace.as_secs()).min(last);

@@ -27,9 +27,9 @@ pub struct WatchConfig {
     #[serde(with = "humantime_serde", default = "default_poll_interval")]
     pub poll_interval: Duration,
     /// How long a posted checkpoint's, or head's, commands may be missing from a copy that holds every command
-    /// the operator has before `watch_log_missing` pages. It is also how long the copy's pace toward a posted
-    /// checkpoint is measured before the watcher judges whether that pace holds the checkpoint in time for a
-    /// challenge (`check`).
+    /// the operator has before `watch_log_missing` pages. It is also how long the watcher measures the copy's pace
+    /// toward a posted checkpoint. The watcher then judges whether, at that pace, the copy reaches the checkpoint in
+    /// time for a challenge (`check`).
     #[serde(with = "humantime_serde", default = "default_log_grace")]
     pub log_grace: Duration,
     /// The LogHeads contract of the deployment.

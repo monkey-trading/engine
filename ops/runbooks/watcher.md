@@ -1465,15 +1465,21 @@ too slowly.
    curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
    ```
 
-2. If the copy has stopped and the operator serves the range, the watcher's follow is failing. Look
-   for `watch_follow_failed`.
-3. If the message says that the copy receives the commands too slowly, find the alert's lines in the
-   watcher's log. The watcher logs one at each poll, and each reads `the copy is receiving commands
-   <from> to <to>`. The number `<from>` is the copy's next command.
+2. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
+   the watcher's follow is failing. Look for `watch_follow_failed`.
+3. If the message says that the copy receives the commands too slowly, time a download of the
+   archive's segment that holds the range's first command:
 
-   If `<from>` moves slowly while the operator's archive serves the range, the watcher is the slow
-   side. Check the load on the watcher's host. A challenge from a slow watcher costs the operator
-   the gas to publish the range, and costs the challenger its bond.
+   ```shell
+   f=$(curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson from $FROM 'select(.last_seq >= $from) | .file' | head -n 1)
+   curl -sL -o /dev/null -w '%{time_total} s\n' $OPERATOR/v1/archive/$f
+   ```
+
+   The output is the download's time in seconds. A download of a few seconds shows that the operator
+   serves its archive quickly while its stream gives the copy commands slowly. Treat that as an
+   operator that does not serve the range, as step 4 says. A slow download shows that the watcher's
+   network or host is slow. Check the load on the watcher's host. A challenge from a slow watcher
+   costs the operator the gas to publish the range, and costs the challenger its bond.
 4. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
    can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
    The operator must then publish it on chain, or the checkpoint is struck.

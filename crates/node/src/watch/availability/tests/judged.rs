@@ -22,8 +22,8 @@ const POSTED: u64 = 1_000;
 /// The time between polls, in seconds. A minute keeps the number of polls in a window small.
 const POLL: u64 = 60;
 
-/// The copy as the judgment reads it: its last command's seq. It holds the checkpoint's root once it reaches its seq,
-/// and its operator sends no heartbeat.
+/// The copy as the judgment reads it, given by the seq of its last command. It holds the checkpoint's root once it
+/// reaches the checkpoint's seq. Its operator sends no heartbeat.
 struct Tip(u64);
 
 impl Held for Tip {
@@ -44,8 +44,8 @@ impl Held for Tip {
     }
 }
 
-/// What polling the window found: the chain time of the first poll that judged the posting missing, and of the poll
-/// that sent the first challenge.
+/// What polling the window found. It holds the chain time of the first poll that judged the posting missing, and of the
+/// poll that sent the first challenge.
 #[derive(Debug, PartialEq, Eq)]
 struct Found {
     missing: Option<u64>,
@@ -143,8 +143,8 @@ async fn a_watcher_restarted_between_the_judgment_and_the_challenge_still_challe
 }
 
 /// The same copy under a watcher that first polls 55 minutes on, after the time by which the copy must hold the
-/// checkpoint. The copy is judged missing at once. The grace would end at the window's close, so the challenger's grace
-/// ends `CHALLENGE_MARGIN` before it instead, at 57 minutes, and the challenge goes out then.
+/// checkpoint. The copy is judged missing at once. The full grace would end as the window closes. The challenger's grace
+/// therefore ends `CHALLENGE_MARGIN` before the window closes, at 57 minutes. The challenge goes out then.
 #[tokio::test]
 async fn a_watcher_started_late_in_the_window_challenges_before_it_closes() {
     let found = poll_window("watch-judged-late", catching_up_then_trickling, 3_300, None).await;
