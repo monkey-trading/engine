@@ -142,12 +142,12 @@ says so. The status code tells the client what kind of refusal it is.
 
 | Status | Meaning |
 | --- | --- |
-| 400 | The path, query or body holds a value the route does not accept, or the request's expiry has passed. The server also answers 400 when the `X-Engine-Challenge` header is malformed, or when `X-Engine-Version` is neither `1` nor `2`. |
-| 401 | The signature is missing, or it is not the account's or a live session key's. A revoked session key gets `session key revoked`, and an expired one `session key expired`. |
+| 400 | The path, query or body holds a value the route does not accept. The server also answers 400 when the `X-Engine-Challenge` header is malformed, or when `X-Engine-Version` is neither `1` nor `2`. |
+| 401 | The signature is missing, or it recovers to no key that may sign the request. |
 | 403 | The account may not make this request yet, for example because it has never been credited. A payout reissue that screening refuses carries `{"error": "access refused", "reason": "<reason>"}`. A stream connection from a browser origin that is not allowed is also refused with 403. |
 | 404 | No such resource. That covers an account that has never been credited, a proof that no checkpoint holds yet, and a route that this server does not offer. A path that matches no route gets 404 with an empty body. |
 | 408 | The client did not send the body within `api.read_timeout`. |
-| 409 | The nonce is not the signing key's next, with the next nonce in `expected`, or a copy of the same request is still being screened. |
+| 409 | The nonce is not the signing key's next, with the next nonce in `expected`, or a copy of the same request is still being screened. A request that the engine rejected with no reason also gets 409, as [Logged refusals](#logged-refusals) describes. |
 | 413 | The body is larger than `api.max_body_bytes`. |
 | 415 | A request with a body did not send `Content-Type: application/json`. |
 | 422 | The body is JSON but does not match the route's request, for example because of an unknown or missing field. |
@@ -156,8 +156,9 @@ says so. The status code tells the client what kind of refusal it is.
 | 501 | The server cannot offer the route in its current setup, for example a withdrawal request while custody has no finalized checkpoint service to pay it out. |
 | 503 | The server cannot answer now. Where it expects to answer soon, it sends `Retry-After`. |
 
-A request that the server refuses with a 4xx status never reaches the log, and it uses no nonce. A
-request that reaches the log is answered with status 200, even when the engine rejects it. In that
+A request that the server rejects with a 4xx status uses no nonce. The log may still contain a short
+record of the refusal, as [Logged refusals](#logged-refusals) describes. A request that reaches the
+log in full is answered with status 200, even when the engine rejects it. In that
 case the answer's events hold the rejection. A client therefore reads the events of every 200 answer
 to learn the outcome.
 
@@ -301,14 +302,12 @@ The expiry bounds how long anyone who holds a signed request, including the host
 delivering it. It does not bound the order that the request places. A limit or stop order stays
 working until it is executed or cancelled.
 
-- When the expiry has already passed on arrival, the server refuses the request with 400
-  `request expired at <expires_at>`, and the nonce is not used.
+- When the expiry has already passed, the request reaches the log, and the engine rejects it with
+  the reason `expired`. The rejection uses the nonce.
 - The expiry may lie more than five minutes after the time at which the server processes the
   request. The request then reaches the log, and the engine rejects it with the reason
   `expiry_too_far`. The reason gives the latest expiry that the engine would have accepted, and the
   rejection uses the nonce.
-- For an account that has never been credited, an expiry more than five minutes ahead is refused
-  with 400 before the log.
 
 ### Typed data
 
@@ -401,21 +400,39 @@ equals the fixture's `signature` for that request.
 Before a signed request reaches the log, the server checks it in the following ways:
 
 - The signature must recover to the account's address, or to its owner's address for a sub-account.
-  For a request that a session key may sign, it may instead recover to a live session key of the
-  account.
+  For a request that a session key may sign, it may instead recover to a session key that the
+  account registered.
 - The account must have been credited at least once. An eligibility declaration and a session-key
   request are the exceptions, as [Funding an account](#funding-an-account) describes.
-- The nonce must be the next of the account the request names, or of the session key that signed it,
-  and the expiry must not have passed.
+- The nonce must be the next of the account the request names, or of the session key that signed it.
 - The account must be within its request rate, as [Limits and refusals](#limits-and-refusals)
   describes.
 - The server then screens certain requests, as [Screening](#screening) lists.
 - A sub-account's request is screened as its owner's, and takes its owner's share of the screening
   capacity.
 
-A request refused by any of these checks never reaches the log, and uses no nonce. It therefore
-remains valid until its expiry. When the engine processes a request, it checks the signature, the
-nonce and the expiry again.
+These requests never reach the log, and use no nonce:
+
+- a body that the route cannot accept, rejected before its signature is recovered;
+- a request whose signature recovers to no key that may sign it;
+- a request on a nonce that the signing key has already used, which the log's own nonces prove;
+- a request over the rate limit on its client's address, `api.per_ip`;
+- a never-credited wallet's request over its client's share of the budgets that
+  [Accounts that have never been credited](#accounts-that-have-never-been-credited) describes;
+- a declaration from a never-credited wallet whose deposit is pending, over its client's rate for
+  such declarations;
+- a copy of a request that is still being screened;
+- a request past the refusal allowance that [Logged refusals](#logged-refusals) describes.
+
+The log contains a record of every other refusal with its reason, so anyone who replays the log can
+check the refusal. A replay cannot check a failed screening that the server reports, such as the
+lack of a screening slot.
+
+A request with a nonce ahead of the next, or one that fails the credit or rate check, is logged as a
+short record. Such a refusal uses no nonce, so the request remains valid until its expiry. Any other
+request reaches the log in full. When the engine processes a request, it checks the signature, the
+nonce and the expiry again. A request that the engine then rejects uses its nonce, and the answer's
+events hold the rejection.
 
 When two copies of one signed request arrive together, both can pass these checks. The engine then
 processes one copy and rejects the other with the reason `invalid_nonce`. A copy that arrives while
@@ -446,9 +463,10 @@ introduce at most 100 new key addresses at once, and the allowance grows back by
 hour. Registering an address that the account has used before introduces nothing. A registration
 past either limit is rejected with the reason `too_many_session_keys`.
 
-A revoked key's requests are refused with 401 `session key revoked`, and an expired key's with 401
-`session key expired`. All of an account's session keys share one request rate, apart from the
-account's own, so a key that floods the server cannot stop the account from revoking it.
+A revoked key's requests reach the log and are rejected with the reason `session_key_revoked`. An
+expired key's requests are rejected with the reason `session_key_expired`. Each rejection uses the
+key's nonce. All of an account's session keys share one request rate, apart from the account's own,
+so a key that floods the server cannot stop the account from revoking it.
 
 ## Signed answers
 
@@ -640,13 +658,15 @@ request took effect, because a request that the engine rejects also uses its non
 ### Rate limits
 
 The server counts requests in token buckets. Each bucket holds a number of requests, called its
-burst, and refills at a steady rate. A request over a limit is refused with 429 and a `Retry-After`
-header that gives the wait in whole seconds.
+burst, and refills at a steady rate. A request over a limit on its client is rejected with 429 and a
+`Retry-After` header that gives the wait in whole seconds. A signed request over a limit on its
+account is logged as a short record. Its answer depends on the reason that the engine logs, as
+[Logged refusals](#logged-refusals) describes.
 
 | Limit | What it counts | Setting |
 | --- | --- | --- |
 | Per client | Every request from one client address. | `api.per_ip` |
-| Per account | Every signed request for an account that has never been credited, or for a credited account whose volume tier names no rate. Every request of the operator, and every payout reissue. | `api.per_account` |
+| Per account | Every signed request for a credited account whose volume tier sets no rate. Every request of the operator, and every payout reissue. | `api.per_account` |
 | Per volume tier | Every signed request for a credited account, at its volume tier's rate. | The tier table in the trading settings, and `api.request_bursts` |
 | Per account's session keys | Every request that the account's session keys sign, together, at the same rate as the account. | As the account's |
 | New connections per client | Connections opened by one client, closed before the TLS handshake when over. | `api.per_ip_connections` |
@@ -673,21 +693,78 @@ A request over its tier's rate gets a 429 whose body names the tier and its rate
 `{"error": "rate limited", "tier": 0, "requests_per_second": 2}`. `GET /v1/accounts/{address}` shows
 an account's tier and rate under `volume`.
 
+The engine also stores a credited account's buckets in its state. Each bucket refills at the
+account's tier's rate, or at 10 requests a second when the tier sets no rate. Each contains 2
+seconds of that rate. A request that reaches the log in full spends a token from them, and the
+engine never rejects it for an empty bucket. The engine rejects a short record with the reason
+`rate_limited` while the request's bucket contains no token.
+
 ### Accounts that have never been credited
 
-A wallet that has never been credited can put two kinds of request in the log. It can send an
+A wallet that has never been credited can have two kinds of request logged in full. It can send an
 eligibility declaration and, once it has declared, session-key registrations and revocations. Those
 requests cost the wallet nothing, so the server limits them with budgets apart from the rates above,
-set in `[api.fresh_accounts]`.
+set in `[api.fresh_accounts]`. The wallet's other signed requests are logged as short records, as
+[Logged refusals](#logged-refusals) describes.
 
 Each such request takes a token from its client's share and from a budget that all clients share.
-When either is empty, the request is refused with 429
-`too many new wallets are being set up; try again later` and `Retry-After`.
+A request over its client's share is rejected with 429
+`too many new wallets are being set up; try again later` and `Retry-After`, and nothing is logged.
+
+A request over the shared budget is logged as a short record. The engine stores a shared budget of
+its own, of 60 requests a minute with a burst of 120. While that budget is empty, the engine rejects
+the record with the reason `setup_budget`, and the request gets the same 429. Otherwise the record
+has no reason, and the request gets 409.
 
 A production build allows at most 60 such requests a minute across all clients, with a burst of 120.
 From one client, it allows at most 12 a minute, with a burst of 6. A declaration from an account
 whose deposit is already waiting for it takes no token from these budgets, but is held to a rate of
 its own. [`config/access-source.md`](../config/access-source.md) describes the budgets in full.
+
+### Logged refusals
+
+The log records each refusal of a signed request that changes no state as a short record. Short
+records cover these requests:
+
+- a request with a nonce ahead of the signing key's next;
+- a request over a limit on its account;
+- a request from an account that has never been credited, other than a declaration or a session-key
+  request;
+- a session-key request from such an account before it declares.
+
+A request on a nonce that the signing key has already used is rejected with 409, and nothing is
+logged. The log's own nonces prove that refusal.
+
+The record contains the account, the signing key's address, the nonce, the expiry, the kind of
+request and the digest that the signature covers. It contains no signature and no body, so nobody
+can send the request again from the public log.
+
+The engine finds the reason for the record from its own state when it processes the record. It
+logs the record with that reason in a `request_refused` event, such as:
+
+```json
+{"type": "request_refused", "account": "0x…", "signer": "0x…", "nonce": 7, "reason": {"kind": "invalid_nonce", "expected": 8}}
+```
+
+The server answers the request with the status that the reason gives. It answers 409 for
+`invalid_nonce`, 403 for `not_credited` and `not_declared`, and 429 for `rate_limited` and
+`setup_budget`.
+
+The engine may find no reason, for example when the account's bucket has refilled since the server
+checked it. The event's `reason` is then `null`. The server answers 409
+`the request was refused with no reason; it may be sent again`, and the client may send the same
+request again.
+
+Records take tokens from a refusal allowance:
+
+| Allowance | Rate | Burst |
+| --- | --- | --- |
+| Each credited account's records | 1 a second | 20 |
+| The records of all accounts that have never been credited | 1 a second | 60 |
+| Every account's records | 10 a second | 600 |
+
+A request whose record would go past its allowance is rejected with 429 and `Retry-After`, and
+nothing is logged.
 
 ### Screening
 
@@ -717,8 +794,7 @@ log if the decision does not allow it.
 
 A request that waits for the source holds one of a limited number of screening slots while the
 source answers. One account's requests, including its session keys', and one client's requests may
-hold only a share of the slots. A request past its share is refused with 429 and `Retry-After`.
-Declarations may hold at most half of the slots.
+hold only a share of the slots. Declarations may hold at most half of the slots.
 
 Some slots are kept for requests that the account's state shows can reduce risk when the request
 arrives. These are:
@@ -735,9 +811,10 @@ arrives. These are:
 An account holds at most one of the kept slots at a time. Any other request takes one of the other
 slots, including a reduce-only order in a market where the account holds no position.
 
-A request that finds every slot it may take in use is refused with 503 `screening is at capacity`,
-or `declaration screening is at capacity` for a declaration, with `Retry-After`. Neither refusal
-uses the nonce.
+A request past its share, or one that finds every slot it may take in use, reaches the log with a
+failed screening. The engine rejects it with the access reason `screening_capacity`, and the
+rejection uses the nonce. A copy of a request that is still being screened is rejected with 409, and
+nothing is logged.
 
 ### Size, time and connection limits
 
@@ -1270,6 +1347,7 @@ younger than the retention holds no event before its first command, so its histo
 | Sub-accounts and transfers | `sub_account_opened`, `sub_account_rejected`, `funds_transferred`, `funds_received`, `transfer_rejected` |
 | Senior notes | `notes_subscribed`, `notes_redemption_queued`, `notes_redeemed`, `notes_rejected` |
 | Binary options | `binary_filled`, `binary_payout` |
+| Refused requests | `request_refused` |
 
 `sub_account_opened` and `sub_account_rejected` are in the owner's history only, not the
 sub-account's.
@@ -1956,8 +2034,9 @@ sub-account are its owner's, counted across every account of the owner. The owne
 MONKEY entitlement that its accounts' losses earn. Each account still has its own working-order
 limit and request rate, at the owner's tier.
 
-Both routes answer 501 `sub-accounts are not available` while the log records no sub-account
-factory. A server with no factory configured records none.
+While the log records no sub-account factory, a request to either route reaches the log, and the
+engine rejects it with the reason `sub_accounts_unavailable`. A server with no factory configured
+records none.
 
 ### Opening a sub-account
 
@@ -2034,14 +2113,15 @@ account or by a session key, is refused with 403 `account has never been credite
 The server screens a declaration as it screens an order. The engine records it only when the
 screening evidence is verified, allowed and clear, and produces `eligibility_attested`. Otherwise it
 produces `eligibility_rejected` with its reason, which uses the nonce, and the account may declare
-again. A declaration from an account that has already declared is refused with 403
-`account has already declared`. A session key's signature on a declaration is refused with 401.
+again.
 
-A never-credited account's declaration and session-key requests must expire within five minutes, and
-are counted against the budgets described under
-[Accounts that have never been credited](#accounts-that-have-never-been-credited). A session-key
-request from an account that has not declared is refused with 403
-`a never-credited account must declare first`.
+A declaration from an account that has already declared reaches the log, and is rejected with the
+access reason `already_attested`. A session key's signature on a declaration is rejected with 401.
+
+A never-credited account's declaration and session-key requests are counted against the budgets
+described under [Accounts that have never been credited](#accounts-that-have-never-been-credited).
+A session-key request from an account that has not declared is rejected with 403
+`a never-credited account must declare first`, and the log contains a short record of the refusal.
 
 ### Deposits waiting for screening
 

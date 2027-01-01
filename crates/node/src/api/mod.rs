@@ -83,6 +83,8 @@ use crate::tee::Attestation;
 
 /// What a never-credited account's refused request is told.
 pub(crate) const SETUP_LIMITED: &str = "too many new wallets are being set up; try again later";
+/// What a request is told when the engine logs its compact refusal with no reason (`state::logged`).
+pub(crate) const NO_REASON: &str = "the request was refused with no reason; it may be sent again";
 
 type ApiResult<T> = Result<Json<T>, ApiError>;
 

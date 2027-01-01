@@ -15,19 +15,33 @@ use crate::history::derived::{Derived, DerivedRows};
 use crate::log::{
     CheckpointDomain, CommandEntry, EncodedCommand, LogEntry, Offset, encode_events, extend_command_prefix,
 };
-use crate::sequencer::{Sequencer, StreamBody, StreamMsg};
+use crate::sequencer::{Refused, Sequencer, StreamBody, StreamMsg};
 
 /// A command the sequencer stamped: the stream message carrying its entry, which owns the events it
-/// produced, or none when sequencing had stopped and it logged nothing. It reads as those events.
+/// produced, or none when it logged nothing. It logs nothing when sequencing had stopped, and for a compact refusal
+/// past the refusal allowance. It reads as those events.
 #[derive(Clone, Default)]
-pub struct Stamped(Option<Arc<StreamMsg>>);
+pub struct Stamped {
+    message: Option<Arc<StreamMsg>>,
+    /// The sequencer's reason for logging nothing for a compact refusal past the refusal allowance.
+    past: Option<PastAllowance>,
+}
+
+/// A compact refusal past the refusal allowance at its timestamp, which the sequencer logged nothing for.
+#[derive(Clone, Copy, Debug)]
+struct PastAllowance {
+    /// The milliseconds until a record for the account fits the allowance.
+    wait_ms: u64,
+    /// Whether the part of the allowance that accounts share turned the record away.
+    shared: bool,
+}
 
 impl Deref for Stamped {
     type Target = [Event];
 
     /// The command's events; none when it logged nothing.
     fn deref(&self) -> &[Event] {
-        match self.0.as_deref().map(|message| &message.body) {
+        match self.message.as_deref().map(|message| &message.body) {
             Some(StreamBody::Command(entry)) => entry.events.as_deref().unwrap_or_default(),
             _ => &[],
         }
@@ -49,6 +63,20 @@ impl fmt::Debug for Stamped {
 }
 
 impl Stamped {
+    /// Returns the answer to a compact refusal past the refusal allowance, which logs nothing. `wait_ms` is the wait
+    /// until a record fits, and `shared` says whether the allowance that accounts share turned the record away.
+    pub(super) fn past(wait_ms: u64, shared: bool) -> Self {
+        Stamped { message: None, past: Some(PastAllowance { wait_ms, shared }) }
+    }
+
+    /// Returns the sequencer's answer to the compact refusal that produced this `Stamped`.
+    pub(super) fn refused(&self) -> Refused {
+        match self.past {
+            Some(PastAllowance { wait_ms, shared }) => Refused::Past { wait_ms, shared },
+            None => Refused::Logged(self.to_vec()),
+        }
+    }
+
     /// The command's events.
     pub fn as_slice(&self) -> &[Event] {
         self
@@ -56,7 +84,7 @@ impl Stamped {
 
     /// The command's log entry, when it logged one.
     pub(super) fn entry(&self) -> Option<&CommandEntry> {
-        match self.0.as_deref().map(|message| &message.body) {
+        match self.message.as_deref().map(|message| &message.body) {
             Some(StreamBody::Command(entry)) => Some(entry),
             _ => None,
         }
@@ -107,7 +135,7 @@ impl Sequencer {
             true => self.hold_command(line, link, message.clone()),
             false => self.outbox.push(message.clone()),
         }
-        let stamped = Stamped(Some(message));
+        let stamped = Stamped { message: Some(message), past: None };
         self.report_stats(&stamped, derived);
         // Before the stats worker starts, no fold takes the command, so the one recovery folded no longer stands.
         if self.marks.stats().is_none()

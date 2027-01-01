@@ -150,9 +150,10 @@ that the engine emits. Every earlier version's reference log must still replay u
    a command, `RequireDepositReceipts`, in the log. From that command on, the log accepts deposits
    only as custody receipts.
 
-   A version that changes the rules of a log that records it also has a vault reference log. That
-   log starts afresh, records `RequireDepositReceipts` and activates version `<N>` over custody
-   receipts. For such a version, run these commands in place of the first block of this step:
+   A version that changes any rule that such a log runs under, even one that is not about receipts,
+   also has a vault reference log. That log starts afresh, records `RequireDepositReceipts` and
+   activates version `<N>` over custody receipts. For such a version, run these commands in place of
+   the first block of this step:
 
    ```shell
    cargo run -p engine-core --example reference_log -- \

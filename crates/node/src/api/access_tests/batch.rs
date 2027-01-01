@@ -114,11 +114,13 @@ async fn batch_requests_are_refused_for_a_stale_nonce_a_forged_signature_and_a_s
     let mut altered = close_all(&account, &account, 1, &[1], 100000);
     altered["closes"][0]["quoted"] = json!("1");
     assert_eq!(node.post("/v1/positions/close-all", altered).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(node.commands(), before, "none of them reached the log");
+    // The stale nonce and the stranger's request are logged as compact refusals; the others never reach the log.
+    assert_eq!(node.commands(), before + 2);
+    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::RefusedRequest(_))), 2);
 }
 
 #[tokio::test]
-async fn a_session_key_signs_both_batch_forms_and_a_revoked_one_is_refused_at_the_node() {
+async fn a_session_key_signs_both_batch_forms_and_a_revoked_ones_request_is_refused_in_the_log() {
     let node = Node::start("batch-session-key", true).await;
     let (account, session) = (key(1), key(7));
     node.onboard(&account).await;
@@ -135,8 +137,10 @@ async fn a_session_key_signs_both_batch_forms_and_a_revoked_one_is_refused_at_th
     assert_eq!(node.get(&format!("/v1/accounts/{session_id}/nonce")).await["next_nonce"], 3);
 
     assert_eq!(delete(&node, "/v1/session-keys", revocation(&account, &session, 2)).await.0, StatusCode::OK);
-    let (status, body) = node.post("/v1/orders/cancel-all", cancel_all(&account, &session, 3)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("session key revoked")));
+    // The revoked key's request reaches the log, and the engine rejects it, using the key's nonce.
+    let (status, events) = node.post("/v1/orders/cancel-all", cancel_all(&account, &session, 3)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("session_key_revoked")), "{events}");
+    assert_eq!(node.get(&format!("/v1/accounts/{session_id}/nonce")).await["next_nonce"], 4);
 }
 
 #[tokio::test]

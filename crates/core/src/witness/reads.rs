@@ -12,8 +12,9 @@ use crate::merkle::{
     account_key, award_key, corporate_action_key, corporate_holding_key, corporate_reference_key, credited_ref_key,
     custody_index_key, deposit_key, deposit_transaction_key, distribution_key, eligibility_key, emission_ledger_key,
     entitlement_key, held_deposit_key, held_record_key, legacy_deposit_key, note_holding_key, note_redemption_key,
-    pending_deposit_key, period_result_key, request_nonce_key, reversed_deposits_key, session_key_key, staked_key,
-    staking_reference_key, sub_account_key, toxicity_score_key, volume_key, withdrawal_queue_key,
+    pending_deposit_key, period_result_key, request_bucket_key, request_nonce_key, reversed_deposits_key,
+    session_key_key, staked_key, staking_reference_key, sub_account_key, toxicity_score_key, volume_key,
+    withdrawal_queue_key,
 };
 use crate::types::AccountId;
 use crate::witness::WitnessError;
@@ -200,6 +201,7 @@ pub(crate) fn leaf_key(collection: &str, key: &str) -> Option<B256> {
     Some(match collection {
         "accounts" => account_key(account()?),
         "request_nonces" => request_nonce_key(account()?),
+        "request_buckets" => request_bucket_key(account()?),
         "period_results" => period_result_key(account()?),
         "entitlements" => entitlement_key(account()?),
         "emission_ledgers" => emission_ledger_key(account()?),

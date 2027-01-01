@@ -143,6 +143,7 @@ const TABLE: &[((&str, &str), &[Bound])] = &[
     (("Engine", "entitlements"), &[Leaves { key: KEY_ACCOUNT }]),
     (("Engine", "period_results"), &[Leaves { key: KEY_ACCOUNT }]),
     (("Engine", "request_nonces"), &[Leaves { key: KEY_ACCOUNT }]),
+    (("Engine", "request_buckets"), &[Leaves { key: KEY_ACCOUNT }]),
     (("Engine", "reversed_deposits"), &[Leaves { key: KEY_ACCOUNT }]),
     (("Engine", "session_keys"), &[Leaves { key: KEY_ACCOUNT }]),
     (("Engine", "staked"), &[Leaves { key: KEY_ACCOUNT }]),

@@ -21,7 +21,7 @@ use engine_core::sub_accounts::{
 };
 use engine_core::types::{AccountId, Side};
 
-use super::{covered, guaranteed};
+use super::{covered, guaranteed, refusals};
 
 /// One event of each kind and an order rejection for each reason; a new variant needs a sample here.
 pub fn every_event() -> Vec<Event> {
@@ -82,7 +82,8 @@ pub fn every_event() -> Vec<Event> {
         Reject::OcoUnsupported,
         Reject::BinaryUnavailable { reason: "the strike is past its cut-off".into() },
     ];
-    let reasons: Vec<Reject> = reasons.into_iter().chain(guaranteed::rejects(amount)).collect();
+    let reasons: Vec<Reject> =
+        reasons.into_iter().chain(guaranteed::rejects(amount)).chain(refusals::rejects()).collect();
     for reason in &reasons {
         match reason {
             Reject::Access { .. }
@@ -126,6 +127,9 @@ pub fn every_event() -> Vec<Event> {
             | Reject::LevelsUnsupported
             | Reject::KnockOutUnavailable { .. }
             | Reject::BinaryUnavailable { .. }
+            | Reject::RateLimited { .. }
+            | Reject::SetupBudget
+            | Reject::NotDeclared
             | Reject::SubAccountsUnavailable
             | Reject::SubAccountRefused
             | Reject::NotCredited
@@ -437,6 +441,8 @@ pub fn every_event() -> Vec<Event> {
             reason: LevelsRemoved::StopLoss,
         },
         guaranteed::filled(account, market, amount),
+        refusals::refused(account, Some(Reject::InvalidNonce { expected: 2 })),
+        refusals::refused(account, None),
         Event::WriteOffRepaid { account, amount },
         Event::SubAccountOpened(SubAccountOpened { account, sub_account: AccountId([2; 20]), index: 0 }),
         Event::SubAccountRejected(SubAccountRejected {

@@ -222,6 +222,7 @@ impl Engine {
             return Err(Reject::InvalidSignature);
         }
         self.refuse_operator_signer(request.account)?;
+        self.spend_request(request.account, request.account, &request.auth);
         self.use_nonce(request.account, &request.auth)?;
         self.check_access(Some(request.account), None, hash, Some(evidence), false, false).map_err(access_error)?;
         if self.eligibility.contains_key(&request.account) {
@@ -291,6 +292,7 @@ impl Engine {
                     SourceFailure::MissingPeer => AccessReject::PeerUnknown,
                     SourceFailure::Unavailable => AccessReject::SourceUnavailable,
                     SourceFailure::InvalidResponse => AccessReject::SourceInvalid,
+                    SourceFailure::Capacity => AccessReject::ScreeningCapacity,
                 });
             }
         };

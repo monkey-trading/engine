@@ -13,6 +13,11 @@ use super::{NOW, VAULT};
 
 /// A signed market buy of 0.01 in market 1 by `key`'s account at `nonce`.
 pub(super) fn order(key: &SigningKey, nonce: u64) -> Value {
+    order_expiring(key, nonce, NOW + 60_000)
+}
+
+/// Builds `order`'s request, signed with an expiry of `expires_at`.
+pub(super) fn order_expiring(key: &SigningKey, nonce: u64, expires_at: i64) -> Value {
     let account = eip712::address(key.verifying_key());
     let mut request = OrderRequest {
         account,
@@ -28,8 +33,8 @@ pub(super) fn order(key: &SigningKey, nonce: u64) -> Value {
         trail_bps: None,
         guaranteed_stop: false,
     };
-    let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, NOW + 60_000);
-    request.auth = Some(RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(key, &hash), pq: None });
+    let hash = eip712::order_hash(&eip712::domain(31_337, VAULT), &request, nonce, expires_at);
+    request.auth = Some(RequestAuth { nonce, expires_at, signature: eip712::sign(key, &hash), pq: None });
     json!(request)
 }
 

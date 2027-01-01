@@ -270,12 +270,14 @@ pub(super) fn gate_withdrawal(cmd: &mut Command, gate_admits: Option<bool>) -> b
 fn source_result(reason: AccessReject) -> Option<SourceHealth> {
     match reason {
         reason if reason.is_source_failure() => Some(SourceHealth::Failed(reason)),
-        // A payer-less deposit is held before any evidence is read.
+        // A payer-less deposit is held before any evidence is read. A request that found no screening slot asked no
+        // source, so it says nothing of the source's health.
         AccessReject::DepositHeld
         | AccessReject::DepositPending
         | AccessReject::PayerMissing
         | AccessReject::ProtocolInactive
-        | AccessReject::AlreadyAttested => None,
+        | AccessReject::AlreadyAttested
+        | AccessReject::ScreeningCapacity => None,
         _ => Some(SourceHealth::Verified),
     }
 }

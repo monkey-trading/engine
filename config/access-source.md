@@ -459,9 +459,11 @@ each refresh. A request with a fresh decision takes none.
 
 One account's calls hold at most `access.max_in_flight_per_account` of the slots, including those of
 its session keys and its refreshes. One client's calls hold at most
-`access.max_in_flight_per_client`, and IPv6 addresses that share a /64 prefix count as one client. A
-request past its share gets 429 with `Retry-After`. A copy of a signed request that is still being
-screened gets 409 `the same request is already being screened`, and takes no slot.
+`access.max_in_flight_per_client`, and IPv6 addresses that share a /64 prefix count as one client.
+
+A request past its share reaches the log with a failed screening, which the engine rejects. A copy of
+a signed request that is still being screened gets 409 `the same request is already being screened`,
+and takes no slot.
 
 `access.reserved_in_flight` of the slots are kept for requests that can reduce risk. These requests
 qualify:
@@ -477,17 +479,17 @@ one of the reserved slots at a time. Every other request takes only the slots ou
 and so does every refresh. A reduce-only order from an account with no position in its market is
 one of those other requests.
 
-When no slot that a request may take is free, the request gets 503 `screening is at capacity` with
-`Retry-After`, and uses no nonce. While requests are turned away for this reason,
-`api_screening_slots_full` is a Warning raised at most once a minute.
+When no slot that a request may take is free, the request reaches the log with a failed screening.
+The engine rejects it with the access reason `screening_capacity`, and the rejection uses its nonce.
+While requests find no slot, `api_screening_slots_full` is a Warning raised at most once a minute.
 
 Declarations hold at most half the slots, rounded up. The reserve must be below half the slots,
 rounded down. However many declarations arrive, orders therefore keep a slot, and
 `access.max_in_flight` must be at least 2 for that to hold.
 
-A declaration that would take declarations past half the slots gets 503
-`declaration screening is at capacity` with `Retry-After`, and uses no nonce. While declarations are
-turned away for this reason, `api_declaration_slots_full` is a Warning raised at most once a minute.
+A declaration that would take declarations past half the slots reaches the log with a failed
+screening in the same way. While declarations find no slot, `api_declaration_slots_full` is a
+Warning raised at most once a minute.
 
 A production build rejects these settings:
 
@@ -509,14 +511,18 @@ below one request a second.
 Loading the configuration rejects a share whose rate or burst is not below the shared budget's.
 Fresh signing keys cannot multiply the budget, and no one client can take all of it.
 
-These requests are rejected before they take a token:
+These requests are rejected before they take a token, each as a short refusal record:
 
-- a second declaration;
 - a key request before the declaration;
-- a request with a stale nonce or a bad expiry.
+- a request with a nonce ahead of the next.
 
-A declaration answered 503 for want of a screening slot has already spent its tokens. These budgets
-are the only limit on what a wallet can add for free:
+A request on a nonce that has been used is rejected with nothing logged, since the log's own nonces
+prove the refusal.
+
+A second declaration, or one with an expiry that has passed or is too far ahead, takes its tokens.
+It reaches the log, and the engine rejects it, using its nonce. So does a declaration that finds no
+screening slot. These budgets, and the refusal allowance of accounts that have never been credited,
+are the only limits on what a wallet can add for free:
 
 - Each admitted request adds one log command and one history index row. A declaration also makes at
   most two calls to the source. They are the call that it waits for, and the refresh of its decision
@@ -530,6 +536,8 @@ are the only limit on what a wallet can add for free:
   registers once. Declarations alone make at most twice as many calls to the source as there are
   commands.
 - One client adds at most `per_client.per_minute` x 1,440 commands a day, plus its burst.
+- Short refusal records from accounts that have never been credited add at most 1 a second, with a
+  burst of 60. That is at most 86,460 records a day, which add no state entries.
 
 When it loads the configuration, a production build rejects a budget whose rate or burst is above
 its production ceiling. It therefore rejects the development configurations' budgets. Rates are
@@ -550,9 +558,14 @@ declaration. One client adds at most 17,286 commands a day.
 
 Five clients using their whole share use tokens as fast as the shared budget refills, and 20 clients
 using their whole burst use up the shared burst. New wallets can then be rejected for as long as
-those clients keep going. Anyone rejected sees 429
-`too many new wallets are being set up; try again later` with `Retry-After`. The request used no
-nonce, so it stays valid to send again until its expiry.
+those clients keep going. A request over its client's share is rejected with 429
+`too many new wallets are being set up; try again later` and `Retry-After`, and nothing is logged.
+
+A request over the shared budget is logged as a short refusal record, which uses no nonce. The
+engine stores a setup budget of its own at the production values. While that budget is empty, the
+engine rejects the record with the reason `setup_budget`, and the request gets the same 429. While
+the engine's budget still contains a token, the record has no reason, and the request gets 409.
+Either way, the request stays valid to send again until its expiry.
 
 A wallet with a pending deposit has paid at least the vault's 10 USDC minimum for it. Its
 declaration therefore takes nothing from the client's share or the shared budget. The declaration

@@ -276,11 +276,13 @@ impl Engine {
         let signer = eip712::recover(&hash(auth), &auth.signature).ok_or(Reject::InvalidSignature)?;
         self.refuse_operator_signer(signer)?;
         if signer == account {
+            self.spend_request(account, account, auth);
             return self.use_nonce(account, auth);
         }
         // From `V94` an owner signs for its sub-account in every scope, on the sub-account's own sequence, so
         // no request it signs for one of its accounts passes for another.
         if self.sub_accounts.get(&account).is_some_and(|sub| sub.owner == signer) {
+            self.spend_request(account, account, auth);
             return self.use_nonce(account, auth);
         }
         if scope == RequestScope::Keys || self.protocol_version < ProtocolVersion::V41 {
@@ -300,13 +302,18 @@ impl Engine {
                 && self.operator.is_none_or(|operator| operator.address != signer)
                 && self.request_nonces.contains_key(&signer)
             {
+                // In protocol version `V126` and later, the refusal first spends a token of the account's
+                // session-key bucket, in the same way that a live key's request does.
+                self.spend_request(account, signer, auth);
                 self.use_nonce(signer, auth)?;
             }
             return Err(Reject::InvalidSignature);
         };
         // The key is registered, so the request spends its nonce even when the key's state or the
         // request's scope then refuses it: a captured request cannot replay across a revocation
-        // and re-registration, exactly as an account-signed request behaves.
+        // and re-registration, exactly as an account-signed request behaves. In protocol version `V126` and
+        // later, it first spends a token of the account's session-key bucket (`request_limits`).
+        self.spend_request(account, signer, auth);
         self.use_nonce(signer, auth)?;
         if key.revoked {
             return Err(Reject::SessionKeyRevoked);

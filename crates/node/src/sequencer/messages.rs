@@ -8,6 +8,7 @@ use engine_core::command::Command;
 use engine_core::eip712::B256;
 use engine_core::event::Event;
 use engine_core::merkle::{AccountProof, DistributionProof, EntitlementProof, ExitProof};
+use engine_core::request_limits::RefusedRequest;
 use engine_core::types::AccountId;
 use engine_core::{Engine, Fixed};
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,20 @@ impl HandoverRefused {
     }
 }
 
+/// What the sequencer answers a compact refusal (`Request::Refuse`).
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    /// The sequencer logged the record, which produced these events.
+    Logged(Vec<Event>),
+    /// The record was past the refusal allowance at its timestamp, so the sequencer logged nothing.
+    Past {
+        /// The milliseconds until a record for the account fits the allowance.
+        wait_ms: u64,
+        /// Whether the part of the allowance that accounts share turned the record away.
+        shared: bool,
+    },
+}
+
 /// Where a venue's quote came from: its connection's feed and venue, and the symbol the connection quotes it under,
 /// which the market's current listing must name the venue under at the quote's stamp (`alerts::sources`).
 #[derive(Clone, Debug)]
@@ -58,6 +73,11 @@ pub enum Request {
     Submit {
         cmd: Command,
         reply: Option<oneshot::Sender<Vec<Event>>>,
+    },
+    /// A compact refusal of a signed request. The answer goes out once the batch that decides it is synced.
+    Refuse {
+        record: RefusedRequest,
+        reply: oneshot::Sender<Refused>,
     },
     /// A venue's quote, sequenced only while the monotonic clock has not passed `not_after`, by when
     /// its connection's pings stop bounding its age. `received` is when its venue task read it, which

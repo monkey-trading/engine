@@ -334,6 +334,7 @@ impl Metrics {
             "sub_account_rejected",
             "transfer_rejected",
             "notes_rejected",
+            "request_refused",
         ];
         let rejections = typed
             .iter()
@@ -344,6 +345,7 @@ impl Metrics {
                 ("admin_rejected", "other"),
                 ("corporate_action_failed", "other"),
                 ("mirrored_input_refused", "other"),
+                ("request_refused", "none"),
             ]);
         rejections.for_each(|(event, reason)| {
             let _ = metrics.rejections.get_or_create(&RejectionLabels { event, reason });
@@ -439,6 +441,9 @@ impl Metrics {
             }
             Event::NotesRejected { reason, .. } => {
                 rejection("notes_rejected", reject_kind(reason));
+            }
+            Event::RequestRefused { reason, .. } => {
+                rejection("request_refused", reason.as_ref().map_or("none", reject_kind));
             }
             _ => {}
         }
