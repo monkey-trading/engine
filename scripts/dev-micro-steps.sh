@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # This script runs the micro-steps dev scenario. The scenario runs on a dev node with deterministic time and
-# isolated temporary state. It checks that:
+# isolated temporary state. It runs these steps, and checks their results:
 #   1. 2,000 accounts are funded, MONKEY emissions start, and each account loses on a BTC round trip.
 #   2. The period closes at its end, and allocates its budget to each account.
 #   3. A multi-order whose ETH-USD leg slips is rejected. A quote that names a 200 KiB source is rejected at its cap.

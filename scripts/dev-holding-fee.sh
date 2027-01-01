@@ -11,8 +11,9 @@
 #   4. A close-out of a winning position pays the fee at that position's hold.
 #   5. A cut of the profit fee below its launch value is rejected, and a raise after a notice applies from the
 #      notice's time.
-#   6. In protocol version `V57` and later, a notice extends the curve to 30 minutes. An add to a position held for a
-#      day after that notice then closes at the launch curve's 15-minute clamp.
+#   6. A notice extends the curve to 30 minutes. In protocol version `V57` and later, an add to a position held for a
+#      day after that notice counts the position's age as at most the launch curve's last hold, 15 minutes. The
+#      position therefore closes at the launch curve's 15-minute clamp.
 #   7. The public log replays to the same state, and a restart recovers that state.
 #
 # The script runs one Rust test and fails when that test does not run.

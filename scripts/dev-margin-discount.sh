@@ -5,8 +5,8 @@
 #
 # A fresh wallet holding $10,000 opens a $198k BTC-USD short. At tier 0 the short needs the market's own margin band
 # of 1%. The scenario checks that:
-#   1. At tier 1 the same short needs 0.9%. At tier 2 it needs 0.8%, and at tier 3 it needs 0.7%. An order is
-#      rejected at the discounted rate of the position that the order would make.
+#   1. At tier 1 the same short needs 0.9% of the position. At tier 2 it needs 0.8%, and at tier 3 it needs 0.7%. An
+#      order is rejected when the account's equity is below that rate of the position that the order would make.
 #   2. The account read gives the leverage of each tier.
 #   3. When BTC rises, the short is closed out where its equity falls below half of the market's 1%. The threshold is
 #      not half of the discounted 0.7%.

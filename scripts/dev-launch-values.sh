@@ -9,7 +9,7 @@
 #
 # The second part runs on a second Anvil chain. The rotation contracts deploy beside the vault and the registry from
 # the same file. They are the log heads, the seed receiver, the operator schedule at the launch heartbeat rule, the
-# parameter vote and the fault proof. The timelock sets the schedule in the registry. It also records the vote and
+# parameter vote and the fault proof. The timelock names the schedule in the registry. It also records the vote and
 # the fault proof in the schedule's governance record. The node reads the heartbeat rule through its custody quorum
 # and accepts it. The node's custody watcher checks these contracts:
 #   - the registry's schedule;

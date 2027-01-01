@@ -253,8 +253,7 @@ step "The alert audit tolerates a quick-clearing provider warning and fails a pe
 python3 -I "$root/scripts/dev-alert-audit.py" selftest
 
 # Writes the script for leg 3's truncation, which is a sound cut that a host could pass off as its own recovery.
-# The script takes the log directory as `$1` and the posted head's seq as `$2`. It prints the seq at which the cut log
-# now ends.
+# The script takes the log directory as `$1` and the posted head's seq as `$2`. It prints the seq at which the cut log ends.
 cat > "$work/cut_log.py" <<'PY_CUT'
 import json
 import sys
@@ -280,8 +279,8 @@ remaining = listed[-1]["last_seq"] if listed else 0
 print(remaining)
 PY_CUT
 
-# Writes the script that builds the `engine.log-head.v1` digest, which `abi.encodePacked` builds. The bytes are the
-# same as the bytes that the node and `LogHeads.sol` build. The script's arguments are:
+# Writes the script that builds the `engine.log-head.v1` digest as the packed bytes that `abi.encodePacked` gives.
+# The bytes are the same as the bytes that the node and `LogHeads.sol` build. The script's arguments are:
 # `$1` the chain id, `$2` the vault, `$3` the epoch, `$4` the seq, `$5` the link (the cumulative command-prefix
 # digest), `$6` the parent seq and `$7` the parent link.
 cat > "$work/log_head_digest.py" <<'PY_DIGEST'

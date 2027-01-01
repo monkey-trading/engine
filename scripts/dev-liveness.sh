@@ -21,7 +21,7 @@
 #   6. A reorganisation that removes the promotion reads as unsettled until a block passes it, and then as gone.
 #
 # Test 2 runs the promotion on real nodes. A, B and C run the node binary's own start as child processes, on a chain
-# that runs on true time. The turn in effect is drawn for A. The test checks that:
+# that runs on true time. The turn in effect is drawn for A. The test runs these steps:
 #   1. A holds the turn, and posts heads at the seqs that B and C confirm. A takes a deposit, fills an order and
 #      authorizes a withdrawal. A is then killed.
 #   2. The callers promote the next member. Its node starts from its copy under its standby key, and fills an order
