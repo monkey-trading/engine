@@ -28,6 +28,11 @@ impl Held for Follower {
         self.replica().root_at(seq).map_or(Shown::Coming, Shown::Is)
     }
 
+    /// Whether a rebuilt link may stand at `seq`, as the replica's cap places one (`LiveReplay::may_hold_link`).
+    fn may_hold_link(&self, seq: u64) -> bool {
+        self.replica().may_hold_link(seq)
+    }
+
     /// The cumulative command prefix the replica retains after `seq`; its link kept when the seq is not
     /// reached.
     fn link_at(&mut self, seq: u64) -> Shown {

@@ -37,11 +37,11 @@ pub(crate) fn before_served(error: &anyhow::Error) -> bool {
 }
 
 /// Hands `take`, segment by segment, the entries the completed segments listed past `head`, the copy's last entry,
-/// hold after it, as JSON lines with the offset they follow, from the first of `origins` whose manifest lists one, so
-/// a mirror that stopped at or before the copy's head gives way to the next; each segment is fetched from the bucket
-/// `origins` names, when it names one, or that origin and then the others in turn, and checked against its listing as a cold start's backfill
-/// fetches it; `take` checks and appends them and gives
-/// the copy's new head. The copy's head once every listed segment is taken.
+/// hold after it, as JSON lines with the offset they follow, from the first of `origins` whose manifest lists one, so a
+/// mirror that stopped at or before the copy's head gives way to the next; each segment is fetched from the bucket
+/// `origins` names, when it names one, or that origin and then the others in turn, and checked against its listing as a
+/// cold start's backfill fetches it; `take` checks and appends them and gives the copy's new head. The copy's head once
+/// every listed segment is taken.
 /// Error cases:
 /// - no origin's manifest can be fetched, a listing is not canonical, a segment differs from its listing, or a line
 ///   does not parse
@@ -138,14 +138,15 @@ pub(super) fn take_into(
     Ok(copied.head())
 }
 
-/// Whether `entry`, if a checkpoint or a withdrawal, is signed by one of `signers` in `domain`; a command's seal is
-/// the chain's to check.
+/// Whether `entry`, if a checkpoint, a rebuilt link or a withdrawal, is signed by one of `signers` in `domain`; a
+/// command's seal is the chain's to check.
 /// Error cases:
 /// - a checkpoint's signature does not verify or is by a key `signers` does not hold, or a withdrawal's by none of them
 fn signed_by(entry: &LogEntry, domain: CheckpointDomain, signers: &BTreeSet<AccountId>) -> anyhow::Result<()> {
     match entry {
         LogEntry::Command(_) => Ok(()),
-        LogEntry::Checkpoint(checkpoint) => {
+        LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) => {
             crate::checkpoints::signature::verify_domain(checkpoint, domain)?;
             let signer: AccountId = checkpoint.signer.parse().context("the checkpoint's signer")?;
             anyhow::ensure!(

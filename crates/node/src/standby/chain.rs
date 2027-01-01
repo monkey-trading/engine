@@ -127,7 +127,9 @@ impl Chain {
                 }
                 checkpoint_link(checkpoint)?
             }
-            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => self.link,
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {
+                self.link
+            }
         };
         self.extend(offset, entry, link);
         Ok(())
@@ -307,6 +309,18 @@ impl Chain {
                 self.signers.insert(signer);
                 Ok(Step::Extends(link))
             }
+            // A rebuilt link is a checkpoint at an earlier seq, whose signature admits its signer as a checkpoint's does,
+            // and chains nothing. The replica holds its ML-DSA half to the key the log adopted for its signer.
+            LogEntry::Link(link) => {
+                if link.work.checkpoint.seq > offset.seq {
+                    return Err(not_next(format!("it is a link for seq {}", link.work.checkpoint.seq)));
+                }
+                link.verify(None).map_err(|why| not_next(format!("{why:#}")))?;
+                let signer = admit_checkpoint(&link.work.checkpoint, &self.domain)
+                    .map_err(|why| not_next(format!("{why:#}")))?;
+                self.signers.insert(signer);
+                Ok(Step::Extends(self.link))
+            }
             // A seal, MAC or signer key chains nothing: the replica checks a seal under the followed signer's key.
             LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {
                 Ok(Step::Extends(self.link))
@@ -368,7 +382,8 @@ pub(crate) fn spelt(entry: &LogEntry) -> LogEntry {
                 command.seal = Some(seal);
             }
         }
-        LogEntry::Checkpoint(checkpoint) => {
+        LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) => {
             checkpoint.signature = respelt(&checkpoint.signature);
             checkpoint.signer = respelt(&checkpoint.signer);
             checkpoint.domain = None;

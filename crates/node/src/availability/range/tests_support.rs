@@ -55,6 +55,26 @@ impl Log {
         self.entries.clone()
     }
 
+    /// Appends a rebuilt link at `seq` over the checkpoint at `parent`, after the commands so far, as the gate logs one.
+    pub(crate) fn link(&mut self, seq: u64, parent: Option<u64>) {
+        let (_, parent, v3) = self.target(seq, parent);
+        let checkpoint = Checkpoint {
+            parent: Some(parent),
+            seq,
+            root: format!("0x{}", hex::encode([seq as u8; 32])),
+            signature: "0x".into(),
+            pq_signature: None,
+            signer: "0x".into(),
+            domain: Some(domain()),
+            deferred_withdrawals: true,
+            v3: Some(v3),
+        };
+        let work = crate::checkpoints::Work::capture(checkpoint, Default::default(), &engine_core::Engine::new());
+        let link = crate::log::LinkEntry::sign(work, &EnclaveKey::test_key()).unwrap();
+        let last = self.entries.last().map(|(offset, _)| offset.next()).expect("a command before the link");
+        self.entries.push((last, LogEntry::Link(link)));
+    }
+
     /// The checkpoint at `seq` over `parent`, its v3 fields as the sequencer signs them: its points computed by a walk
     /// of the log as the sequencer counts it.
     pub(crate) fn target(&self, seq: u64, parent: Option<u64>) -> (u64, CheckpointParent, CheckpointV3) {
@@ -145,7 +165,7 @@ impl OwnLog {
         log.checkpoint(2499, Some(1199));
         log.commands(2500..2510, 0);
         let manifest = log.write(&dir);
-        let interval = interval(&dir, &manifest, 2499).unwrap().unwrap();
+        let interval = interval(&dir, &manifest, 2499, None).unwrap().unwrap();
         Self { dir, manifest, interval }
     }
 

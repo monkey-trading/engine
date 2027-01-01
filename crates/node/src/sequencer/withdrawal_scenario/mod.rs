@@ -10,6 +10,7 @@ mod exit_wallet;
 mod flows;
 mod guardian;
 mod handover;
+mod interval_links;
 mod keys;
 pub(crate) mod node;
 mod ports;
@@ -98,6 +99,40 @@ pub(crate) fn before_approval_log(sequenced: &Sequenced, events: &[Event]) -> an
     }
 }
 
+/// Whether the scenario has armed this child to stop at its next checkpoint that closes an interval
+/// (`hold_before_interval_checkpoint`).
+pub(crate) fn interval_armed() -> bool {
+    scenario_file("interval.arm")
+}
+
+/// Whether the scenario has this child withhold every checkpoint for now, as a restart's wait for its first
+/// reconciliation does, however soon that reconciliation comes.
+pub(crate) fn checkpoints_withheld() -> bool {
+    scenario_file("interval.withhold")
+}
+
+/// Whether the file `name` sits beside this scenario child's config.
+fn scenario_file(name: &str) -> bool {
+    let config = std::env::var_os(CHILD_CONFIG).map(PathBuf::from);
+    config.and_then(|config| Some(config.parent()?.join(name))).is_some_and(|file| file.exists())
+}
+
+/// Blocks the armed child at its checkpoint that closes an interval at `seq`, once its log holds the command durably
+/// and before the checkpoint entry, as a crash between the two leaves the log.
+/// Error cases:
+/// - the reached marker cannot be written or synced
+pub(crate) fn hold_before_interval_checkpoint(seq: u64) -> anyhow::Result<()> {
+    let config = PathBuf::from(std::env::var_os(CHILD_CONFIG).context("a scenario child")?);
+    let dir = config.parent().context("scenario config parent")?;
+    let mut reached = OpenOptions::new().write(true).create_new(true).open(dir.join("interval.reached"))?;
+    reached.write_all(seq.to_string().as_bytes())?;
+    reached.sync_all()?;
+    // The parent must SIGKILL this actual node process; the checkpoint has not entered its log.
+    loop {
+        std::thread::park_timeout(Duration::from_secs(1));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "local Anvil end-to-end; scripts/dev-withdrawals.sh runs the parent only"]
 async fn dev_scenario_signed_withdrawals_and_fifo() -> anyhow::Result<()> {
@@ -106,6 +141,7 @@ async fn dev_scenario_signed_withdrawals_and_fifo() -> anyhow::Result<()> {
         flows::shortfall_and_fifo().await?;
         window::window_and_cap().await?;
         supersession::a_refused_checkpoint_is_superseded().await?;
+        interval_links::a_missing_link_is_rebuilt().await?;
         guardian::pause_and_retirement().await
     })
     .await

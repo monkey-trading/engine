@@ -54,6 +54,16 @@ fn a_fallback_chain_from_before_the_anchor_is_not_resumed() {
     assert_eq!((resumed.tip, seqs(&resumed.work)), (parent(A + CAP), vec![A + CAP]));
 }
 
+/// A checkpoint past the cap from the anchor, which a release before the rebuilt links signed and the store refuses
+/// for good, drops none of the links rebuilt over the anchor, nor the checkpoint over the last of them.
+#[test]
+fn a_checkpoint_past_the_cap_drops_no_rebuilt_link() {
+    let log = [work(A + CAP, A), work(A + CAP + 2, A), work(A + 2 * CAP, A + CAP), work(A + 2 * CAP + 1, A + 2 * CAP)];
+    let resumed = resume(parent(A), &log, &[], Some(CAP)).unwrap();
+    assert_eq!(resumed.tip, parent(A + 2 * CAP + 1));
+    assert_eq!(seqs(&resumed.work), [A + CAP, A + 2 * CAP, A + 2 * CAP + 1], "the links and the checkpoint over them");
+}
+
 /// Main links that each cover exactly the cap move `secure` along: no fallback chain is due beside them.
 #[test]
 fn full_main_links_move_secure_along() {

@@ -26,6 +26,10 @@ impl Replay {
     /// accepted, as a promotion leaves one past the checkpoint it fixed, can never be posted, so it
     /// anchors, extends and authenticates nothing, and only the seal chain runs through it. Returns
     /// whether it is that.
+    ///
+    /// A superseded key's copy of the checkpoint the vault took from another key at the same seq and root is passed
+    /// over the same way (`replaced`). A promoted key that signed the checkpoint again leaves the outgoing key's copy in
+    /// its log. Unlike a checkpoint the vault never accepted, such a copy may end the log.
     /// Error cases:
     /// - it differs from the checkpoint the vault accepted at its seq, or no history covers its signer
     pub(super) fn superseded_checkpoint(
@@ -35,6 +39,11 @@ impl Replay {
         domain: CheckpointDomain,
     ) -> anyhow::Result<bool> {
         match self.authorities.get(&cp.seq) {
+            Some(authority) if self.replaced(authority, cp, signer) => {
+                self.origin.checkpoint(cp, domain, false)?;
+                self.checkpoints += 1;
+                Ok(true)
+            }
             Some(authority) => authority.verify(cp).map(|()| false),
             None if self.superseded(signer) => {
                 self.origin.checkpoint(cp, domain, false)?;
@@ -46,9 +55,23 @@ impl Replay {
         }
     }
 
+    /// Returns whether `cp`, which `signer` signed, is a superseded key's copy of `accepted`. `accepted` is the
+    /// checkpoint the vault took at the seq from another key, and `cp` has the same root. The vault has moved past
+    /// `signer` (`superseded`). Such a copy stays in a promoted key's log when the promoted key rebuilt a link that the
+    /// outgoing key logged and never posted. A checkpoint at the seq with another root conflicts with the vault's
+    /// record, whoever signed it, so it is no such copy.
+    pub(super) fn replaced(
+        &self,
+        accepted: &crate::checkpoints::AcceptedCheckpoint,
+        cp: &Checkpoint,
+        signer: AccountId,
+    ) -> bool {
+        accepted.seq == cp.seq && accepted.root == cp.root && accepted.signer != signer && self.superseded(signer)
+    }
+
     /// Whether the vault's history names `signer` in an epoch before the trusted signer's: a key the
     /// vault moved past, whose checkpoints it no longer takes.
-    fn superseded(&self, signer: AccountId) -> bool {
+    pub(super) fn superseded(&self, signer: AccountId) -> bool {
         let last_epoch =
             |key: AccountId| self.signer_epochs.iter().filter(|(_, named)| **named == key).map(|(e, _)| *e).max();
         match (last_epoch(signer), self.trusted_signer.and_then(last_epoch)) {

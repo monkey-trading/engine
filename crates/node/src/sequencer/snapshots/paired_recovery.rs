@@ -166,7 +166,9 @@ impl AnchorChain {
     /// Error cases:
     /// - a signed checkpoint up to the anchor extends no link of the chain (`SignedChain::take`)
     fn take(&mut self, entry: &LogEntry) -> Result<()> {
-        if let LogEntry::Checkpoint(checkpoint) = entry
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the log holds after the commands since it.
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = entry
             && checkpoint.parent.is_some()
             && checkpoint.seq <= self.anchor.seq
         {
