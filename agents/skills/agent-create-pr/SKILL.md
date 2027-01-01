@@ -60,7 +60,7 @@ marked ready, may not.
     once those Mediums are fixed and re-checked.
   - A round from 3 on accepts Mediums but no Critical or High. Its writing Mediums are fixed and
     re-checked, and its other Mediums are filed as `bug` issues.
-  - In a PR that rewrites existing comments and changes no code, a round after the third full round accepts no
+  - The PR rewrites existing comments, changes no code, and has had three full rounds. A later round accepts no
     Critical finding and no High other than Highs whose claims are deleted. Its deletions and writing Mediums are
     fixed and re-checked, and its other Mediums are filed as `bug` issues.
 
