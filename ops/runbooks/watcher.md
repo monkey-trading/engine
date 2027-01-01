@@ -1459,28 +1459,48 @@ The message names the missing range, and `kind` says whether a checkpoint or a h
 the operator does not serve the commands, or serves them too slowly, or the watcher receives them
 too slowly.
 
-1. Ask the operator's archive for the range:
+1. Find the alert's lines in the watcher's log. The watcher logs one at every poll while the alert
+   is open. For a copy that has stopped, each line reads
+   `the copy cannot get commands <from> to <to>`. For a slow copy, each line reads
+   `the copy is receiving commands <from> to <to>`. The number `<from>` is the copy's next command.
+   Set `FROM` to it.
+2. Ask the operator's archive for the range:
 
    ```shell
    curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
    ```
 
-2. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
-   the watcher's follow is failing. Look for `watch_follow_failed`.
-3. If the message says that the copy receives the commands too slowly, time a download of the
-   archive's segment that holds the range's first command:
+   The archive lists completed segments only, so a range near the operator's newest command may not
+   be listed yet.
+3. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
+   the watcher is failing to follow the operator's stream. Look for `watch_follow_failed`.
+4. If the copy is slow, first check the load on the watcher's host, its CPU included. A replay that
+   falls behind, as after a restart, also slows the copy. Then time a download of the listed segment
+   that holds `$FROM`:
 
    ```shell
-   f=$(curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson from $FROM 'select(.last_seq >= $from) | .file' | head -n 1)
-   curl -sL -o /dev/null -w '%{time_total} s\n' $OPERATOR/v1/archive/$f
+   f=$(curl -sf $OPERATOR/v1/archive/manifest.jsonl \
+     | jq -r --argjson from $FROM 'select(.last_seq >= $from) | .file' | head -n 1)
+   [ -n "$f" ] && curl -sfL -o /dev/null \
+     -w '%{http_code} %{size_download} bytes %{time_total} s\n' $OPERATOR/v1/archive/$f
    ```
 
-   The output is the download's time in seconds. A download of a few seconds shows that the operator
-   serves its archive quickly while its stream gives the copy commands slowly. Treat that as an
-   operator that does not serve the range, as step 4 says. A slow download shows that the watcher's
-   network or host is slow. Check the load on the watcher's host. A challenge from a slow watcher
-   costs the operator the gas to publish the range, and costs the challenger its bond.
-4. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
+   The output gives the answer's status, its size in bytes and the download's time in seconds, such
+   as `200 300000 bytes 0.9 s`. No output means that no listed segment holds the range. A status
+   other than `200` means that the download failed. Treat either as an operator that does not serve
+   the range, as step 5 says.
+
+   The time alone does not show which side is slow. Run the same commands from another host, and
+   compare the times:
+
+   - Fast from both hosts: the operator serves its archive quickly, but its stream slowly. Treat
+     that as step 5 says.
+   - Fast from the other host only: the watcher's host or network is slow.
+   - Slow from both hosts: the operator serves its archive slowly too. Treat that as step 5 says.
+
+   A challenge from a slow watcher costs the operator the gas to publish the range, and costs the
+   challenger its bond.
+5. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
    can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
    The operator must then publish it on chain, or the checkpoint is struck.
 
