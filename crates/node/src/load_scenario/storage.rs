@@ -12,15 +12,16 @@
 //! one that ended after it had taken them counts in the next, and one that ended in between counts in
 //! neither, since the orders and frames it held may land on either side.
 //!
-//! A window is excused only by holds of the log that ran through stalls the probe saw, or for its order median and
-//! tails by a slow pace (below), never by the node's figures alone. A stall is a block of at least `STALLED` over
+//! A window is excused by holds of the log that ran through stalls the probe saw, or for its order median and
+//! tails by a slow pace (below), or for its tails by the longest hold of any sync of the log where the node wrote no
+//! more than a passing run (below), never by the node's figures alone. A stall is a block of at least `STALLED` over
 //! which the disks under the probe's file completed no flush, which may destage writes the node made earlier,
 //! and less than half the I/O and bytes a second they completed over the window, reads and discards included,
 //! so they stalled rather than worked through a load, the node's included. The log's own syncs, timed on its
 //! sync thread (`syncs`), give how long such a stall held the window's orders and frames: one write of the probe is
 //! one I/O, while a sync of the log waits on several and a command can wait on two syncs, so the probe's
 //! block understates the hold. Only a hold whose syncs ran through a stall counts, so a sync the node's
-//! own work drew out, away from the stalls, bounds nothing. Those holds must reach `STALLED`, and every
+//! own work drew out, away from the stalls, bounds nothing, but for the third route below. Those holds must reach `STALLED`, and every
 //! breach of the window must be one they explain: an order-to-fill or stream-lag tail over its bar by no
 //! more than their longest, or an order-to-fill median over its bar by no more than their median over the
 //! window's time, which must itself be at least the bar, so that holds through the storage's stalls kept
@@ -45,7 +46,14 @@
 //! node's own tail stands within the bar and the longest hold of the log's syncs through the stalls, the bound a stall
 //! alone holds the client's tail to. So the time outside the node, the generator's and the connection's on a stalled
 //! host, is what a slow pace excuses, and the node's own is still held to the bar. A window that a slow pace alone
-//! excused covers no neighbour. Each window prints the rule that explained each breach, or that none did (`decide`).
+//! excused covers no neighbour.
+//!
+//! The probe writes every `PERIOD` and can miss a stall the log's syncs hit, and a disk may stall its syncs with every
+//! I/O averaging fast. So a tail, whether or not the probe saw a stall, is also explained by the longest hold of any
+//! sync of the log over the window (`Held::longest_any`) when that hold is at least `STALLED`, the tail stands within
+//! the bar and the hold, for an order tail the node's own tail stands within them too, and the node wrote no more for
+//! each command than in a passing run at ten times launch flow (`Pace::quiet`), so it did not draw the sync out with
+//! its own writes. A median is never excused this way, and neither is a window beside it (`covered`). Each window prints the rule that explained each breach, or that none did (`decide`).
 //!
 //! A stall that straddles a window's edge holds orders in the next window too, which the probe's block
 //! and the log's hold counted in it may not reach, so a window beside an excused one whose every breach

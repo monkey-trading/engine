@@ -74,6 +74,26 @@ fn a_leg_answered_429_now_and_then_is_measured_and_one_refused_otherwise_is_not(
     assert!(over.len() == 1 && over[0].contains("13 of 11114 requests answered 429"), "{over:?}");
     let other = unmeasured(&leg(11_114, 1, 1), &node);
     assert!(other.len() == 1 && other[0].starts_with("1 requests refused"), "{other:?}");
+    // A 200 carrying a `screening_capacity` rejection is the same answer, counted in the same thousandth.
+    let rejected = |sent: u64, capacity: u64| Figures {
+        order_to_fill_us: filled,
+        sent: [("close_all".to_owned(), sent)].into(),
+        replies: [
+            ("close_all_200_rejected_screening_capacity".to_owned(), capacity),
+            ("close_all_200".to_owned(), sent - capacity),
+        ]
+        .into(),
+        refused: capacity,
+        ..Figures::default()
+    };
+    assert!(unmeasured(&rejected(11_114, 1), &node).is_empty());
+    assert_eq!(unmeasured(&rejected(11_114, 13), &node).len(), 1, "over a thousandth");
+    let access = Figures {
+        refused: 1,
+        replies: [("close_all_200_rejected_access".to_owned(), 1)].into(),
+        ..rejected(11_114, 0)
+    };
+    assert!(unmeasured(&access, &node)[0].starts_with("1 requests refused"), "any other rejection is a gap");
     assert_eq!(unmeasured(&leg(1_159, 2, 0), &node), Vec::<String>::new());
     assert_eq!(unmeasured(&leg(1_159, 3, 0), &node).len(), 1);
 }
