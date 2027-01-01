@@ -24,7 +24,8 @@
 #      owner.
 #
 # The node's config pins the code that the factory and its implementation run. A start that pins other code is rejected.
-# Such a start writes nothing when it is the first start, and leaves the log unchanged when it follows the last start.
+# A start that pins other factory code before the node's first start writes nothing. A start that pins other
+# implementation code after the node's last start leaves the log unchanged.
 #
 # The script needs Cargo, Forge, Anvil and the pinned Soldeer dependencies. It uses no external server and no real
 # funds. The second scenario waits for a ten-minute MONKEY period to pass in real time.

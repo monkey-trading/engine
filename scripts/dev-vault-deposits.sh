@@ -23,7 +23,8 @@
 # variables RPC_A_PORT, RPC_B_PORT and RPC_C_PORT replace the ports of the local proxies, which are 18545, 18546 and
 # 18547. ALERT_CLEAR_SECONDS, which is 5 by default, limits how long a provider Warning may stay open.
 # TIME_CLEAR_SECONDS, which is 30 by default, limits how long a `trusted_time_no_sample` Warning may stay open. The
-# script does not test withdrawals that pay out, which `dev-withdrawals.sh` tests.
+# script pays out no withdrawal. It checks that the node rejects withdrawals, because no on-chain payouts exist.
+# `dev-withdrawals.sh` tests withdrawals that pay out.
 set -euo pipefail
 
 # The node requires a route for Critical alerts. A closed local port stands in for it. The quorum scenario checks

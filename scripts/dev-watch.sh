@@ -88,8 +88,8 @@ mock_enclave="0x5975c152fE58cDcB7E25586A3c9b994A16dbB615"
 false_root="0x6666666666666666666666666666666666666666666666666666666666666666"
 trader_keys=("$(key 7)" "$(key 8)" "$(key 9)")
 usdc_units=1000000
-# The scenario's watcher polls every 250 ms. Leg 3 allows the page to come as late as one poll interval after the
-# first block that follows the posting.
+# The scenario's watcher polls every 250 ms. Leg 3 allows the page to come as late as one poll interval after the end
+# of the timestamp's second of the first block that follows the posting.
 watch_poll_ms=250
 export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-20466}"
 load_pids=()

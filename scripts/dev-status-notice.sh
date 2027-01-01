@@ -20,7 +20,7 @@
 # The script ends with `PASS: the notice is set, streamed, kept across a restart and cleared; every answer verifies`.
 #
 # It needs curl, jq and python3, which reads the WebSocket stream. The variables API_PORT and METRICS_PORT replace
-# the default ports 18290 and 19590. It does not test the node's other routes.
+# the default ports 18290 and 19590.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
