@@ -481,8 +481,9 @@ def stage_stress(args):
                                                                              fresh=False, pre_opened=False)
     finally:
         pairs.LEVELS = levels
-    # The levers outside the trigger, on pairs opened ahead, are a margin of 2% on BTC-USD and ETH-USD, which is the
-    # alternative to the margin of 1%, and unpriced spells that are cut short, which the spread-calibration study proposes.
+    # The levers outside the trigger apply to pairs opened ahead. One lever is a margin of 2% on BTC-USD and ETH-USD, which
+    # is the alternative to the margin of 1%. The other lever is unpriced spells that are cut short, which the
+    # spread-calibration study proposes.
 
     for key, margin, spell_s in (("2% margin", 0.02, pairs.SPELL_S), ("spells of at most 60 s", pairs.MARGIN, 60.0),
                                  ("spells of at most 30 s", pairs.MARGIN, 30.0)):
