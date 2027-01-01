@@ -25,6 +25,8 @@
 //!   (`contracts/test/fixtures/sp1/proof/`). Each part is one file. A `meta.json` file holds the statement, the number
 //!   of GKR parts and each query group's positions. A replay dispute side's verification session reads that
 //!   directory.
+//!
+//! This library does not build the guest. `scripts/build-guest.sh` builds the ELF that these commands take.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
