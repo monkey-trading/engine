@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# An isolated offline node pages when loopback Roughtime servers remain unavailable. Kill it
-# during webhook retries, start the receiver, then restart on the same private data directory.
-# Needs python3, curl and jq. No public network, funded account, or live environment is used.
-# API_PORT, METRICS_PORT and HOOK_PORT override the loopback ports; SCENARIO_ARTIFACTS keeps logs.
+# Checks that the alert outbox keeps a page across a kill and a restart. An isolated node runs offline, and it pages
+# when the loopback Roughtime servers remain unavailable. The script kills the node while the node retries the webhook,
+# starts the receiver, and restarts the node on the same private data directory. The page must then arrive once.
+#
+# The script needs python3, curl and jq. It uses no public network, no funded account and no live environment. The
+# variables API_PORT, METRICS_PORT and HOOK_PORT override the loopback ports. SCENARIO_ARTIFACTS keeps the logs.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,7 +59,8 @@ start_node() {
 echo "==> withhold trusted time until its Critical page is durably pending and retrying"
 start_node before
 wait_for 'engine_alert_pages_pending{severity="critical"}' 1
-# Confirm an actual failed send before SIGKILL; the pending gauge alone cannot prove mid-retry.
+# Wait for an actual failed send before SIGKILL. The pending gauge alone cannot show that the node is in the middle of a
+# retry.
 for _ in $(seq 1 100); do
   failed="$(metric 'engine_alert_attempts_failed_total{severity="critical"}')"
   [[ -n "$failed" && "$failed" -ge 1 ]] && break
@@ -100,7 +103,7 @@ for _ in $(seq 1 100); do [[ -f "$work/receiver.ready" ]] && break; sleep 0.1; d
 start_node after
 wait_for 'engine_alert_deliveries_total{severity="critical",outcome="sent"}' 1
 wait_for 'engine_alert_pages_pending{severity="critical"}' 0
-# Metrics are served for the process's whole life, so they can answer before the API listens.
+# The node serves metrics for the whole life of the process, so they can answer before the API listens.
 for _ in $(seq 1 150); do
   curl --max-time 2 -sfk -o /dev/null "https://127.0.0.1:$api_port/v1/health" && break
   sleep 0.2

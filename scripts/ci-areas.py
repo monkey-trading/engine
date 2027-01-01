@@ -5,29 +5,41 @@
     python3 -I scripts/ci-areas.py all
     python3 -I scripts/ci-areas.py lanes
 
-`classify` reads the changed paths, one a line, from the file <files> and prints `<area>=true` or `<area>=false` for
-every output of the `changes` job, with `clippy_packages` and `test_rest_packages`, the members those two jobs build,
-and `clippy_features` and `test_rest_features`, the features other members' dependencies turn on in those members.
-A member built without the members that depend on it keeps the features a build of the whole workspace gives it, so
-a target that requires one, such as an example, is still built and linted.
-When `Cargo.lock` is among the paths, the two lockfiles are its text before and after the change, and an empty base
-counts every package as changed; with no lockfiles given, such a change runs every job. `all` prints the same for a
-run of every job. `lanes` prints, as JSON, the paths that run each member's lane.
+`classify` reads the changed paths from the file <files>, one path on each line. It prints `<area>=true` or
+`<area>=false` for every output of the `changes` job. It also prints four package and feature outputs:
 
-`--comment-only` specifies a file that lists, one path per line, the changed paths that
-`scripts/check-comment-only.py` proved change only comments. Each such path runs the short set of areas that the
-table's `[comment-only]` section gives its kind of file, in place of its usual areas. A Rust file in a member also
-has its member linted, since clippy checks the lists inside doc comments. It runs none of the member's tests or
-scenarios. A path that a member's `build-inputs` or `test-inputs` list still runs that member's lane, because a test
-may read the file as text and assert on its comments. A path outside every member that no rule matches keeps every
-job. Such paths include a workflow, the table and the classifier. A path whose rule sets `@all` also keeps every job.
-A Rust file outside every member keeps its usual areas.
+- `clippy_packages` and `test_rest_packages` list the members that those two jobs build.
+- `clippy_features` and `test_rest_features` list the features that other members' dependencies turn on in those
+  members.
 
-The workspace's members and the dependencies between them come from `cargo metadata`, every kind and target counted,
-so a new dependency between members widens a lane with no edit to the table. A lockfile change runs the lanes of the
-members that reach a package whose entry changed without passing through another member, and the lanes above them.
-A lockfile that changed and reaches no member is linted whole, since `--locked` refuses it in every job. The script
-exits 2 on a table it cannot use, which fails the `changes` job and so the run.
+A member is built without the members that depend on it. It keeps the features that a build of the whole workspace
+gives it, so a target that requires one of them, such as an example, is still built and linted.
+
+When `Cargo.lock` is among the paths, the two lockfiles are its text before and after the change. An empty base counts
+every package as changed. When no lockfiles are given, such a change runs every job. `all` prints the same outputs for
+a run of every job. `lanes` prints, as JSON, the paths that run each member's lane.
+
+`--comment-only` names a file that lists, one path per line, the changed paths that `scripts/check-comment-only.py`
+proved to change only comments. Each such path runs the short set of areas that the table's `[comment-only]` section
+gives its kind of file, in place of its usual areas. A Rust file in a member also has its member linted, because
+clippy checks the lists inside doc comments. Such a path runs none of the member's tests or scenarios.
+
+Three kinds of path keep their usual jobs:
+
+- A path that a member's `build-inputs` or `test-inputs` lists still runs that member's lane, because a test may read
+  the file as text and assert on its comments.
+- A path outside every member that no rule matches keeps every job. Such paths include a workflow, the table and the
+  classifier. A path whose rule sets `@all` also keeps every job.
+- A Rust file outside every member keeps its usual areas.
+
+The workspace's members, and the dependencies between them, come from `cargo metadata`. The script counts every kind
+of dependency and every target, so a new dependency between members widens a lane with no edit to the table.
+
+A lockfile change runs the lane of each member that reaches a package whose entry changed. The search for the package
+does not pass through another member. The change also runs the lanes of the members above those members. A lockfile
+that changed and reaches no member is linted whole, because `--locked` rejects it in every job.
+
+The script exits 2 on a table that it cannot use. That fails the `changes` job, and so it fails the run.
 """
 
 import fnmatch
@@ -41,7 +53,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TABLE = ROOT / ".github" / "ci-areas.toml"
 LOCKFILE = "Cargo.lock"
-# A member's directories that no other member compiles.
+# The directories of a member that no other member compiles.
 TEST_DIRS = ("tests/", "examples/", "benches/")
 RULE_KEYS = {"paths", "areas", "source", "all-lanes"}
 MEMBER_KEYS = {"scenarios", "build-inputs", "test-inputs"}
@@ -52,14 +64,19 @@ TABLE_KEYS = {
 
 
 class Unusable(Exception):
-    """A table that names something that does not exist or has a key the script does not read, or a lockfile whose
-    dependencies do not resolve."""
+    """Raised for a table that names something that does not exist or has a key that the script does not read.
+
+    It is also raised for a lockfile whose dependencies do not resolve.
+    """
 
 
 @dataclass
 class Workspace:
-    """The workspace's members, each one's directory relative to the root, the members each depends on, and the
-    features other members' dependencies turn on in each."""
+    """The workspace's members.
+
+    `dirs` maps each member to its directory, relative to the root. `deps` maps each member to the members that it
+    depends on. `features` maps each member to the features that other members' dependencies turn on in it.
+    """
 
     dirs: dict[str, str]
     deps: dict[str, set[str]]
@@ -95,7 +112,7 @@ class Workspace:
         return cls.from_metadata(json.loads(metadata))
 
     def closure(self, member):
-        """`member` and every member it depends on, directly or not."""
+        """Returns `member` and every member that it depends on, directly or through other members."""
         seen, stack = set(), [member]
         while stack:
             name = stack.pop()
@@ -105,7 +122,7 @@ class Workspace:
         return seen
 
     def member_of(self, path):
-        """The member whose directory holds `path`, or None."""
+        """Returns the member whose directory contains `path`, or `None`."""
         return next((name for name, directory in self.dirs.items() if path.startswith(directory + "/")), None)
 
 
@@ -162,7 +179,10 @@ class Table:
         return table
 
     def check(self, workspace):
-        """Refuses a table that names an area, group or member that does not exist."""
+        """Raises `Unusable` when the table names an area, group or member that does not exist.
+
+        It also raises `Unusable` for the other faults that the checks below describe.
+        """
         outputs = self.outputs()
         if len(outputs) != len(set(outputs)):
             raise Unusable("an area is named twice among the areas, derived areas and lane areas")
@@ -186,13 +206,16 @@ class Table:
             self.expand(areas, None, allow_member=True)
 
     def outputs(self):
-        """The `changes` job's outputs, in the order the script prints them."""
+        """Returns the names of the `changes` job's outputs, in the order in which the script prints them."""
         rust = ["clippy", "clippy_packages", "clippy_features",
                 "test_rest", "test_rest_packages", "test_rest_features"]
         return [*self.areas, *self.derived, *self.lane_areas, *rust]
 
     def expand(self, areas, member, allow_member=False, seen=()):
-        """The areas a list names, groups expanded; None for a run of every job."""
+        """Returns the areas that the list `areas` names, with groups expanded.
+
+        Returns `None` for a run of every job.
+        """
         result = set()
         for area in areas:
             if area == "@all":
@@ -221,7 +244,7 @@ class Table:
         return result
 
     def scenarios(self, member):
-        """The areas a change to `member`'s code runs beside its lane."""
+        """Returns the areas that a change to `member`'s code runs, in addition to the member's lane."""
         return self.expand(self.members.get(member, {}).get("scenarios", self.default_scenarios), None)
 
     def rule_for(self, path):
@@ -230,18 +253,22 @@ class Table:
 
 @dataclass
 class Selection:
-    """What a change runs: every job, or its areas and the members whose lanes run."""
+    """What a change runs. It is either every job, or a set of areas and the members whose lanes run."""
 
     every_job: bool = False
     areas: set[str] = field(default_factory=set)
     lanes: set[str] = field(default_factory=set)
     lint_all: bool = False
-    # Members clippy lints whose lanes do not run: those of Rust files proven to change only comments.
+    # The members that clippy lints although their lanes do not run. They are the members of Rust files that are proven
+    # to change only comments.
     lint: set[str] = field(default_factory=set)
 
 
 def lock_packages(text):
-    """Each package in a lockfile, by (name, version, source), with the keys of the packages it depends on."""
+    """Returns a dictionary of the packages in a lockfile, keyed by (name, version, source).
+
+    Each value is a pair of the package and the set of keys of the packages that it depends on.
+    """
     packages = tomllib.loads(text).get("package", []) if text.strip() else []
     by_name = {}
     for package in packages:
@@ -251,7 +278,8 @@ def lock_packages(text):
         return package["name"], package["version"], package.get("source")
 
     def resolve(reference):
-        # A dependency is written "name", "name version" or "name version (source)", as far as it must be to be one.
+        # A dependency is written "name", "name version" or "name version (source)". It includes only as much as it must
+        # to identify one package.
         name, _, rest = reference.partition(" ")
         version, _, source = rest.partition(" ")
         found = [package for package in by_name.get(name, [])
@@ -266,7 +294,10 @@ def lock_packages(text):
 
 
 def lock_members(base_text, head_text, members):
-    """The members that reach a package whose lockfile entry changed, without passing through another member."""
+    """Returns the members that reach a package whose lockfile entry changed.
+
+    A member reaches a package only through packages that are not members.
+    """
     base, head = lock_packages(base_text), lock_packages(head_text)
     reached = set()
     for side, other in ((base, head), (head, base)):
@@ -312,7 +343,8 @@ def select(paths, table, workspace, base_lock=None, head_lock=None, comment_only
         if areas is None:
             return Selection(every_job=True)
         short = short_areas(path, member, table) if path in comment_only else None
-        # A member's tests may read an input as text and assert on its comments, so a proven input keeps that lane.
+        # A member's tests may read an input as text and assert on its comments. A proven input therefore still runs
+        # that member's lane.
         for name, spec in table.members.items():
             if any(fnmatch.fnmatchcase(path, pattern) for pattern in spec.get("build-inputs", [])):
                 code.add(name)
@@ -350,7 +382,7 @@ def select(paths, table, workspace, base_lock=None, head_lock=None, comment_only
 
 
 def outputs(selection, table, workspace):
-    """The `changes` job's outputs for a selection, in order."""
+    """Returns the `changes` job's outputs for `selection`, in the order in which the script prints them."""
     members = sorted(workspace.dirs)
     if selection.every_job:
         areas, lanes, lint = set(table.areas), set(members), set(members)
@@ -372,13 +404,16 @@ def outputs(selection, table, workspace):
 
 
 def features(packages, workspace):
-    """The features other members' dependencies turn on in `packages`, as `--features` takes them."""
+    """Returns the features that other members' dependencies turn on in `packages`, as `--features` accepts them."""
     return ",".join(f"{name}/{feature}" for name in packages for feature in sorted(workspace.features[name]))
 
 
 def lanes(table, workspace):
-    """The paths that run each member's lane, for a reader: its directory, the code of each member it depends on
-    (outside their tests, examples and benchmarks), and its inputs and the build inputs of those members."""
+    """Returns, for each member, the paths that run its lane, in a form for a reader.
+
+    The paths are the member's directory, the code of each member that it depends on, and its inputs together with the
+    build inputs of those members. The code of a dependency excludes its tests, examples and benchmarks.
+    """
     result = {}
     for name in sorted(workspace.dirs):
         reached = workspace.closure(name)

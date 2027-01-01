@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
-# Dev scenario for the API's public certificate, against Pebble, Let's Encrypt's ACME test CA, on
-# loopback; nothing reaches a public CA:
-#   1. download Pebble and its challenge test server, pinned by SHA-256, under image/retry;
-#   2. make a throwaway CA for Pebble's own HTTPS listener, which the node trusts through
-#      [api.tls.acme.test_ca], and start the test server's DNS mapping the test domain to loopback;
-#   3. start Pebble issuing 60-second certificates and validating TLS-ALPN-01 on the node's API port,
-#      then run a node on config/dev.toml's mocks with [api.tls.acme] pointed at it;
-#   4. wait for the certificate, then for its renewal at two thirds of its life, which reuses the
-#      first order's validation, then stop Pebble and wait for the next renewal to fail;
-#   5. build the production binary and run it on a config with real providers and no [api.tls.acme].
-# Passes when the served chain verifies against Pebble's root for the domain and its key hashes to
-# the attestation's tls_public_key_sha256, both before and after a renewal without a restart; the
-# metrics gauge holds the served certificate's notAfter; the failed renewal raises
-# certificate_expiring while the renewed certificate keeps serving; and the production binary
-# refuses the config for its self-signed certificate.
+# Runs the dev scenario for the API's public certificate against Pebble, the ACME test CA of Let's Encrypt. Everything
+# runs on loopback, and nothing reaches a public CA. The scenario checks that the node obtains and renews a certificate
+# for its attested key, and that a production build rejects a configuration with no `[api.tls.acme]` section.
 #
-# Needs curl, jq, and openssl. API_PORT, METRICS_PORT, PEBBLE_PORT, PEBBLE_MANAGEMENT_PORT,
-# DNS_PORT, and CHALLTESTSRV_PORT override 18443, 19473, 14000, 15000, 18053, and 18055.
+# The script does these steps in order:
+#   1. It downloads Pebble and its challenge test server, pinned by SHA-256, under image/retry.
+#   2. It makes a throwaway CA for Pebble's own HTTPS listener, which the node trusts through
+#      [api.tls.acme.test_ca]. It also starts the test server's DNS, which maps the test domain to loopback.
+#   3. It starts Pebble, which issues 60-second certificates and validates TLS-ALPN-01 on the node's API port. It then
+#      runs a node on the mocks of config/dev.toml, with [api.tls.acme] pointing at Pebble.
+#   4. It waits for the certificate. It then waits for the renewal, at two thirds of the certificate's life, which reuses
+#      the validation of the first order. It then stops Pebble and waits for the next renewal to fail.
+#   5. It builds the production binary and runs it on a configuration with real providers and no [api.tls.acme].
+#
+# The script passes when all of the following hold:
+#   - The served chain verifies against Pebble's root for the domain.
+#   - The hash of the served key equals tls_public_key_sha256 in the attestation, both before and after a renewal that
+#     needs no restart.
+#   - The metrics gauge holds the notAfter time of the served certificate.
+#   - The failed renewal raises certificate_expiring, and the renewed certificate keeps serving.
+#   - The production binary rejects the configuration, because its certificate would be self-signed.
+#
+# The script needs curl, jq and openssl. The variables API_PORT, METRICS_PORT, PEBBLE_PORT, PEBBLE_MANAGEMENT_PORT,
+# DNS_PORT and CHALLTESTSRV_PORT override the default ports 18443, 19473, 14000, 15000, 18053 and 18055.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -55,7 +61,7 @@ fail() {
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
-# The release asset's SHA-256, from the release's published digests.
+# Prints the SHA-256 of the release asset `$1`. The digests come from the release's published digests.
 asset_sha256() {
   case "$1" in
     pebble-linux-amd64) echo 4f2fcb5bca8c85c9cf73ad140fccfc0d2be40bd81ab99879c79b7b8a0b4f70ed ;;
@@ -70,7 +76,7 @@ asset_sha256() {
   esac
 }
 
-# Downloads release binary `$1` for this platform into $work/bin and checks its digest.
+# Downloads the release binary `$1` for this platform into $work/bin, and checks its digest against the pinned one.
 fetch() {
   local asset="$1-$os-$arch"
   mkdir -p "$work/download/$asset" "$work/bin"
@@ -80,12 +86,13 @@ fetch() {
   [[ "$(sha256 "$work/download/$asset.tar.gz")" == "$(asset_sha256 "$asset")" ]] \
     || fail "$asset.tar.gz does not match its pinned SHA-256"
   tar -xzf "$work/download/$asset.tar.gz" -C "$work/download/$asset"
-  # The release archives hold the binaries without their execute bit.
+  # The release archives contain the binaries without their execute bit.
   install -m 0755 "$work/download/$asset/$asset/$os/$arch/$1" "$work/bin/$1"
 }
 
-# The served chain as `openssl s_client` prints it for a handshake naming the domain, when it
-# verifies against Pebble's root for the domain; nothing otherwise, as for the self-signed certificate.
+# Prints the served chain, as `openssl s_client` prints it for a handshake that names the domain. It prints the chain
+# only when the chain verifies against Pebble's root for the domain. It prints nothing otherwise, for example when the
+# certificate is self-signed.
 served() {
   local out
   out="$(openssl s_client -connect "127.0.0.1:$api_port" -servername "$domain" -showcerts \
@@ -94,7 +101,7 @@ served() {
 }
 served_leaf() { served | openssl x509 2> /dev/null; }
 leaf_serial() { served_leaf | openssl x509 -noout -serial 2> /dev/null | cut -d= -f2 || true; }
-# SHA-256 of the served leaf's DER SubjectPublicKeyInfo, as 0x hex.
+# Prints the SHA-256 of the served leaf's DER SubjectPublicKeyInfo, as hexadecimal with a 0x prefix.
 leaf_key_sha256() {
   echo "0x$(served_leaf | openssl x509 -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
 }
@@ -106,7 +113,7 @@ metric() {
   curl -sf "http://127.0.0.1:$metrics_port/metrics" | awk -v name="$1" '$1 == name { print $2 }' || true
 }
 
-# Polls until `$1` prints something other than `$2`, for up to `$3` seconds, and prints it.
+# Polls the command `$1` until it prints something other than `$2`, for up to `$3` seconds, and prints the result.
 wait_change() {
   local got=""
   for _ in $(seq 1 "$(( $3 * 2 ))"); do
@@ -172,8 +179,8 @@ cat > "$work/pebble.json" <<JSON
   }
 }
 JSON
-# No validation delay and no rejected nonces. Pebble reuses a valid authorization for the same
-# account, so the first order is validated over TLS-ALPN-01 and the renewal reuses it.
+# These settings give Pebble no validation delay and no rejected nonces. Pebble reuses a valid authorization for the
+# same account. The first order is therefore validated over TLS-ALPN-01, and the renewal reuses that validation.
 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 PEBBLE_AUTHZREUSE=100 \
   "$work/bin/pebble" -config "$work/pebble.json" -dnsserver "127.0.0.1:$dns_port" -strict > "$work/pebble.log" 2>&1 &
 pebble_pid=$!
@@ -253,10 +260,14 @@ node_pid=""
 
 step "build the production binary and run it on a config without [api.tls.acme]"
 (cd "$root" && cargo build -p engine-node --features production --locked --quiet)
-# config/anvil.toml with every provider real: a configfs-tsm TEE listing its CPU model, a fresh
-# operator key nobody publishes, credit at latest, live venues, the checkpoints hardware custody
-# requires, and no plain HTTP browser origin. The node refuses it at load, before it reaches any of
-# them.
+# The production configuration is config/anvil.toml with every provider made real:
+# - a configfs-tsm TEE that lists its CPU model;
+# - a fresh operator key that nobody has published;
+# - the `latest` finality tag for credit;
+# - live venues;
+# - the checkpoints that hardware custody requires;
+# - no plain HTTP browser origin.
+# The node rejects this configuration at load, before it reaches any of these providers.
 operator_key="0x$(openssl ecparam -name secp256k1 -genkey -noout 2> /dev/null \
   | openssl ec -pubout -conv_form uncompressed -outform DER 2> /dev/null | tail -c 65 | od -An -v -tx1 | tr -d ' \n')"
 [[ "$operator_key" =~ ^0x04[0-9a-f]{128}$ ]] || fail "no fresh operator key: '$operator_key'"
