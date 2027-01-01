@@ -82,9 +82,22 @@ pub(crate) fn interval(
     walk(entries(reader), start, (seq, parent, v3), link).map(Some)
 }
 
+/// How far a read of the log has got for a checkpoint that holds none with the points root it wants: the offset of the
+/// last entry read, and whether a checkpoint with another points root was seen. A later read goes on from there, so a
+/// copy that has not grown is not read again (`holds`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Scanned {
+    read: Option<Offset>,
+    other: bool,
+    /// The entries read in all, counted by the tests.
+    #[cfg(test)]
+    pub entries: u64,
+}
+
 /// Returns whether the log in `dir` holds a v3 checkpoint at `seq` whose points root is `points`. It is `None` when the
 /// log holds no v3 checkpoint at `seq`, and `Some(false)` when it holds only others there. A copy that trails may log
-/// the one with `points` later, as a rebuilt link after the commands since its seq.
+/// the one with `points` later, as a rebuilt link after the commands since its seq. The read goes on from where
+/// `scanned` says an earlier one ended, so it takes only the entries appended since.
 /// Error cases:
 /// - the log cannot be read
 pub(crate) fn holds(
@@ -92,8 +105,44 @@ pub(crate) fn holds(
     manifest: &watch::Receiver<Manifest>,
     seq: u64,
     points: B256,
+    scanned: &mut Scanned,
 ) -> anyhow::Result<Option<bool>> {
-    Ok(checkpoint_at(dir, manifest, seq, Some(points))?.map(|(_, v3, _)| v3.points == points))
+    let from = scanned.read.unwrap_or(Offset::start_of(seq));
+    let reader = LogReader::open(dir, from, manifest.clone())?;
+    holds_in(entries(reader), seq, points, scanned)
+}
+
+/// `holds` over `read`, the log's entries from `scanned`'s last on, which may repeat entries already read.
+/// Error cases:
+/// - `read` fails
+fn holds_in(
+    read: impl Iterator<Item = anyhow::Result<(Offset, LogEntry)>>,
+    seq: u64,
+    points: B256,
+    scanned: &mut Scanned,
+) -> anyhow::Result<Option<bool>> {
+    for entry in read {
+        let (offset, entry) = entry?;
+        if scanned.read.is_some_and(|read| offset <= read) {
+            continue;
+        }
+        scanned.read = Some(offset);
+        #[cfg(test)]
+        {
+            scanned.entries += 1;
+        }
+        let checkpoint = match entry {
+            LogEntry::Checkpoint(checkpoint) if offset.seq == seq && checkpoint.seq == seq => checkpoint,
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq => link.work.checkpoint,
+            _ => continue,
+        };
+        let Some(v3) = checkpoint.v3 else { continue };
+        if v3.points == points {
+            return Ok(Some(true));
+        }
+        scanned.other = true;
+    }
+    Ok(scanned.other.then_some(false))
 }
 
 /// The entries of `interval`'s range from point `index`, read from the log in `dir`.

@@ -297,3 +297,35 @@ fn vector() -> Value {
 fn vector_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/test/fixtures/availability-range.json")
 }
+
+/// A read for a checkpoint the log holds only with another points root, or holds none of, goes on from the last entry it
+/// read: a second read of the same log takes no entry, and one of a log that has grown takes only what was appended. A
+/// link with the wanted points root, appended later, is found.
+#[test]
+fn a_read_for_a_checkpoint_goes_on_from_the_last_entry_it_read() {
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    let first = log.checkpoint(1199, None);
+    let wrong = B256::repeat_byte(0x77);
+
+    let mut other = Scanned::default();
+    assert_eq!(holds_in(ok(first.clone()), 1199, wrong, &mut other).unwrap(), Some(false), "another points root");
+    assert_eq!(other.entries, first.len() as u64, "the first read takes the whole log");
+    assert_eq!(holds_in(ok(first.clone()), 1199, wrong, &mut other).unwrap(), Some(false));
+    assert_eq!(other.entries, first.len() as u64, "a log that has not grown is not read again");
+
+    log.commands(1200..1210, 0);
+    log.link(1209, Some(1199));
+    let grown = log.entries.clone();
+    let Some((_, LogEntry::Link(link))) = grown.last() else { panic!("the link is the newest entry") };
+    let wanted = link.work.checkpoint.v3.as_ref().expect("a v3 link").points;
+
+    let mut scanned = Scanned::default();
+    assert_eq!(holds_in(ok(first.clone()), 1209, wanted, &mut scanned).unwrap(), None, "no checkpoint there yet");
+    assert_eq!(holds_in(ok(first.clone()), 1209, wanted, &mut scanned).unwrap(), None);
+    assert_eq!(scanned.entries, first.len() as u64, "a log that has not grown is not read again");
+    assert_eq!(holds_in(ok(grown.clone()), 1209, wanted, &mut scanned).unwrap(), Some(true), "the link, logged later");
+    assert_eq!(scanned.entries, grown.len() as u64, "only the entries appended since are read");
+    assert_eq!(holds_in(ok(grown.clone()), 1199, wrong, &mut other).unwrap(), Some(false));
+    assert_eq!(other.entries, grown.len() as u64, "the read of the other checkpoint took the appended entries alone");
+}

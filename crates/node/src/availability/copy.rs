@@ -84,6 +84,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
         let log = self.feed.borrow_and_update();
         if log.has_changed() {
             self.owned.clear();
+            self.scanned.clear();
             self.ranges.clear();
         }
         self.log = log.clone();

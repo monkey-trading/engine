@@ -130,6 +130,9 @@ pub(crate) struct Responder<C, S> {
     book: Book,
     /// Each challenged checkpoint the node has judged, by seq and points root.
     owned: BTreeMap<(u64, B256), Ownership>,
+    /// How far the log has been read for each checkpoint it holds none of with the challenge's points root, so the
+    /// next poll reads only what was appended since. Dropped with `owned` when another log is handed over.
+    scanned: BTreeMap<(u64, B256), range::Scanned>,
     /// Each open challenge's range, once read from the log, with the checkpoint and first and last seqs it was read
     /// for: a reorganisation can put another challenge at the same id.
     ranges: BTreeMap<u64, ReadRange>,
@@ -182,6 +185,7 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             poll,
             book: Book::default(),
             owned: BTreeMap::new(),
+            scanned: BTreeMap::new(),
             ranges: BTreeMap::new(),
             challenged: BTreeMap::new(),
             unanswered: BTreeMap::new(),
@@ -303,8 +307,9 @@ impl<C: Pin, S: Sending> Responder<C, S> {
 
     /// Whether challenge `id` names a checkpoint the log holds as posted, logging once one it cannot answer. Only a
     /// checkpoint the log holds with the challenge's points root is kept. One the log holds no entry for, or holds only
-    /// with another points root, is judged again at each call, as a copy that trails catches up. Such a copy may log
-    /// the rebuilt link with the challenge's points root after the commands since its seq.
+    /// with another points root, is judged again at each call, as a copy that trails catches up. The read goes on from
+    /// where the last one for the checkpoint ended (`range::Scanned`), so a call takes only the entries appended since.
+    /// Such a copy may log the rebuilt link with the challenge's points root after the commands since its seq.
     /// Error cases:
     /// - the log's walk to the checkpoint fails
     async fn ownership(&mut self, id: u64, challenge: &Challenge) -> anyhow::Result<Ownership> {
@@ -314,23 +319,29 @@ impl<C: Pin, S: Sending> Responder<C, S> {
             None => {
                 let log = self.in_use()?;
                 let (seq, points) = key;
+                let mut scanned = self.scanned.get(&key).copied().unwrap_or_default();
                 // The walk to the points runs only for a checkpoint that has the challenge's points root.
-                let judged = tokio::task::spawn_blocking(move || -> anyhow::Result<Ownership> {
-                    Ok(match range::holds(&log.dir, &log.manifest, seq, points)? {
-                        None => Ownership::Unheld,
-                        Some(false) => Ownership::Foreign,
-                        Some(true) => match range::interval(&log.dir, &log.manifest, seq, Some(points))? {
-                            Some(interval) if interval.v3.points == points => Ownership::Ours(Box::new(interval)),
-                            Some(_) => Ownership::Foreign,
+                let (judged, scanned) = tokio::task::spawn_blocking(move || {
+                    let judged = (|| -> anyhow::Result<Ownership> {
+                        Ok(match range::holds(&log.dir, &log.manifest, seq, points, &mut scanned)? {
                             None => Ownership::Unheld,
-                        },
-                    })
+                            Some(false) => Ownership::Foreign,
+                            Some(true) => match range::interval(&log.dir, &log.manifest, seq, Some(points))? {
+                                Some(interval) if interval.v3.points == points => Ownership::Ours(Box::new(interval)),
+                                Some(_) => Ownership::Foreign,
+                                None => Ownership::Unheld,
+                            },
+                        })
+                    })();
+                    (judged, scanned)
                 })
                 .await
-                .context("the walk to the checkpoint's points did not finish")?
-                .with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
+                .context("the walk to the checkpoint's points did not finish")?;
+                self.scanned.insert(key, scanned);
+                let judged = judged.with_context(|| format!("walking the log to the checkpoint at seq {seq}"))?;
                 if matches!(judged, Ownership::Ours(_)) {
                     self.owned.insert(key, judged.clone());
+                    self.scanned.remove(&key);
                 }
                 judged
             }
