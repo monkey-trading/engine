@@ -1,8 +1,8 @@
 //! Takeover truncation of a standby's log copy: dropping everything after the checkpoint a
 //! promotion resumes from, which the outgoing operator published but the vault never accepted, and
 //! the read of the log's last checkpoint a start decides that cut by. A cut to a rebuilt link ends
-//! the copy at the link's command and writes back after it the links it drops at or before that
-//! command (`truncate_to_link`).
+//! the copy after the entries at the link's seq. It writes back after them the chain of links the
+//! vault took on the way to that link (`link_lines`, `truncate_to_link`).
 //!
 //! The surgery is ordered so any crash leaves a state `SegmentedLog::open` accepts and the next
 //! start can resume: the manifest is rewritten first (dropping the listings that would reference
@@ -207,10 +207,9 @@ pub(crate) fn truncate_to_checkpoint(dir: &Path, seq: u64, root: &str) -> anyhow
 /// before it is the last one at the seq and root its successor names as its parent. A challenge of those links' ranges
 /// may still ask about them. The lines come in order of seq.
 ///
-/// A link off that chain is left out. One an outgoing key logged and never posted, before a promoted key signed the
-/// link again, is such a link: the vault's record at its seq names the other signer. So is a checkpoint entry beside the
-/// link at its seq and root, which the vault refused for good. A last line a crash cut short, which has no newline,
-/// counts for nothing.
+/// A link off that chain is left out. A link an outgoing key logged and never posted, before a promoted key signed it
+/// again, is such a link, since the vault's record at its seq names the other signer. A last line a crash cut short,
+/// which has no newline, counts for nothing.
 /// Error cases:
 /// - the log's segments cannot be listed or read, or a complete line does not parse
 pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Option<Vec<String>>> {
@@ -252,10 +251,11 @@ pub(crate) fn link_lines(dir: &Path, seq: u64, root: &str) -> anyhow::Result<Opt
     Ok((!chain.is_empty()).then_some(chain))
 }
 
-/// Truncates the log in `dir` right after the command at `seq`, dropping every later entry, those at `seq` included.
-/// Then appends `lines`, the rebuilt links the cut keeps (`link_lines`), with the link at `seq` last. This is a
-/// takeover's cut to a link (`standby::cut_marked`). No command or checkpoint then stands between that link and its
-/// command, so a new key's start takes the link as the vault's checkpoint (`journal::frontier`).
+/// Truncates the log in `dir` after the entries at `seq`, dropping every later entry. The entries at `seq` are the command
+/// there and the lines after it up to the next command, as every copy of the outgoing log holds them. A link line among
+/// them ends them. The cut then appends `lines`, the rebuilt links it keeps (`link_lines`), with the link at `seq` last.
+/// This is a takeover's cut to a link (`standby::cut_marked`). Its start takes that link as the vault's checkpoint
+/// (`journal::frontier`).
 ///
 /// The command's segment loses its listing, if it has one, and stands as the open one, as if its writer had stopped
 /// there. A cut a crash interrupts runs whole again.
@@ -273,15 +273,23 @@ pub(crate) fn truncate_to_link(dir: &Path, seq: u64, lines: &[String]) -> anyhow
             if !read.ends_with(b"\n") {
                 break;
             }
-            end += read.len() as u64;
-            if let Some(LogEntry::Command(command)) = parse_line(n, &read)?
-                && command.sequenced.seq == seq
-            {
-                target = Some((index, end));
-                break 'files;
+            let entry = parse_line(n, &read)?;
+            match (&entry, target.is_some()) {
+                // The entries at `seq` stay, as every copy of the outgoing log holds them. The cut's own links from
+                // an earlier run, and the next command, end them.
+                (Some(LogEntry::Command(_) | LogEntry::Link(_)), true) => break 'files,
+                (Some(LogEntry::Command(command)), false) if command.sequenced.seq == seq => {
+                    target = Some((index, end + read.len() as u64));
+                }
+                (_, true) => target = Some((index, end + read.len() as u64)),
+                (_, false) => {}
             }
+            end += read.len() as u64;
             n += 1;
             read.clear();
+        }
+        if target.is_some() {
+            break;
         }
     }
     let Some((index, end)) = target else { bail!("the log in {} holds no command at seq {seq}", dir.display()) };
@@ -342,8 +350,8 @@ pub(crate) fn cut_after(dir: &Path, files: &[(u64, std::path::PathBuf)], index: 
     cut_at(dir, files, index, end, false)
 }
 
-/// `cut_after`, the segment at `index` losing its listing even when it keeps every byte, when `reopen` says so: the
-/// segment a later line is appended to stands as the open one.
+/// Truncates as `cut_after` does. With `reopen`, the segment at `index` also loses its listing when it keeps every byte.
+/// The segment a later line is appended to then stands as the open one.
 /// Error cases:
 /// - as `cut_after`
 fn cut_at(dir: &Path, files: &[(u64, std::path::PathBuf)], index: usize, end: u64, reopen: bool) -> anyhow::Result<()> {

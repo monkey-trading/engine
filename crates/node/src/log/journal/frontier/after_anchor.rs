@@ -1,8 +1,8 @@
 //! The journal MAC another signer ended its batch with, right after a checkpoint an anchor names: a standby's takeover
 //! cuts its copy back to the vault's checkpoint and keeps the MAC after it (`keys::cut_to_finalized_anchor`), as every
 //! follower's copy of the outgoing operator's log holds it, so the new key's first start keeps it too and its log and
-//! those copies agree. A cut to a rebuilt link ends the copy at the link, that follows the command at its own seq with
-//! no command or checkpoint entry between them.
+//! those copies agree. A cut to a rebuilt link ends the copy at the link, which follows the command at its own seq
+//! with no command or checkpoint entry between them.
 
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
@@ -10,9 +10,9 @@ use engine_core::types::AccountId;
 use crate::log::{LogEntry, Offset};
 
 /// Where a read of the log stands after another signer's checkpoint an anchor names: the line it may end at there, that
-/// checkpoint or the `mac` line right after it. A rebuilt link that follows the command at its own seq with no command
-/// or checkpoint entry between them stands as that checkpoint; one the gate logged after later commands does not. This
-/// enclave's own checkpoints count for nothing here: its MACs end its runs.
+/// checkpoint or the `mac` line right after it. A rebuilt link stands as that checkpoint where it follows the command at
+/// its own seq with no command or checkpoint entry between them. One the gate logged after later commands does not.
+/// This enclave's own checkpoints count for nothing here, since its MACs end its runs.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AfterAnchor {
     /// The last such line read.

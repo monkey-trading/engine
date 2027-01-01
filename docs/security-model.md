@@ -1145,12 +1145,13 @@ checkpoint of the copy that extends the vault's latest, which may be the checkpo
 A start under the new signing key then cuts the log back to the link's instruction. So does a
 promotion past a strike whose fixed checkpoint is a link.
 
-The cut drops every entry after that instruction. The trading server logs each link after the
+The cut keeps that instruction and the entries after it up to the next instruction, as every copy of
+the outgoing log holds them, and drops everything later. The trading server logs each link after the
 instructions that follow its sequence number, so the cut drops the links too. It then writes back
 the chain of links the vault took on the way to that link. The chain starts at that link, and each
 link before it is the one its successor names as its parent.
 
-The cut writes them right after the instruction, in order of sequence number, with the vault's latest
+The cut writes them after the entries it keeps, in order of sequence number, with the vault's latest
 checkpoint last. So the new log still holds every link that a challenge of its range may ask about.
 A link off that chain stays out, such as one an outgoing key logged and never posted before another
 key signed it again.
@@ -5898,8 +5899,8 @@ hold every MAC after it to the enclave's key.
 The end binds none of the outgoing signing key's `signer` entries or seals before the copy's last
 MAC. The promotion therefore seals that signing key's checked identity with the keys too. Each
 restart holds that signing key's entries and seals in the copy to it. A copy that ends on that
-signing key's command must end on its clean seal, or on a rebuilt link that key signed right after
-the command.
+signing key's command must end on its clean seal. It may instead end on a rebuilt link right after the
+command, signed on both halves by a key that the replay holds to an identity.
 
 ### Log heads, confirmations and promotions
 
@@ -5984,8 +5985,8 @@ it. With no such key, the promotion is rejected under Critical `promotion_start_
 
 The copy must also pass the checks that a whole replay of it would make. Each of the outgoing
 signing key's runs must be covered by its seals. The copy must end on the clean seal of its last
-command, or on a rebuilt link that key signed right after it. Otherwise the promotion is rejected
-the same way.
+command. It may instead end on a rebuilt link right after that command, signed on both halves by a
+key that the replay holds to an identity. Otherwise the promotion is rejected the same way.
 
 ### Log heads and fault proofs
 

@@ -323,10 +323,12 @@ impl Cover {
         if !self.requires(&signer) {
             return;
         }
-        let Some(held) = self.held.back().filter(|held| held.command.seq == seq && held.known_prefix) else { return };
-        (self.linked, self.clean, self.sealed, self.after_head) =
-            (Some(seq), Some(held.command), Some(held.command), None);
-        self.after = 0;
+        let Some(held) = self.held.back().filter(|held| held.command.seq == seq).copied() else { return };
+        (self.linked, self.sealed, self.after) = (Some(seq), Some(held.command), 0);
+        // A log head stands only where the replay computed the prefix it names, which a range of an audit does not.
+        if held.known_prefix {
+            (self.clean, self.after_head) = (Some(held.command), None);
+        }
     }
 
     /// Takes a checkpoint, which ends the open run; the seal link restarts there.

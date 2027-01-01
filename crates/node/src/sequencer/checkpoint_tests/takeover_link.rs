@@ -56,13 +56,29 @@ fn a_new_key_starts_from_a_rebuilt_link_and_keeps_its_commands_at_a_restart() {
     let to = Takeover { seq: link.seq, root: link.root.clone(), signer: AccountId(new.address()) };
     crate::standby::keep_rollback(&dir, &to).unwrap();
     crate::standby::cut_marked(&dir, &to).unwrap();
+    // The cut keeps the command at the link's seq and the entries after it that every copy holds, then the links.
     let entries = log_entries(&dir);
-    let [.., LogEntry::Command(command), LogEntry::Link(first), LogEntry::Link(last)] = &entries[..] else {
-        panic!("the cut ends in the links")
-    };
+    let [.., LogEntry::Link(first), LogEntry::Link(last)] = &entries[..] else { panic!("the cut ends in the links") };
     let kept = [&first.work.checkpoint, &last.work.checkpoint];
-    assert_eq!(kept, [&links[0].checkpoint, &link], "both links, in order, after the last one's command");
-    assert_eq!(command.sequenced.seq, link.seq);
+    assert_eq!(kept, [&links[0].checkpoint, &link], "both links, in order, at the end");
+    let at_seq = |entries: &[LogEntry]| {
+        let at = entries.iter().position(|entry| matches!(entry, LogEntry::Command(c) if c.sequenced.seq == link.seq));
+        let after = entries[at.expect("the link's command") + 1..].iter();
+        after
+            .take_while(|entry| !matches!(entry, LogEntry::Command(_) | LogEntry::Link(_)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        at_seq(&entries),
+        at_seq(&log_entries(&uncut)),
+        "the entries at the link's seq, as every copy holds them"
+    );
+    let tip = entries.iter().rev().find_map(|entry| match entry {
+        LogEntry::Command(command) => Some(command.sequenced.seq),
+        _ => None,
+    });
+    assert_eq!(tip, Some(link.seq), "no command after the link's");
     assert!(!dir.join("takeover.json").exists(), "the cut ran to its end");
     let rollback = crate::standby::pending_rollback(&dir).unwrap().expect("the cut drops commands");
     assert_eq!(crate::standby::rollback_standing(&dir, &rollback).unwrap(), crate::standby::Standing::Stands);
@@ -108,6 +124,9 @@ fn a_new_key_starts_from_a_rebuilt_link_and_keeps_its_commands_at_a_restart() {
     copy_dir(&dir, &unlinked);
     let lines = crate::log::truncate::link_lines(&unlinked, link.seq, &link.root).unwrap().unwrap();
     drop_line(&unlinked, lines.last().unwrap());
+    // A `pq` seal of the outgoing key right after the link's command, if a batch ended there, goes too: the link is
+    // then all that could end the run.
+    drop_lines(&unlinked, |line| matches!(serde_json::from_str(line), Ok(LogEntry::Pq(seal)) if seal.seq == link.seq));
     let refused = replay_path_expecting(&unlinked, Some(domain), None, SealChecks::RunEnds, &identities);
     let refused = refused.err().expect("a copy without the link leaves the outgoing run unsealed");
     assert!(format!("{refused:#}").contains("no pq seal on its last command"), "{refused:#}");
@@ -152,7 +171,7 @@ fn an_interrupted_cut_to_a_link_is_finished_from_its_marker() {
     interrupted("takeover-link-crash-after", &dir, &|_| {});
 }
 
-/// The cut keeps the links it drops at or before its target, and no others. A cut to the first of two links keeps it
+/// The cut keeps the chain of links the vault took up to its target, and no others. A cut to the first of two links keeps it
 /// alone, and a target at a link's seq with another root is no link the log holds. A standby's takeover resumes from
 /// the newest checkpoint of its copy that extends the vault's link. That is the checkpoint over the link when the copy
 /// holds it, and else the link, which the standby's cut then keeps after its command. From the checkpoint over the
@@ -305,9 +324,14 @@ fn read_end(log: &ReplayedLog) -> ReadEnd<'_> {
 
 /// Removes the line `line` from the log in `dir`, its listing going with it, as a host's copy that lacks it holds it.
 fn drop_line(dir: &Path, line: &str) {
+    drop_lines(dir, |held| held == line);
+}
+
+/// Removes every line of the log in `dir` that `dropped` picks, its segment's listing going with it.
+fn drop_lines(dir: &Path, dropped: impl Fn(&str) -> bool) {
     for (_, path) in crate::log::list_segments(dir).unwrap() {
         let text = std::fs::read_to_string(&path).unwrap();
-        let kept = text.replace(&format!("{line}\n"), "");
+        let kept: String = text.lines().filter(|line| !dropped(line)).map(|line| format!("{line}\n")).collect();
         if kept != text {
             std::fs::write(&path, kept).unwrap();
             let manifest = crate::log::Manifest::load(dir).unwrap();

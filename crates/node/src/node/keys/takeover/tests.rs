@@ -311,6 +311,37 @@ async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() 
     assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap().map(|to| to.seq), Some(3), "another key's are cut");
 }
 
+/// A checkpoint entry between a link and its command, at the link's seq with another root, keeps the link from standing
+/// as the vault's checkpoint: the cut is due, and a new key's walk takes no anchor there. With no checkpoint in the log
+/// at all, another key's commands after the vault's checkpoint are due a cut too.
+#[test]
+fn a_checkpoint_between_a_link_and_its_command_keeps_it_from_anchoring() {
+    let dir = log("takeover-link-between", &[(1, OUTGOING, 1), (3, OUTGOING, 9)]);
+    let mut writer = open_writer(&dir);
+    writer.append(&link(3, OUTGOING, 3)).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(cut_due(&dir, OURS, (3, root(3))).unwrap().map(|to| to.seq), Some(3), "the link does not stand");
+    let key = EnclaveKey::generate();
+    let journal = key.journal_mac_key();
+    let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
+    let own = crate::log::journal::frontier::Own { key: &journal, signer: OURS, pq: key.pq_public_key(), domain };
+    let checkpoints = vec![(3, root(3).parse().unwrap())];
+    let anchors = crate::log::journal::frontier::Anchors { checkpoints, named: Some(3), ..Default::default() };
+    let refused = crate::log::journal::frontier::recover_tail(&dir, &own, &anchors).unwrap_err();
+    assert!(refused.is::<crate::log::journal::frontier::TailUnauthenticated>(), "{refused:#}");
+
+    let bare = scratch_dir("takeover-no-checkpoint");
+    let manifest = tokio::sync::watch::channel(Manifest::default()).0;
+    let mut writer = SegmentedLog::open(&bare, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap();
+    for seq in 0..4 {
+        writer.append(&sealed(seq, OUTGOING)).unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(cut_due(&bare, OURS, (1, root(1))).unwrap().map(|to| to.seq), Some(1), "no checkpoint at all");
+}
+
 /// Another key's commands after the vault's checkpoint are cut with a rollback, though no checkpoint follows them, as
 /// after a new key that never posted one fails and a third takes over. This key's own commands there are not.
 #[tokio::test]

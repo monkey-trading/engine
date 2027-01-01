@@ -157,3 +157,39 @@ fn a_copy_reads_no_pq_seal_in_its_unaccepted_tail() {
     origin.pq(&honest).expect("a seal in the unaccepted tail is not read");
     assert_eq!(origin.first_untrusted(), Some((0, Some(AccountId(forger.address())))));
 }
+
+/// A rebuilt link at the last command's seq vouches for the commands through it as a checkpoint entry would: the
+/// commands another key sealed become trusted in a recovery, and a copy that holds a command no accepted signer sealed is
+/// refused, as a checkpoint over it refuses it.
+#[test]
+fn a_link_at_the_tip_vouches_for_the_commands_through_it() {
+    let (outgoing, domain) = (EnclaveKey::test_key(), CheckpointDomain { chain_id: 31337, vault: AccountId([7; 20]) });
+    let link = crate::log::Checkpoint {
+        parent: None,
+        seq: 0,
+        root: format!("0x{}", hex::encode([7; 32])),
+        signature: String::new(),
+        pq_signature: None,
+        signer: outgoing.address_hex(),
+        domain: Some(domain),
+        deferred_withdrawals: true,
+        v3: None,
+    };
+    let sealed = |origin: &Origin| {
+        let mut entry = command(0);
+        entry.seal = Some(outgoing.seal_command(domain, command_link(origin.link, &entry).unwrap()));
+        entry
+    };
+    let ours = AccountId([1; 20]);
+    let mut recovery = Origin::new(Some(domain), Some(ours));
+    let entry = sealed(&recovery);
+    recovery.command(&entry, ProtocolVersion::V2).unwrap();
+    assert!(recovery.require_recovery(domain, ours).is_err(), "another key's command is untrusted");
+    recovery.authenticate(&link, domain).unwrap();
+    recovery.require_recovery(domain, ours).expect("the link vouches for it");
+
+    let mut copy = Origin::copy(domain, [ours].into());
+    copy.command(&command(0), ProtocolVersion::V2).unwrap();
+    let refused = copy.authenticate(&link, domain).unwrap_err();
+    assert!(refused.to_string().contains("a copy must hold every seal"), "{refused:#}");
+}

@@ -176,10 +176,9 @@ fn last_command(dir: &Path) -> anyhow::Result<Option<Option<AccountId>>> {
 /// refuses a checkpoint this key did not sign. A cut writes the log, so it is decided on a read of every segment it
 /// could cut, from the one holding the vault's checkpoint's command on, which refuses one that does not open, or a
 /// checkpoint whose signer is not an address, before anything is cut; the segments before it need not be on this host.
-/// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A rebuilt
-/// link that follows the command at its own seq with no command or checkpoint entry between them counts as a checkpoint
-/// there, as a cut to a link leaves it (`standby::cut_marked`). A link the gate logged after later commands counts for
-/// nothing here. Another key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key
+/// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A cut to a link
+/// leaves it after the command at its own seq, with no command or checkpoint entry between them (`standby::cut_marked`).
+/// Such a link counts as a checkpoint there. A link the gate logged after later commands counts for nothing here. Another key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key
 /// that never posted a checkpoint fails and a third takes over.
 /// Error cases:
 /// - the log cannot be read from the vault's checkpoint's command on, or a checkpoint's signer there is not an
@@ -212,7 +211,8 @@ fn cut_due(dir: &Path, signer: AccountId, (seq, root): (u64, String)) -> anyhow:
         }
         Ok(())
     })?;
-    let Some(last) = last.or(newest) else { return Ok(None) };
+    // With no checkpoint at all, another key's commands after the vault's checkpoint still call for the cut.
+    let Some(last) = last.or(newest) else { return Ok(foreign.then(|| Takeover { seq, root, signer })) };
     if signer_of(&last)? == signer || (last.seq <= seq && last.root == root && !foreign) {
         return Ok(None);
     }

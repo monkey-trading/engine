@@ -1226,7 +1226,8 @@ an index: load only the rule whose hint matches the current action.
   (`Replay::apply_link`). `engine replay` checks each link with `replay_audit/links.rs`. A watcher checks it on the
   state its replica took at the link's seq (`LiveReplay::want_link_roots`), or by a replay of its copy
   (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link ends
-  the copy at the link's command and writes the links it drops back after it (`log::truncate::truncate_to_link`). A
+  the copy after the entries at the link's seq and writes back the chain of links the vault took
+  (`log::truncate::truncate_to_link`). A
   new key's start anchors on that link (`journal::frontier`), and a replay takes it as the outgoing key's seal there
   (`Cover::cover_by_link`).
   From #594, the log check before withdrawals (`log_check/`, `sequencer/log_check.rs`, `node/log_check.rs`):
