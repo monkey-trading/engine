@@ -24,10 +24,10 @@ proved to change only comments. Each such path runs the short set of areas that 
 gives its kind of file, in place of its usual areas. A Rust file in a member also has its member linted, because
 clippy checks the lists inside doc comments. Such a path runs none of the member's tests or scenarios.
 
-Three kinds of path keep their usual jobs:
+Three kinds of path are not cut down to the short set:
 
-- A path that a member's `build-inputs` or `test-inputs` lists still runs that member's lane, because a test may read
-  the file as text and assert on its comments.
+- A path that a member's `build-inputs` or `test-inputs` lists adds that member's lane to the short set, because a test
+  may read the file as text and assert on its comments.
 - A path outside every member that no rule matches keeps every job. Such paths include a workflow, the table and the
   classifier. A path whose rule sets `@all` also keeps every job.
 - A Rust file outside every member keeps its usual areas.

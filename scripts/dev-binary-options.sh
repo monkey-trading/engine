@@ -8,16 +8,17 @@
 #   1. Nothing is listed before a level is set. Setting BTC-USD's level lists a daily ladder and a weekly ladder.
 #      `GET /v1/binaries` shows each strike with its yes and no prices, its capacity and whether it trades. Strikes do
 #      not appear in `/v1/markets`.
-#   2. A signed market order buys yes in the strike nearest the index. Another order buys no in the strike above it. The
+#   2. A signed market order buys yes in the strike nearest the index. A signed market sell order opens no in the strike
+#      above it. The
 #      cash of each fill, and the holdings, balance and sell-back value in the account read, match the engine's books.
 #   3. A sale that would turn yes into no is rejected. An order one contract past the capacity that the read shows is
 #      rejected. An order for exactly the capacity fills.
 #   4. A binary's order preview, quote ladder and position map each answer that the binary has none.
 #   5. A level that is eleven minutes old stops trading in every strike, and the read says so. A new level restarts
 #      trading. Forty minutes before the daily's expiry, its strikes take no order.
-#   6. BTC-USD is priced every second through the daily's 30-minute settlement window, and the tick at the expiry has no
-#      price. The yes strike and the no strike settle, and each pays its holder. The history lists each payout, and the
-#      payouts read proves it against the logged root of its strike. The strikes leave the read.
+#   6. BTC-USD is priced every second through the daily's 30-minute settlement window. The tick at the expiry settles the
+#      yes strike and the no strike, and a price never settles a strike. Each strike pays its holder. The history lists
+#      each payout, and the payouts read proves it against the logged root of its strike. The strikes leave the read.
 #   7. The replay of the public log and a restart report the same accounts and root. `engine replay --micro-steps` runs
 #      every command again, one unit at a time, with the settlement paying one holder in each unit. It checks each
 #      command against its events, its digest and the roots.

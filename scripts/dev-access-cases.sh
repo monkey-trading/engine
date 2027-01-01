@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Holds the access cases of the scenario in `scripts/dev-access-enforcement.sh`. The scenario sources this file after the
-# ordinary Anvil deposit scenario. Each rejection is also checked in the public log.
+# Holds the access cases of the scenario in `scripts/dev-access-enforcement.sh`. The scenario sources this file after
+# the ordinary Anvil deposit scenario. Each rejection is also checked in the public log.
 #
 # The node reuses a decision for an account and its address while the decision is fresh. A case that changes what the
 # source answers must therefore wait for the decisions that the node made before it to run out.

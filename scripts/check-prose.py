@@ -41,7 +41,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The first line of a page that meets the standard. A page receives it in the pull request that rewrites the page.
+# The first line of a page that meets the standard. A page receives it in the pull request that rewrites the page, and
+# keeps it afterwards.
 MARKER = "<!-- prose-check -->"
 # Matches a first line that tries to be the marker and is not. Such a line is a comment whose text starts with the
 # check's name, in either order. Examples are `<!--prose-check-->`, `<!-- prose-checked -->` and

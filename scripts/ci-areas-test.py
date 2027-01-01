@@ -348,7 +348,8 @@ def harness_modules(text, root):
 def step_filters(line):
     """Returns the test names that a CI step's `cargo test` line passes.
 
-    A test name is a word that is a module path or a snake-case name. Flags and the values of flags are not names.
+    A test name is a word that contains an underscore or `::` and that is a module path or a snake-case name. Flags and
+    the values of flags are not names.
     """
     words, names, skip = line.split(), [], False
     for word in words[words.index("test") + 1:] if "test" in words else []:

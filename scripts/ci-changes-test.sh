@@ -2,15 +2,14 @@
 # Checks the `changes` job's classifier in `ci.yaml`. The script runs the classifier's step as the workflow runs it,
 # with `git` stubbed, against the repository's table, `.github/ci-areas.toml`, and its crates.
 #
-# The classifier decides which jobs a change runs. A wrong answer either skips a job that the change needs or runs a
-# long job for nothing. The script checks these things, in this order:
+# The classifier decides which jobs a change runs. The script checks these things:
 #   1. The areas that each event and path sets. The paths range from test-only modules, scenario scripts, contracts,
 #      the engine's parts and the node's module families to the shared foundations and the workflow itself. The
 #      events include a failed diff and the events that run every job.
 #   2. The crates that the `clippy` and `test-rest` jobs build.
 #   3. The lanes that a `Cargo.lock` change runs.
-#   4. The range that each event diffs.
-#   5. That every page the prose check lists runs the prose check.
+#   4. That every page the prose check lists runs the prose check.
+#   5. The range that each event diffs.
 #   6. The wiring of every job: its cancel companion, its place in the needs of ci-passed, its area entry, and an `if`
 #      on an area that the classifier sets.
 #   7. How CI treats a draft pull request. The script runs the step that reads whether a pull request is a draft, with
