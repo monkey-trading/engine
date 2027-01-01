@@ -1,9 +1,12 @@
-"""Hourly price paths by block bootstrap of historical weeks.
+"""Builds hourly price paths by a block bootstrap of historical weeks.
 
-A path is a sequence of whole historical weeks, sampled in blocks of consecutive weeks so that
-volatility clusters survive. By default every market takes the same historical weeks, which keeps
-the cross-market correlation, the weekend and holiday gaps, and the session calendar of the
-history. Returns are log returns, so `vol_scale` scales every move, gaps included.
+The simulation needs many price paths, and it has one history of hourly bars (`data/derived/hourly_bars.npz`).
+This module builds each path from whole historical weeks, sampled in blocks of consecutive weeks so
+that clusters of volatility survive. By default every market takes the same historical weeks. The path
+then keeps the history's correlation between markets, its weekend and holiday gaps and its session
+calendar. Returns are log returns, so `vol_scale` scales every move, including the gaps.
+
+This module does not simulate trading. `model/simulate.py` runs the flow against the paths.
 """
 
 from dataclasses import dataclass
@@ -17,15 +20,15 @@ WEEK = 168
 
 @dataclass
 class Paths:
-    """Price levels per (path, hour, market), relative to 1.0 before the first hour."""
+    """Price levels for each path, hour and market, relative to 1.0 before the first hour."""
 
     open: np.ndarray
     high: np.ndarray
     low: np.ndarray
     close: np.ndarray
-    is_open: np.ndarray  # bool: the market has a bar this hour
-    parkinson: np.ndarray  # the bar's Parkinson volatility, zero when closed
-    fx: np.ndarray | None = None  # USD per unit of the quote currency, relative; 1 for USD markets
+    is_open: np.ndarray  # True when the market has a bar in that hour.
+    parkinson: np.ndarray  # The bar's Parkinson volatility, which is zero when the market is closed.
+    fx: np.ndarray | None = None  # USD per unit of the quote currency, relative to 1.0 before the first hour. It is 1 for a USD market.
 
 
 def load_bars(path: Path) -> tuple[np.ndarray, list[str]]:
@@ -34,7 +37,11 @@ def load_bars(path: Path) -> tuple[np.ndarray, list[str]]:
 
 
 def sample_weeks(rng: np.random.Generator, n_paths: int, n_weeks: int, history_weeks: int, block: int) -> np.ndarray:
-    """(n_paths, n_weeks) indices of historical weeks, in circular blocks of `block` weeks."""
+    """Returns an array of shape `(n_paths, n_weeks)` with the indices of historical weeks.
+
+    Each path takes circular blocks of `block` consecutive weeks. A block that starts near the end of the
+    history continues from its start.
+    """
     blocks = -(-n_weeks // block)
     starts = rng.integers(0, history_weeks, size=(n_paths, blocks))
     weeks = (starts[:, :, None] + np.arange(block)) % history_weeks
@@ -42,16 +49,20 @@ def sample_weeks(rng: np.random.Generator, n_paths: int, n_weeks: int, history_w
 
 
 def drift_per_open_hour(bars: np.ndarray) -> np.ndarray:
-    """Each market's mean log return per open hour over the history."""
+    """Returns each market's mean log return per open hour over the whole history."""
     is_open = bars[..., 0] != CLOSED
     moves = np.where(is_open, bars[..., 0].astype(np.float64) + bars[..., 3], 0.0) / 1e6
     return moves.sum(axis=0) / is_open.sum(axis=0)
 
 
 def _moves(bars: np.ndarray, weeks: np.ndarray, hours: int, drift: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
-    """(is_open, moves) of the sampled weeks: per (path, hour, market), the log moves
-    (gap, high, low, close) against the open, with the drift taken off every open hour's gap.
-    `weeks` is (paths, n_weeks), or (paths, n_weeks, markets) to give each market its own."""
+    """Returns `(is_open, moves)` for the sampled weeks, for each path, hour and market.
+
+    The moves are the log moves `(gap, high, low, close)`. The gap is the open against the previous close,
+    and the other three are against the open. The drift is taken off the gap of every open hour.
+    `weeks` has shape `(paths, n_weeks)`, or `(paths, n_weeks, markets)` to give each market its own
+    weeks. The result is cut to the first `hours` hours.
+    """
     n_markets = bars.shape[1]
     by_week = bars.reshape(-1, WEEK, n_markets, 4)
     if weeks.ndim == 2:
@@ -76,16 +87,22 @@ def build(
     own_weeks: np.ndarray | None = None,
     shared: np.ndarray | None = None,
 ) -> Paths:
-    """Price levels for the sampled weeks. `weeks` is (paths, n_weeks), or (paths, n_weeks, markets)
-    to give each market its own weeks. `drift`, per market, is taken off every open hour's gap, which
-    moves the whole bar and keeps its open inside its range, before `vol_scale` scales the moves.
+    """Returns the price levels for the sampled weeks.
 
-    With `own_weeks` (paths, n_weeks, markets) and `shared` (markets), market m's moves are
-    `shared[m]` times its moves in `weeks` plus `sqrt(1 - shared[m]**2)` times its moves in its
-    own weeks: a market whose returns correlate `shared[m]` with the market that `weeks` gives
-    the same history. Its sessions are those of `weeks`. A market with `shared` 1 is unchanged.
-    The gap and the close are mixed linearly, so their variance is each source's; the high and
-    low combine in quadrature, so the bar's range stays at its history's scale."""
+    `weeks` has shape `(paths, n_weeks)`, or `(paths, n_weeks, markets)` to give each market its own weeks.
+    `drift` has one value for each market. It is taken off the gap of every open hour before `vol_scale`
+    scales the moves. Taking it off the gap moves the whole bar, and it keeps the bar's open inside the
+    bar's range.
+
+    `own_weeks` has shape `(paths, n_weeks, markets)`, and `shared` has one value for each market. With
+    both, market `m`'s moves are `shared[m]` times its moves in `weeks`, plus `sqrt(1 - shared[m]**2)`
+    times its moves in its own weeks. The returns of such a market correlate `shared[m]` with the market
+    that `weeks` gives the same history. Its sessions are those of `weeks`. A market with `shared` of 1 is
+    unchanged.
+
+    The gap and the close are mixed linearly, so their variance stays at the history's variance. The high
+    and the low combine in quadrature, so the bar's range stays at the history's scale.
+    """
     is_open, moves = _moves(bars, weeks, hours, drift)
     if own_weeks is not None:
         _, own = _moves(bars, own_weeks, hours, drift)
@@ -115,9 +132,12 @@ def build(
 
 
 def select(paths: Paths, columns: np.ndarray, fx_columns: np.ndarray, fx_invert: np.ndarray) -> Paths:
-    """The markets at `columns` of `paths`, with each market's FX path: the close of its FX
-    column (USD per unit of EUR or GBP), its reciprocal for yen (the column is USD-JPY), or 1
-    for a USD market (-1)."""
+    """Returns the markets at `columns` of `paths`, each with its FX path.
+
+    A market's FX path is the close of its FX column, which is USD per unit of EUR or GBP. For yen it is
+    the reciprocal of the close, because the column is USD-JPY. For a USD market, whose column is -1, it
+    is 1.
+    """
     fx = np.ones(paths.close.shape[:2] + (len(columns),))
     for i, (col, invert) in enumerate(zip(fx_columns, fx_invert)):
         if col >= 0:
@@ -127,8 +147,10 @@ def select(paths: Paths, columns: np.ndarray, fx_columns: np.ndarray, fx_invert:
 
 
 def next_open_hour(is_open: np.ndarray) -> np.ndarray:
-    """(paths, hours + 1, markets) int: the first open hour at or after each hour; `hours` when the
-    market does not open again within the path."""
+    """Returns an int array of shape `(paths, hours + 1, markets)` with the first open hour at or after each hour.
+
+    The value is `hours` when the market does not open again within the path.
+    """
     n_paths, hours, n_markets = is_open.shape
     out = np.full((n_paths, hours + 1, n_markets), hours, dtype=np.int32)
     for t in range(hours - 1, -1, -1):

@@ -1,8 +1,11 @@
-"""Launch markets, read from the production genesis, and the public price series used for each.
+"""Lists the launch markets from the production genesis and the public price series that stands in for each.
 
-The genesis file is the source of truth for margins, caps, and financing. `SERIES` maps each
-launch symbol to the public series that stands in for its venue price, with the reason when the
-series differs from the venue.
+The genesis file is the source of truth for margins, caps and financing. `SERIES` maps each launch
+symbol to the public series that stands in for the symbol's venue price. Where the series differs
+from the venue, `SERIES` also gives the reason.
+
+This module fetches no data. `fetch/markets.py` pulls the series, and `derive/markets.py` builds the
+model's datasets from them.
 """
 
 import tomllib
@@ -11,7 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 GENESIS = REPO / "config" / "production-genesis.toml"
 
-# symbol -> (source, ticker, note)
+# Maps each launch symbol to a tuple of the source, the ticker and a note.
 SERIES = {
     "BTC-USD": ("binance", "BTCUSDT", "Binance spot, USDT quote"),
     "ETH-USD": ("binance", "ETHUSDT", "Binance spot, USDT quote"),
@@ -52,8 +55,10 @@ SERIES = {
     "ORCL": ("yahoo", "ORCL", "regular session"),
 }
 
-# The same market on Hyperliquid (main dex, or a builder-deployed dex), whose volume sets the
-# model's market mix. A market with no listing takes its asset class's smallest listed share.
+# Maps each launch symbol to the same market on Hyperliquid, on the main dex or on a
+# builder-deployed dex. The market's traded volume there sets its share of the model's market mix.
+# A launch market with no listing here takes the smallest volume of the listed markets in its
+# asset class (`derive/markets.py`, `market_mix`).
 HYPERLIQUID = {
     "BTC-USD": "BTC",
     "ETH-USD": "ETH",
@@ -83,7 +88,8 @@ HYPERLIQUID = {
     "ORCL": "xyz:ORCL",
 }
 
-# Official daily series used to cross-check the public ones: symbol -> FRED id.
+# Maps a launch symbol to the FRED id of an official daily series. The series cross-checks the public
+# price series, and it also supplies the daily history for that symbol (`derive/markets.py`).
 FRED_CHECKS = {
     "EUR-USD": "DEXUSEU",
     "GBP-USD": "DEXUSUK",
@@ -97,7 +103,8 @@ FRED_CHECKS = {
     "BRENT": "DCOILBRENTEU",
 }
 
-# Benchmark rates on FRED; the others are assumptions stated in the README.
+# Maps each financing benchmark to its FRED id. The rates of the other benchmarks are assumptions,
+# which the README states and `derive/markets.py` sets in `ASSUMED_BPS`.
 FRED_BENCHMARKS = {"SOFR": "SOFR", "SONIA": "IUDSOIA", "ESTR": "ECBESTRVOLWGTTRMDMNRT"}
 
 
@@ -107,7 +114,10 @@ def load_genesis(path: Path = GENESIS) -> dict:
 
 
 def launch_markets(path: Path = GENESIS) -> list[dict]:
-    """The genesis markets, each with its public series attached."""
+    """Returns the genesis markets, each with its `SERIES` tuple added under the key `series`.
+
+    Raises `ValueError` when a genesis symbol has no entry in `SERIES`.
+    """
     markets = load_genesis(path)["markets"]
     missing = [m["symbol"] for m in markets if m["symbol"] not in SERIES]
     if missing:
@@ -115,9 +125,9 @@ def launch_markets(path: Path = GENESIS) -> list[dict]:
     return [dict(m, series=SERIES[m["symbol"]]) for m in markets]
 
 
-# The owner's planned margin bands for BTC-USD and ETH-USD (#520): 1% to $2M of notional, 2% to
-# $10M, 5% above. SOL-USD keeps the genesis bands. Not yet in the production genesis; the
-# retained-NAV study runs the planned bands, the plan before them, and the genesis bands.
+# The planned margin bands for BTC-USD and ETH-USD are 1% up to $2M of notional, 2% up to $10M and
+# 5% above. The production genesis lists the same bands for both markets. SOL-USD keeps its genesis
+# bands. The retained-NAV study runs the planned bands, the previous bands and the genesis bands.
 PLANNED_CRYPTO_SYMBOLS = ("BTC-USD", "ETH-USD")
 PLANNED_CRYPTO_TIERS = [{"up_to": "2000000", "bps": 100}, {"up_to": "10000000", "bps": 200}, {"bps": 500}]
-PREVIOUS_CRYPTO_TIERS = [{"up_to": "1000000", "bps": 100}, {"bps": 2000}]  # the plan #520 replaced
+PREVIOUS_CRYPTO_TIERS = [{"up_to": "1000000", "bps": 100}, {"bps": 2000}]  # the bands that the planned bands replace: 1% up to $1M and 20% above

@@ -1,30 +1,42 @@
-"""Derive the model's hourly price dataset and the per-market statistics from the raw pulls.
+"""Derives the model's hourly price dataset and its per-market statistics from the raw pulls.
 
-Outputs, under `data/derived/`:
-- `hourly_bars.npz`: for every launch market and every UTC hour of the 102 whole weeks from
-  `WEEK0`, four log returns in millionths: the bar's open against the previous bar's close
-  (`gap`), and its high, low, and close against its own open. A closed hour is `CLOSED`.
-- `market_stats.csv`: volatility, gap, and jump statistics per market, over the hourly window and
-  over the daily history from 2016, and for each market with an official FRED series the weekly
-  return correlation and volatility ratio of the hourly data against it.
-- `market_mix.csv`: each market's share of trading volume, from its Hyperliquid listing's mean
-  daily notional; a market with no listing takes its asset class's smallest listed volume.
-- `benchmarks.csv`: the financing benchmark rates, from FRED on `RATES_ON` or the latest day
-  before it, and the assumed TONA and AONIA (`ASSUMED_BPS`).
+The model needs one regular hourly grid of price moves for every launch market, and it needs
+statistics that describe each market's volatility and gaps. The public series arrive with holes, with
+roll artefacts and with different session calendars. This module cleans them onto one grid.
 
-Cleaning rules for hourly bars:
-- A gap across a one-hour step is set to zero. A continuously traded market's next bar opens at the
-  previous close; the gaps the public series show there are front- and next-month contracts
-  alternating around a futures roll.
-- For the nearly 24-hour markets (crypto, FX, futures), a gap after a hole of 3 to 24 hours is set
-  to zero unless the hole touches a US market holiday or early close (or the day either side):
-  the other holes are where the public futures series switches contract. Gaps over the daily
-  break (2 hours), weekends, holiday halts, and holidays are kept.
-- For shares, the overnight gap is kept.
-- DE40 and UK100 use cash indices, which close overnight, for venue futures that trade 20 or more
-  hours a day. A weekday overnight gap is folded into the next bar as continuous movement. A
-  weekend gap is taken to the first bar's close, because the FTSE series opens at the previous
-  close and shows its opening move inside the first bar.
+It writes these files under `data/derived/`:
+- `hourly_bars.npz` holds, for every launch market and every UTC hour of the 102 whole weeks from
+  `WEEK0`, four log returns in millionths. The first is the bar's open against the previous bar's
+  close, called `gap`. The others are the bar's high, low and close against its own open. A closed
+  hour is `CLOSED`.
+- `market_stats.csv` holds volatility, gap and jump statistics for each market over the hourly
+  window and over the daily history from `DAILY_START`. For each market with an official FRED
+  series, it also holds the weekly return correlation and volatility ratio of the hourly data
+  against that series.
+- `market_mix.csv` holds each market's share of trading volume, taken from the mean daily notional of
+  its Hyperliquid listing. A market with no listing takes the smallest volume that a listed market
+  of its asset class has.
+- `benchmarks.csv` holds the financing benchmark rates. The FRED rates are those on `RATES_ON`, or
+  on the latest earlier day with a value. TONA and AONIA are assumed (`ASSUMED_BPS`).
+
+The cleaning rules for hourly bars are these:
+- A gap between two consecutive hourly bars is set to zero. A continuously traded market opens each
+  bar at the previous close. The gaps that the public series show there come from front-month and
+  next-month contracts alternating around a futures roll.
+- A continuous market is crypto, FX or futures, which trade nearly 24 hours a day. Its gap after
+  a step of 3 to 23 hours between bars is set to zero. The exception is a step where either bar
+  lies within a day of a US market holiday or early close. The other steps are where the public
+  futures series switches contract. Gaps after a step of exactly 2 hours, the daily break, are kept.
+  Gaps after a step of 24 hours or more, such as weekends and holiday halts, are also kept.
+- A share's overnight gap is kept.
+- DE40 and UK100 are folded markets. They use cash indices, which close overnight, in place of venue
+  futures that trade 20 or more hours a day. After a step of 2 to 23 hours, the gap is folded into
+  the next bar as continuous movement. After a step of 24 hours or more, the gap is taken to the
+  first bar's close. The reason is that the FTSE series opens at the previous close and shows its
+  opening move inside the first bar.
+
+This module reads the files that `fetch/markets.py` writes and fetches nothing. The simulation, in
+`model/`, reads the files that this module writes.
 """
 
 import csv
@@ -43,10 +55,11 @@ WEEKS = 102
 HOURS = WEEKS * 168
 UNIT = 1e6
 CLOSED = np.iinfo(np.int32).min
-FOLDED = {"DE40", "UK100"}  # cash indices standing in for long-hours futures
+# The markets whose cash indices stand in for futures that trade long hours.
+FOLDED = {"DE40", "UK100"}
 RATES_ON = date(2026, 10, 19)
-# No FRED series is current for these: near the Bank of Japan and Reserve Bank of Australia
-# policy rates.
+# The assumed rates of the benchmarks that have no current FRED series, in basis points a year.
+# The values are close to the policy rates of the Bank of Japan and the Reserve Bank of Australia.
 ASSUMED_BPS = {"TONA": 75, "AONIA": 360}
 
 
@@ -72,7 +85,10 @@ def load_bars(raw: Path, source: str, ticker: str, interval: str) -> tuple[np.nd
 
 
 def clean(ts, o, h, l, c):
-    """Drops incomplete or non-positive bars and widens high and low to cover open and close."""
+    """Drops each bar that has a non-finite or non-positive price.
+
+    Then widens each remaining bar's high and low so that they cover its open and its close.
+    """
     ok = np.isfinite(o) & np.isfinite(h) & np.isfinite(l) & np.isfinite(c) & (np.minimum.reduce([o, h, l, c]) > 0)
     ts, o, h, l, c = ts[ok], o[ok], h[ok], l[ok], c[ok]
     h = np.maximum.reduce([h, o, c])
@@ -81,7 +97,7 @@ def clean(ts, o, h, l, c):
 
 
 def easter(year: int) -> date:
-    """Gregorian Easter Sunday (the anonymous algorithm)."""
+    """Returns the date of Easter Sunday in the Gregorian calendar, using the anonymous algorithm."""
     a, b, c = year % 19, year // 100, year % 100
     d, e = b // 4, b % 4
     f = (b + 8) // 25
@@ -94,7 +110,7 @@ def easter(year: int) -> date:
 
 
 def nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
-    """The n-th `weekday` (Monday 0) of a month; n = -1 is the last."""
+    """Returns the date of the `n`-th `weekday` of a month, where Monday is 0 and `n` of -1 means the last one."""
     if n > 0:
         first = date(year, month, 1)
         return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
@@ -103,7 +119,11 @@ def nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
 
 
 def us_closure_dates(years) -> set[date]:
-    """US market holidays (observed) and early closes, where US venues halt or shut."""
+    """Returns the dates of the US market holidays and early closes in `years`.
+
+    A holiday that falls on a Saturday is observed on the Friday before, and one on a Sunday on the
+    Monday after. US venues halt or shut on these dates.
+    """
     out = set()
     for y in years:
         fixed = [date(y, 1, 1), date(y, 6, 19), date(y, 7, 4), date(y, 12, 25)]
@@ -127,12 +147,16 @@ def near_holiday(hour: int) -> bool:
 
 
 def hourly_grid(ts, o, h, l, c, kind: str) -> np.ndarray:
-    """(HOURS, 4) int32 grid of gap, high, low, close log returns, cleaned as the module says."""
+    """Returns an int32 array of shape `(HOURS, 4)` with each hour's gap, high, low and close log returns.
+
+    The values are in millionths, and the bars are cleaned by the rules in the module documentation.
+    `kind` is "continuous", "session" or "folded". A closed hour is `CLOSED`.
+    """
     start = int(WEEK0.timestamp())
     hour = (ts - start) // 3600
     keep = (hour >= 0) & (hour < HOURS)
     hour, o, h, l, c = hour[keep], o[keep], h[keep], l[keep], c[keep]
-    _, first = np.unique(hour, return_index=True)  # one bar per hour: the first
+    _, first = np.unique(hour, return_index=True)  # Keeps only the first bar of each hour.
     hour, o, h, l, c = hour[first], o[first], h[first], l[first], c[first]
 
     gap = np.zeros(len(hour))
@@ -163,7 +187,11 @@ def hourly_grid(ts, o, h, l, c, kind: str) -> np.ndarray:
 
 
 def path_returns(grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Per-hour close-to-close log return (zero when closed) and the gap series, as floats."""
+    """Returns two float arrays for each hour.
+
+    The first is the close-to-close log return, which is zero in a closed hour. The second is the gap,
+    which is NaN in a closed hour.
+    """
     open_ = grid[:, 0] != CLOSED
     gap = np.where(open_, grid[:, 0], 0) / UNIT
     close = np.where(open_, grid[:, 3], 0) / UNIT
@@ -171,14 +199,18 @@ def path_returns(grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def daily_closes(raw: Path, symbol: str, source: str, ticker: str) -> tuple[str, np.ndarray, np.ndarray]:
-    """Long-history daily closes: FRED where an official series exists, else the public series,
-    dividend-adjusted for shares."""
+    """Returns the source name, the timestamps and the closes of a market's long daily history.
+
+    The history comes from FRED where the market has an official series in `FRED_CHECKS`. Otherwise it
+    comes from the public series. For a Yahoo series, the closes are the adjusted closes when Yahoo
+    supplies them.
+    """
     if symbol in FRED_CHECKS:
         sid = FRED_CHECKS[symbol]
         rows = list(csv.reader(gzip.decompress((raw / "fred" / f"{sid}.csv.gz").read_bytes()).decode().splitlines()))
         dates, values = [], []
         for date, value in rows[1:]:
-            if value not in ("", ".") and float(value) > 0:  # WTI settled below zero on 2020-04-20
+            if value not in ("", ".") and float(value) > 0:  # Drops non-positive values, because WTI settled below zero on 2020-04-20.
                 dates.append(datetime.fromisoformat(date).replace(tzinfo=UTC).timestamp())
                 values.append(float(value))
         return trim(f"FRED {sid}", np.array(dates), np.array(values))
@@ -196,21 +228,24 @@ def daily_closes(raw: Path, symbol: str, source: str, ticker: str) -> tuple[str,
 
 
 def trim(source: str, ts: np.ndarray, close: np.ndarray) -> tuple[str, np.ndarray, np.ndarray]:
-    """Daily closes from `DAILY_START` on, so every market's long history covers the same span."""
+    """Keeps the daily closes from `DAILY_START` on, so that every market's long history starts on the same date."""
     keep = ts >= DAILY_START.timestamp()
     return source, ts[keep], close[keep]
 
 
 def weekly_check(grid: np.ndarray, ts: np.ndarray, close: np.ndarray) -> tuple[float, float]:
-    """Correlation and volatility ratio of week-on-week log returns: the hourly grid's last close
-    before Saturday 00:00 UTC in each week against the official series' last close dated in the
-    same week, both Friday's close in a normal week."""
+    """Returns the correlation and the volatility ratio of week-on-week log returns.
+
+    The hourly grid contributes its last close before Saturday 00:00 UTC in each week. The official
+    series contributes its last close dated in the same week. Both are Friday's close in a normal week.
+    The ratio is the grid's volatility divided by the official series' volatility.
+    """
     hourly_ret, _ = path_returns(grid)
     level = np.cumsum(hourly_ret)
     is_open = grid[:, 0] != CLOSED
     ours = np.full(WEEKS, np.nan)
     for w in range(WEEKS):
-        hours = np.flatnonzero(is_open[w * 168 : w * 168 + 120])  # Monday to Friday
+        hours = np.flatnonzero(is_open[w * 168 : w * 168 + 120])  # The hours from Monday to Friday.
         if len(hours):
             ours[w] = level[w * 168 + hours[-1]]
     theirs = np.full(WEEKS, np.nan)
@@ -313,7 +348,7 @@ def derive(raw: Path, out: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out / "hourly_bars.npz",
-        bars=np.stack(grids, axis=1),  # (HOURS, markets, 4)
+        bars=np.stack(grids, axis=1),  # The array has shape (HOURS, markets, 4).
         symbols=np.array([m["symbol"] for m in markets]),
         week0=np.array(WEEK0.isoformat()),
         unit=np.array(UNIT),
