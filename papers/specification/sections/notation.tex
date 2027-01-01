@@ -1,0 +1,118 @@
+\section{Notation and primitives}
+\label{sec:notation}
+
+This section fixes the notation, the encodings and the cryptographic primitives that the later sections use.
+
+\subsection{Bytes and integers}
+
+A byte string is a finite sequence of bytes. The concatenation of byte strings $a$ and $b$ is $a \cat b$, and the
+length of $a$ in bytes is $|a|$. A string in typewriter type stands for its ASCII bytes. For example,
+$\str{engine.hybrid.v1}$ is a byte string of length 16. The byte string of $n$ zero bytes is $0^{n}$.
+
+For an unsigned integer $x < 2^{8n}$, $\be{n}(x)$ is its big-endian encoding in $n$ bytes. A value of Solidity type
+\texttt{uint64} therefore packs as $\be{8}$, and an address as its 20 bytes.
+
+\subsection{Hash functions}
+
+$\kec(x)$ is the Keccak-256 hash of the byte string $x$, as Ethereum uses it, and $\sha(x)$ is SHA-256. Both give 32
+bytes.
+
+\begin{assumption}[Hashes]\label{as:hash}
+No efficient adversary can find two distinct byte strings with the same image under $\kec$, or under $\sha$. No
+efficient adversary can find a byte string $x$ with $\kec(x) = 0^{32}$.
+\end{assumption}
+
+\subsection{Encodings}
+
+Three encodings appear in the commitments.
+
+\begin{itemize}
+  \item $\abienc(x_1, \ldots, x_k)$ is Solidity's \texttt{abi.encode} of the values $x_i$ at their stated types. A
+    signed amount of type \texttt{int128} is encoded in two's complement.
+  \item $\packed(x_1, \ldots, x_k)$ is Solidity's \texttt{abi.encodePacked}. Each value is written in its own width,
+    with no padding, so $\packed$ of a \texttt{uint64} and an address is $\be{8}(x_1) \cat x_2$.
+  \item $\json(v)$ is the JSON encoding of the engine value $v$ that the Rust library \texttt{serde\_json} produces
+    from the type's definition in the engine. A structure's members appear in the order in which the type declares
+    them. An ordered map's members appear in the order of the map's Rust key type, and an integer key is written as
+    a decimal string. A fixed-point number is written as a decimal string. The encoding has no whitespace. A member
+    that the type marks to be left out while it holds its default value is absent from the encoding.
+\end{itemize}
+
+$\json$ is defined by the Rust type definitions of \texttt{engine-core} at the commit that this paper describes. A
+second implementation must reproduce those encodings byte for byte, because the state tree hashes many of them. The
+log records each command in the same encoding.
+\source{crates/core/src/merkle/leaf/mod.rs}
+
+\subsection{Fixed-point numbers}
+\label{sec:fixed}
+
+Every price, quantity and amount of cash in the engine is a fixed-point number. A fixed-point number $x$ is stored as
+a signed 128-bit integer $\hat{x}$, its raw value, and stands for $\hat{x} \cdot 10^{-9}$. The engine uses no
+floating-point arithmetic.
+
+\begin{definition}[Fixed-point arithmetic]\label{def:fixed}
+Addition and subtraction are exact on raw values. Every product and quotient is the exact rational result, rounded
+once to a multiple of $10^{-9}$. The basic product and quotient truncate toward zero. A calculation that specifies a
+direction rounds toward negative infinity, toward positive infinity, or toward zero, as it specifies. A result outside
+the range of a signed 128-bit raw value halts the engine. Release builds keep Rust's overflow checks on, so the halt
+happens rather than a wrapped value.
+\end{definition}
+\source{crates/core/src/fixed/mod.rs}
+
+One USDC base unit, $10^{-6}$ USDC, is 1,000 raw units. An engine amount is a whole number of USDC base units when its
+raw value is a multiple of 1,000. Withdrawal approvals and distributions are always whole numbers of base units.
+\source{crates/core/src/withdrawal.rs}
+
+\subsection{Identifiers and time}
+
+An account is identified by a 20-byte Ethereum address. A market is identified by an unsigned 32-bit integer, and a
+resting order by an unsigned 64-bit integer. Time is a signed 64-bit count of milliseconds since 1 January 1970, UTC.
+The latest time the engine accepts is $T_{\max} = 253{,}402{,}300{,}799{,}999$, which is the last millisecond of the
+year 9999.
+\source{crates/core/src/types.rs}
+
+\subsection{Signatures}
+\label{sec:signatures}
+
+Two signature schemes appear.
+
+\begin{itemize}
+  \item \textbf{ECDSA over secp256k1.} A signature is 65 bytes, $r \cat s \cat v$, with $v \in \{27, 28\}$. The
+    engine accepts only the low value of $s$. The signer of a digest $d$ is the Ethereum address that the signature
+    recovers from $d$. A signature over a raw 32-byte digest carries no EIP-191 prefix.
+    \source{crates/core/src/eip712.rs}
+  \item \textbf{ML-DSA-65}~\citep{fips-204}, in pure mode with an empty context. A public key is 1,952 bytes and a
+    signature 3,309 bytes. A key's PQ key id is $\kec(\mathit{pk})$ over its 1,952-byte encoding.
+    \source{crates/wire/src/hybrid.rs}
+\end{itemize}
+
+\begin{definition}[Hybrid signature]\label{def:hybrid}
+A hybrid signature on a 32-byte digest $d$ by the signer pair $(a, \mathit{id})$ is a pair $(\sigma_E, \sigma_Q)$. The
+ECDSA half $\sigma_E$ recovers the address $a$ from $d$. The ML-DSA-65 half $\sigma_Q$ verifies under the key whose
+PQ key id is $\mathit{id}$, over the 48-byte message
+\[
+  M_Q(d) = \str{engine.hybrid.v1} \cat d.
+\]
+A verifier checks the ECDSA half first, then the ML-DSA-65 half.
+\end{definition}
+\source{crates/wire/src/hybrid.rs}
+
+The vault and the checkpoint store verify the ML-DSA-65 half through a wrapper contract, \texttt{PqVerifier}. They
+call the wrapper with all the gas they have left, and accept only one returned word equal to its magic value. The
+wrapper calls the ML-DSA-65 verifier itself with at most 2,000,000 gas. The timelock can point the vault at another
+wrapper.
+\source{contracts/src/PqVerifier.sol}
+\source{contracts/src/Vault.sol}
+
+The vault records the enclave's signer pairs in numbered signer epochs. Each epoch has one pair, and each new pair
+that the vault installs starts the next epoch. A statement signed for one epoch does not count in another.
+\source{contracts/src/Vault.sol}
+
+Log heads bind their two halves differently. Section~\ref{sec:log-heads} gives that rule.
+
+\subsection{Typed data}
+
+Clients sign requests as EIP-712 typed data~\citep{eip-712}. The engine's request domain has the name
+$\str{monkeytrading}$, the version $\str{1}$, the custody chain's identifier as its chain identifier, and the vault's
+address as its verifying contract. It has no salt.
+\source{crates/core/src/eip712.rs}

@@ -1,0 +1,296 @@
+\section{Conservation invariants}
+\label{sec:invariants}
+
+This section states the invariants that conserve cash and payout capacity in the engine, and the rules by which the
+vault pays each obligation at most once. It proves each from the code's transitions. The proofs of the engine's
+invariants proceed by a case analysis over every statement in \texttt{engine-core} that writes one of the quantities
+involved. The cases were found by searching the source for every write to those components, and each case gives the
+file that holds it.
+
+\subsection{Quantities}
+
+Fix a log, and let $S_n$ be the engine's state after the command with sequence number $n$, with $S_{-1}$ the empty
+state. All amounts below are raw fixed-point values.
+
+\begin{definition}[Ledger quantities]\label{def:ledger}
+For a state $S$:
+\begin{itemize}
+  \item the ledger $\Lambda(S) = \sum_a b_a + H$ is the clients' balances and the house's cash;
+  \item the reserved amount $\Psi(S) = \sum_{q \in Q} r_q + \sum_{\alpha \in \mathcal{A}} y_\alpha$ is the remainders of
+    the queued requests and the amounts of every approval ever made;
+  \item the distributed amount $\Xi(S) = 1000 \cdot \sum_a X_a$ is every account's cumulative distribution, converted
+    from USDC base units to raw units;
+  \item the approved amount $\Omega(S) = \sum_{\alpha \in \mathcal{A}} y_\alpha$.
+\end{itemize}
+This paper defines these quantities. They sum components of the state that Section~\ref{sec:state-record} defines.
+\end{definition}
+\source{crates/core/src/engine/mod.rs}
+
+\begin{definition}[Inflow]\label{def:inflow}
+The inflow of an event $e$ is:
+\begin{itemize}
+  \item $x$, for \texttt{Deposited} with amount $x$;
+  \item $x$, for \texttt{HouseCapitalMoved} with amount $x$;
+  \item $\delta$, for \texttt{CustodyDepositChanged} with principal change $\delta$;
+  \item 0, for every other event.
+\end{itemize}
+The inflow $I_n$ of a log through command $n$ is the sum of the inflows of the events of commands 0 to $n$. The final
+inflow $F_n$ is defined in the same way, except for \texttt{CustodyDepositChanged}. For that event, $F_n$ counts the
+receipt's amount $x$ when the event's status is finalised and it records no rejection, and 0 otherwise.
+\end{definition}
+\source{crates/core/src/event/mod.rs}
+
+The inflows are read from the log's events, so a replay can compute them. $I_n$ counts a receipt's principal when it
+is credited, and subtracts it when it is reversed. $F_n$ counts a receipt's principal only once it is final. Both count
+mock and legacy credits and house capital at once, since those carry no lock.
+
+\subsection{The scope of the proofs}
+
+The proofs cover a log that runs under protocol version V124 from before its first movement of cash. A new log whose
+trading server's configuration sets the operator's ML-DSA-65 key does, by Section~\ref{sec:versions}. Its first
+commands record the client authorisation and the operator, then activate V124, and only then credit genesis capital.
+Before the activation, $\Lambda$, $\Psi$, $\Xi$, $I$ and $F$ are all zero, because no command before it credits
+anything. The activation's migration runs over an empty ledger, and moves
+nothing. An older log that activated V124 later is outside these proofs. Its earlier versions' rules are the reference
+for it.
+\source{crates/node/src/sequencer/required.rs}
+\source{crates/core/src/admin/activation/ledger.rs}
+
+The proofs hold at command boundaries. A command that runs one unit at a time may pass through states between units
+that break an invariant, as a staking epoch's close does before it debits the house. Every invariant below holds
+again once the command halts.
+
+The proofs assume that no command halts the engine, which Section~\ref{sec:determinism} leaves open. A halted command
+changes no state that a later command reads, since no later command applies.
+
+\subsection{Custody records follow cash}
+
+\begin{lemma}[Records follow cash]\label{lem:records}
+Under V124, consider the events \texttt{CustodyDepositChanged} of one command. Their total principal change equals the
+total amount that the command moves into or out of balances and house cash through custody receipts.
+\end{lemma}
+
+\begin{proof}
+The engine moves a receipt's principal into or out of cash only through the function
+\texttt{move\_deposit\_cash}. It computes both new values with checked arithmetic before it writes either, so a failure
+changes nothing. Its callers
+under V124 are these:
+\begin{enumerate}
+  \item \emph{Credit and Reinstate} move $+x$, then record the receipt unfinalised with change $+x$. The record runs the
+    conflict check, the only step in \texttt{record\_deposit} that can fail. The same transition has already passed
+    that check at the same receipt and the same live receipts, and the cash move does not change them.
+  \item \emph{Reverse} of a credited receipt moves $-x$, then records the receipt reversed with change $-x$. A
+    reversed record runs no conflict check, so it cannot fail.
+  \item \emph{Replace} moves $+x$ if only the replacement is credited, $-x$ if only the orphan was, and nothing
+    otherwise. It then records the orphan reversed, with change $-x$ if the orphan was credited, and the replacement
+    unfinalised, with change $+x$ if it is credited. The orphan and the replacement have the same amount, so the
+    recorded changes sum to the cash moved. The replacement's conflict check has passed, excluding the orphan, and
+    the orphan is then reversed.
+  \item \emph{Reorganisation} moves cash for each move in a first stage, as Replace would. If any move fails, it
+    moves each earlier move's cash back, and records nothing. Otherwise it records each orphan and replacement with
+    the changes of Replace. A failure there halts the engine.
+  \item \emph{Retry} moves $+x$, then records the receipt with change $+x$. A failure of that record halts the engine.
+\end{enumerate}
+The function \texttt{reverse\_live\_receipt}, which moves cash for a conflicting receipt, runs only in protocol
+versions up to V82. Every other call to \texttt{record\_deposit} records a change of zero and moves no cash: the
+adoption of legacy principal, a receipt that screening rejected, and Finalise.
+\end{proof}
+\source{crates/core/src/deposits.rs}
+\source{crates/core/src/deposits/cash.rs}
+\source{crates/core/src/deposits/replacement.rs}
+\source{crates/core/src/deposits/reorganisation.rs}
+\source{crates/core/src/deposits/conflicts.rs}
+\source{crates/core/src/access/receipts.rs}
+
+\subsection{Conservation of cash}
+
+\begin{theorem}[Ledger conservation]\label{thm:ledger}
+For every command $n$ of a log in the scope above,
+\[
+  \Lambda(S_n) + \Psi(S_n) + \Xi(S_n) = I_n.
+\]
+\end{theorem}
+
+\begin{proof}
+By induction on $n$. Before the activation to V124 every term is zero. Suppose the identity holds for $S_{n-1}$. The
+change of the left side over command $n$ is the sum of the changes that each write to $b_a$, $H$, $Q$, $\mathcal{A}$ or
+$X$ makes. Table~\ref{tab:cash-sites} lists every such write under V124, with its change to each term. In each row,
+the change to the left side equals the change to $I$.
+
+\begin{table}[ht]
+  \centering
+  \small
+  \begin{tabular}{@{}p{0.33\linewidth}p{0.37\linewidth}p{0.22\linewidth}@{}}
+    \toprule
+    Write & Change & Inflow \\
+    \midrule
+    A mock or legacy credit (\texttt{funds.rs}) & $b_a \mathrel{+}= x$ & \texttt{Deposited}: $x$ \\
+    House capital (\texttt{funds.rs}) & $H \mathrel{+}= x$ & \texttt{HouseCapitalMoved}: $x$ \\
+    A receipt's cash (\texttt{deposits/cash.rs}) & $\pm x$ to $b_a$ or $H$ & Lemma~\ref{lem:records} \\
+    A fill (\texttt{execution/book.rs}) & $b_a \mathrel{+}= g$, $H \mathrel{-}= g$ & 0 \\
+    Financing (\texttt{financing/walk.rs}) & $b_a \mathrel{-}= \sum c$, $H \mathrel{+}= c$ for each charge $c$ & 0 \\
+    A guaranteed stop's premium (\texttt{guaranteed\_stop/fill.rs}) & $b_a \mathrel{-}= p$, $H \mathrel{+}= p$ & 0 \\
+    Bad debt (\texttt{closeout/mod.rs}) & $b_a$ from $-x$ to 0, $H \mathrel{-}= x$ & 0 \\
+    A write-off repaid (\texttt{deposits/write\_offs.rs}) & $b_a \mathrel{-}= p$, $H \mathrel{+}= p$ & 0 \\
+    A dividend (\texttt{corporate/cash.rs}) & $b_a \mathrel{+}= x$, $H \mathrel{-}= x$ & 0 \\
+    Cash in lieu of a split (\texttt{corporate/split/mod.rs}) & $b_a \mathrel{+}= x$, $H \mathrel{-}= x$ & 0 \\
+    A transfer between an owner's accounts (\texttt{sub\_accounts.rs}) & $b_f \mathrel{-}= x$, $b_t \mathrel{+}= x$ &
+      0 \\
+    Senior notes, subscribed or redeemed (\texttt{notes/flows.rs}) & $b_a \mathrel{\mp}= x$, $H \mathrel{\pm}= x$ & 0 \\
+    A binary bet or its payout (\texttt{binary/order.rs}, \texttt{binary/settle.rs}) & $b_a \mathrel{+}= x$,
+      $H \mathrel{-}= x$ & 0 \\
+    A multi-leg order rejected (\texttt{execution/undo.rs}) & $b_a$ and $H$ restored & 0 \\
+    A multi-leg order run one unit at a time (\texttt{execution/overlay/mod.rs}) & $b_a$ and $H$ set to the values its
+    legs
+      computed & 0 \\
+    A return to a restore point (\texttt{machine/horizon/mod.rs}) & The whole state restored & See below \\
+    A reservation (\texttt{withdrawal.rs}) & $b_a \mathrel{-}= y$, a queue entry with $r = y$ & 0 \\
+    An approval (\texttt{withdrawal.rs}) & $r \mathrel{-}= y$, an approval of $y$ & 0 \\
+    An epoch's close (\texttt{staking/close.rs}) & $X_a \mathrel{+}= z$ for each credit $z$, then $H \mathrel{-}= 1000
+      \sum z$ & 0 \\
+    \bottomrule
+  \end{tabular}
+  \caption{Every write under V124 to a client's balance, the house's cash, the withdrawal queue, the approvals or the
+    distributions.}
+  \label{tab:cash-sites}
+\end{table}
+
+Most rows move an amount from one term of $\Lambda$ to another, which leaves $\Lambda$ unchanged. The financing row
+subtracts the total of the account's charges once, and adds each charge to $H$, so the two changes cancel exactly. The
+bad debt row raises $b_a$ by $x$ and lowers $H$ by $x$. A dividend and cash in lieu of a split use saturating
+arithmetic on raw values. Each such transfer is first checked with checked arithmetic against the state it pays from,
+so no saturation occurs. A rejected multi-leg order restores the account and the house's cash to their values before
+its legs. Its legs changed only those two, and the rejection discards the legs' events. An accepted multi-leg order
+that runs in one call books each leg as a fill, the fill row. One that runs one unit at a time computes its legs'
+fills in an overlay, and then sets the account's balance and the house's cash to the overlay's values. Each leg is a
+fill, which moves cash only between the account and the house. Before a unit installs the overlay, the engine also
+checks that the two values sum to the same total as before.
+
+In protocol version V120 and later, a command that reaches the trace horizon may return to a restore point. It
+restores the whole state, and the stream of the command's events, to their values at that point. The point is either
+the state before the command, where the identity holds by the induction, or the start of a scheduled boundary in the
+phase \texttt{Timeline}. At a boundary's start, every phase before \texttt{Timeline} has completed, a staking epoch's
+close included, and so has every earlier boundary. No custody transition or multi-leg order has started, since those
+run in \texttt{Dispatch}. Each write that an earlier boundary made keeps the identity on its own. The identity
+therefore holds at the point. The events after the point are discarded with the state, so the
+identity holds after the return.
+
+A reservation moves $y$ from $\Lambda$ to $\Psi$. An approval moves $y$ from a queue remainder to a new approval, both
+inside $\Psi$. A head whose remainder reaches zero leaves the queue with nothing left to count.
+
+An epoch's close credits each award, operator share and staker share to $X$, and accumulates the same amounts in the
+total it allocates. It then subtracts 1,000 times that total from $H$. So $\Xi$ rises by exactly what $\Lambda$ falls.
+
+The external rows change $\Lambda$ by exactly the inflow of the event they emit. A mock or legacy credit emits
+\texttt{Deposited} and house capital emits \texttt{HouseCapitalMoved}, each with the amount moved, and they are the only
+emitters of those events. A screened mock deposit credits through the same two functions. The receipt row is
+Lemma~\ref{lem:records}. No other statement assigns a balance, the house's cash, a queue entry, an approval or a
+distribution. No account with a balance is ever removed.
+\end{proof}
+\source{crates/core/src/funds.rs}
+\source{crates/core/src/access/engine.rs}
+\source{crates/core/src/staking/close.rs}
+\source{crates/core/src/execution/overlay/admit.rs}
+\source{crates/core/src/machine/horizon/mod.rs}
+
+\begin{corollary}\label{cor:conserved}
+Over any command, the change in the clients' balances and the house's cash equals the command's inflow, less what the
+command reserves for withdrawals and allocates to distributions. Trading, financing, fees and close-outs only move
+cash between clients and the house.
+\end{corollary}
+
+\subsection{Payout capacity}
+\label{sec:capacity}
+
+\begin{theorem}[Payout capacity]\label{thm:capacity}
+For every command $n$ at or after the activation to V124, in a log in the scope above,
+\[
+  W(S_n) = F_n - \Omega(S_n) - \Xi(S_n).
+\]
+\end{theorem}
+
+\begin{proof}
+By induction on $n$, from the activation to V124. The activation sets $W$ from the empty ledger's cash, which is zero,
+and every other term is zero then. Under V124 the payout capacity $W$ is written in six
+places:
+\begin{enumerate}
+  \item a mock or legacy credit adds $x$, and emits \texttt{Deposited} with $x$;
+  \item house capital adds $x$, and emits \texttt{HouseCapitalMoved} with $x$;
+  \item Finalise of a credited receipt adds its amount $x$, and records the receipt finalised with no rejection;
+  \item Retry of a receipt that is already finalised adds its amount $x$, and records the receipt finalised with no
+    rejection;
+  \item an approval subtracts its amount $y$, and adds $y$ to $\Omega$;
+  \item an epoch's close subtracts 1,000 times the total it allocates, and adds the same to $\Xi$.
+\end{enumerate}
+Each of the first four adds to $W$ exactly what it adds to $F$. The last two subtract from $W$ exactly what they add to
+$\Omega$ or $\Xi$. A return to a restore point restores $W$ with the rest of the state and the events, as in the proof
+of Theorem~\ref{thm:ledger}. It remains to show that no other event adds to $F$. An event
+\texttt{CustodyDepositChanged} with status
+finalised and no rejection comes only from Finalise of a credited receipt, or from Retry of a finalised receipt. Every
+other transition records a receipt as unfinalised or reversed, or records a rejection. Finalise writes $W$ before it
+records the receipt, and the record cannot fail. The receipt is live and above the frontier. No other live receipt
+above the frontier holds its deposit identifier, as Section~\ref{sec:receipts} requires, so the conflict check
+passes.
+\end{proof}
+\source{crates/core/src/withdrawal.rs}
+\source{crates/core/src/deposits/cash.rs}
+\source{crates/core/src/access/receipts.rs}
+\source{crates/core/src/funds.rs}
+\source{crates/core/src/staking/close.rs}
+
+\begin{corollary}[Approvals are backed by final principal]\label{cor:backed}
+Immediately after each approval, $\Omega + \Xi \le F$.
+\end{corollary}
+
+\begin{proof}
+An approval of $y$ requires $y \le \mathrm{whole}(\max(W, 0))$ and $y > 0$, so $W \ge y > 0$ before it and $W \ge 0$
+after it. Theorem~\ref{thm:capacity} gives $F - \Omega - \Xi = W \ge 0$.
+\end{proof}
+
+Trading therefore never creates payout capacity. Only principal that has reached finality, a mock or legacy credit, or
+house capital can back an approval.
+
+\subsection{The vault pays each obligation at most once}
+
+\begin{proposition}[Approvals]\label{prop:approvals-once}
+The vault pays each pair of an account and a withdrawal nonce at most once, through \texttt{withdraw} or through the
+exit's \texttt{registerExitWithdrawal}, but not both.
+\end{proposition}
+
+\begin{proof}
+Both functions revert if the pair's entry in \texttt{usedNonces} is set, and both set it before they pay or add a
+claim. No function clears an entry. Each payment or claim is for the amount that the approval's leaf binds, so each
+approval is paid at most once.
+\end{proof}
+\source{contracts/src/Vault.sol}
+
+The engine makes at most one approval for each pair, since each approval takes the account's next withdrawal nonce.
+By Proposition~\ref{prop:approvals-once}, the vault therefore pays each engine approval at most once.
+\source{crates/core/src/withdrawal.rs}
+
+\begin{proposition}[Distributions]\label{prop:distributions}
+Outside the exit, the total the vault pays an account in distributions equals the greatest cumulative amount that one
+of its claims proved. In the exit, an account registers one distribution claim. That claim is the cumulative amount
+proven against the exit's root, less the total the vault has already paid the account, or zero if that is negative.
+\end{proposition}
+
+\begin{proof}
+A claim that proves a cumulative amount $x$ pays $x - c$, where $c$ is the amount recorded as paid, and requires $x >
+c$. It then records $x$ as paid. The recorded amount therefore only rises, and after each claim it equals the
+greatest amount proved so far, which is the total paid. The exit registers $x - c$ once, or zero if $x \le c$.
+\end{proof}
+\source{contracts/src/Vault.sol}
+
+\begin{remark}
+These propositions bound what the vault pays against the roots it accepts. They do not show that an accepted root is
+the state a replay gives. That property rests on the disputes of Section~\ref{sec:disputes}, the challenge window and
+the young-checkpoint cap. This draft also leaves these properties unproven:
+\begin{itemize}
+  \item that each market's $\field{client\_qty}$ and $\field{client\_cost}$ equal the sums over its clients'
+    positions, which the repository's property tests check after every command;
+  \item that the vault holds enough USDC to pay every obligation that an honest root records;
+  \item that no account has entries in two of the three maps that kind 7 holds at one market, which
+    Lemma~\ref{lem:distinct-keys} leaves out.
+\end{itemize}
+\end{remark}
+\source{crates/core/tests/invariants/main.rs}

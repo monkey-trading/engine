@@ -1,0 +1,51 @@
+\section{Introduction}
+\label{sec:introduction}
+
+monkeytrading is a market for contracts for difference in which the house takes the other side of every trade. A
+deterministic engine holds every account, position and market, and applies the market's rules to a sequence of
+commands. The engine runs inside an AMD SEV-SNP enclave. The trading server around it publishes every command with its
+effects, and the enclave signs checkpoints of the state. Clients' USDC is held by a vault contract on Arbitrum One,
+which pays only against a checkpoint that could have been challenged. The whitepaper~\citep{src-whitepaper} describes
+the system, its economics and its security argument in prose.
+
+This specification defines the protocol precisely. Its readers are an auditor who checks the code against one
+statement of the rules, and an engineer who writes a second implementation that must reach the same state roots. It
+therefore states each rule as a definition, and proves the properties that the rest of the design relies on.
+
+\subsection{Scope of this draft}
+
+This draft covers the parts of the protocol that are stable:
+\begin{itemize}
+  \item the engine's state, the commands that change it and the transition function (Section~\ref{sec:state});
+  \item the commitments to the state and to the log: the state tree, the command prefix, the seals, the checkpoints
+    and the log heads (Section~\ref{sec:commitments});
+  \item how commands are sequenced and timestamped, trusted time, and protocol versions (Section~\ref{sec:sequencing});
+  \item custody: deposits, withdrawals, distributions and the exit (Section~\ref{sec:custody});
+  \item the invariants that conserve cash and payout capacity, with their proofs (Section~\ref{sec:invariants}).
+\end{itemize}
+The disputes, in which a watcher proves that a checkpoint is false, are outlined in Section~\ref{sec:disputes}, and
+this draft does not yet specify them. The trading rules themselves, such as pricing, margin and close-outs, are outside
+this draft.
+
+\subsection{The version described}
+
+The engine's rules are versioned, because an old log must replay under the rules it was written under. A log moves to
+a newer version with a command that it records, so each command applies under the rules current at its sequence
+number. This specification describes protocol version V124, the newest version the code implements, as the code
+stands at the commit from which this document is built.
+\source{crates/core/src/protocol/support.rs}
+
+A definition in this paper states the rule of V124. Where an earlier version's rule still decides how an old log
+replays, the code is the reference. The paper states a version only where a definition depends on it, such as a leaf
+that exists only in a given version and later.
+
+\subsection{Sources}
+
+Each definition gives the file that implements it, in a line that begins ``Source''. Paths are relative to the root
+of the repository. The code at the commit that this document is built from is the protocol. Where this paper and the
+code disagree, the disagreement is a defect in this paper.
+
+Some rules are enforced by the trading server rather than by the engine, such as how a timestamp is chosen. Others are
+enforced by the contracts, such as when the vault pays. The paper says which component enforces each rule. A rule
+that only the trading server enforces binds an honest server. It is not a property that a replay of the log can
+check.
