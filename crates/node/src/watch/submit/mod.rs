@@ -20,6 +20,8 @@
 
 mod append;
 pub(super) mod limits;
+#[cfg(test)]
+mod proxy_tests;
 mod server;
 mod service;
 #[cfg(test)]
