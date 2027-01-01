@@ -8,7 +8,7 @@ It is more lenient than the worker, and it differs from the worker in these ways
 
 - It skips the marker `ND` as a missing rate, which the worker does not.
 - It does not check the range of a rate or a repeated date.
-- It skips a row with a malformed date or too few cells, where the worker rejects the file.
+- It skips a row with too few cells, where the worker rejects the file.
 - It keeps every date, where the worker keeps the dates in its requested range.
 - It reads the Bank of Japan's file by scanning for rows that begin with a date, where the worker reads fixed columns.
 - It also reads the Reserve Bank of Australia's history workbook, which the worker does not read.
