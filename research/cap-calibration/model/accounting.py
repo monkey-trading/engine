@@ -158,9 +158,9 @@ def accepted_share(exposure, cap, longs, shorts):
 
     The shares apply when the orders would take the house's net client exposure past `cap`.
 
-    The engine checks each order alone. It rejects an order whose fill would push the absolute net
-    exposure past the cap, and it never rejects a fill that does not grow the absolute exposure
-    (`check_house` in `execution/risk.rs`). Over one step, the model nets the step's orders. A netted
+    The engine checks each order alone (`check_house` in `execution/risk.rs`). It rejects an order whose
+    fill would push the absolute net exposure past the cap. It never rejects a fill that does not grow
+    the absolute exposure. Over one step, the model nets the step's orders. A netted
     step that moves the exposure toward zero fills in full, however large the orders, including when it
     moves the exposure across zero. A netted step that grows the exposure accepts the reducing side in
     full and clips the crowded side to the cap.

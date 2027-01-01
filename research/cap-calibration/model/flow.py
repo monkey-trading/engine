@@ -217,8 +217,8 @@ def spread_table(sizes: tuple[np.ndarray, np.ndarray], bands) -> tuple[np.ndarra
     """Returns a size profile priced through size bands (`accounting.staircase_rate`).
 
     The result has three parts. The first is the profile's notional bounds. The second gives, for each bound,
-    the sum over the orders at or below it of their margin share times the spread in basis points that one
-    fill of each order pays. The third is the profile's total share.
+    a sum over the orders at or below it. Each order adds its margin share times the spread, in basis
+    points, that one fill of the order pays. The third part is the profile's total share.
 
     Each cell of the profile pays the rate at its lower bound. That is the least that any order in the cell
     pays, as long as a band's rate does not fall with size.

@@ -50,8 +50,8 @@ PROFILE_POINTS = 40
 # `research/spread-calibration/calib/fee.py` takes them in the same way.
 PROFILE_LOW_S = 0.5
 # The points of the tables' argument `v = 2 s / sigma`, in square-root-hour units. The first point is
-# zero, and the others are log-spaced. A fill's spread is 0.1 to 12 bps and an open hour's `sigma` is
-# 2 to 500 bps, so `v` is 4e-4 to 12 in any market that the study prices. A lookup interpolates
+# zero, and the others are log-spaced. A fill's spread is 0.1 to 12 bps. An open hour's `sigma` is
+# 2 to 500 bps. So `v` is 4e-4 to 12 in any market that the study prices. A lookup interpolates
 # linearly in `v` between zero and the first log-spaced point, and linearly in the logarithm of `v`
 # above it.
 V = np.concatenate([[0.0], np.exp(np.linspace(np.log(1e-5), np.log(1e2), 600))])

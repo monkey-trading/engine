@@ -412,8 +412,8 @@ def size_profile(pos: dict, hedged: np.ndarray, sample: np.ndarray) -> list[dict
     """Returns, for each kind, leverage mapping and launch margin schedule, the cumulative share of margin by notional.
 
     For each bound in `SIZE_BOUNDS`, the share is the part of the `sample` positions' margin that sits in
-    positions whose notional on that schedule (`mapped_notional`) is at or below the bound. The margin is
-    weighted by the kind's share of each position.
+    positions with a notional at or below the bound. The notional is the one on that schedule
+    (`mapped_notional`). The margin is weighted by the kind's share of each position.
     """
     from model.flow import schedule_key
 
