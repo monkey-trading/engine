@@ -9,8 +9,8 @@
 #      `GET /v1/binaries` shows each strike with its yes and no prices, its capacity and whether it trades. Strikes do
 #      not appear in `/v1/markets`.
 #   2. A signed market order buys yes in the strike nearest the index. A signed market sell order opens no in the strike
-#      above it. The
-#      cash of each fill, and the holdings, balance and sell-back value in the account read, match the engine's books.
+#      above it. The cash of each fill, and the holdings, balance and sell-back value in the account read, match the
+#      engine's books.
 #   3. A sale that would turn yes into no is rejected. An order one contract past the capacity that the read shows is
 #      rejected. An order for exactly the capacity fills.
 #   4. A binary's order preview, quote ladder and position map each answer that the binary has none.

@@ -4,7 +4,7 @@
 # The vault's store records its holds. The vault lists a PriceVote among its dispute contracts, and the price vote takes
 # its bonds through a bond escrow at the interim bonds. The timelock also lists a BondAppeal over the vault and the
 # price vote. The appeal contract gives one day to appeal. It takes the price vote's terms of one minute each to commit
-# and to reveal. The scenario warps the chain's time past these periods. Members A, B and C bond 2,000 MONKEY each.
+# and to reveal. The scenario warps the chain's time past those two terms. Members A, B and C bond 2,000 MONKEY each.
 #
 # The scenario checks these steps in order:
 #   1. A liveness promotion makes a member's standby key the signer of epoch 2. A heartbeat binds that member's

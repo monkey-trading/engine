@@ -371,10 +371,10 @@ def module_of(path):
 
 
 def names_metric(name, literal):
-    """Returns whether the metric that a script greps as `engine_<name>` is the one that a registry names `literal`.
+    """Returns whether the registry string `literal` names the metric that a script greps as `engine_<name>`.
 
-    The registry's string matches when it is the same name, or the name without a suffix that the registry adds. When
-    the name ends in `_`, the string also matches when it begins with the name.
+    The string matches when it is the same name, or the name without a suffix that the registry adds. When the name
+    ends in `_`, the string also matches when it begins with the name.
     """
     stems = {name, *(name[:-len(suffix)] for suffix in METRIC_SUFFIXES if name.endswith(suffix))}
     return literal in stems or (name.endswith("_") and literal.startswith(name))

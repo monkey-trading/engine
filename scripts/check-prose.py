@@ -153,8 +153,10 @@ def delimits(text, header):
 
 
 def interrupts_html(text):
-    """Returns whether `text` is a line of HTML that can interrupt a paragraph. Such a line holds one tag of a block-
-    level kind and nothing else."""
+    """Returns whether `text` is a line of HTML that can interrupt a paragraph.
+
+    Such a line holds one tag of a block-level kind and nothing else.
+    """
     tag = HTML.match(text)
     if not tag:
         return False

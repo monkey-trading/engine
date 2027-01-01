@@ -316,7 +316,7 @@ late_key="$(key 8)"
 late_account="$(cast wallet address --private-key "$late_key" | tr '[:upper:]' '[:lower:]')"
 paid_key="$(key 9)"
 paid_account="$(cast wallet address --private-key "$paid_key" | tr '[:upper:]' '[:lower:]')"
-# The node registers only the key's address, so the test needs no private key.
+# The test registers only the key's address, so it needs no private key.
 setup_session=0x00000000000000000000000000000000000000a1
 late_nonce() { curl --max-time 2 -sk "$api/v1/accounts/$late_account/nonce" | jq -r .next_nonce; }
 paid_balance() { curl --max-time 2 -sk "$api/v1/accounts/$paid_account" | jq -r '.balance // "none"'; }

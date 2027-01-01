@@ -6,7 +6,7 @@
     python3 -I scripts/ci-areas.py lanes
 
 `classify` reads the changed paths from the file <files>, one path on each line. It prints `<area>=true` or
-`<area>=false` for every output of the `changes` job. It also prints four package and feature outputs:
+`<area>=false` for every output of the `changes` job. Those outputs include four package and feature lists:
 
 - `clippy_packages` and `test_rest_packages` list the members that those two jobs build.
 - `clippy_features` and `test_rest_features` list the features that other members' dependencies turn on in those
