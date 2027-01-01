@@ -1,8 +1,9 @@
 """Downloads each launch benchmark's published history into `data/raw/`, one file for each source.
 
-The study needs the published history of each of the five launch benchmarks. The script uses the publishers
-that `config/benchmark-publishers.toml` lists, and asks each for its full history. It also downloads the AONIA
-workbook, which holds the years before the endpoint that the operator's worker reads.
+The study needs the published history of each of the five launch benchmarks. `SOURCES` fixes the URL of each
+source. The SOFR URL asks for 2 April 2018 to 31 December 2026. The SONIA URL asks for 1 January 1997 to 31 December
+2026. The other URLs name no date range. The script also downloads the AONIA workbook, which holds the years before the endpoint that the operator's
+worker reads.
 
 The script does not parse the files, which `derive.py` does. It overwrites any existing file.
 """

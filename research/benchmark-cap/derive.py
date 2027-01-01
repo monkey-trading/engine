@@ -4,7 +4,7 @@ Each fixture has one line for each observation, in the form `date,percent`. The 
 the percent is the publisher's rate in percent a year.
 
 The script reads the same series and date formats as the operator's worker, `crates/node/src/benchmarks/parse.rs`.
-It is more lenient than the worker, and it differs from the worker in these ways:
+The script is more lenient than the worker. The differences include the following:
 
 - It skips the marker `ND` as a missing rate, which the worker does not.
 - It does not check the range of a rate or a repeated date.

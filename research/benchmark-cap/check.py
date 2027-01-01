@@ -7,7 +7,7 @@ which lists every rate the cap rejects, and `results/summary.md`, which holds th
 
 The script reimplements `engine_core::benchmark::split_by_cap` in Python for rates taken in date order. The
 engine also measures each rate from the next applied rate after its date, and it rejects a different rate for a
-date that already has one. Neither case arises when rates arrive in date order, so the script checks only the
+date that has an applied rate. Neither case arises when rates arrive in date order, so the script checks only the
 last applied rate.
 
 The engine's test `crates/core/tests/benchmark_cap_history.rs` requires the engine to reject exactly the rates
@@ -41,15 +41,18 @@ def load(name):
 def replay(observations):
     """Applies the cap to a benchmark's observations in date order and returns the rates it rejects.
 
-    The first observation is applied without a check. The engine checks only that a benchmark's first rate lies
-    within 100% a year in either direction, and every published rate does. The cap measures each later rate from
-    the last applied rate. The allowed move is 300 basis points multiplied by the calendar days between the two dates.
+    The first observation is applied without a check. The engine measures a benchmark's first rate from its
+    undated rate when it has one. The engine's test has none, so the engine bounds the first rate only to within
+    100% a year in either direction. Every published rate is inside that range.
+
+    The cap measures each later rate from the last applied rate. The allowed move is 300 basis points multiplied by
+    the calendar days between the two dates.
 
     A rejected rate is not applied. The next rate is then measured from the same applied rate, over a longer
     gap, so its allowed move is larger.
 
-    Each result is a tuple of the rejected rate's date and rate, the applied rate's date and rate, the gap in
-    days, the move in basis points and the allowed move in basis points.
+    Each result is a tuple of seven values. They are the rejected rate's date and rate, the applied rate's date
+    and rate, the gap in days, the move in basis points and the allowed move in basis points.
     """
     refused = []
     last_day, last_rate = observations[0]
@@ -80,8 +83,8 @@ def published_moves(observations):
 def closest(observations):
     """Returns the pair of consecutive observations whose move is the largest share of its allowed move.
 
-    Only pairs whose earlier date is after 10 June 1988 are considered. That excludes the years 1976 to 1988, in
-    which the cap rejects AONIA rates. The result shows how near the cap each benchmark has come since then.
+    Only pairs whose earlier date is after 10 June 1988 are considered. The last rate that the cap rejects is an
+    AONIA rate on 10 June 1988, so the result shows how near the cap each benchmark has come after that date.
     """
     pairs = [pair for pair in zip(observations, observations[1:]) if pair[0][0] > date(1988, 6, 10)]
     return max(pairs, key=lambda p: abs(p[1][1] - p[0][1]) * 100 / (CAP_BPS_PER_DAY * (p[1][0] - p[0][0]).days))
