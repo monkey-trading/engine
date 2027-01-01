@@ -283,11 +283,12 @@ finding is fixed by class before the next round.
   the PR's full diff instead.
 - **Critical and High have no round cap.** Keep fixing and re-reviewing until a round accepts none. The next
   bullet is the one exception.
-- **A rewrite of existing comments stops after three full rounds.** This applies to a PR that changes comments and
-  no code. After its third full-diff round, a comment that a round flags as High has its claim deleted, not
-  rewritten, and the PR description lists each deletion. The loop then ends on a round that finds nothing to fix but
-  such deletions, or that accepts no Critical or High. That round's deletions and writing Mediums are fixed in the
-  PR and re-checked, in the same way as a round's writing Mediums. Rule 8 of
+- **A rewrite of existing comments deletes High claims after three full rounds.** This applies to a PR that changes
+  comments and no code. After its third full-diff round, a comment that a round flags as High has its claim deleted,
+  not rewritten, and the PR description lists each deletion. The loop then ends on a round that accepts no Critical
+  finding and no High other than such deletions. That round's deletions and writing Mediums are fixed in the PR and
+  re-checked, in the same way as a round's writing Mediums. Its other Mediums are filed as `bug` issues, in the same
+  way as those of a round from round 3. Rule 8 of
   [code-comments](../../rules/code-comments.md#rewriting-existing-comments) states the same rule.
 - **From round 3, Mediums other than writing Mediums go to bug issues.** A round numbered 3 or later ends the
   loop even when it accepts Mediums. It must accept no Critical or High. Such a round's writing Mediums are
