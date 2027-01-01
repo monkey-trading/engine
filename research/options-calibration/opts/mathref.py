@@ -1,9 +1,13 @@
-"""Reference maths for the fixed-point implementation: exp, ln, the normal CDF and Black-Scholes.
+"""This module computes reference values of exp, ln, the normal CDF and Black-Scholes prices, to check the engine's fixed-point maths.
 
-The reference is mpmath at 60 digits (`mpmath.exp`, `mpmath.log`, `mpmath.erfc`), so every value is correct
-to far more digits than the engine's nine decimals. Black-Scholes is written on a unit forward with no
-discounting (Black-76 at rate zero), the form the house quotes in: call = N(d1) - K N(d2),
-put = K N(-d2) - N(-d1), with d1 = (-ln K + s^2 / 2) / s and s = sigma sqrt(T).
+The reference is mpmath at 60 digits, with `mpmath.exp`, `mpmath.log` and `mpmath.erfc`. Every value is therefore
+correct to far more digits than the nine decimals of the engine's `Fixed` values.
+
+Black-Scholes is written on a unit forward with no discounting, which is Black-76 at a rate of zero. This is the
+form that the house quotes in. With `s = sigma * sqrt(T)` and `d1 = (-ln K + s^2 / 2) / s`, the call is
+`N(d1) - K N(d2)` and the put is `K N(-d2) - N(-d1)`.
+
+This module does not choose the inputs or write the vectors. `opts.vectors` does that.
 """
 
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
@@ -23,7 +27,7 @@ def ln(x):
 
 
 def ncdf(d):
-    """N(d) = erfc(-d / sqrt 2) / 2, accurate in both tails."""
+    """Returns `N(d) = erfc(-d / sqrt 2) / 2`, which is accurate in both tails."""
     return mp.erfc(-mp.mpf(d) / mp.sqrt(2)) / 2
 
 
@@ -44,7 +48,7 @@ def put(strike, sigma, t_years):
 
 
 def dec(x, places=18) -> str:
-    """The value as a plain decimal string (no exponent) rounded half-even to `places`."""
+    """Returns `x` as a plain decimal string with no exponent, rounded half to even to `places` decimals."""
     q = Decimal(1).scaleb(-places)
     with localcontext() as ctx:
         ctx.prec = 120
@@ -52,7 +56,7 @@ def dec(x, places=18) -> str:
 
 
 def raw9(x) -> int:
-    """The value in the engine's units, round half even to 9 decimals."""
+    """Returns `x` as an integer in the engine's raw units, which are nine decimals, rounded half to even."""
     with localcontext() as ctx:
         ctx.prec = 120
         return int(Decimal(mp.nstr(x, 80, min_fixed=-100, max_fixed=100)).scaleb(9).to_integral_value(rounding=ROUND_HALF_EVEN))

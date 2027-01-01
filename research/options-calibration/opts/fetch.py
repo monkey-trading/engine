@@ -1,7 +1,14 @@
-"""Raw pulls from the venue's public API and Coinbase's public candles, into gitignored `data/raw/`.
+"""This module pulls raw data from the options venue's public API and from two spot venues' public endpoints.
 
-Every call is a plain GET with no key, paced at `PACE_S`, retried with backoff, and written once:
-a stage skips what is on disk, so a stopped pull resumes.
+The pulls go into the gitignored directory `data/raw/`. They are the volatility index, option trades, one-minute and
+hourly candles, and order books.
+
+Every call is a plain GET with no key. Calls are paced at `PACE_S` and retried with a growing delay. Each stage
+writes each file once and skips a file that is already on disk, so a stopped pull resumes. The depth stage is the
+exception, because it writes a new snapshot on each round.
+
+This module does not read the files that it writes. Other modules, such as `opts.io` and `opts.window`, read them.
+`fetch.py` in the study's directory is the command line that calls these stages.
 """
 
 import csv
@@ -19,7 +26,12 @@ _last = [0.0]
 
 
 def get(url: str, params: dict):
-    """One paced GET returning the parsed JSON, retried on rate limits and transient faults."""
+    """Returns the parsed JSON of a GET of `url` with `params`, at most one call each `PACE_S` seconds.
+
+    The function retries an `OSError` or a body that is not JSON, up to eight attempts in all. The wait before
+    each retry is `2 ** attempt` seconds, at most 60. After the last attempt, it raises a `RuntimeError` that names
+    the URL. Each call times out after 60 seconds.
+    """
     full = url + "?" + urllib.parse.urlencode(params)
     for attempt in range(8):
         wait = _last[0] + PACE_S - time.monotonic()
@@ -37,6 +49,11 @@ def get(url: str, params: dict):
 
 
 def write_gz(path, header, rows):
+    """Writes `header` and `rows` as a gzip-compressed CSV file at `path`, and creates the directory if needed.
+
+    The function writes a temporary file first and then replaces `path`, so a stopped run never leaves a partial file
+    at `path`.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     with gzip.open(tmp, "wt", newline="") as fh:
@@ -47,9 +64,11 @@ def write_gz(path, header, rows):
 
 
 def fetch_dvol(cur: str, resolution: int, start_ms: int, end_ms: int):
-    """The volatility index's open, high, low and close, one row a bucket.
+    """Returns the volatility index's rows, each `[ts_ms, open, high, low, close]`, for one currency and resolution.
 
-    A call returns the newest 1,000 buckets of its range, so a longer range is read backwards from its end.
+    The rows are in the range from `start_ms` to `end_ms`, sorted by time. The function relies on a call returning
+    at most 1,000 buckets, the newest of its range. A call that returns 1,000 buckets may have left older ones out,
+    so the function then reads backwards from the oldest bucket that it received.
     """
     rows = {}
     while end_ms > start_ms:
@@ -63,6 +82,11 @@ def fetch_dvol(cur: str, resolution: int, start_ms: int, end_ms: int):
 
 
 def stage_dvol(now_ms: int):
+    """Pulls the volatility index of both currencies up to `now_ms`, unless its file is already on disk.
+
+    The hourly file starts at `HISTORY_START` and is pulled in 30-day ranges. The one-minute file starts at
+    21 May 2026.
+    """
     for cur in CURRENCIES:
         hourly = RAW / "dvol" / f"{cur}_3600.csv.gz"
         if not hourly.exists():
@@ -79,7 +103,12 @@ def stage_dvol(now_ms: int):
 
 
 def fetch_trades(cur: str, start_ms: int, end_ms: int, host: str = HISTORY):
-    """Every option trade of a currency in [start, end): time, instrument, IV in vol points, index, size."""
+    """Returns every option trade of a currency from `start_ms` up to but not including `end_ms`.
+
+    Each trade is a tuple of its time in milliseconds, instrument name, implied volatility in volatility points,
+    index price and size. The implied volatility is `None` when the venue gives none. The function reads pages of
+    1,000 trades in time order, and it drops a trade whose identifier it has already seen.
+    """
     seen, out, cursor = set(), [], start_ms
     while cursor < end_ms:
         r = get(f"{host}/get_last_trades_by_currency_and_time", {
@@ -99,7 +128,11 @@ def fetch_trades(cur: str, start_ms: int, end_ms: int, host: str = HISTORY):
 
 
 def stage_trades(cur: str, first: datetime, last: datetime, windows_only: bool = False):
-    """Two hours of every day (12:00 to 14:00 UTC), and every seventh day in full unless `windows_only`."""
+    """Pulls a currency's option trades for each day from `first` to `last`, unless the day's file is on disk.
+
+    A day's file holds the trades from 12:00 to 14:00 UTC. Every seventh day, counted from `first`, it holds the whole
+    day instead, unless `windows_only` is set.
+    """
     day = first
     n = 0
     while day <= last:
@@ -114,7 +147,12 @@ def stage_trades(cur: str, first: datetime, last: datetime, windows_only: bool =
 
 
 def stage_index(symbol: str, first: datetime, last: datetime):
-    """Coinbase one-minute candles (300 a call), one file a month: open time, low, high, open, close."""
+    """Pulls Coinbase's one-minute candles for `symbol` between `first` and `last`, one file a month, unless it is on disk.
+
+    A Coinbase call returns at most 300 candles. Each row is `[ts_s, low, high, open, close]`, where `ts_s` is the
+    candle's open time in seconds. The first and last months' files cover only the part of the month between `first`
+    and `last`.
+    """
     month = first.replace(day=1)
     while month < last:
         nxt = (month + timedelta(days=32)).replace(day=1)
@@ -134,7 +172,11 @@ def stage_index(symbol: str, first: datetime, last: datetime):
 
 
 def stage_hours(symbol: str, first: datetime, last: datetime):
-    """Coinbase hourly candles (300 a call) for [first, last): open time, low, high, open, close."""
+    """Pulls Coinbase's hourly candles for `symbol` from `first` up to but not including `last`, unless the file is on disk.
+
+    A Coinbase call returns at most 300 candles. The rows have the same fields as those of `stage_index`. The file
+    holds the whole range.
+    """
     path = RAW / "hours" / f"{symbol}.csv.gz"
     if path.exists():
         return
@@ -149,13 +191,16 @@ def stage_hours(symbol: str, first: datetime, last: datetime):
     write_gz(path, ["ts_s", "low", "high", "open", "close"], sorted(rows.values()))
 
 
+# The first day that the `short` stage pulls, when the command line gives no other.
 SHORT_FIRST = datetime(2023, 1, 1, tzinfo=timezone.utc)
 
 
 def stage_short(cur: str, first: datetime, last: datetime):
-    """The six hours before each day's 08:00 UTC expiry (02:00 to 08:00), every day: the daily series' last hours.
+    """Pulls a currency's trades in the six hours before each day's 08:00 UTC expiry, from 02:00 to 08:00, for each day.
 
-    Only trades on the day's own expiry and the next day's are kept, which drops the long-dated tape the other stages read.
+    These hours are the last ones of the daily series. The stage keeps only the trades whose expiry is the day's own or
+    the next day's, which drops the long-dated trades that the other stages read. A day whose file is on disk is
+    skipped.
     """
     from opts.smile import parse
 
@@ -177,7 +222,7 @@ KRAKEN_PAIR = {"BTC-USD": "XBTUSD", "ETH-USD": "ETHUSD"}
 
 
 def book_snapshot(venue: str, symbol: str):
-    """One public order book: (bids, asks), each a list of (price, size), best first."""
+    """Returns one public order book as `(bids, asks)`, each a list of `(price, size)` in the order that the venue returns."""
     url, params = BOOKS[venue]
     if venue == "coinbase":
         d = get(url.format(sym=symbol), params)
@@ -190,7 +235,11 @@ def book_snapshot(venue: str, symbol: str):
 
 
 def stage_depth(snapshots: int, every_s: int):
-    """Order books of both venues for both markets, one snapshot a round, `every_s` apart (a stopped pull resumes)."""
+    """Pulls `snapshots` rounds of the order books of both venues for both markets, `every_s` seconds apart.
+
+    Each round writes a new file for each venue and market, named by the time of the round. The stage never skips a
+    round, so a second run adds snapshots.
+    """
     for i in range(snapshots):
         now = datetime.now(timezone.utc)
         for venue in BOOKS:

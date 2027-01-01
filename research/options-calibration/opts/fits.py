@@ -1,4 +1,12 @@
-"""Daily and hourly smile fits over the raw trades, and the quote ages the tape shows."""
+"""This module fits the smile to the raw option trades, one fit a day and one fit an hour, and measures the quote ages.
+
+The daily fits use the trades from 12:00 to 14:00 UTC of each day, for the weekly and monthly expiry classes. The
+hourly fits use the weekly class on the days that were pulled whole. The quote age is the gap between two
+consecutive near-the-money trades of the weekly class. It shows how long the tape goes without a new quote.
+
+This module does not read the raw files itself or write any result. `opts.io` reads the files, and
+`opts.stage_bounds` and `opts.stage_house` call the functions here and write the results.
+"""
 
 import csv
 from datetime import timedelta
@@ -9,11 +17,16 @@ from opts import io
 from opts.common import HOUR_MS
 from opts.smile import YEAR_MS, fit, moneyness, parse, tenor_class
 
-SNAP_FROM, SNAP_TO = 12 * HOUR_MS, 14 * HOUR_MS  # the daily window, UTC
+SNAP_FROM, SNAP_TO = 12 * HOUR_MS, 14 * HOUR_MS  # The daily window, in milliseconds after midnight UTC.
 
 
 def _group(ts, names, iv, idx, amt, lo, hi):
-    """Trades in [lo, hi) grouped by expiry class and expiry: {(cls, expiry): arrays}."""
+    """Returns the trades in the time range from `lo` up to but not including `hi`, grouped by expiry class and expiry.
+
+    The result is `{(class, expiry): array}`. Each row of an array is `(strike, index, iv, T, amount, ts)`, where `T`
+    is the years from the trade to the expiry. The class comes from `tenor_class`, read at the range's midpoint.
+    The function drops a trade whose instrument name does not parse and a trade whose expiry is in no class.
+    """
     sel = np.nonzero((ts >= lo) & (ts < hi))[0]
     mid = (lo + hi) // 2
     groups = {}
@@ -28,13 +41,21 @@ def _group(ts, names, iv, idx, amt, lo, hi):
 
 
 def fit_group(arr):
-    """Fit one expiry's trades (strike, index, iv, T, amount, ts); weights are size-capped."""
+    """Returns the fit of one expiry's trades, which `fit` returns, or `None` when the trades cannot fix the smile.
+
+    Each row of `arr` is `(strike, index, iv, T, amount, ts)`. The weight of a trade is the square root of its
+    amount, with the amount capped at 5.
+    """
     w = np.minimum(arr[:, 4], 5.0) ** 0.5
     return fit(arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3], w)
 
 
 def daily(cur: str):
-    """One fit a day and tenor class from the 12:00 to 14:00 UTC window; rows as dicts."""
+    """Returns one fit for each day and expiry class, as dicts, from the trades from 12:00 to 14:00 UTC.
+
+    The field `t_days` is the mean days to expiry of the fitted trades. The field `spot` is their median index.
+    The field `n` is the number of trades that the fit used. A group that `fit_group` cannot fit has no row.
+    """
     out = []
     for day, path in io.trades_days(cur):
         ts, names, iv, idx, amt = io.trades(path)
@@ -51,7 +72,13 @@ def daily(cur: str):
 
 
 def hourly(cur: str):
-    """On the days fetched whole: a fit an hour for the weekly class, and the ages of its near-ATM quotes."""
+    """Returns `(fits, ages)` for the days that were pulled whole, which are the days whose trades span at least 20 hours.
+
+    The first list has one fit for each hour and weekly expiry. The second list has the age of each near-the-money
+    quote of the weekly class, as the gap in seconds from one trade to the next, with the date and the hour of the day
+    of the earlier trade. A trade is near the money when its moneyness is at most 1 in absolute value, at the median
+    volatility of its expiry's trades that day. A day with five or fewer such trades has no ages.
+    """
     fits, ages = [], []
     for day, path in io.trades_days(cur):
         ts, names, iv, idx, amt = io.trades(path)
@@ -79,6 +106,7 @@ def hourly(cur: str):
 
 
 def write(path, rows):
+    """Writes `rows`, a non-empty list of dicts with the same keys, as a CSV file at `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
