@@ -168,6 +168,7 @@ impl Engine {
         if let Some(hash) = self.custody_state_hash() {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
+        updates.extend(self.request_budgets_update());
         updates.extend(self.notes_market_update(None));
         // Every root writes each part with a leaf of its own, in the same way as it writes the remaining state.
         let (lodged, held) = self.lodged_updates(&self.lodged_held);

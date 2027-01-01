@@ -763,4 +763,11 @@ pub enum ProtocolVersion {
     /// A root also writes again the held and pending deposit leaves at the reference of each receipt that changed. Each
     /// of those leaves reads the receipt recorded under its reference (`Engine::deposit_leaf_references`).
     V125,
+    /// Logged refusals (`request_limits`). A signed client request that reaches the trading server ends in a logged
+    /// command, except for the few refusals that the node leaves unlogged. A refusal that changes no state is a
+    /// compact record of the request, with no signature or body. The engine decides its reason from its state. A signed
+    /// request on its next nonce spends a token of its account's request bucket before it uses the nonce. A
+    /// never-credited account's setup request spends the setup budget that such accounts share. The engine never
+    /// rejects a request logged in full for an empty bucket.
+    V126,
 }

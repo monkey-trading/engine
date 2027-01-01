@@ -74,7 +74,9 @@ const PAYER: AccountId = AccountId([0xab; 20]);
 /// Screening credits the first, holds the second for its sanctioned payer and leaves the third pending while its payer
 /// is unclassified. The activation then reads the held and the pending receipt, one in each unit. After it, a
 /// `Deposit`, a `HouseCapital` and each kind of `AccessDeposit` are rejected, because each carries a reference of its
-/// own. A retry with clear evidence still credits the pending receipt.
+/// own. In protocol version `request_limits::LOGGED_REFUSALS` and later, the log then records the client's compact
+/// record of an order (`v126::vault_refusal`). The record's nonce is one past the client's next nonce. The engine
+/// rejects it with `Reject::InvalidNonce`. A retry with clear evidence still credits the pending receipt.
 pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
     assert!(version.checks_deposit_receipts(), "{version:?} reads the record");
     let mut h = Harness::v8(ClientAuth::Unsigned);
@@ -126,6 +128,9 @@ pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
         assert!(matches!(&events[..], [event] if rejected(event)), "{events:?}");
     }
 
+    if version >= engine_core::request_limits::LOGGED_REFUSALS {
+        crate::v126::vault_refusal(&mut h, &client);
+    }
     let retried = receipt_access_deposit(&pending, Some(PAYER));
     let evidence = screened(&h, &retried, SanctionsStatus::Clear);
     let events = h.cmd(Command::RetryDepositScreening { chain_ref: pending.reference(), evidence });

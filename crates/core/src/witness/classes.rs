@@ -104,11 +104,13 @@ pub enum LeafKind {
     WithdrawalTicket,
     CorporateHolding,
     Lodged,
+    RequestBuckets,
+    RequestBudgets,
 }
 
 impl LeafKind {
     /// Every kind, in the order of their kind bytes.
-    pub const ALL: [LeafKind; 65] = [
+    pub const ALL: [LeafKind; 67] = [
         LeafKind::Globals,
         LeafKind::Account,
         LeafKind::Market,
@@ -174,6 +176,8 @@ impl LeafKind {
         LeafKind::WithdrawalTicket,
         LeafKind::CorporateHolding,
         LeafKind::Lodged,
+        LeafKind::RequestBuckets,
+        LeafKind::RequestBudgets,
     ];
 
     /// The byte the kind's keys start with. Two pairs share one, told apart by their ids' lengths: the eligibility
@@ -247,6 +251,8 @@ impl LeafKind {
             WithdrawalTicket => 66,
             CorporateHolding => 70,
             Lodged => 71,
+            RequestBuckets => 75,
+            RequestBudgets => 76,
         }
     }
 
@@ -314,6 +320,10 @@ impl LeafKind {
             // and a step reads each part by its name. The witness gives each part that a unit reads, proven against its
             // leaf. A read of a part that the witness leaves out ends the step (`merkle::lodged`).
             Lodged => &[PointLookup],
+            // These are an account's request buckets, and the budgets that every account shares, in protocol version
+            // `V126` and later (`request_limits`). Every root writes the budgets, and the witness gives them whole.
+            RequestBuckets => &[AccountKeyed],
+            RequestBudgets => &[Whole],
         }
     }
 
@@ -359,6 +369,7 @@ pub fn collection_kind(collection: &str) -> Option<LeafKind> {
         "credited_refs" => CreditedRef,
         "staking_refs" => StakingRef,
         "request_nonces" => RequestNonce,
+        "request_buckets" => RequestBuckets,
         "period_results" => PeriodResult,
         "entitlements" => Entitlement,
         "corporate_actions" => CorporateAction,

@@ -1,10 +1,11 @@
 //! The sequencer's request loop: batches of requests, each written and synced before its replies go out, until every
 //! sender is gone or an admitted handover stop ends it, then the drain's final checkpoint.
 
+use engine_core::command::Command;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::sequencer::{Batch, HandoverGate, MAX_BATCH, Query, Request, SHUTDOWN_CAPTURE_WAIT, Sequencer};
+use crate::sequencer::{Batch, HandoverGate, MAX_BATCH, Query, Refused, Request, SHUTDOWN_CAPTURE_WAIT, Sequencer};
 
 impl Sequencer {
     /// Sequences requests until every sender is gone or an admitted handover stop ends the loop,
@@ -40,6 +41,14 @@ impl Sequencer {
                         sequenced |= events.is_some();
                         if let (Some(events), Some(reply)) = (events, reply) {
                             batch.replies.push((reply, events.to_vec()));
+                        }
+                    }
+                    Request::Refuse { record, reply } => {
+                        if let Some(stamped) = self.sequence(Command::RefusedRequest(record))? {
+                            let answer = stamped.refused();
+                            // A record past the allowance logs nothing, so it adds no batch to the latency metric.
+                            sequenced |= !matches!(answer, Refused::Past { .. });
+                            batch.later.push(Box::new(move || _ = reply.send(answer)));
                         }
                     }
                     Request::Quote { cmd, not_after, received, origin } => {

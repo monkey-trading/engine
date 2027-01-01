@@ -27,6 +27,7 @@ use crate::params::{NotionalWeighting, ProtocolParams};
 use crate::pre_open::Rollback;
 use crate::price::SourceQuote;
 use crate::protocol::ProtocolVersion;
+use crate::request_limits::RefusedRequest;
 use crate::staking::{StakeSlash, StakingConfig};
 use crate::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, TransferRequest};
 use crate::turns::{RegistryRotationSet, RegistryTurn};
@@ -291,6 +292,9 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auth: Option<RequestAuth>,
     },
+    /// The compact record of a signed client request whose refusal changes no state (`request_limits`). The engine
+    /// rejects it for the reason that it finds. Nodes send it in protocol version `V126` and later.
+    RefusedRequest(RefusedRequest),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

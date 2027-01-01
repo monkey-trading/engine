@@ -1,7 +1,7 @@
-//! API admission before anything is sequenced: a never-credited signer's first request can only be a
-//! declaration; no client can take the whole budget for those declarations however many fresh keys it
-//! signs with; declarations cannot take every screening slot from orders; an expired request and
-//! exhausted screening capacity both refuse without reaching the source or spending a nonce.
+//! Tests API admission in protocol version `V126` and later. A never-credited signer's first request can only be a
+//! declaration, and its order is logged as rejected. No client can take the whole budget for those declarations,
+//! however many fresh keys it signs with. Declarations cannot take every screening slot from orders. An expired
+//! request and a request that finds no screening slot both reach the log and use their nonces.
 
 use std::num::NonZeroU32;
 
@@ -12,7 +12,7 @@ use super::*;
 use crate::trusted_time::tests::logs::Logs;
 
 #[tokio::test]
-async fn fresh_signers_declare_with_no_deposit_and_within_their_client_share() {
+async fn fresh_signers_declare_with_no_deposit_and_within_their_client_share_and_their_orders_are_logged_refused() {
     let mut node = Node::start("access-initial-budget", true).await;
     let mut config = dev_config().api;
     let budget = |burst| Budget { per_minute: NonZeroU32::MIN, burst: NonZeroU32::new(burst).unwrap() };
@@ -41,20 +41,26 @@ async fn fresh_signers_declare_with_no_deposit_and_within_their_client_share() {
     let (entries, queries) = (settled_entries(&node).await, node.source.lock().unwrap().requests.len());
     let (status, body) = node.post("/v1/orders", order(&key(5), 0)).await;
     assert_eq!((status, &body["error"]), (StatusCode::FORBIDDEN, &json!("account has never been credited")));
-    assert_eq!(settled_entries(&node).await, entries, "a never-credited order reaches no log");
-    assert_eq!(node.source.lock().unwrap().requests.len(), queries, "nor the paid source");
+    assert_eq!(settled_entries(&node).await, entries + 1, "a never-credited order is logged as a compact refusal");
+    assert_eq!(node.source.lock().unwrap().requests.len(), queries, "and never reaches the paid source");
     let first = declare(1, 1).await.unwrap();
     assert!(matches!(first.0.as_slice(), [Event::EligibilityAttested { .. }]));
     let before = settled_entries(&node).await;
-    // Neither a repeat declaration nor one the engine would refuse for its expiry spends the budget.
-    let again = declare_signed(2, 1, 1, NOW + 60_000).await;
-    assert!(matches!(again, Err(crate::api::ApiError::Forbidden("account has already declared"))), "{:?}", again.err());
-    let too_far = declare_signed(3, 2, 0, NOW + engine_core::auth::MAX_EXPIRY_AHEAD_MS + 1).await;
-    assert!(matches!(too_far, Err(crate::api::ApiError::BadRequest(_))), "{:?}", too_far.err());
+    // Over its client's share, a declaration is rejected at the door, and nothing is logged.
     assert!(matches!(declare(1, 2).await, Err(crate::api::ApiError::SetupLimited(_))), "over its share");
-    assert!(declare(2, 3).await.is_ok(), "another client still has the shared budget");
-    assert!(matches!(declare(3, 4).await, Err(crate::api::ApiError::SetupLimited(_))), "the budget is shared");
-    assert_eq!(settled_entries(&node).await, before + 1);
+    assert_eq!(settled_entries(&node).await, before);
+    // A repeat declaration reaches the log in full, and the engine rejects it, using its nonce.
+    let again = declare_signed(2, 1, 1, NOW + 60_000).await.unwrap();
+    let refused = &Event::EligibilityRejected {
+        account: eip712::address(key(1).verifying_key()),
+        reason: engine_core::event::Reject::Access { reason: engine_core::access::AccessReject::AlreadyAttested },
+    };
+    assert_eq!(again.0.as_slice(), std::slice::from_ref(refused));
+    // The API's shared budget is out. The next declaration is logged as a compact refusal, which the engine logs
+    // with no reason while its own setup budget still contains a token, so the client may send it again.
+    let shared = declare(3, 4).await;
+    assert!(matches!(shared, Err(crate::api::ApiError::Conflict(_))), "{:?}", shared.err());
+    assert_eq!(settled_entries(&node).await, before + 2);
     for seed in [2, 4] {
         let account = eip712::address(key(seed).verifying_key());
         assert_eq!(
@@ -66,7 +72,7 @@ async fn fresh_signers_declare_with_no_deposit_and_within_their_client_share() {
         );
     }
     let screened = node.source.lock().unwrap().requests.len();
-    assert_eq!(screened, queries + 2, "only the two admitted declarations are screened");
+    assert_eq!(screened, queries + 2, "only the two declarations logged in full are screened");
 }
 
 #[tokio::test]
@@ -92,16 +98,17 @@ async fn a_declaration_in_flight_holds_its_slot_and_leaves_orders_theirs() {
     }
     let entries = settled_entries(&node).await;
 
-    // Half of two slots: the next declaration refuses before the source and the log, uses no nonce,
-    // says when to retry, and the operator hears of it.
-    let (status, body, retry_after) = send(&node, 1, Method::POST, "/v1/eligibility", declaration(&second, 0)).await;
+    // Half of two slots: the next declaration finds no slot it may take. It reaches the log with no call to the
+    // source, and the engine rejects its failed screening, using its nonce. The operator hears of it.
+    let (status, events, _) = send(&node, 1, Method::POST, "/v1/eligibility", declaration(&second, 0)).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        (status, body["error"].as_str(), retry_after),
-        (StatusCode::SERVICE_UNAVAILABLE, Some("declaration screening is at capacity"), Some(5))
+        (&events[0]["type"], &events[0]["reason"]["reason"]),
+        (&json!("eligibility_rejected"), &json!("screening_capacity"))
     );
-    assert_eq!(settled_entries(&node).await, entries);
+    assert_eq!(settled_entries(&node).await, entries + 1);
     assert_eq!(node.source.lock().unwrap().requests.len(), queries + 1);
-    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(later)).await.unwrap(), 0);
+    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(later)).await.unwrap(), 1);
     assert_eq!(logs.count("alert=\"api_declaration_slots_full\""), 1);
 
     // An order screens through the slot declarations cannot hold: with no fresh decision kept, it calls
@@ -116,12 +123,12 @@ async fn a_declaration_in_flight_holds_its_slot_and_leaves_orders_theirs() {
     gate.add_permits(1);
     let (status, events) = in_flight.await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_attested")), "{events}");
-    let (status, events) = node.post("/v1/eligibility", declaration(&second, 0)).await;
+    let (status, events) = node.post("/v1/eligibility", declaration(&second, 1)).await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_attested")), "{events}");
 }
 
 #[tokio::test]
-async fn exhausted_screening_capacity_neither_calls_the_source_nor_spends_a_client_nonce() {
+async fn an_order_that_finds_no_screening_slot_is_refused_in_the_log_with_no_call_to_the_source() {
     let node = Node::start("access-capacity", true).await;
     let client = key(1);
     let account = eip712::address(client.verifying_key());
@@ -130,18 +137,19 @@ async fn exhausted_screening_capacity_neither_calls_the_source_nor_spends_a_clie
     node.forget_decisions();
     let occupied = node.state.access.as_ref().unwrap().api_slots.fill();
     let (entries, queries) = (settled_entries(&node).await, node.source.lock().unwrap().requests.len());
-    assert_eq!(node.post("/v1/orders", order(&client, 1)).await.0, StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(settled_entries(&node).await, entries);
-    assert_eq!(node.source.lock().unwrap().requests.len(), queries);
-    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 1);
-    drop(occupied);
     let (status, events) = node.post("/v1/orders", order(&client, 1)).await;
+    assert_eq!((status, &events[0]["reason"]["reason"]), (StatusCode::OK, &json!("screening_capacity")), "{events}");
+    assert_eq!(settled_entries(&node).await, entries + 1);
+    assert_eq!(node.source.lock().unwrap().requests.len(), queries);
+    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 2);
+    drop(occupied);
+    let (status, events) = node.post("/v1/orders", order(&client, 2)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(events.as_array().unwrap().iter().any(|event| event["type"] == "fill"));
-    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 2);
+    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 3);
     // The decision that order fetched backs the next one, which takes no slot however many are held.
     let occupied = node.state.access.as_ref().unwrap().api_slots.fill();
-    let (status, events) = node.post("/v1/orders", order(&client, 2)).await;
+    let (status, events) = node.post("/v1/orders", order(&client, 3)).await;
     assert_eq!(status, StatusCode::OK, "{events}");
     assert!(events.as_array().unwrap().iter().any(|event| event["type"] == "fill"));
     assert_eq!(node.source.lock().unwrap().requests.len(), queries + 1);
@@ -149,7 +157,7 @@ async fn exhausted_screening_capacity_neither_calls_the_source_nor_spends_a_clie
 }
 
 #[tokio::test]
-async fn expired_signed_orders_never_reach_the_source_or_claim_a_public_action() {
+async fn an_expired_signed_order_reaches_the_log_and_uses_its_nonce() {
     let node = Node::start("access-expired", true).await;
     let client = key(1);
     let account = eip712::address(client.verifying_key());
@@ -159,12 +167,12 @@ async fn expired_signed_orders_never_reach_the_source_or_claim_a_public_action()
     request.auth =
         Some(RequestAuth { nonce: 1, expires_at: NOW - 1, signature: eip712::sign(&client, &hash), pq: None });
     let (entries, queries) = (settled_entries(&node).await, node.source.lock().unwrap().requests.len());
-    let (status, body) = node.post("/v1/orders", json!(request)).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], format!("request expired at {}", NOW - 1));
-    assert_eq!(settled_entries(&node).await, entries);
+    let (status, events) = node.post("/v1/orders", json!(request)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("expired")), "{events}");
+    assert_eq!(settled_entries(&node).await, entries + 1);
+    // The account's decision is stored from its onboarding, so the order calls no source.
     assert_eq!(node.source.lock().unwrap().requests.len(), queries);
-    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 1);
+    assert_eq!(node.state.query(move |engine| engine.next_request_nonce(account)).await.unwrap(), 2);
 }
 /// The number of logged commands once the writer has flushed everything the sequencer applied:
 /// the log flushes behind the replies (and checkpoints flush behind commands), so wait until the

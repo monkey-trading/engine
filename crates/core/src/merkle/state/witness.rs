@@ -131,6 +131,7 @@ impl Engine {
         if let Some(hash) = self.custody_state_hash() {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
+        updates.extend(self.request_budgets_update());
         updates.extend(self.notes_market_update(notes_mark));
         updates.extend(self.lodged_updates(&self.lodged_held).0);
         updates.into_iter().map(|update| (update.key, update.value_hash)).collect()

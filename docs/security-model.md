@@ -197,6 +197,53 @@ Known limits:
   account screening keeps the authorisation rules it recorded. In a log from before eligibility
   declarations, a balance credited to a contract account can be recovered only through the exit.
 
+### Logged refusals
+
+In [protocol version](../crates/core/src/protocol/versions.rs) `V126` and later, the trading server
+logs each refusal of a signed request that changes no state. It logs such a refusal as a short
+record. The record contains the account, the signing key's address, the nonce, the expiry, the kind
+of request and the digest that the signature covers. The digest is the EIP-712 hash that the
+signature covers, under the domain of the trading server's chain and vault.
+
+The engine finds the record's reason from its own state at the record's timestamp. It reads the
+nonce, the account's credit and declaration, and the request buckets and setup budget that it stores
+in its state. A replay therefore checks each such refusal, and a replay dispute settles a refusal
+that the engine's rules do not give.
+
+A request whose refusal changes state reaches the log in full, and its refusal uses its nonce. Such
+requests include an expired request on its next nonce and a request signed by a revoked or expired
+session key. A request that found no screening slot is one too. It carries a failed screening, which
+the engine rejects.
+
+Known limits:
+
+- The trading server rejects some requests with nothing logged, and a replay cannot show those
+  refusals. They are these:
+  - a body that the route cannot accept, rejected before its signature is recovered;
+  - a request whose signature recovers to no key that may sign it;
+  - a request on a nonce that the signing key has already used, which the log's own nonces prove;
+  - a request over the rate limit on its client's address;
+  - a never-credited wallet's request over its client's share of the fresh-account budgets, which
+    [Account screening](#account-screening) describes;
+  - a declaration from a never-credited wallet whose deposit is pending, over its client's rate for
+    such declarations;
+  - a copy of a request that is still being screened;
+  - a request past the refusal allowance. The allowance is 1 record a second for each credited
+    account, 1 a second for all accounts that have never been credited, and 10 a second in all.
+- The trading server decides the rate refusals by request buckets of its own, which count each
+  request as it arrives. A request over them is logged as a short record. The engine logs the record
+  with no reason when its own bucket still contains a token.
+- A record logged with no reason shows that the trading server rejected the request for a reason
+  that the engine does not give. The record changes nothing in the state but the refusal allowance.
+- The host asserts some reasons that the engine cannot check. These are a screening source's
+  failure and the lack of a screening slot, which the request carries as its screening evidence. A
+  replay accepts such a refusal, so a host can use these reasons to reject a request it wants to
+  censor.
+- A record reveals that the key signed a request of its kind for the account at that nonce. Its
+  digest also lets anyone test a guess at the request's other fields, by hashing the guess. A
+  request with few possible values, such as a declaration or a cancel, is therefore revealed in
+  full.
+
 ## Account screening
 
 Before an account's first deposit is credited, or its first order is accepted, the account must sign
