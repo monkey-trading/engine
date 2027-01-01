@@ -24,6 +24,7 @@ use anyhow::{Context, ensure};
 use clap::Args;
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
+use prometheus_client::metrics::gauge::Gauge;
 use tokio::signal::ctrl_c;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep;
@@ -127,7 +128,10 @@ pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
     // Ends an episode a previous run's `watch_stopped` left open in the outbox.
     info!(alert_resolved = "watch_stopped", "the watcher started");
     let outcome = tokio::select! {
-        result = crate::metrics::alongside(listener, metrics, watch(&cfg)) => result,
+        result = {
+            let instances = metrics.prover_instances.clone();
+            crate::metrics::alongside(listener, metrics, watch(&cfg, instances))
+        } => result,
         stopped = routing.stopped() => Err(stopped),
         () = shutdown_signal() => Ok(()),
     };
@@ -151,9 +155,9 @@ pub(crate) async fn shutdown_signal() {
 /// Opens the copy and watches the vault forever.
 /// Error cases:
 /// - the custody section does not build a reader, the copy cannot be opened, or the progress cannot be written
-async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
+async fn watch(cfg: &WatchConfig, instances: Gauge) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
-    let mut watcher = Watcher::open(cfg, chain).await?;
+    let mut watcher = Watcher::open(cfg, chain, instances).await?;
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
     // Each step hands the responder the copy that the step leaves open.
     watcher.answering = feed;
@@ -276,7 +280,8 @@ type GivenCopy = std::convert::Infallible;
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Reads the vault until the providers agree, opens the copy for the signers it records, and picks up the
-    /// progress a previous run kept, the proofs' and the open input faults' included.
+    /// progress a previous run kept, the proofs' and the open input faults' included. The cloud prover's instances
+    /// count in `instances`.
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
@@ -286,8 +291,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     ///   (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
-    pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
-        Self::open_from(cfg, chain, None).await
+    pub(super) async fn open(cfg: &'a WatchConfig, chain: C, instances: Gauge) -> anyhow::Result<Self> {
+        Self::open_from(cfg, chain, None, instances).await
     }
 
     /// `open`, over `copy`, a copy of the log already open rather than one fetched from an operator's archive.
@@ -299,13 +304,18 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         chain: C,
         copy: crate::standby::Follower,
     ) -> anyhow::Result<Self> {
-        Self::open_from(cfg, chain, Some(copy)).await
+        Self::open_from(cfg, chain, Some(copy), Default::default()).await
     }
 
     /// `open`, over `copy` when a test gives one, else over the copy `Following::open` opens and follows.
     /// Error cases:
     /// - as `open`'s
-    async fn open_from(cfg: &'a WatchConfig, chain: C, copy: Option<GivenCopy>) -> anyhow::Result<Self> {
+    async fn open_from(
+        cfg: &'a WatchConfig,
+        chain: C,
+        copy: Option<GivenCopy>,
+        instances: Gauge,
+    ) -> anyhow::Result<Self> {
         availability::apart(cfg)?;
         let dir = &cfg.data_dir;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -410,7 +420,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = match &cfg.dispute {
             Some(section) => {
-                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy)?;
+                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy, instances)?;
                 // The disputes read through a reader of their own, so their reads wait on none of the main loop's. Its
                 // quorum has a name of its own, so its alerts' episodes are its own.
                 let reader = WatchReader::connect_as(&cfg.custody, cfg.log_heads, "watch_dispute")

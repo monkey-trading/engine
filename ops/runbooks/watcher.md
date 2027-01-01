@@ -182,12 +182,15 @@ pages them again.
 Each release publishes a watcher image, which starts a watcher from a short config of providers,
 alert routes and an account's key. The image reads the deployment's contracts, operators and
 archive from the release's configurations. [Run a watcher](../../docs/watching.md) describes it.
-The short config can also challenge ranges, from a second account. Run the newest release's
-`engine`, since an older one cannot read the instructions of a newer protocol version.
+The short config can also challenge ranges, from a second account. It can also play replay
+disputes with the cloud prover, from an account that no other section uses.
+
+Run the newest release's `engine`, since an older one cannot read the instructions of a newer
+protocol version.
 
 The steps below write the full config. A price voter needs it, and so does a watcher that sets
-what the short config does not accept, such as `poll_interval`, archive mirrors, `[prove.client]`
-or `[dispute]`.
+what the short config does not accept, such as `poll_interval`, archive mirrors or
+`[prove.client]`.
 
 1. Write the config. Start from [config/watch.toml](../../config/watch.toml), which describes every
    key. The deployment's own values go in `[custody]` (chain, vault, providers), `log_heads` and
@@ -1189,6 +1192,120 @@ account take each other's nonces, so use an account of its own:
 
 The bond escrow and the game each credit what they pay the account. The watcher does not pay its
 credits out. Anyone pays a credit out with `claim(<account>)` on the contract that holds it.
+
+### Proving on a cloud instance
+
+A watcher need not keep proving hardware running for a dispute that may never come. With
+`backend = "cloud"`, the watcher starts a Compute Engine instance from the release's prover image
+for each proof. The instance boots Container-Optimized OS and runs the prover image with Docker. It
+writes the proof's parts to a Cloud Storage bucket and reports a status there. The watcher deletes
+the instance once it reads the status, and then downloads the parts.
+
+```toml
+[dispute.prover]
+backend = "cloud"
+project = "my-prover-project"                  # the Compute Engine project
+bucket = "my-prover-bucket"                    # carries each input in and each proof's parts out
+credentials = { file = "/etc/engine-watch/prover-key.json" } # the service account key below
+instance_service_account = "prover-instance@my-prover-project.iam.gserviceaccount.com"
+work_dir = "/var/lib/engine-watch/prover"      # each proof's parts, once read back
+name_prefix = "watcher-a"                      # this watcher's own prefix in the project
+at_once = 2                                    # instances that run at once; 1 when left out
+boot_timeout = "10m"                           # from the request to the prover's start; 10m when left out
+max_run = "7h"                                 # the cloud deletes an instance after this; 7h when left out
+
+[[dispute.prover.images]]
+program = "0x…"                                # the program hash the release record stores
+image = "us-docker.pkg.dev/my-prover-project/prover/engine-prover@sha256:…"
+
+[[dispute.prover.placements]]                  # tried in this order
+zone = "us-central1-a"
+machine_type = "g2-standard-48"                # a GPU machine type, proposed
+gpu = true
+hourly_usd = 4.0                               # proposed
+
+[[dispute.prover.placements]]
+zone = "us-east4-a"                            # the same type in a second region
+machine_type = "g2-standard-48"
+gpu = true
+hourly_usd = 4.0
+
+[[dispute.prover.placements]]
+zone = "us-central1-a"
+machine_type = "c3-standard-88"                # the CPU fallback, proposed
+hourly_usd = 4.6                               # proposed
+```
+
+- **The images.** Each release's prover image holds that release's guest. Copy the image that the
+  release publishes into a registry that the instances can pull from, such as Artifact Registry in
+  the project, by its digest. [Run a replay dispute's prover](../../docs/proving.md) says how to
+  check an image. List the program hash that each release records beside its image.
+- **The placements.** A placement is a zone and a machine type that an instance may start in. The
+  watcher tries the placements in turn, and the first instance whose prover starts within
+  `boot_timeout` runs the proof. When a proof fails on a placement, the watcher tries the other
+  placements first for that proof.
+- **The boot timeout.** `boot_timeout` is 10 minutes by default. It counts from the watcher's
+  request for the instance. It covers the instance's creation and boot, the GPU driver's
+  installation and the prover image's download.
+- **A placement that fails.** When the cloud rejects a placement, as when a zone has no capacity
+  left, the watcher pages Warning `prover_fallback` and tries the next. When every placement fails,
+  it pages Critical `prover_unplaced`, and tries them all again a minute later.
+- **The proposed values.** The machine types and prices above are proposed. The measurements of the
+  guest's proofs on cloud GPUs and CPUs set them.
+- **The boot disk.** Each instance's boot disk is `disk_gb` in size, 100 GiB by default, of type
+  `disk_type`, `pd-balanced` by default. The G2 and C3 machine types reject a `pd-standard` disk.
+- **The key's account.** Give it a role of its own that can only create, read, list and delete
+  instances in the project, and act as the instance's account. Give it the bucket's Storage Object
+  User role, and nothing outside the project. The permissions it needs are listed below.
+- **The instance's account.** Give it the bucket's Storage Object User role and the image
+  registry's Artifact Registry Reader role.
+- **The network.** Each instance joins the project's `default` network with an external address,
+  through which it reaches the bucket and the registry. It takes no inbound connection, so the
+  network needs no firewall rule that admits one. A project whose organisation removes the
+  `default` network or forbids external addresses rejects every instance.
+- **The bucket.** Each proof's objects are under the watcher's prefix and the statement's hash. The
+  input is there, and each instance writes its parts, log and status under a prefix of its own,
+  named by the instance. The `done` object holds the name of the instance whose parts are all
+  uploaded. The watcher never deletes these objects, so add a lifecycle rule that deletes objects
+  older than 30 days.
+- **The prefix.** Each instance's name starts with `name_prefix`, and its `engine-prover` label
+  holds it. Each side that shares a project needs a prefix of its own. A prefix starts with a
+  lowercase letter and holds lowercase letters, digits and hyphens, up to 40 characters in all.
+- **The instances' lives.** The watcher deletes an instance once its proof ends, fails or runs past
+  its time. Every five minutes, and once when it starts, the watcher deletes each instance with its
+  prefix that no proof of its own run owns. That covers an instance that a stopped watcher left,
+  and one whose deletion failed. A failed deletion pages Warning `prover_cleanup_failed` until a
+  later pass deletes the instance.
+- **The longest run.** The cloud deletes any running instance once it has run for `max_run`, with
+  its disk, even when no watcher runs. An instance keeps running after its proof ends, until the
+  watcher or the cloud deletes it, so that this limit applies to it. Set `max_run` longer than the
+  longest proof window plus `boot_timeout`.
+- **A stopped instance.** Each instance stops for its host's maintenance, as a GPU instance must.
+  The cloud's limit does not apply to a stopped instance. Only a watcher's sweep deletes it, so its
+  disk costs money until a watcher with its prefix runs. When you retire a watcher, delete every
+  instance whose `engine-prover` label holds its prefix.
+- **A restart.** A watcher that restarts while an instance proves deletes that instance, and proves
+  the step again. A proof that an instance finished before the restart is read back from the
+  bucket, with no new instance. A read of the bucket that fails then is tried again a minute later,
+  rather than proving the step again.
+- **Several games.** Proofs due at once each get an instance, up to `at_once`. Past the limit, they
+  wait, and the proof whose window closes first starts first.
+- **Cost.** When an instance ends, however it ends, its log line gives its machine type, zone, name,
+  start-up time, proving time and cost, from the placement's `hourly_usd`. The sweep logs each
+  instance that it deletes. The metric `engine_prover_instances` counts the instances that the
+  watcher has asked for and not yet seen deleted.
+- **The key.** A key file that is missing or cannot be used pages Warning `prover_key_unusable` when
+  the watcher starts. The watcher then proves nothing until it restarts with a usable key.
+
+The key's account needs these permissions:
+
+- `compute.instances.create`, `compute.instances.get`, `compute.instances.list` and
+  `compute.instances.delete`;
+- `compute.instances.setMetadata`, `compute.instances.setLabels`,
+  `compute.instances.setScheduling` and `compute.instances.setServiceAccount`;
+- `compute.disks.create`, `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` and
+  `compute.zoneOperations.get`;
+- `iam.serviceAccounts.actAs`, on the instance's account alone.
 
 ## Alerts
 

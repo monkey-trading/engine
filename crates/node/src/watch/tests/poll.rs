@@ -476,10 +476,13 @@ async fn a_start_compares_the_posted_head_however_far_its_replay_goes_past_it() 
         finalized: Some(block(20)),
     };
     let (_guard, mut alerts, _resolved) = capture_alerts_and_resolutions();
-    let _watcher =
-        Watcher::open(&cfg, Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() })
-            .await
-            .unwrap();
+    let _watcher = Watcher::open(
+        &cfg,
+        Scripted { observed, verdict: None, asked: Default::default(), events: Vec::new() },
+        Default::default(),
+    )
+    .await
+    .unwrap();
     let paged: Vec<_> = std::iter::from_fn(|| alerts.try_recv().ok()).collect();
     let mismatch = paged.iter().find(|alert| alert["alert"] == "watch_head_mismatch").unwrap_or_else(|| {
         panic!("the start compares the head the contract holds against the link it kept: {paged:?}")

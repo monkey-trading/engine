@@ -344,6 +344,7 @@ fn report_missing(held: Option<&SignedBundle>, named: &[NamedSecret], classical:
             SecretUse::WebhookUrl => "this alert route stays off, so its alerts are only logged",
             SecretUse::SeedRelay => "the seed relayer stays off",
             SecretUse::Archive => "uploads to the log archive stay off, and the host keeps every segment",
+            SecretUse::Prover => "the replay dispute's cloud prover proves nothing",
         };
         let why = if classical { format!(": {CLASSICAL_BUNDLE}") } else { String::new() };
         error!(alert = "secret_missing", %secret, field = %field_name, "no delivered bundle holds this secret: {effect}{why}");

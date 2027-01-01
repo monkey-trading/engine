@@ -1835,10 +1835,9 @@ Use this procedure once, when all of these hold:
   release that the vault names. That record is the registry's, once the registry deploys one;
 - the step verifier, the contract that verifies the zero-knowledge proof of a step, is deployed;
 - a prover of the release's guest program runs for the trading server's defences and for the
-  watchers. A watcher proves on its own machine with `[dispute.prover]`, as
+  watchers. A watcher proves with `[dispute.prover]`, on its own machine or on a cloud instance, as
   [Replay disputes](watcher.md#replay-disputes) describes. The trading server's enclave image holds
-  no prover. No backend proves on another machine for the trading server. The trading server
-  therefore proves no step.
+  no prover, so the trading server proves on a cloud instance, with `backend = "cloud"`.
 
 Until then, leave the game unnamed. A game named before all three hold would take challenges that
 no proof can decide. Each challenge would hold payments against its checkpoint, and every later one,
@@ -1904,7 +1903,18 @@ trading server and the watcher read the game's terms and find no challenge.
    - **The prover.** `[replay_dispute.prover]` sets the release's prover, which proves the last step
      of each game the trading server defends. It accepts the same fields as the watcher's
      `[dispute.prover]`. The enclave image holds no `engine-guest`, so a `local` backend proves
-     nothing there.
+     nothing there. Use `backend = "cloud"`, as
+     [Proving on a cloud instance](watcher.md#proving-on-a-cloud-instance) describes.
+   - **The cloud prover's key.** The trading server accepts its service account key only as a
+     delivered secret, `credentials = { secret = "…" }`. The secret holds the key's JSON in base64,
+     since a secret's value holds no spaces. A production build rejects a key from a file, since the
+     host controls the trading server's files.
+   - **Without the key.** The trading server runs without the secret, and `secret_missing` pages.
+     Its prover then proves nothing. A secret that holds no usable key pages
+     `prover_key_unusable`.
+   - **The cloud prover's prefix.** Give each trading server and each watcher that shares a project
+     a `name_prefix` of its own. Each of them deletes every instance with its prefix that none of
+     its current proofs uses.
    - **Without a prover.** A game of the trading server's that reaches its proof is then decided by
      the challenger's proof, or ends inconclusive.
    - **Failures.** The trading server pages `replay_defence_failed` when it cannot open or take

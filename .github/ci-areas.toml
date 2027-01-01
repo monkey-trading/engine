@@ -252,6 +252,7 @@ source = false
 paths = [
   "agents/*", "AGENTS.md", "CLAUDE.md", "research/*", "scripts/seed-relay-fixtures.sh", "scripts/snp-local-chain.sh",
   "scripts/snp-bench-guest.sh", "scripts/guest-budget.sh", "scripts/dev-replay-proof.sh",
+  "scripts/dev-cloud-prover.sh",
 ]
 areas = []
 

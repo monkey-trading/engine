@@ -4170,11 +4170,17 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
 - A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
   proven. A dispute that narrows to such a step ends inconclusive.
-- A side proves only on its own machine. On the 24-core test host, a proof of one step of an order
-  took about 4 minutes and 23 GiB of memory. A step at the guest's budget takes up to the whole
-  proof window there.
-- The trading server's enclave image holds no prover, so the trading server proves no step. A game
-  that reaches its proof with no side able to prove it ends inconclusive and strikes nothing.
+- A side proves on its own machine or on a cloud instance that it starts for the proof. On the
+  24-core test host, a proof of one step of an order took about 4 minutes and 23 GiB of memory. A
+  step at the guest's budget takes up to the whole proof window there.
+- The trading server's enclave image holds no prover, so the trading server proves on a cloud
+  instance. The cloud provider holds the step's input and the proof, both of which are public. The
+  provider can delay a proof or reject an instance, but it cannot make a false proof pass.
+- A running cloud instance that the side cannot delete keeps costing money until the cloud deletes
+  it, at the prover's `max_run`. An instance that host maintenance stopped keeps its disk, and its
+  cost, until a side's sweep deletes it.
+- A game that reaches its proof with no side able to prove it ends inconclusive and strikes
+  nothing.
 - A side pages when its proof cannot finish in time, in three cases:
   - the release records a program that none of its prover's guests has;
   - the proof still waits for the prover, and less than a quarter of the proof window is left;
