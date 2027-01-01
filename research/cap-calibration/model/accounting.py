@@ -145,8 +145,9 @@ def pair_room(exposure, cap, total_room):
     on the books. It lands the exposure back where the pair found it. A pair therefore fits only while
     that exposure is within the market cap and `total_room`.
 
-    The leg's room is the room that the exposure leaves plus the restoring leg's. The function returns 0
-    when the exposure is past a cap.
+    The headroom is the smaller of `cap` and `total_room`. When the absolute exposure is within the
+    headroom, the largest leg is the absolute exposure plus the headroom. The function returns 0 when the
+    exposure is past a cap.
     """
     exposure = np.asarray(exposure, dtype=float)
     headroom = np.minimum(cap, total_room)

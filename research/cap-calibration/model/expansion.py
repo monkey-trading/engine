@@ -9,18 +9,18 @@ of the same template's history with the rest of the weight (`prices.build`). The
 correlates `shared` with its template and `shared ** 2` with another clone of that template. It
 correlates `shared` times the template's correlation with any other market.
 
-A clone's flow is the template's flow multiplied by `flow_scale`, unless `flow_mode` sets it in another
-way. The modes are these:
-- `template` uses the template's flow.
-- `fixed_total` rescales the flow of all markets so that the total equals the launch markets' total.
-- `tail` gives each clone the smallest launch share of its asset class.
+A clone's flow is its mix share multiplied by `flow_scale`, and `flow_mode` sets the share. The modes
+are these:
+- `template` gives the clone the template's share.
+- `fixed_total` starts from the template's share, then rescales the shares of all markets so that
+  their total equals the launch markets' total.
+- `tail` gives the clone the smallest launch share of its asset class.
 
 The templates are the launch markets that are quoted in USD. The module draws them by asset class in
 the proportions of `class_weights`. Within a class they cycle in launch order, so a run of any length is
 the same list extended.
 
-This module does not run the simulation. `model/simulate.py` does, and it reads the markets that
-`expand` returns.
+This module does not run the simulation. `model/simulate.py` runs the markets that `expand` returns.
 """
 
 import csv
