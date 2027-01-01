@@ -53,7 +53,8 @@ pub fn verifying_key(elf: &Elf) -> anyhow::Result<SP1VerifyingKey> {
 }
 
 /// Runs the guest on each input and prints one JSON line for each. A line has the cycles and the statement, or the
-/// reason the guest rejected the input. Every input runs before the function reports a failure.
+/// reason the guest rejected the input. The function reports a rejection or a statement mismatch only after every
+/// input has run.
 /// Error cases:
 /// - an input or its native statement cannot be read, and the function returns at once without running later inputs
 /// - the guest rejects an input, or the run's public values are not a statement, reported after all inputs have run
