@@ -110,6 +110,8 @@ impl View {
         };
         let standing = engine.standing_account(account);
         let credited = engine.accounts().contains_key(&standing);
+        // A declaration ends the paid budgets' exemption, as before `V126` (`ApiState::admit_signed`).
+        let declared = engine.eligibility(standing).is_some();
         Some(View {
             refusal: engine.standing_refusal(account, signer, nonce, kind),
             refusal_wait_ms: engine.refusal_wait_ms(account, now),
@@ -117,7 +119,7 @@ impl View {
             signer: role,
             standing,
             credited,
-            paid: !credited && engine.has_pending_deposit(account),
+            paid: !credited && !declared && engine.has_pending_deposit(account),
             last_seq: engine.last_seq(),
         })
     }
