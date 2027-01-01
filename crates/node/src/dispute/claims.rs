@@ -81,6 +81,9 @@ pub(crate) struct Disputed {
     pub entry: CommandEntry,
     pub input: CommandInput,
     pub chunked: bool,
+    /// The opening's place among those holding an engine, which it keeps until the command is dropped, as the engine
+    /// `before` returned is, with this log's stored states.
+    _opening: Option<crate::dispute::states::Opening>,
 }
 
 impl LogClaims {
@@ -270,10 +273,13 @@ impl LogClaims {
         Ok((bytes, chunked, input.commitment()))
     }
 
-    /// The engine after the commands before `seq`, the prefix after them, and the command at `seq`.
+    /// The engine after the commands before `seq`, the prefix after them, and the command at `seq`. With stored states
+    /// it waits first for a place among the openings that hold an engine (`States::opening`), which the command keeps
+    /// until it drops, so the engines held while waiting for a place among the replays follow the replay limit.
     /// Error cases:
     /// - the log holds no command at `seq`, or as `command_claims`
     pub(crate) fn before(&self, seq: u64) -> anyhow::Result<(Engine, B256, Disputed)> {
+        let opening = self.states.as_ref().map(States::opening);
         // A second game narrowed to the command waits for the first's replay, then starts from the state it stored. Once
         // that state is stored, a game starts from it at once. A game that waited for the lock looks for the state again
         // once it holds the lock, as the first game may have stored it meanwhile.
@@ -301,7 +307,7 @@ impl LogClaims {
         }
         let prefix = B256::from(prefix);
         let (input, chunked) = input_of(&entry)?;
-        Ok((engine, prefix, Disputed { entry, input, chunked }))
+        Ok((engine, prefix, Disputed { entry, input, chunked, _opening: opening }))
     }
 
     /// A second engine at `engine`'s state, for a step that runs two from one place: made through the engine's encoding,
