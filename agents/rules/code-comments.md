@@ -45,7 +45,8 @@ A change that rewrites comments already in the tree, and leaves the code as it i
 7. When a fix of a claim fails review, remove the claim rather than sharpen it. Say what the code or the test does.
    When the test compares values, name the fields that it compares. The code stays the full account of the rest.
 8. A rewrite of this kind gets three full review rounds. After them, a comment that a round flags as High has its
-   claim deleted, not rewritten, and the change's description lists each deletion. The loop ends on a round whose
-   only accepted Highs are such deletions, or that accepts no Critical or High. A change to code has no such limit.
+   claim deleted, not rewritten, and the change's description lists each deletion. The loop ends on a round that
+   accepts no Critical finding and no High other than such deletions. That round's other Mediums that are not about
+   writing go to `bug` issues. A change to code has no such limit.
    Run clippy on a rewrite of this kind before it is handed over. Rustfmt and `scripts/check-comment-only.py` do not
    check doc lints such as `doc_lazy_continuation`.
