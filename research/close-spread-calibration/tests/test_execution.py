@@ -17,7 +17,7 @@ raw = EXEC.raw
 
 
 class ExecutionTests(unittest.TestCase):
-    def test_units_reject_nonfinite_and_sub_atom_inputs(self):
+    def test_units_refuse_nonfinite_and_sub_atom_inputs(self):
         self.assertEqual(raw("0.000000001"), 1)
         for value in ("NaN", "Infinity", "0.0000000001"):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "nine decimal"):
