@@ -1,10 +1,10 @@
 """Downloads each launch benchmark's published history into `data/raw/`, one file for each source.
 
-The study needs the whole published history of each of the five launch benchmarks. The operator's worker
-reads the same publishers' endpoints, except for the AONIA workbook, which holds the years before the
-worker's endpoint starts.
+The study needs the published history of each of the five launch benchmarks. The script uses the publishers
+that `config/benchmark-publishers.toml` lists, and asks each for its full history. It also downloads the AONIA
+workbook, which holds the years before the endpoint that the operator's worker reads.
 
-The script does not parse the files, which `derive.py` does. It overwrites a file that is already present.
+The script does not parse the files, which `derive.py` does. It overwrites any existing file.
 """
 
 import sys

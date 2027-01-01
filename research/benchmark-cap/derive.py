@@ -3,9 +3,10 @@
 Each fixture has one line for each observation, in the form `date,percent`. The lines are in date order, and
 the percent is the publisher's rate in percent a year.
 
-The script reads each publisher's file in the same way as the operator's worker, `crates/node/src/benchmarks/parse.rs`.
-It finds each file's date and rate columns by name, reads each date in the publisher's format, keeps only
-the benchmark's own series, and skips an observation whose rate is missing.
+The script selects the same series as the operator's worker, `crates/node/src/benchmarks/parse.rs`, and reads each
+date in the same format. It differs from the worker in three ways. It skips the marker `ND` as a missing rate,
+which the worker does not. It does not check the range of a rate or a repeated date. It reads the Bank of Japan's
+file by scanning for rows that begin with a date, where the worker reads fixed columns.
 
 The script does not download the files, which `fetch.py` does. It does not apply the cap, which `check.py` does.
 """
@@ -72,9 +73,7 @@ def tona(path):
 
 
 def rba_workbook(path):
-    """Returns a dictionary from date to rate for the Reserve Bank of Australia's daily history workbook.
-
-    The function reads series `FIRMMCRID`.
+    """Returns a dictionary from date to rate for series `FIRMMCRID` in the Reserve Bank of Australia's workbook.
     The workbook covers the years up to 2010. Each sheet that has a `Series ID` row and a `FIRMMCRID` column
     contributes its rows that hold a date in the first column and a number in the series' column.
     """

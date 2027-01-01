@@ -5,9 +5,13 @@ that it applied. This script answers whether that cap would ever have rejected a
 actually published. It applies the cap to each file in `fixtures/` in date order and writes `results/refused.csv`,
 which lists every rate the cap rejects, and `results/summary.md`, which holds the study's figures.
 
-The script reimplements the rule of `engine_core::benchmark::split_by_cap` in Python. The engine's test
-`crates/core/tests/benchmark_cap_history.rs` requires the engine to reject exactly the rates in
-`results/refused.csv`, so the two implementations must agree.
+The script reimplements `engine_core::benchmark::split_by_cap` in Python for rates taken in date order. The
+engine also measures each rate from the next applied rate after its date, and it rejects a different rate for a
+date that already has one. Neither case arises when rates arrive in date order, so the script checks only the
+last applied rate.
+
+The engine's test `crates/core/tests/benchmark_cap_history.rs` requires the engine to reject exactly the rates
+in `results/refused.csv`, so the two implementations must agree.
 
 The script does not download or parse publisher files. `fetch.py` downloads them, and `derive.py` reduces them to
 `fixtures/`.
@@ -37,8 +41,9 @@ def load(name):
 def replay(observations):
     """Applies the cap to a benchmark's observations in date order and returns the rates it rejects.
 
-    The first observation is applied without a check. The cap measures each later rate from the last applied
-    rate. The allowed move is 300 basis points multiplied by the calendar days between the two dates.
+    The first observation is applied without a check. The engine checks only that a benchmark's first rate lies
+    within 100% a year in either direction, and every published rate does. The cap measures each later rate from
+    the last applied rate. The allowed move is 300 basis points multiplied by the calendar days between the two dates.
 
     A rejected rate is not applied. The next rate is then measured from the same applied rate, over a longer
     gap, so its allowed move is larger.
@@ -75,8 +80,8 @@ def published_moves(observations):
 def closest(observations):
     """Returns the pair of consecutive observations whose move is the largest share of its allowed move.
 
-    Only pairs whose earlier date is after 10 June 1988 are considered. The rejected AONIA rates all come
-    before that date, so this finds how near the cap each benchmark has come since then.
+    Only pairs whose earlier date is after 10 June 1988 are considered. That excludes the years 1976 to 1988, in
+    which the cap rejects AONIA rates. The result shows how near the cap each benchmark has come since then.
     """
     pairs = [pair for pair in zip(observations, observations[1:]) if pair[0][0] > date(1988, 6, 10)]
     return max(pairs, key=lambda p: abs(p[1][1] - p[0][1]) * 100 / (CAP_BPS_PER_DAY * (p[1][0] - p[0][0]).days))
