@@ -136,7 +136,7 @@ def test_a_discounted_account_is_closed_out_nearer_its_balance_than_half_of_it()
 
 def test_the_same_move_closes_out_a_discounted_account_and_not_the_undiscounted_one():
     x = np.zeros(BINS_PER_HOUR)
-    x[5:] = np.log(1 - 0.0045)  # The move is past the discounted account's buffer of 0.2% and its close-out level of 0.5%. It is short of the full account's buffer of 0.48%.
+    x[5:] = np.log(1 - 0.0045)  # The move of 0.45% is past the discounted account's buffer of 0.2%, and the account's close-out level is 0.5% of the notional. The move is short of the full account's buffer of 0.48%.
     p = paths.from_array(x)
 
     def closed(mf, leverage):

@@ -11,13 +11,14 @@ Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py share --paths 1000 [--workers 2]   the honest share on the corrected income model at the 10 s curve
     python -I run.py report                             results/report.md and results/criterion.json
     (`--discount 0.3` runs honest, stress and recommend with every account posting margin 30% under the market's bands,
-    as a tier with a margin discount of 30% would. The pairs' margin and the close-out buffer follow the discount. The
+    as tier 3 of the discount design would. The pairs' margin and the close-out buffer follow the discount. The
     results go to `results/discount_30/`.)
 
 Each stage reads only committed data and the results of earlier stages, and each stage is deterministic.
 
-This module does not define the study's simulations. `trigger/honest.py` draws the honest flow, `trigger/pairs.py`
-runs the unpriced pairs, and `trigger/windows.py` computes the trigger's reading."""
+The stages call `trigger/honest.py` to draw the honest flow, `trigger/pairs.py` for the rule of one spell, and
+`trigger/windows.py` for the trigger's reading. The function `stress_run` in this module runs the stress day's pairs
+under a trigger."""
 
 import argparse
 import json
@@ -36,8 +37,8 @@ def compact(obj) -> str:
 
 
 # The income runs use the 10-second curve. The `owner_income` stage of the spread-calibration study runs the income
-# model in the same way, with tier 3's fee, which is the least that any tier pays past the curve. The churn holds are
-# those that give the least fee that the hold moments allow.
+# model at the 1-second curve `fee.D3_POINTS`. Both use tier 3's fee, which is the least that any tier pays past the
+# curve. The churn holds are those that give the least fee that the hold moments allow.
 SHARE_RUNS = ("current", "target")
 SHARE_FLOORS = slice(6, 9)  # The floors of the retained grid on either side of $107M, as in the spread-calibration study.
 
@@ -88,8 +89,8 @@ def stage_share(args):
         print(name, answer["retained_nav"], out["runs"][name]["operator_share_per_day"], flush=True)
 
 
-# The reading's windows, in minutes. A loss-rate trigger reads windows of one to sixty minutes. The windows of six
-# hours and a day show the trend. The measures follow. Then come the honest fire rates that each candidate threshold is
+# The reading's windows, in minutes. The trigger reads windows of one to sixty minutes. The windows of six hours and a
+# day show the trend. The next constants are the measures, and the honest fire rates that each candidate threshold is
 # set at. A fire rate is the share of open hours that have a firing.
 WINDOWS_MIN = (1, 5, 15, 30, 60, 360, 1440)
 MEASURES = ("realised", "marked", "bad_debt")
@@ -324,8 +325,8 @@ def stress_run(hours: list, background: dict, measure: str, scope: str, w: int, 
     With `fresh`, a spell's move counts from the market's last repricing at the earliest (`pairs.run_spell`). Without it,
     the move counts in the way of the rogue-operator study's rule.
 
-    With `pre_opened`, each spell's pair was opened ahead at level 0. Without it, the pair opens before the spell at the
-    level of that time.
+    With `pre_opened`, each spell's pair was opened ahead at level 0. Without it, the pair opens before the spell
+    at the level of that time, as the spread-calibration study does.
 
     The function reads the level again after every loss, as the engine reads it on every command."""
     import numpy as np
@@ -424,7 +425,9 @@ def stress_best(hours, background, measure, scope, w, threshold, day_from) -> di
 
 
 def merge(split: list) -> dict:
-    """Adds up the runs of the per-market readings, one run for each stress market, for each attacker."""
+    """Combines the runs of the per-market readings, one run for each stress market, for each attacker.
+
+    The house loss and the spells are summed, and the largest spell is the largest of the runs."""
     return {name: {"house_loss": sum(r[name]["house_loss"] for r in split), "spells": sum(r[name]["spells"] for r in split),
                    "largest_spell": max(r[name]["largest_spell"] for r in split)} for name in split[0]}
 
@@ -478,8 +481,9 @@ def stage_stress(args):
                                                                              fresh=False, pre_opened=False)
     finally:
         pairs.LEVELS = levels
-    # The levers outside the trigger, on pairs opened ahead, are a margin of 2% on BTC-USD and ETH-USD, and unpriced spells
-    # that are cut short.
+    # The levers outside the trigger, on pairs opened ahead, are a margin of 2% on BTC-USD and ETH-USD, which is the
+    # alternative to the margin of 1%, and unpriced spells that are cut short, which the spread-calibration study proposes.
+
     for key, margin, spell_s in (("2% margin", 0.02, pairs.SPELL_S), ("spells of at most 60 s", pairs.MARGIN, 60.0),
                                  ("spells of at most 30 s", pairs.MARGIN, 30.0)):
         saved = (pairs.MARGIN, pairs.SPELL_S)
@@ -584,7 +588,7 @@ def stage_recommend(args):
 
 
 def spread_study():
-    """Returns `research/spread-calibration/run.py` loaded as a module under its own name, for its latency helpers."""
+    """Returns `research/spread-calibration/run.py` loaded as a module named `spread_run`, for its latency helpers."""
     import importlib.util
 
     from trigger import inputs
@@ -669,8 +673,9 @@ def stage_latency(args):
                             keep = OPERATOR_KEEPS if who == "operator" else 1.0
                             res[who] = {"crypto": crypto * keep, "fx_indices": fxs * keep}
                         out["triggers"].append(res)
-    # What reaches the fastest client without a trigger is one of two things. The first is an extra cost on each of its
-    # fills, which is the linear limit that `carrot.best_responses` uses. The second is a floor under the fee at every hold.
+    # Without a trigger, the fastest client's best take is computed under each of two levers. The first lever is an extra
+    # cost on each of its fills, which is the linear bound that `carrot.best_responses` uses. The second lever is a floor
+    # under the fee at every hold.
     fastest = {}
     for m in CRYPTO:
         y = years[(0.25, m)]

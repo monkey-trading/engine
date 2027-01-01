@@ -6,7 +6,7 @@ The study reads three sibling studies in place:
   goes through `calib.target` of `research/spread-calibration`.
 - `research/rogue-operator` provides the 50 ms trade grids of the sampled hours and their weights for a year.
 - `research/spread-calibration` provides the fee function on the engine's table (`calib.fee`). It also provides the
-  measured takes of the attack classes, at the fee curve that this study uses (`results/owner_*.json`).
+  measured takes of the attack classes, at that study's launch values (`results/owner_*.json`).
 
 The cap-calibration and rogue-operator studies both name their code `model`, so a process imports only one of them.
 `calib.common.use` enforces this. This study's own code is named `trigger`.
@@ -46,7 +46,8 @@ def genesis() -> dict:
 def fee_fn(tier: int = HONEST_TIER, base: float = 0.10, curve: tuple = CURVE):
     """Returns a function from a hold in seconds to the fee share that a winning close at that hold pays at `tier`.
 
-    The fee is `max(base x (1 - discount), C(hold))`, where `C` is the hold curve `curve` as the engine's table."""
+    The fee share is `max(base x (1 - discount), C(hold))`. The discount is the launch discount of `tier`. `C` is the table
+    that `calib.fee.curve_points` builds from `curve`."""
     from calib import fee
 
     points = fee.curve_points(*curve)

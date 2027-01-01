@@ -25,7 +25,7 @@ less the fee that the client pays. The loss is positive when the house pays a wi
 collects from a loser. `net` is the sum of all these losses. `gross` is the sum of the positive ones only, which are the
 house's payments to winners.
 
-This module does not read the trigger's measure. `trigger/windows.py` does that."""
+This module does not compute the trigger's reading over a window. `trigger/windows.py` does that."""
 
 from dataclasses import dataclass
 
@@ -118,7 +118,7 @@ def count_sizes(bounds: np.ndarray, shares: np.ndarray, margin_tiers: list) -> S
 
 @dataclass
 class Closes:
-    """The house's realised loss in each bin, and the quantities that its marking needs."""
+    """The realised loss to the house in each bin, with related quantities that the fields describe."""
 
     net: np.ndarray
     gross: np.ndarray
@@ -143,9 +143,8 @@ def closeout_buffer(balance: np.ndarray, notional: np.ndarray, mf: MarketFlow) -
     """Returns the adverse move that takes an account's equity down to its close-out level.
 
     The move is a share of the notional, and it is measured before the spread. When `closeout_tiers` is set, the
-    close-out level is half of the requirement on the market's own bands. The balance of a discounted account is below
-    that requirement, so the buffer is smaller than half of the balance. When `closeout_tiers` is `None`, the
-    close-out level is half of the balance."""
+    close-out level is half of the requirement on the market's own bands, and the buffer is the balance less that level.
+    When `closeout_tiers` is `None`, the buffer is half of the balance."""
     if mf.closeout_tiers is None:
         return CLOSEOUT_SHARE * balance / notional
     return (balance - CLOSEOUT_SHARE * margin_for(notional, mf.closeout_tiers)) / notional

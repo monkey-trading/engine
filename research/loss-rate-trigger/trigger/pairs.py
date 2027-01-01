@@ -11,8 +11,8 @@ each fill, and `c` the cost of the opening fills. The payoff is:
 
     payoff = (1 - f) * (J - s) - min(J + s, m) - c
 
-The spread-calibration study (`research/spread-calibration/calib/unprice.py`) ran the rule at the calibrated first
-tiers. Each fill paid its market's first tier `s1`, and the pair was split across accounts that each stayed within
+The `owner_unprice` stage of `research/spread-calibration` ran the rule at the calibrated first tiers, with the measure
+in `calib/unprice.py`. Each fill paid its market's first tier `s1`, and the pair was split across accounts that each stayed within
 their first band. It used tier 3's fee of 8% and $50M on each side. It opened a pair before each spell, at the stress
 level of that time.
 
