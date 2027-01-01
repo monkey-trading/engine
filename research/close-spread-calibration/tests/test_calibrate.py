@@ -1,4 +1,9 @@
-"""The calibrate helpers: the ceilings CSV schema and the gap comparison with blocked markets."""
+"""Tests that `calibrate.py` writes one CSV schema for all rows and handles blocked markets.
+
+The tests check that the CSV writer gives a blocked market an empty value in the columns that it lacks, and that
+the gap comparison falls back to another market or skips when EUR-USD has no rows. They also check that the
+exceedance shares read each market's own column of the bars, and that the report states the fallback.
+"""
 
 import csv
 import importlib.util
@@ -12,6 +17,7 @@ HERE = Path(__file__).resolve().parents[1]
 
 
 def load(name):
+    """Returns the module in `name`.py in the study's directory, loaded from its path."""
     spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -48,6 +54,7 @@ class WriteCsvTests(unittest.TestCase):
 
 
 def effects_row(symbol, band, case, shortfall="100", cost_bps=13):
+    """Returns one row of the gap effects, as `calibrate.effects` writes it, with the fields that the comparison reads."""
     return {"symbol": symbol, "margin_band": band, "case": case,
             "house_cash_shortfall_usd_zero_capital": shortfall, "close_cost_bps": cost_bps}
 
@@ -70,7 +77,8 @@ class ExceedanceTests(unittest.TestCase):
         import numpy as np
         hours = (CALIBRATE.RUN.CALIBRATION_WEEKS + 1) * 168
         bars = np.zeros((hours, 3, 4), dtype=np.int32)
-        # The market between the two launch markets, which the genesis omits, moves 10.5% every hour.
+        # The market between the two launch markets is not in the genesis. It moves 10.5% every hour. Its moves must
+        # not count toward either launch market.
         bars[:, 1, 3] = 100_000
         rows = [{"symbol": symbol, "proposed_ceiling_bps": 10, "calibration_only_ceiling_bps": 10,
                  "max_divergence_bps": 5, "max_age_ms": 3_600_000} for symbol in ("A", "B")]
@@ -97,7 +105,7 @@ class BlockedFxReportTests(unittest.TestCase):
         self.assertIn(needle, report)
 
     def test_report_handles_a_blocked_fx_class(self):
-        # No FX market is live, so `effects` would carry no EUR-USD rows and the comparison names another market.
+        # No FX market is live. The effects therefore have no EUR-USD rows, and the comparison uses another market.
         rows = [effects_row("AAPL", 0, "at_ceiling"),
                 effects_row("AAPL", 0, "no_cap_operator_attack", cost_bps=77)]
         self.check_report(CALIBRATE.gap_comparison(rows), "in a 5% gap on AAPL, an uncapped 77-bp close charge")

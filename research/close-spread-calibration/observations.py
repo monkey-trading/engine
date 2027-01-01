@@ -16,15 +16,23 @@ from pathlib import Path
 UTC = timezone.utc
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SECOND = 1_000_000_000
-MAX_BODY_BYTES = 1_000_000  # Response-body budget for one audited input.
+# The largest response body, or manifest, in bytes that the command line reads.
+MAX_BODY_BYTES = 1_000_000
 
 
 def require(condition, message):
+    """Raises `ValueError` with `message` when `condition` is false."""
     if not condition:
         raise ValueError(message)
 
 
 def number(value, *, positive=False):
+    """Returns `value` as a finite `Decimal` that is not negative, or positive when `positive` is true.
+
+    `value` must be a string, an integer or a `Decimal`, and not a boolean. Raises `ValueError` otherwise. The
+    function also raises it for a decimal with more than 128 digits or an exponent beyond 100, so that later
+    arithmetic stays within a fixed budget.
+    """
     require(not isinstance(value, bool) and isinstance(value, (str, int, Decimal)), "invalid decimal type")
     result = Decimal(value)
     require(result.is_finite() and (result > 0 if positive else result >= 0), "invalid decimal value")
@@ -34,6 +42,10 @@ def number(value, *, positive=False):
 
 
 def integer(value):
+    """Returns `value` as a non-negative integer.
+
+    `value` must be an integer or a string of decimal digits. Raises `ValueError` otherwise.
+    """
     require(type(value) is int or isinstance(value, str) and re.fullmatch(r"[0-9]+", value), "invalid integer")
     result = int(value)
     require(result >= 0, "negative integer")
@@ -41,11 +53,17 @@ def integer(value):
 
 
 def utc_text(ns):
+    """Returns `ns`, nanoseconds since the Unix epoch, as UTC text with nine fractional digits and a final `Z`."""
     seconds, fraction = divmod(ns, SECOND)
     return (EPOCH + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S") + f".{fraction:09d}Z"
 
 
 def rfc3339_ns(value):
+    """Returns the RFC 3339 timestamp `value` as nanoseconds since the Unix epoch.
+
+    The timestamp must have an explicit timezone and at most nine fractional digits. Raises `ValueError` otherwise,
+    and for the offset `-00:00`, which means that the timezone is unknown.
+    """
     require(isinstance(value, str), "timestamp must be text")
     match = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)", value)
     require(match is not None, "timestamp requires an explicit RFC3339 timezone, at most nine fractional digits")
@@ -57,6 +75,10 @@ def rfc3339_ns(value):
 
 
 def strict_json(body):
+    """Parses the JSON in `body`, with numbers that have a fraction read as `Decimal`.
+
+    Raises `ValueError` for a repeated key in an object and for a non-finite number such as `NaN`.
+    """
     def pairs(items):
         out = {}
         for key, value in items:
@@ -71,6 +93,13 @@ def strict_json(body):
 
 
 def binance(body, metadata):
+    """Returns the bars in a Binance response as a list of rows.
+
+    The format in `metadata` says how the bars are written: a REST response in milliseconds, or an archive CSV in
+    milliseconds or, from 2025, in microseconds. Each bar needs twelve fields, consistent prices, and bounds that
+    are in order and do not overlap. The symbol must be BTCUSDT, ETHUSDT or SOLUSDT. Each row records the bar's
+    bounds and no arrival time. Raises `ValueError` for any other input.
+    """
     formats = {"binance-rest-ms": 1_000_000, "binance-archive-csv-ms": 1_000_000,
                "binance-archive-csv-us": 1_000}
     fmt = metadata["format"]
@@ -99,6 +128,12 @@ def binance(body, metadata):
 
 
 def coinbase(body, metadata):
+    """Returns the trades in a Coinbase response as a list of rows.
+
+    The symbol must be BTC-USD, ETH-USD or SOL-USD. Each trade has a unique trade ID, a maker side of `buy` or
+    `sell`, a positive price and size, and a timestamp. Each row keeps the provider's timestamp as text and in
+    nanoseconds, and records no arrival time. Raises `ValueError` for any other input.
+    """
     rows = strict_json(body)
     require(isinstance(rows, list) and rows, "missing Coinbase trades")
     require(metadata["symbol"] in {"BTC-USD", "ETH-USD", "SOL-USD"}, "unsupported Coinbase symbol")
@@ -118,6 +153,13 @@ def coinbase(body, metadata):
 
 
 def kraken(body, metadata):
+    """Returns the levels of a Kraken order book as a list of rows.
+
+    The response must hold no provider error and exactly the pair key that `metadata` names. Each level is a price,
+    a quantity and a timestamp in Unix seconds, with at most nanosecond precision. A side must have levels, and it
+    must not repeat a price. The best bid must not be above the best ask. Each row records the timestamp as the
+    provider gives it, and no arrival time. Raises `ValueError` for any other input.
+    """
     data = strict_json(body)
     require(isinstance(data, dict) and data["error"] == [], "Kraken provider error")
     require(set(data["result"]) == {metadata["pair_key"]}, "Kraken pair key mismatch")
@@ -144,6 +186,16 @@ def kraken(body, metadata):
 
 
 def dukascopy(body, metadata, limits):
+    """Returns the ticks in a Dukascopy hour file as a list of rows.
+
+    The file is LZMA data in the legacy format. The function decompresses it within the output and memory limits in
+    `limits`. The data must be whole twenty-byte records, each of an offset in milliseconds, an ask and a bid as
+    integers, and two volumes. The offsets must not fall and must lie inside the hour that `hour_anchor_utc` names.
+    A bid must be positive and at most the ask.
+
+    The prices convert to decimals with the pair's scale, which must be a verified power of ten. The symbol must be
+    EURUSD, GBPUSD, USDJPY or AUDUSD. Raises `ValueError` for any other input.
+    """
     require(metadata["symbol"] in {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD"}, "unsupported FX symbol")
     scale = metadata["price_scale"]
     require(scale["symbol"] == metadata["symbol"] and scale["verified"] is True
@@ -178,7 +230,16 @@ def dukascopy(body, metadata, limits):
 
 
 def audit(body, metadata, *, limits=None):
-    """Return decoded or incomplete atomically; decoded means payload validity, not dataset coverage."""
+    """Returns the audit of one retained response, as a dictionary with status `decoded` or `incomplete`.
+
+    The function checks the manifest `metadata` against `body`. The manifest must say that the HTTP status was 200,
+    that the response is complete and not truncated, and that there was no transport error. It must give a byte
+    count and a SHA-256 that match `body`, an HTTPS URL, retrieval times in order, and a data origin of `synthetic`
+    or `provider`. The format then selects the decoder. `limits` is needed for Dukascopy files.
+
+    The result is all or nothing. A decoded result holds every observation, and an incomplete one holds none and gives
+    a `reason`. Decoded means that the payload is valid. It does not mean that the data covers the dataset.
+    """
     result = dict(status="incomplete", observations=[], manifest=metadata, computed_sha256=None,
                   client_arrival_utc=None, scope="payload_validation_only")
     try:
@@ -215,6 +276,11 @@ def audit(body, metadata, *, limits=None):
 
 
 def main():
+    """Audits the files named on the command line, prints the result as JSON, and returns the exit code.
+
+    The command line names a manifest file and a body file. A body file that does not exist is audited as a missing
+    body. The exit code is 0 when the result is decoded, and 2 otherwise.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("body", type=Path)

@@ -1,4 +1,12 @@
-"""Conditional paired-account gap sensitivity; not a probability or admission simulation."""
+"""Measures how a close charge changes the house's loss when a price gaps, for two opposite positions.
+
+The scenarios are conditional. Each one takes two accounts that already hold opposite positions of equal size, one
+unobserved price jump, and a cap on the close charge, and it works out the house's cash afterwards. The module
+sweeps the cap, the charge that the operator requests, the size of the jump and the house's capital.
+
+The scenario counts are not probabilities. The module does not simulate admission, cross-margin or how often gaps
+happen.
+"""
 
 from decimal import Decimal, ROUND_CEILING
 
@@ -9,10 +17,16 @@ CANDIDATES_BPS = (0, 1, 2, 3, 5, 10, 15, 25, 50, 100)
 
 
 def charge(amount, rate_bps):
+    """Returns `amount` times `rate_bps` bps, rounded up to nine decimals."""
     return (amount * D(rate_bps) / BPS).quantize(ATOM, rounding=ROUND_CEILING)
 
 
 def margin_cost(notional, tiers):
+    """Returns the initial margin of a position of `notional`.
+
+    Each band of `tiers` charges its own rate, `bps`, on the part of the notional that lies inside the band. The
+    last band has no `up_to` limit.
+    """
     result, low = D(0), D(0)
     for tier in tiers:
         high = D(tier["up_to"]) if "up_to" in tier else None
@@ -26,11 +40,23 @@ def margin_cost(notional, tiers):
 
 def paired_gap(*, notional, margin_bps, move, cap_bps, minimum_bps, toxicity_bps,
                closeout_level_bps, profit_fee_bps, capital, margin_tiers=None, self_quoted_jpy=False):
-    """Close two already-admitted opposite positions after one unobserved price jump.
+    """Closes two opposite positions of equal `notional` after one unobserved price jump, and returns the outcome.
 
-    `self_quoted_jpy` is USD-JPY, whose JPY profit converts at its own moved index: the USD notional
-    stays constant and a move of m is worth m / (1 + m) of it. Other non-USD markets assume their FX
-    index does not move in the gap.
+    Each account holds one of the positions. The jump `move` is a fraction of the index, and it must be above -1.
+    An account is liquidated when its equity at the index, before the close charge, is below `closeout_level_bps`
+    of the margin that the moved position requires. A liquidation does not pay the toxicity add-on. Each close pays
+    the requested charge, `minimum_bps` plus the add-on, capped at `cap_bps`. The profit fee applies to a positive
+    profit after the close charge. The house's cash is `capital` plus the close charges and profit fees, less the
+    bad debt.
+
+    The result gives the largest account cost, the initial margin of one account, the total close cost, the number
+    of liquidations, the bad debt, the profit fees, and the house's cash and shortfall after the close.
+
+    `self_quoted_jpy` is true for USD-JPY, whose profit in yen converts at its own moved index. The position's
+    notional in USD then stays constant, and a move of `m` is worth `m / (1 + m)` of it. The function assumes that
+    the FX index of any other market quoted in another currency does not move in the gap.
+
+    Raises `ValueError` for a non-positive notional, a move of -1 or below, or a negative rate or capital.
     """
     if notional <= 0 or move <= -1 or min(margin_bps, cap_bps, minimum_bps, toxicity_bps,
                                          closeout_level_bps, profit_fee_bps, capital) < 0:
@@ -69,7 +95,17 @@ def paired_gap(*, notional, margin_bps, move, cap_bps, minimum_bps, toxicity_bps
 
 
 def frontier(market, profit_fee_bps, closeout_level_bps, toxicity_bps):
-    """Sweep explicit synthetic gap/capital assumptions and inherited proxy shocks."""
+    """Returns one row for each combination of scenario inputs for one market.
+
+    The combinations are each margin band of the market, each candidate cap in `CANDIDATES_BPS`, each requested
+    stress minimum of 0, 10 and 100 bps, each shock, and house capital of 0, 1% and 10% of the two legs' gross
+    notional. The notional of a band is the middle of the band, or the larger of twice its lower limit and 100,000
+    for the last band.
+
+    The shocks are synthetic moves of 0, 1% and 5% up and down. They also include the largest hourly move and the
+    largest gap of the calibration and validation samples, up, and down when the move is below 100%. These moves
+    come from the proxy data that the study inherits.
+    """
     spec = market["market"]
     shocks = {"synthetic_flat": D(0), "synthetic_up_1pct": D("0.01"),
               "synthetic_down_1pct": D("-0.01"), "synthetic_up_5pct": D("0.05"),

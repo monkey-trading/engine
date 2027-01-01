@@ -1,13 +1,19 @@
-"""Price-adjustment models for the V17 and V52 execution paths, in nine-decimal raw units.
+"""Models how the engine adjusts a fill's price for spread, in the execution paths of `V17` and `V52`.
 
-`adjustment` is the V17 path (unchanged through V51): a pure close pays no size spread, bands are in
-whole bps, and no ceiling applies. `adjustment_v52` is the V52 path: bands are in tenths of a bp, the
-slice that closes the position pays through the same bands as the slice that grows it, the stress
-multiplier applies once to their summed cost, a pure close's charge clamps to the market's ceiling
-before the check that a spread stays under the price, and a reversal over the ceiling is refused.
+A price adjustment is the spread that an order pays, added to the index price for a buy and subtracted for a sell.
+Amounts are in raw units, where one raw unit is one billionth (`SCALE`) of a whole unit.
 
-This models price formation, not admission, margin, profit fees or liquidation selection.
-Agreement with Engine::apply must be established before using it to recommend a ceiling.
+`adjustment` is the path of protocol versions `V17` to `V51`. A pure close pays no size spread, the spread bands
+are in whole bps, and no ceiling applies.
+
+`adjustment_v52` is the path of protocol version `V52` and later. The spread bands are in tenths of a bp. The slice
+that closes a position pays through the same bands as the slice that grows it. The stress multiplier applies once to
+the sum of the two costs. The charge of a pure close is clamped to the market's ceiling before the check that the
+spread stays under the price. The engine rejects a reversal whose charge is over the ceiling.
+
+The models cover price formation only. They do not cover admission, margin, profit fees or the selection of
+positions to liquidate. `tests/test_execution.py` checks each model against the engine's `Engine::apply` fills in
+`fixtures/engine-v17.json` and `fixtures/engine-v52.json`.
 """
 
 from decimal import Decimal
@@ -16,6 +22,10 @@ SCALE = 1_000_000_000
 
 
 def raw(value):
+    """Returns `value` in raw units.
+
+    Raises `ValueError` when `value` is not finite or has more than nine decimal places.
+    """
     scaled = Decimal(str(value)) * SCALE
     if not scaled.is_finite() or scaled != scaled.to_integral_value():
         raise ValueError("expected finite value with at most nine decimal places")
@@ -23,12 +33,22 @@ def raw(value):
 
 
 def divide(numerator, denominator, up):
+    """Returns `numerator / denominator` as an integer, rounded up when `up` is true and down otherwise.
+
+    Raises `ValueError` for a negative numerator or a denominator that is not positive.
+    """
     if numerator < 0 or denominator <= 0:
         raise ValueError("charge arithmetic requires non-negative numerator and positive denominator")
     return (numerator + denominator - 1) // denominator if up else numerator // denominator
 
 
 def growth(current, delta):
+    """Returns the range of absolute position size that a trade opens, as `(begin, end)`.
+
+    `current` is the signed position and `delta` is the signed trade. A trade in the position's direction opens
+    from the size of `current` to the new size. A trade that reverses the position opens from zero to the size
+    of the new position. A trade that only reduces the position, or closes it exactly, returns `(0, 0)`.
+    """
     new = current + delta
     if current == 0 or (current > 0) == (delta > 0):
         return abs(current), abs(new)
@@ -38,6 +58,11 @@ def growth(current, delta):
 
 
 def staircase(tiers, start, stop, up):
+    """Returns the band cost of moving the notional from `start` to `stop`, with band rates in whole bps.
+
+    Each band in `tiers` is `(upper limit, rate)`, and the last band's limit is `None`. Each band's cost is rounded
+    on its own, up when `up` is true and down otherwise, and the result is their sum.
+    """
     total, low = 0, 0
     for high, bps in tiers:
         end = stop if high is None else min(stop, high)
@@ -50,6 +75,13 @@ def staircase(tiers, start, stop, up):
 
 
 def convert(amount, currency, fx, to_usd, up):
+    """Converts `amount` between `currency` and USD at the FX index `fx`, rounding up when `up` is true.
+
+    `to_usd` gives the direction. EUR and GBP amounts convert to USD by multiplying by `fx`, and JPY amounts by
+    dividing by it. A USD amount is returned as it is.
+
+    Raises `ValueError` for a currency other than USD, EUR, GBP and JPY, or when `fx` is missing or not positive.
+    """
     if currency == "USD":
         return amount
     if currency not in ("EUR", "GBP", "JPY") or fx is None or fx <= 0:
@@ -60,7 +92,16 @@ def convert(amount, currency, fx, to_usd, up):
 
 def adjustment(*, mid, current, quantity, buy, tiers, minimum_bps, toxicity_bps,
                multiplier_bps=10_000, liquidation=False, reduce_only=False, currency="USD", fx=None):
-    """Return the actual raw price adjustment and reported whole bps for an admitted order."""
+    """Returns the price adjustment of an admitted order in the `V17` path, in raw units.
+
+    The result has the adjustment, the reported spread in whole bps, the price and the quantity. A reduce-only order
+    is limited to the size of the position. A liquidation does not pay the toxicity add-on. Only the slice that
+    grows the position pays the size spread, and the stress multiplier applies to it. A sell's adjustment is at most
+    one raw unit less than the index.
+
+    Raises `ValueError` for an invalid price, quantity or rate, for a reduce-only order that does not reduce the
+    position, and when the spread, rounded down, reaches the price.
+    """
     if mid <= 0 or quantity <= 0 or min(minimum_bps, toxicity_bps, multiplier_bps) < 0:
         raise ValueError("invalid price, quantity or spread")
     if reduce_only:
@@ -88,11 +129,17 @@ def adjustment(*, mid, current, quantity, buy, tiers, minimum_bps, toxicity_bps,
 
 
 class CeilingRefusal(ValueError):
-    """A reversal whose blended charge exceeds the market's close-spread ceiling (`Reject::CloseSpreadCeiling`)."""
+    """Raised when a reversal's blended charge exceeds the market's close-spread ceiling.
+
+    The engine rejects such an order with `Reject::CloseSpreadCeiling`.
+    """
 
 
 def closing(current, delta):
-    """The slice of a trade that closes |position|, as (from, to) absolute quantities."""
+    """Returns the range of absolute position size that a trade closes, as `(begin, end)`.
+
+    The range is `(0, 0)` when the position is flat or the trade is in the position's direction.
+    """
     if current == 0 or (current > 0) == (delta > 0):
         return 0, 0
     held = abs(current)
@@ -100,7 +147,10 @@ def closing(current, delta):
 
 
 def staircase_tenths(tiers, start, stop, up):
-    """Band cost of moving from `start` to `stop`, with rates in tenths of a bp, each band rounded alone."""
+    """Returns the band cost of moving the notional from `start` to `stop`, with band rates in tenths of a bp.
+
+    Each band's cost is rounded on its own, up when `up` is true and down otherwise, and the result is their sum.
+    """
     total, low = 0, 0
     for high, tenth_bps in tiers:
         end = stop if high is None else min(stop, high)
@@ -114,10 +164,22 @@ def staircase_tenths(tiers, start, stop, up):
 
 def adjustment_v52(*, mid, current, quantity, buy, tiers, minimum_bps, toxicity_bps, multiplier_bps=10_000,
                    ceiling_bps=None, liquidation=False, reduce_only=False, currency="USD", fx=None):
-    """Return the V52 raw price adjustment and reported whole bps for an admitted order.
+    """Returns the price adjustment of an admitted order in the `V52` path, in raw units.
 
-    `tiers` are (upper bound in raw USD or None, rate in tenths of a bp). `ceiling_bps` None prices as
-    an engine with no ceiling registry would, which no V52 log has: the unbounded charge.
+    The result has the adjustment, the reported spread in whole bps, the price and the quantity. `tiers` are
+    `(upper limit in raw USD or None, rate in tenths of a bp)`. When `ceiling_bps` is `None`, the order has no
+    ceiling and pays the unbounded charge.
+
+    The closing slice and the growing slice each pay through the bands. The stress multiplier applies once to the
+    sum of the two costs. The toxicity add-on is not paid on a liquidation, and a reduce-only order is limited to
+    the size of the position. A sell's adjustment is at most one raw unit less than the index.
+
+    With a ceiling, a pure close pays at most the ceiling, and the check that the spread stays under the price
+    uses the clamped charge. A reversal whose charge is over the ceiling raises `CeilingRefusal`, even when the
+    charge would also reach the price. A trade with no closing slice pays what it is priced at.
+
+    Raises `ValueError` for an invalid price, quantity or rate, for a ceiling outside 0 to 9,999 bps, for a
+    reduce-only order that does not reduce the position, and when the truncated spread reaches the price.
     """
     if mid <= 0 or quantity <= 0 or min(minimum_bps, toxicity_bps, multiplier_bps) < 0:
         raise ValueError("invalid price, quantity or spread")

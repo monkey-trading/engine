@@ -1,4 +1,9 @@
-"""Reversal blending, at V52, and rounding evidence, at V17, agree with the price model."""
+"""Tests that the reversal blending and rounding evidence of `closing_paths.py` agree with the price models.
+
+The reversal tests use the `V52` model, and the rounding tests use the `V17` model and the engine fills in
+`fixtures/engine-v17.json`. The tests check the blended spread of a reversal by hand calculation, its ceiling flags,
+the reading of the stress levels from the parameters, and the size of the rounding excess.
+"""
 
 import importlib.util
 import json
@@ -12,7 +17,7 @@ SPEC.loader.exec_module(P)
 FIXTURES = json.loads((HERE / "fixtures/engine-v17.json").read_text())
 FLAT = {"spread_tiers": [{"tenth_bps": 0}]}
 STEEP = {"spread_tiers": [{"tenth_bps": 1_000}]}
-# 1 bp to $100,000 of notional, 100 bps above.
+# The first $100,000 of notional pays 1 bp, and the notional above it pays 100 bps.
 BANDED = {"spread_tiers": [{"up_to": "100000", "tenth_bps": 10}, {"tenth_bps": 1_000}]}
 TOP = P.LEVELS[2]
 
@@ -23,13 +28,14 @@ class ClosingPathTests(unittest.TestCase):
                          [(P.EXEC.raw("1"), 20), (None, 7)])
 
     def test_pure_close_pays_its_closing_slice_through_the_bands(self):
-        # Closing $100,000 at 100 bps and 4x is $4,000 over 1,000 units: 400 bps, on top of the 15.
+        # Closing $100,000 at 100 bps and 4x costs $4,000 over 1,000 units, which is 400 bps. The stress minimum and
+        # the add-on add 15 bps.
         self.assertAlmostEqual(P.reversal(STEEP, TOP, 100_000, 0.0), 15 + 400)
         self.assertAlmostEqual(P.reversal(FLAT, TOP, 100_000, 2.0), 15)
 
     def test_both_slices_pay_before_the_multiplier_and_blend_over_the_whole_fill(self):
-        # Close 1,000 units and open 1,000: 100 bps on $200,000 at 4x is $8,000, or $4 a unit over 2,000 units,
-        # which is 400 bps of the $100 index.
+        # The reversal closes 1,000 units and opens 1,000. A charge of 100 bps on $200,000 at 4x is $8,000. Over 2,000
+        # units that is $4 a unit, which is 400 bps of the index of $100.
         self.assertAlmostEqual(P.reversal(STEEP, TOP, 100_000, 1.0), 15 + 400, places=2)
 
     def test_blended_spread_never_falls_with_the_opening_share_through_rising_bands(self):
@@ -54,7 +60,8 @@ class ClosingPathTests(unittest.TestCase):
             mid = P.EXEC.raw(vector["mid"])
             row = P.rounding_rows(charge_bps=vector["minimum_bps"], mids=(mid,))[0]
             engine_adjustment = (vector["expected_price_raw"] - mid) * sign
-            # The engine's sell stops a unit short of the index; the row is the rounded-up charge.
+            # The engine limits a sell's adjustment to one raw unit less than the index. The row holds the rounded-up
+            # charge without that limit, so the comparison applies the limit to a sell.
             self.assertEqual(min(row["rounded_up_raw"], mid - 1) if sign < 0 else row["rounded_up_raw"],
                              engine_adjustment, name)
         dust = P.rounding_rows(charge_bps=1, mids=(1,))[0]
@@ -67,7 +74,7 @@ class ClosingPathTests(unittest.TestCase):
                   "toxicity": {"tiers": [{"extra_spread_bps": 1}, {"extra_spread_bps": 4}]}}
         levels, toxicity = P.levels_from(params)
         self.assertEqual((levels[2], toxicity), (("top", 7, 30_000), 4))
-        # From V54 the add-on is the score's top tier.
+        # In protocol version `V54` and later, the add-on is the score's top tier.
         scored = params | {"toxicity": {"score_tiers": [{"min_score": "4", "extra_spread_bps": 2},
                                                         {"min_score": "8", "extra_spread_bps": 5}]}}
         self.assertEqual(P.levels_from(scored)[1], 5)

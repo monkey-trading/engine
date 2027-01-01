@@ -1,4 +1,9 @@
-"""Ceiling arithmetic, blocking, and the leak-free split."""
+"""Tests the ceiling arithmetic of `ceilings.py`, the blocking of thin markets, and the separation of the samples.
+
+The tests check the launch close charge, the floor, the rounding of the need to a ceiling, and the proposal's
+traceability to its inputs. They also check that the calibration-only ceiling does not depend on the validation
+sample, so that the validation sample tests the method out of sample.
+"""
 
 import importlib.util
 import math
@@ -11,6 +16,7 @@ HERE = Path(__file__).resolve().parents[1]
 
 
 def load(name):
+    """Returns the module in `name`.py in the study's directory, loaded from its path."""
     spec = importlib.util.spec_from_file_location(name, HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -26,6 +32,10 @@ PARAMS = {"stress_levels": [{"min_spread_bps": 0, "size_spread_multiplier_bps": 
 
 def item(p99=100.0, upper=110.0, validation_p99=90.0, hours=2_000, divergence=10, age=1_000, margin=50,
          symbol="X", asset_class="fx", first_tenth_bps=0):
+    """Returns one market's statistics in the form that `run.py` writes, with the fields that `propose` reads.
+
+    `upper` is the upper end of the calibration bootstrap interval, and `None` removes the interval.
+    """
     interval = None if upper is None else {"p975_bps": upper}
     return {"market": {"id": 1, "symbol": symbol, "asset_class": asset_class,
                        "price_rules": {"max_age_ms": age, "max_divergence_bps": divergence},
@@ -42,18 +52,21 @@ class CeilingTests(unittest.TestCase):
         self.assertEqual(C.launch_close_charge_bps(PARAMS), 13)
         self.assertEqual(C.launch_close_charge_bps(
             {"stress_levels": [{"min_spread_bps": 4}], "toxicity": {"tiers": []}}), 4)
-        # From V54 the top add-on is the score's top tier, and the earlier tiers are gone.
+        # In protocol version `V54` and later, the parameters have score tiers and no earlier tiers. The top add-on
+        # is then the top score tier.
         scored = {"stress_levels": [{"min_spread_bps": 10}], "toxicity": {"score_tiers": [{"extra_spread_bps": 5}]}}
         self.assertEqual(C.launch_close_charge_bps(scored), 15)
 
     def test_floor_counts_the_first_band_at_the_widest_multiplier_in_tenths(self):
-        # 13 bps of stress minimum and add-on, plus 0.7 bp at 4x, 2.8 bps: 15.8 bps, which a 16-bp ceiling covers.
+        # The stress minimum and add-on are 13 bps. The first band is 0.7 bp, which is 2.8 bps at 4x. The charge is
+        # therefore 15.8 bps, which a ceiling of 16 bps covers.
         market = {"spread_tiers": [{"up_to": "5000000", "tenth_bps": 7}, {"tenth_bps": 14}]}
         self.assertEqual(C.launch_close_charge_tenth_bps(PARAMS, market), 158)
         self.assertEqual((C.floor_bps(158), C.floor_bps(150), C.floor_bps(151)), (16, 15, 16))
-        # A band written in whole bps charges ten tenths a bp.
+        # A band that is written in whole bps charges ten tenths of a bp for each bp.
         self.assertEqual(C.launch_close_charge_tenth_bps(PARAMS, {"spread_tiers": [{"bps": 2}]}), 210)
-        # The first band at the multiplier rounds up to a whole tenth: 0.3 bp at 1.5x is 0.45 bp, counted 0.5.
+        # The first band at the multiplier rounds up to a whole tenth. A band of 0.3 bp at 1.5x is 0.45 bp, which
+        # counts as 0.5 bp.
         widest = {"stress_levels": [{"min_spread_bps": 10, "size_spread_multiplier_bps": 15_000}],
                   "toxicity": {"tiers": []}}
         self.assertEqual(C.launch_close_charge_tenth_bps(widest, {"spread_tiers": [{"tenth_bps": 3}]}), 105)
@@ -65,7 +78,7 @@ class CeilingTests(unittest.TestCase):
         self.assertGreaterEqual(row["proposed_ceiling_bps"] * 10, row["launch_close_charge_tenth_bps"])
         wide = C.propose(item(upper=20.0, validation_p99=20.0, first_tenth_bps=30), PARAMS)
         self.assertEqual((wide["floor_bps"], wide["proposed_ceiling_bps"]), (25, 25))
-        # A need above the floor rounds up to the step, not to the floor.
+        # A need above the floor rounds up to a multiple of the step. It does not round to the floor.
         above = C.propose(item(upper=600.0, validation_p99=100.0, first_tenth_bps=7), PARAMS)
         self.assertEqual((above["proposed_ceiling_bps"], above["ceiling_binding_constraint"]),
                          (25, "reference-risk need"))
@@ -100,9 +113,9 @@ class CeilingTests(unittest.TestCase):
         self.assertEqual(row["ceiling_binding_constraint"], "launch charge")
 
     def test_floor_bound_ceiling_can_fail_validation(self):
-        # A 240-bp validation hourly p99 is 4 bps over one second at a 1s quote age; with a 10-bp divergence
-        # limit (11 counted, whole bps truncating) the validation need is 15 bps, above the 13-bp floor the
-        # calibration ceiling sits at.
+        # A validation hourly p99 of 240 bps is 4 bps over one second, for a quote age of one second. The
+        # divergence limit is 10 bps, and the need counts 11 bps because the engine truncates to whole bps. The
+        # validation need is therefore 15 bps. That is above the floor of 13 bps, where the calibration ceiling sits.
         row = C.propose(item(upper=20.0, validation_p99=240.0), PARAMS)
         self.assertEqual(row["calibration_only_ceiling_bps"], 13)
         self.assertAlmostEqual(row["validation_need_bps"], 15.0)
@@ -134,8 +147,8 @@ class CeilingTests(unittest.TestCase):
     def test_exceedance_counts_active_hours_only(self):
         closed = np.iinfo(np.int32).min
         rows = np.array([[0, 0, 0, 0], [0, 0, 0, 600_000], [closed] * 4], dtype=np.int32)
-        # An hourly move of 6% (618 bps) scales to 10.3 bps over one second; the divergence limit of 10
-        # admits sources just under 11 bps apart, so the need counts 11.
+        # An hourly move of 6% is 618 bps, which scales to 10.3 bps over one second. The divergence limit of 10 bps
+        # admits quotes that are just under 11 bps apart, so the need counts 11 bps. The need is then 21.3 bps.
         self.assertEqual(C.exceedance(rows, 1e7, 10, 1_000, 15), .5)
         self.assertEqual(C.exceedance(rows, 1e7, 10, 1_000, 21), .5)
         self.assertEqual(C.exceedance(rows, 1e7, 10, 1_000, 22), 0)

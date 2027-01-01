@@ -1,4 +1,8 @@
-"""Conservation and margin-cost checks for explicitly conditional gap scenarios."""
+"""Tests the gap scenarios of `sweep.py`: that money is conserved and that margin is charged band by band.
+
+The tests check the bad debt, the house's cash and shortfall, the close costs of a liquidation, the profit fee and
+the cap by hand calculation. They also check the conversion of USD-JPY's profit and the progressive margin.
+"""
 
 import importlib.util
 import unittest
@@ -12,6 +16,7 @@ SPEC.loader.exec_module(SWEEP)
 
 class SweepTests(unittest.TestCase):
     def scenario(self, **changes):
+        """Returns the result of one paired-gap scenario of two accounts at $10,000, with `changes` to its inputs."""
         args = dict(notional=D(10_000), margin_bps=100, move=D("0.05"), cap_bps=0,
                     minimum_bps=13, toxicity_bps=0, closeout_level_bps=5000, profit_fee_bps=0, capital=D(0))
         return SWEEP.paired_gap(**(args | changes))
@@ -46,7 +51,8 @@ class SweepTests(unittest.TestCase):
             self.scenario(move=D(-1))
 
     def test_usd_jpy_converts_profit_at_its_own_moved_index(self):
-        # Long 10,000 USD of USD-JPY, up 5%: JPY profit of 0.05 * P0 per USD converts at 1.05 * P0.
+        # The position is a long of 10,000 USD of USD-JPY, and the index rises 5%. The profit in yen is 0.05 * P0
+        # for each USD, and it converts to USD at 1.05 * P0.
         up = self.scenario(self_quoted_jpy=True)
         loss = D(10_000) * D("0.05") / D("1.05")
         self.assertEqual(up["bad_debt_usd"].quantize(D("0.000001")), (loss - 100).quantize(D("0.000001")))
