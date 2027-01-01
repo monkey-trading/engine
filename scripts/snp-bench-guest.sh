@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # This script builds and runs the benchmark guest (`ops/runbooks/sev-snp-host.md`, "Measure inside the guest"). The
 # guest runs the engine's benchmark and load tests as static x86_64 binaries. The script builds them with the release
-# profile, with the musl libc and allocator of the image's own engine. The guest is an SEV-SNP guest that boots the image's
-# firmware and kernel. The script also runs the same binaries on the host, outside the guest.
+# profile, with the musl libc and allocator of the image's own engine. The guest is an SEV-SNP guest that boots the
+# image's firmware and kernel. The script also runs the same binaries on the host, outside the guest.
 #
 #   build <out-dir> <bench-list>  Builds the binaries that the list names into `<out-dir>/initramfs/bench/`. Then writes
 #                                 `<out-dir>/bench-initramfs.cpio.gz`, which holds busybox, the binaries and an init

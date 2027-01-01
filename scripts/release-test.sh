@@ -23,8 +23,8 @@ fail() { echo "FAIL $1"; failed=1; }
 
 # The stub `gh` handles two commands and logs every call to `$CALLS`:
 #   - `gh api` answers only a query of the runs of `ci.yaml`. It reads the runs from `$RUNS/<sha>.json`, or uses no
-#     runs when that file is absent. It keeps the runs whose conclusion equals the query's `status`, or every run when the
-#     status is empty.
+#     runs when that file is absent. It keeps the runs whose conclusion equals the query's `status`, or every run when
+#     the status is empty.
 #   - `gh release view` answers from `$RELEASE`, which is `none`, `draft` or `published`. Any other `gh release`
 #     call only gets logged.
 mkdir "$tmp/bin"
