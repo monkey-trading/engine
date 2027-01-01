@@ -60,6 +60,7 @@ abstract contract MemberLimitTest is LivenessTest {
     /// @dev Cools the contracts a strike's promotion reads, as a strike's own transaction finds them.
     function _coolPromotion() internal {
         vm.cool(address(schedule.standbyCheck()));
+        vm.cool(address(schedule.standbyCheck().lineage()));
         vm.cool(address(vault));
         vm.cool(address(vault.checkpointStore()));
         vm.cool(address(schedule));
@@ -86,6 +87,7 @@ abstract contract MemberLimitTest is LivenessTest {
             abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed_), CONFIG, true))
         );
         _registerStandby(candidate);
+        _registerChain(candidate, schedule.standbyCheck().lineage().MAX_DEPTH());
         _delegate(candidate, candidate);
     }
 

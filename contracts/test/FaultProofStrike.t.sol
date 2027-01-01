@@ -754,8 +754,9 @@ contract FaultProofStrikeTest is StrikeTest {
     /// @notice A strike's promotion completes within its reserve at the member limit, every member registered with the
     /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches,
     /// every key before it refused at the dearest check: each key keeps `KEPT_VOUCHES` vouches, the last the only one
-    /// whose epoch no strike marked, and every key but that member's reads as one the vault once installed. Given the
-    /// least gas that passes the reserve check, the strike promotes that member.
+    /// whose epoch no strike marked, has `StandbyLineage.MAX_DEPTH` keys of its own in its vouch chain, none of them
+    /// struck, and every key but that member's reads as one the vault once installed. The promotion alone stays under
+    /// the reserve, and given the least gas that passes the reserve check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -800,6 +801,21 @@ contract FaultProofStrikeTest is StrikeTest {
         bytes memory strike = abi.encodeCall(FaultProof.strike, (_signed(c), _v2(head), address(0)));
 
         uint256 snapshot = vm.snapshotState();
+        // The promotion alone, after a strike whose own promotion is held back.
+        vm.mockCallRevert(address(schedule), abi.encodeWithSelector(OperatorSchedule.promote.selector), "held");
+        (bool struck,) = address(faultProof).call(strike);
+        assertTrue(struck);
+        vm.clearMockedCalls();
+        _coolStrike();
+        schedule.promote();
+        uint256 promoteGas = vm.lastCallGas().gasTotalUsed;
+        emit log_named_uint("a struck promotion at the member limit, gas", promoteGas);
+        assertEq(schedule.turnOf(turn).candidate, late);
+        // The promotion receives 63/64 of what the strike keeps, less a few reads, so a tenth of the reserve to spare
+        // covers those with room.
+        assertLt(promoteGas, faultProof.PROMOTION_GAS() * 9 / 10);
+        vm.revertToState(snapshot);
+
         (uint256 low, uint256 high) = (faultProof.PROMOTION_GAS(), 30_000_000);
         while (low < high) {
             uint256 mid = (low + high) / 2;
@@ -897,6 +913,7 @@ contract FaultProofStrikeTest is StrikeTest {
             abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed), CONFIG, true))
         );
         _registerStandby(candidate);
+        _registerChain(candidate, schedule.standbyCheck().lineage().MAX_DEPTH());
         _delegate(candidate, candidate);
     }
 
@@ -931,6 +948,7 @@ contract FaultProofStrikeTest is StrikeTest {
     function _coolStrike() internal {
         vm.cool(address(faultProof));
         vm.cool(address(schedule.standbyCheck()));
+        vm.cool(address(schedule.standbyCheck().lineage()));
         vm.cool(address(vault));
         vm.cool(address(store));
         vm.cool(address(schedule));

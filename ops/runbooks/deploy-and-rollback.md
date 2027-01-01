@@ -1061,16 +1061,28 @@ Run the commands from `contracts/` in a checkout of the release's commit.
 
    The first command prints `$REGISTRY`, the second `140`, `40`, `3` and `200`, and the third `2`,
    `2` and `4`. The schedule creates its governance record and its standby check as it deploys.
-   Set `RECORD` to the record and check both:
+
+   The standby check creates its lineage, which permanently records the key that vouched for each
+   standby key. The schedule never promotes a standby key when a key in its chain of vouches was
+   the signing key of a struck signer epoch. Set `RECORD`, `CHECK` and `LINEAGE`, and check all
+   three:
 
    ```shell
    RECORD=$(cast call $SCHEDULE 'governanceRecord()(address)' --rpc-url $RPC)
    cast call $RECORD 'schedule()(address)' --rpc-url $RPC
    cast call $RECORD 'vault()(address)' --rpc-url $RPC
-   cast call $(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC) 'schedule()(address)' --rpc-url $RPC
+   CHECK=$(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC)
+   cast call $CHECK 'schedule()(address)' --rpc-url $RPC
+   LINEAGE=$(cast call $CHECK 'lineage()(address)' --rpc-url $RPC)
+   cast call $LINEAGE 'check()(address)' --rpc-url $RPC
+   cast call $LINEAGE 'store()(address)' --rpc-url $RPC
+   cast call $LINEAGE 'MAX_DEPTH()(uint8)' --rpc-url $RPC
    ```
 
-   The commands print `$SCHEDULE`, `$VAULT` and `$SCHEDULE`.
+   The commands print `$SCHEDULE`, `$VAULT`, `$SCHEDULE`, `$CHECK`, the address of the vault's
+   checkpoint store, and `4`. The last value is the largest number of standby keys that one chain of
+   vouches may hold. It is `max_depth` in `[standby_lineage]` of
+   [production-deployment.toml](production-deployment.toml).
 
 4. **Name the vault and the schedule in the registry,** through the timelock, as
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)

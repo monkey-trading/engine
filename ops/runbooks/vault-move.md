@@ -321,8 +321,26 @@ cast call $RECORD 'schedule()(address)' --rpc-url $RPC
 cast call $RECORD 'vault()(address)' --rpc-url $RPC
 ```
 
-The commands print `$RECORD`, `$SCHEDULE` and `$VAULT`. Check the launch vault's signer pair and
-verifier too:
+The commands print `$RECORD`, `$SCHEDULE` and `$VAULT`. Check the standby check that the schedule
+created, and the lineage that the standby check created. The lineage permanently records the key
+that vouched for each standby key. The schedule never promotes a standby key when a key in its chain
+of vouches was the signing key of a struck signer epoch.
+
+```shell
+CHECK=$(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC)
+cast call $CHECK 'schedule()(address)' --rpc-url $RPC
+LINEAGE=$(cast call $CHECK 'lineage()(address)' --rpc-url $RPC)
+cast call $LINEAGE 'check()(address)' --rpc-url $RPC
+cast call $LINEAGE 'store()(address)' --rpc-url $RPC
+cast call $LINEAGE 'MAX_DEPTH()(uint8)' --rpc-url $RPC
+```
+
+The commands print `$SCHEDULE`, `$CHECK`, `$STORE` and `4`. The last value is the largest number of
+standby keys that one chain of vouches may hold, `max_depth` in `[standby_lineage]` of
+[production-deployment.toml](production-deployment.toml). If any prints another value, deploy the
+schedule, and the parameter vote that names it, again.
+
+Check the launch vault's signer pair and verifier too:
 
 ```shell
 cast call $VAULT 'checkpointSigner()(address)' --rpc-url $RPC

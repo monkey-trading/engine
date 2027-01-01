@@ -748,7 +748,8 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
     /// `vouch`, ECDSA, by the vault's current signer or any candidate's standby key that is promotable now, so the
     /// operator in effect cannot keep a candidate out, and `pqVouch`, ML-DSA-65, by that signer epoch's or that standby
     /// key pair's ML-DSA-65 key, both checked before the blob is stored, whose code hashes the store must record as
-    /// `codeHashes` (`StandbyCheck.check`).
+    /// `codeHashes` (`StandbyCheck.check`). A standby key with `StandbyLineage.MAX_DEPTH` keys in its own vouch chain
+    /// vouches for no registration.
     function registerStandby(
         address key,
         bytes calldata pqPublicKey,
@@ -802,9 +803,10 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
     /// - that release is still approved for the candidate;
     /// - no promotion consumed the record;
     /// - the key was never the vault's signer;
-    /// - the key holds a root vouch, or a vouch whose signer epoch no strike marked (`StandbyCheck.excluded`).
+    /// - the key holds a root vouch, or a vouch whose signer epoch no strike marked (`StandbyCheck.excluded`);
+    /// - no key in the key's vouch chain was the signing key of a struck epoch (`StandbyLineage.struck`).
     /// A struck key's vouches therefore install no signer by themselves. Nor do the vouches of the keys that it
-    /// vouched for.
+    /// vouched for, nor, once it was promoted and struck, any key that it vouched for while it was a standby key.
     function promotable(address candidate) public view returns (address key) {
         Standby storage record = standbys[candidate];
         key = record.key;

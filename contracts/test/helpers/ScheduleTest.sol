@@ -125,6 +125,18 @@ abstract contract ScheduleTest is RegistryTest {
         _sendStandby(candidate, key, 1, expiry, vouch);
     }
 
+    /// @dev Registers `hops` fresh standby keys for `candidate` in turn, each vouched for by the candidate's key before
+    /// it, and returns the last. Each key the chain passes through is the candidate's promotable key when it vouches,
+    /// so the last key's vouch chain holds the `hops` keys before it and then the chain of the candidate's first key.
+    function _registerChain(address candidate, uint256 hops) internal returns (address key) {
+        key = schedule.promotable(candidate);
+        for (uint256 i = 0; i < hops; ++i) {
+            address next = _freshStandbyKey();
+            _registerStandby(candidate, next, privateKeyOf[key]);
+            key = next;
+        }
+    }
+
     /// @dev Sends `candidate`'s registration of the standby key pair `key` and `_standbyPq(key)` with `vouch`, naming
     /// the stand-in key store's code hashes for the key.
     function _sendStandby(address candidate, address key, uint64 nonce, uint64 expiry, Vouch memory vouch) internal {

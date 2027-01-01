@@ -6933,16 +6933,36 @@ A standby key is promotable while it holds a root vouch, or a vouch of an epoch 
 marked. A key that was once the vault's signing key is never promotable. The current epoch counts as
 struck once a strike retires its key.
 
+The standby check also keeps a lineage. For each standby key that the schedule registers, the
+lineage permanently records the key that vouched for the registration. A key's chain of vouches is
+the list of standby keys that vouched for it, one after another, back to a key that the vault's
+signing key vouched for. A vouch by the vault's signing key ends the chain. The epoch rule above
+covers that vouch.
+
+The number of standby keys in a key's chain is the key's depth. A key that the vault's signing key
+vouched for has depth 0, and its chain holds no key. A registration that would give a key a depth
+above 4 is rejected. A vouch added later, or a root vouch, leaves the key's chain as it is.
+
+Each strike records the signing key of every epoch that it marks as struck. The schedule never
+promotes a standby key whose chain holds such a key. This holds even when the key has a root vouch,
+or a vouch of an epoch that no strike has marked.
+
+Suppose that a thief steals a standby key from its enclave, and the stolen key vouches for keys that
+the thief holds. Once the stolen key is promoted and a strike marks its epoch, no key below it in
+any chain can be promoted.
+
 Each member's trading server has its standby key vouched for again under each new signer epoch. It
 asks the new epoch's signing key for a vouch, and sends the vouch to the schedule's standby check
 from its liveness caller's account. Anyone may send such a vouch, since it only adds an epoch that a
 current voucher signed for that key. The key keeps its earlier vouches.
 
 After a strike, a key stays promotable only with a root vouch, or with a vouch of an epoch that no
-strike has marked. A vouch under the current epoch never helps against a strike of that epoch. A
-strike of an earlier epoch can mark the current epoch too, when it refuses a checkpoint that the
-current epoch's history runs through. A key vouched for under those two epochs alone then needs a
-third epoch or a root vouch.
+strike has marked. Its chain must also hold no key that a strike has marked.
+
+A vouch under the current epoch never helps against a strike of that epoch. A strike of an earlier
+epoch can mark the current epoch too, when it refuses a checkpoint that the current epoch's history
+runs through. A key vouched for under those two epochs alone then needs a third epoch or a root
+vouch.
 
 The launch's first epoch has no earlier epoch. The deployment's timelock batch therefore gives every
 member's standby key a root vouch, and so does the batch that approves a later member. A strike of
@@ -6950,7 +6970,9 @@ the first epoch then leaves those members promotable, and the vault promotes one
 
 Every member's trading server watches the current set, and raises the alert
 `standby_keys_single_epoch` while no promotable key in that set rests on more than the current
-epoch. A root vouch counts, and so does another epoch that no strike has marked.
+epoch. A root vouch counts, and so does another epoch that no strike has marked. A key whose chain
+holds the current signing key does not count, because a strike of the current epoch marks that key
+too.
 
 The count takes only the keys that a promotion past a strike of the current epoch could install. It
 leaves out each member that held an assignment of the current turn, or that held the turn's keys.
@@ -7115,10 +7137,16 @@ Known limits:
 - An epoch's key may pass by handover, in an earlier turn of the epoch, from the member that held it
   when the epoch began to another member. After a strike of the epoch, that other member can still
   be promoted if an earlier epoch vouched for its standby key, or the timelock gave it a root vouch.
-- Suppose one standby key, the vouching key, vouches for another, the vouched key. The vouched key
-  keeps the epochs that the vouching key keeps, which are earlier than the epoch that begins when
-  the vouching key is promoted. A strike of that later epoch therefore leaves the vouched key
-  promotable.
+- A chain of vouches ends at the first key that the vault's signing key vouched for, and the epoch
+  rule covers that vouch. The timelock may install the same signing key again, in a later epoch. A
+  strike of that later epoch does not mark the earlier epoch. The keys that the signing key vouched
+  for in the earlier epoch therefore stay promotable.
+- Consider a standby key that another member's standby key vouched for. It is excluded for good,
+  even with a root vouch, once the vouching key is promoted and a strike marks its epoch. Each
+  member's trading server asks the operator for its vouch first. It asks another member only when
+  the operator's vouch fails.
+- A standby key with four keys in its chain vouches for no registration. A member's trading server
+  then asks the next member for its vouch.
 - A standby key keeps at most four vouches. A later epoch's vouch takes the place of a struck
   epoch's first, then of the lowest epoch's. A root vouch's place is never taken.
 - A schedule may have no governance record, because its deployment created none, or a record that

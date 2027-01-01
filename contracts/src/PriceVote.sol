@@ -201,10 +201,10 @@ contract PriceVote is BondHolds {
     /// @notice The most a reference window's bound may be, in seconds.
     uint32 public constant MAX_WINDOW = 1 hours;
     /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` keeps: the
-    /// schedule's scan of a turn's positions at the member limit, about 4.4M gas with every member read in full before
-    /// the one it promotes, with room to spare, so a caller's gas estimate cannot let the resolution land with its
-    /// promotion starved.
-    uint256 public constant PROMOTION_GAS = 6_000_000;
+    /// schedule's scan of a turn's positions at the member limit, about 8.1M gas with every member read in full before
+    /// the one it promotes and every member's standby key at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`), with
+    /// room to spare, so a caller's gas estimate cannot let the resolution land with its promotion starved.
+    uint256 public constant PROMOTION_GAS = 10_000_000;
     /// @notice The most bytes a quote's source and contract code each take, and its mid.
     uint256 public constant MAX_SOURCE_BYTES = 32;
     uint256 public constant MAX_CONTRACT_BYTES = 32;

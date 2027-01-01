@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.36;
+
+import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {StandbyCheck} from "../src/StandbyCheck.sol";
+import {StandbyLineage} from "../src/StandbyLineage.sol";
+import {MAX_RUNTIME} from "./helpers/CodeLimits.sol";
+import {StrikeTest} from "./helpers/StrikeTest.sol";
+
+/// A standby key's vouch chain, the standby keys that vouched for its registration one after another up to a key the
+/// vault's signer vouched for, is kept for good in the standby check's lineage. Once a strike marks an epoch, the
+/// schedule promotes no key whose chain holds that epoch's signing key, whatever vouches the key holds, and a key whose
+/// chain holds no such key stays promotable. A registration that would put more than `MAX_DEPTH` keys in a chain is
+/// refused.
+contract StandbyLineageTest is StrikeTest {
+    StandbyCheck internal check;
+    StandbyLineage internal lineage;
+
+    function setUp() public override {
+        super.setUp();
+        check = schedule.standbyCheck();
+        lineage = check.lineage();
+    }
+
+    // ── A strike of a key up the chain ──
+
+    /// @notice A key two standby keys below a key that a promotion made the signer is passed over once a strike marks
+    /// the promoted key's epoch, though it holds an epoch no strike marked, a vouch of the struck epoch and a root
+    /// vouch. The strike promotes a member whose key's chain holds no struck key.
+    function test_aKeyTwoHopsBelowAStruckSignerIsNotPromoted() public {
+        _promotesNoKeyBelowTheStruckSigner(2);
+    }
+
+    /// @notice The same with the struck key four standby keys up the chain, the most a chain holds.
+    function test_aKeyFourHopsBelowAStruckSignerIsNotPromoted() public {
+        _promotesNoKeyBelowTheStruckSigner(lineage.MAX_DEPTH());
+    }
+
+    /// @notice A key is struck when any key in its chain is, at each of the four places a chain holds, and not for a
+    /// struck key outside its chain.
+    function test_aStruckKeyAtAnyPlaceInTheChainStrikesTheKey() public {
+        address key = _registerChain(carol, lineage.MAX_DEPTH());
+        address[] memory chain = lineage.chainOf(key);
+        assertEq(chain.length, 4);
+        for (uint256 i; i < chain.length; ++i) {
+            vm.mockCall(address(store), abi.encodeWithSignature("keyStruck(address)", chain[i]), abi.encode(true));
+            assertTrue(lineage.struck(key), "a struck key in the chain");
+            assertTrue(check.excluded(key));
+            assertEq(schedule.promotable(carol), address(0));
+            vm.clearMockedCalls();
+        }
+        assertFalse(lineage.struck(key));
+        (address daveKey,,,,) = schedule.standbyOf(dave);
+        vm.mockCall(address(store), abi.encodeWithSignature("keyStruck(address)", daveKey), abi.encode(true));
+        vm.mockCall(address(store), abi.encodeWithSignature("keyStruck(address)", key), abi.encode(true));
+        assertFalse(lineage.struck(key), "neither another member's key nor the key itself is in its chain");
+        assertEq(schedule.promotable(carol), key);
+    }
+
+    // ── The chain as recorded ──
+
+    /// @notice Each key records its voucher for good: the vault's signer at depth 0 for a key the signer vouched for,
+    /// and a standby key one deeper than its own for a key a standby key vouched for. Replacing a key in a chain leaves
+    /// the chain as it was.
+    function test_eachKeyRecordsItsVoucherAndDepthForGood() public {
+        (address carolKey,,,,) = schedule.standbyOf(carol);
+        (address voucher, uint8 depth) = lineage.linkOf(carolKey);
+        assertEq(voucher, vault.signerAtEpoch(1), "the vault's signer vouched for the setup's keys");
+        assertEq(depth, 0);
+        assertEq(lineage.chainOf(carolKey).length, 0);
+
+        address first = _registerChain(carol, 1);
+        (voucher, depth) = lineage.linkOf(first);
+        assertEq(voucher, carolKey);
+        assertEq(depth, 1);
+        address deep = _freshStandbyKey();
+        _registerStandby(dave, deep, privateKeyOf[first]);
+        (voucher, depth) = lineage.linkOf(deep);
+        assertEq(voucher, first);
+        assertEq(depth, 2);
+
+        // Carol replaces the key in dave's chain, so the schedule no longer holds it; dave's key keeps its chain.
+        _registerStandby(carol);
+        (address replaced,,,,) = schedule.standbyOf(carol);
+        assertTrue(replaced != first);
+        address[] memory chain = lineage.chainOf(deep);
+        assertEq(chain.length, 2);
+        assertEq(chain[0], first);
+        assertEq(chain[1], carolKey);
+    }
+
+    /// @notice A vouch added to a key, by the vault's signer or by a standby key, and a root vouch leave its chain as
+    /// its registration recorded it.
+    function test_anAddedOrRootVouchChangesNoChain() public {
+        address key = _registerChain(carol, 2);
+        address[] memory before = lineage.chainOf(key);
+        (address bobKey,,,,) = schedule.standbyOf(bob);
+        _addVouch(carol, _signerKey());
+        _addVouch(carol, privateKeyOf[bobKey]);
+        vm.prank(address(governance));
+        check.rootVouch(key);
+        address[] memory afterwards = lineage.chainOf(key);
+        assertEq(afterwards.length, before.length);
+        for (uint256 i; i < before.length; ++i) {
+            assertEq(afterwards[i], before[i]);
+        }
+    }
+
+    // ── The cap ──
+
+    /// @notice A key at `MAX_DEPTH` vouches for no registration, and the refusal changes nothing. It may still add a
+    /// vouch to a key, and the vault's signer still vouches for a registration at depth 0.
+    function test_aRegistrationPastTheCapIsRefused() public {
+        assertEq(lineage.MAX_DEPTH(), 4, "the cap that the deployment's inputs record");
+        address deepest = _registerChain(carol, lineage.MAX_DEPTH());
+        (, uint8 depth) = lineage.linkOf(deepest);
+        assertEq(depth, lineage.MAX_DEPTH());
+        (address daveKey,,,,) = schedule.standbyOf(dave);
+        address refused = _freshStandbyKey();
+        uint64 expiry = uint64(block.timestamp + 1 days);
+        Vouch memory vouch = _vouch(privateKeyOf[deepest], dave, refused, registry.candidateOf(dave).release, 1, expiry);
+        (bytes32[2] memory codeHashes, bytes memory pq) = (_standInCodeHashes(refused), _standbyPq(refused));
+        vm.prank(dave);
+        vm.expectRevert(abi.encodeWithSelector(StandbyLineage.ChainTooDeep.selector, deepest));
+        schedule.registerStandby(refused, pq, codeHashes, 1, expiry, vouch.signature, vouch.pqSignature);
+        (address kept,,,,) = schedule.standbyOf(dave);
+        assertEq(kept, daveKey, "dave's key stays");
+        (address voucher,) = lineage.linkOf(refused);
+        assertEq(voucher, address(0), "nothing recorded");
+
+        // A key one short of the cap vouches for a key at the cap.
+        address penultimate = lineage.chainOf(deepest)[0];
+        (, depth) = lineage.linkOf(penultimate);
+        assertEq(depth, lineage.MAX_DEPTH() - 1);
+
+        _addVouch(dave, privateKeyOf[deepest]);
+        assertEq(lineage.chainOf(daveKey).length, 0, "an added vouch by the deepest key moves no chain");
+        address fresh = _freshStandbyKey();
+        _registerStandby(dave, fresh, _signerKey());
+        (, depth) = lineage.linkOf(fresh);
+        assertEq(depth, 0);
+    }
+
+    // ── Access ──
+
+    /// @notice Only the standby check that deployed the lineage records a voucher, and the lineage reads the vault's
+    /// checkpoint store.
+    function test_onlyTheCheckRecordsAVoucher() public {
+        assertEq(lineage.check(), address(check));
+        assertEq(address(lineage.store()), address(store));
+        vm.expectRevert(StandbyLineage.OnlyCheck.selector);
+        lineage.record(makeAddr("a key"), makeAddr("a voucher"), true);
+        vm.prank(address(schedule));
+        vm.expectRevert(StandbyLineage.OnlyCheck.selector);
+        lineage.record(makeAddr("a key"), makeAddr("a voucher"), true);
+    }
+
+    /// @notice The check and its lineage each fit EIP-170's runtime limit. `ContractSizes.t.sol` holds their creation
+    /// code, inside the schedule's initcode, to EIP-3860.
+    function test_theCheckAndItsLineageFitEip170() public view {
+        assertLe(address(check).code.length, MAX_RUNTIME, "the standby check");
+        assertLe(address(lineage).code.length, MAX_RUNTIME, "the lineage");
+    }
+
+    // ── Helpers ──
+
+    /// @dev Builds a chain of `hops` standby keys below the key the next promotion installs, promotes it, strikes its
+    /// epoch and checks the strike's promotion. The chain's last key is one member's, and that member's key holds
+    /// epoch 1, the struck epoch's vouch and a root vouch. A third member's key is vouched for by the operator's own
+    /// standby key, whose chain holds no struck key, and the strike promotes that member.
+    function _promotesNoKeyBelowTheStruckSigner(uint256 hops) internal {
+        // A settled checkpoint first, which the strike leaves to the promotion it asks for.
+        _post(30, "past 30");
+        vm.warp(block.timestamp + 1 hours);
+        (, address promoted) = _expectedPromotion();
+        address signerKey = schedule.promotable(promoted);
+        (address below, address clean) = _twoOthers(promoted);
+        address first = _freshStandbyKey();
+        _registerStandby(below, first, privateKeyOf[signerKey]);
+        address key = hops == 1 ? first : _registerChain(below, hops - 1);
+        address[] memory chain = lineage.chainOf(key);
+        assertEq(chain.length, hops);
+        assertEq(chain[hops - 1], signerKey, "the key the next promotion installs heads the chain");
+        (address aliceKey,,,,) = schedule.standbyOf(alice);
+        address cleanKey = _freshStandbyKey();
+        _registerStandby(clean, cleanKey, privateKeyOf[aliceKey]);
+        (, address stillPromoted) = _expectedPromotion();
+        assertEq(stillPromoted, promoted);
+
+        _lapse();
+        schedule.promote();
+        assertEq(vault.checkpointSigner(), signerKey, "epoch 2's signer heads the chain");
+        _addVouch(below, _signerKey());
+        vm.prank(address(governance));
+        check.rootVouch(key);
+        (bool root, uint64[] memory epochs) = check.vouchesOf(key);
+        assertTrue(root);
+        assertEq(epochs.length, 2, "epoch 1's, inherited along the chain, and epoch 2's");
+        assertEq(schedule.promotable(below), key, "promotable until the strike");
+
+        _strikeInForce();
+        assertTrue(store.keyStruck(signerKey));
+        assertTrue(lineage.struck(key));
+        assertTrue(check.excluded(key), "past its unstruck epoch 1 and its root vouch");
+        assertEq(schedule.promotable(below), address(0));
+        assertFalse(lineage.struck(cleanKey));
+        assertEq(vault.signerEpoch(), 3, "the strike promoted at once");
+        assertEq(vault.checkpointSigner(), cleanKey, "the member whose key's chain holds no struck key");
+        assertEq(schedule.turnOf(turn).candidate, clean);
+    }
+
+    /// @dev The two members other than alice, who holds the turn, and `promoted`.
+    function _twoOthers(address promoted) internal view returns (address first, address second) {
+        address[3] memory others = [bob, carol, dave];
+        for (uint256 i; i < 3; ++i) {
+            if (others[i] == promoted) continue;
+            if (first == address(0)) first = others[i];
+            else second = others[i];
+        }
+    }
+
+    /// @dev Strikes the epoch in force with a forged checkpoint beside the real one.
+    function _strikeInForce() internal {
+        _beat();
+        CheckpointStore.Checkpoint memory forged = _post(40, "forged 40");
+        CheckpointStore.Checkpoint memory other = _checkpoint(40, "the real 40");
+        faultProof.strike(_signed(forged), _signed(other), address(0));
+    }
+
+    /// @dev Adds `voucherKey`'s vouch for `candidate`'s standby key.
+    function _addVouch(address candidate, uint256 voucherKey) internal {
+        (address key,,,,) = schedule.standbyOf(candidate);
+        uint64 expiry = uint64(block.timestamp + 1 days);
+        Vouch memory vouch = _vouch(voucherKey, candidate, key, registry.candidateOf(candidate).release, 2, expiry);
+        check.addVouch(candidate, 2, expiry, vouch.signature, vouch.pqSignature);
+    }
+}

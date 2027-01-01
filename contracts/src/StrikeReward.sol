@@ -30,9 +30,10 @@ import {Vault} from "./Vault.sol";
 /// vault's registry names when a proof is submitted.
 abstract contract StrikeReward is BondHolds {
     /// @notice The gas a strike that paused the vault keeps for the promotion it asks for: the schedule's scan of a
-    /// turn's positions at the member limit, about 4.4M gas with every member read in full before the one it promotes,
-    /// with room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 6_000_000;
+    /// turn's positions at the member limit, about 8.1M gas with every member read in full before the one it promotes
+    /// and every member's standby key at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`), with room to spare, so a
+    /// caller's gas estimate cannot let the strike land with its promotion starved.
+    uint256 public constant PROMOTION_GAS = 10_000_000;
 
     /// @notice The vault whose signer history, checkpoints and registry the proofs are checked against.
     Vault public immutable vault;

@@ -147,6 +147,15 @@ slots = 2
 minimum = 2
 maximum = 4
 
+# `StandbyLineage`, which the schedule's standby check creates as the schedule deploys ("Deploy the rotation contracts",
+# step 3). It records the key that vouched for each standby key, and the schedule never promotes a key when a key in
+# its chain of vouches was the signing key of a struck signer epoch. `max_depth` is the most standby keys one chain may
+# hold: a registration that would go past it is rejected. The contract fixes it at 4, so a promotion reads at most four
+# keys for each member; both runbooks read it back. Every dispute contract keeps 10M gas for the promotion that a strike
+# asks for, which covers a promotion at the member limit with every member's key at this depth.
+[standby_lineage]
+max_depth = 4
+
 # `ParameterVote`'s constructor: how long a proposal takes votes on the normal path, whose change applies
 # seven days after the log records it, and on the fast path, whose restriction applies at once, in seconds.
 # The schedule creates a governance record as it deploys, and the timelock records this vote and the

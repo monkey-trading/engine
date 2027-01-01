@@ -542,7 +542,10 @@ nothing and pauses nothing.
    - the member that holds the struck key;
    - every member that held an assignment of the current turn;
    - every member whose standby key has no root vouch and was vouched for only under struck epochs,
-     directly or through other standby keys.
+     directly or through other standby keys;
+   - every member whose standby key has a struck signing key in its chain of vouches. The chain is
+     the list of standby keys that vouched for the key, one after another. A root vouch does not
+     help such a key.
 
    When every member's standby key rests only on the struck epoch, with no root vouch, no member is
    promotable. The call then reverts with `NoQualifiedPosition`, and you follow step 5. The root
@@ -556,10 +559,12 @@ nothing and pauses nothing.
    through its pre-open window, and `GET /v1/notice` names the rollback.
 
    Members whose standby key rests only on struck epochs, with no root vouch, raise
-   `standby_key_excluded`. Restart each of them. The restart seals a new standby key. The member
-   then asks for a vouch, and writes a new registration for its candidate to send. Have the timelock
-   root-vouch each new key, as
-   [Register your standby key](operator-candidate.md#register-your-standby-key) step 3 describes.
+   `standby_key_excluded`. So do members whose standby key has a struck signing key in its chain of
+   vouches.
+
+   Restart each of them. The restart seals a new standby key. The member then asks for a vouch, and
+   writes a new registration for its candidate to send. Have the timelock root-vouch each new key,
+   as [Register your standby key](operator-candidate.md#register-your-standby-key) step 3 describes.
 
 5. **Recover through the timelock, with rotation off or no promotable member.** The timelock
    installs the next enclave. Follow [New keys](key-recovery.md#new-keys), and skip its first step,

@@ -1468,7 +1468,7 @@ an index: load only the rule whose hint matches the current action.
   checkpoint names a turn committed under `InputFault::commitment`, computed locally as the contract's commitment views
   compute it, only once a voted read shows its checkpoints kept (let go when a strike refused them before any keep),
   then proven from a later block, one with no turn proven at once, each signed at no less than its gas and the
-  promotion's 6M, landed once `settled` or the epoch's reward is the recipient's, kept until final and sent again if a
+  promotion's 10M, landed once `settled` or the epoch's reward is the recipient's, kept until final and sent again if a
   reorganisation undid it, sent once more from a later block if it claimed nothing, set aside for 30 s on a simulated
   revert, its reward settled from `InputProof`, and the pages the fault proofs', `contract = "InputProof"`, those an
   earlier run paged sent again at a start; and a start refused on a key the vault records as a signer or the registry names
@@ -1960,9 +1960,14 @@ an index: load only the rule whose hint matches the current action.
   at the turn the epoch began in, and no standby
   key is promotable once a strike marked every epoch it rests on (`StandbyCheck.excluded`, which `promotable` asks).
   `LogHeads.struckHolder` names the key holder that a strike of the current epoch would leave.
-  `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). A
-  promotion's scan reads each member's release as one word (`OperatorRegistry.releaseOf`), so a strike's
-  `PROMOTION_GAS` covers it at the member limit.
+  `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). From #2030
+  the check also records each registration's voucher for good in `src/StandbyLineage.sol`, which it deploys: a key
+  whose vouch chain, the standby keys that vouched for it one after another up to one the vault's signer vouched for,
+  holds a key a strike marked (`CheckpointStore.keyStruck`, set for each epoch a strike marks) is never promotable,
+  root vouch or not, and a registration past `MAX_DEPTH` (4) keys in a chain is refused (`test/StandbyLineage.t.sol`).
+  A promotion's scan reads each member's release as one word (`OperatorRegistry.releaseOf`) and each key's chain in
+  full, so every dispute contract's `PROMOTION_GAS`, 10M, covers it at the member limit, about 8.1M with every key at
+  `MAX_DEPTH`.
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,
   position and release that name different links at one seq, checks both heads' ECDSA halves, each over the
   head's bound digest, then the assignment's revision each names (`OperatorSchedule.revisionOf`, one read

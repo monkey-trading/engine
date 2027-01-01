@@ -1,12 +1,13 @@
 //! What a vouch for a candidate's standby key depends on: the candidate's registration, its release's approval, the
-//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable.
+//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable. Also whether
+//! the schedule takes a registration's vouch from a given voucher (`may_vouch`).
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
 
 use crate::standby_key::chain::{
-    AgreedBlock, StandbyChain, StandbyDomain, call, checkpointSignerCall, promotableCall, registration_at,
-    standbyHolderCall,
+    AgreedBlock, StandbyChain, StandbyDomain, call, checkpointSignerCall, checkpointSignerPqCall, promotableCall,
+    registration_at, standbyHolderCall, standbyOfCall,
 };
 
 /// What a vouch for a candidate's standby key depends on, at the latest agreed block.
@@ -57,4 +58,32 @@ pub(crate) async fn vouch_view_at(
         None => false,
     };
     Ok(VouchView { release, approved, signer: AccountId(signer.0.0), own_promotable })
+}
+
+/// Whether the schedule at `block` takes a registration's vouch from the pair `voucher`, as `StandbyCheck.check` checks
+/// it. That is the vault's signer pair, or a promotable standby key pair whose vouch chain holds fewer keys than the
+/// check's lineage allows (`lineage::below_cap`).
+/// Error cases:
+/// - a read fails
+pub(crate) async fn may_vouch(
+    block: &impl AgreedBlock,
+    domain: &StandbyDomain,
+    voucher: crate::tee::SignerPair,
+) -> anyhow::Result<bool> {
+    let (voucher, pq_key_id) = (Address::from(voucher.address.0), voucher.pq_key_id);
+    if voucher.is_zero() {
+        return Ok(false);
+    }
+    if call(block, "standby_signer", domain.vault, checkpointSignerCall {}).await? == voucher {
+        return Ok(call(block, "standby_signer_pq", domain.vault, checkpointSignerPqCall {}).await? == pq_key_id);
+    }
+    let holder = call(block, "standby_holder", domain.schedule, standbyHolderCall { key: voucher }).await?;
+    if holder.is_zero()
+        || call(block, "standby_promotable", domain.schedule, promotableCall { candidate: holder }).await? != voucher
+        || call(block, "standby_pq", domain.schedule, standbyOfCall { candidate: holder }).await?.pqKeyId != pq_key_id
+    {
+        return Ok(false);
+    }
+    let check = super::vouches::check_address(block, domain).await?;
+    super::lineage::below_cap(block, check, voucher).await
 }

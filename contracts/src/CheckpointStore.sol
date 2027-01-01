@@ -187,6 +187,9 @@ contract CheckpointStore {
     /// epoch in force: its key is not trusted again. The vault's schedule promotes past a struck epoch at once, and
     /// installs no standby key it vouched for.
     mapping(uint64 epoch => bool) public epochStruck;
+    /// @notice Whether `key` was the signing key of a signer epoch that a strike marked (`epochStruck`). The vault's
+    /// schedule installs no standby key with such a key in its vouch chain (`StandbyLineage.struck`).
+    mapping(address key => bool) public keyStruck;
     /// @notice The vault's `currentRelease()` when checkpoint `seq` was posted, the release whose guest program a replay
     /// dispute judges it under, or zero where the registry refused the read with a reason; a struck checkpoint's stays
     /// until its seq is posted again, as its record does.
@@ -485,11 +488,11 @@ contract CheckpointStore {
     /// @notice Strikes signer epoch `epoch`, whose key the calling dispute contract proved signed what the log does
     /// not support, or whose challenged commands were not published: the vault refuses the epoch's checkpoints that are
     /// not settled, inside their window or held, with every checkpoint after them, its latest checkpoint moves back to
-    /// the last one left, and the epoch is marked struck.
+    /// the last one left, and the epoch and its signing key are marked struck (`epochStruck`, `keyStruck`).
     /// When the epoch's key is the vault's current signer's, as for the epoch in force or one whose address the vault
-    /// installed again, or the strike refused any checkpoint, the epoch in force is marked struck too, the vault retires
-    /// its signer unless it is retired already, and withdrawals and claims pause until a checkpoint of a later epoch is
-    /// settled. A refused checkpoint holds the signer in force too: its history runs through the refused
+    /// installed again, or the strike refused any checkpoint, the epoch in force and its key are marked struck too, the
+    /// vault retires its signer unless it is retired already, and withdrawals and claims pause until a checkpoint of a
+    /// later epoch is settled. A refused checkpoint holds the signer in force too: its history runs through the refused
     /// checkpoints, the last of which it went on from or signed, and signing their seqs again over the latest left would
     /// be an equivocation of its own. Another strike of an epoch already struck refuses what is left of it and changes
     /// nothing else.
@@ -519,10 +522,12 @@ contract CheckpointStore {
             }
         }
         address signer = vault_.signerAtEpoch(epoch);
+        keyStruck[signer] = true;
         address inForce = vault_.signerAtEpoch(current);
         paused = inForce == signer || refused != 0;
         if (paused) {
             epochStruck[current] = true;
+            keyStruck[inForce] = true;
             if (current > strikePausedThrough) strikePausedThrough = current;
             vault_.retireSigner();
         }
