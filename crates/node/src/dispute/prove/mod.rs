@@ -205,8 +205,8 @@ async fn stand_in_move(
     window: Window,
 ) -> anyhow::Result<Played> {
     let proofs = sessions.0;
-    let (next, verified_by) =
-        next(reads, sessions, (game, keccak256(statement)), (window.opens, 0), Verified::Open).await?;
+    let opens = (window.opens, 0, None);
+    let (next, verified_by) = next(reads, sessions, (game, keccak256(statement)), opens, Verified::Open).await?;
     match next {
         Next::Wait => Ok(Played::Waiting),
         Next::Open => {
@@ -214,7 +214,7 @@ async fn stand_in_move(
             let call = openSessionCall { game: U256::from(game), statement: statement.to_vec().into() };
             send((sends, window.closes_at), proofs, "open session", call).await
         }
-        Next::Verify { verifier, session } => {
+        Next::Verify { verifier, session, .. } => {
             let digest = reads.view(verifier, proofDigestCall { session }).await?;
             let signature = sign(key, digest);
             send((sends, verified_by), verifier, "verify", stepCall { session, signature }).await
@@ -262,8 +262,8 @@ enum Verified {
 enum Next {
     /// Open a session of the statement.
     Open,
-    /// Have `verifier` verify its session `session`.
-    Verify { verifier: Address, session: U256 },
+    /// Have `verifier` verify its session `session`, which is the proofs contract's session `id`.
+    Verify { verifier: Address, session: U256, id: U256 },
     /// Decide the game by the proofs contract's session.
     Decide(U256),
     /// Nothing: no session to prove in, and none may open.
@@ -274,11 +274,15 @@ enum Next {
 /// contract at `proofs` lists for the game. A session is live while it is inside its `session_time`, and usable while
 /// it has more than `min_left` seconds of that time left, enough for the side to feed it a whole proof.
 ///
-/// The move decides the game by the oldest live session once that session has verified. It also decides by the oldest
-/// usable session once that session has verified. Otherwise the move verifies the oldest usable session, so that no
-/// session opened later draws the proof away from it. When no session is usable, the move opens a new session. It
-/// opens one only while `opens` is set. Past the proof window, no session can open. The move then verifies the oldest
-/// live session as a last chance. `verified` says how the verifier is asked whether a session has verified.
+/// The move decides the game by the oldest live session once that session has verified. `feeding` is the session
+/// that the side has started feeding, if any. While that session is live, the move verifies it, or decides by it once
+/// it has verified, however little time it has left, so that a slow feed is not started again in another session.
+/// `min_left` applies only when the side chooses a session to start feeding.
+///
+/// Otherwise the move decides by the oldest usable session once that session has verified, and verifies it until
+/// then, so that no session opened later draws the proof away from it. When no session is usable, the move opens a new
+/// session. It opens one only while `opens` is set. Past the proof window, no session can open. The move then verifies
+/// the oldest live session as a last chance. `verified` says how the verifier is asked whether a session has verified.
 ///
 /// Sessions of other statements are listed apart and never read. The list runs in the order the sessions opened, so
 /// each session is found by halving the list, in a number of reads that grows with the logarithm of the sessions
@@ -292,7 +296,7 @@ async fn next(
     reads: &impl Reads,
     (proofs, session_time): (Address, u64),
     (game, hash): (u64, B256),
-    (opens, min_left): (bool, u64),
+    (opens, min_left, feeding): (bool, u64, Option<U256>),
     verified: Verified,
 ) -> anyhow::Result<(Next, Due)> {
     let game_id = U256::from(game);
@@ -305,21 +309,37 @@ async fn next(
     if session_verified(reads, &session, verified).await? {
         return Ok((Next::Decide(id), ends(&session)));
     }
+    if let Some(fed) = feeding {
+        let fed_session = match fed == id {
+            true => session.clone(),
+            false => reads.view(proofs, sessionOfCall { session: fed }).await?,
+        };
+        if now < fed_session.openedAt.saturating_add(session_time) {
+            // The oldest live session was read as not verified above.
+            let fed_ends = ends(&fed_session);
+            if fed != id && session_verified(reads, &fed_session, verified).await? {
+                return Ok((Next::Decide(fed), fed_ends));
+            }
+            let verify = Next::Verify { verifier: fed_session.verifier, session: fed_session.verifierSession, id: fed };
+            return Ok((verify, fed_ends));
+        }
+    }
     // With no time to keep, the oldest live session is the oldest usable one.
     let usable = |opened: u64| now.saturating_add(min_left) < opened.saturating_add(session_time);
     let found = match min_left {
         0 => Some((id, session.clone())),
         _ => first_session(reads, (proofs, game_id, hash, count), usable).await?,
     };
-    let target = match found {
+    let (target_id, target) = match found {
         Some((usable_id, usable)) if usable_id != id && session_verified(reads, &usable, verified).await? => {
             return Ok((Next::Decide(usable_id), ends(&usable)));
         }
-        Some((_, usable)) => usable,
+        Some(usable) => usable,
         None if opens => return Ok((Next::Open, 0)),
-        None => session,
+        None => (id, session),
     };
-    Ok((Next::Verify { verifier: target.verifier, session: target.verifierSession }, ends(&target)))
+    let verify = Next::Verify { verifier: target.verifier, session: target.verifierSession, id: target_id };
+    Ok((verify, ends(&target)))
 }
 
 /// Returns the first session, with its id, among the `count` sessions of the statement hashing to `hash` that the
