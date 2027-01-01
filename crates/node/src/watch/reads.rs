@@ -4,6 +4,7 @@
 //! block that the last poll read.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::time::Instant;
 
 use alloy::primitives::Address;
 use alloy::sol_types::SolCall;
@@ -12,18 +13,20 @@ use engine_core::eip712::B256;
 use tracing::warn;
 
 use super::chain::{self, WatchChain};
+use super::check::whole_secs;
 use super::following::operator_key_id;
 use super::{Watcher, note_readable, note_unreadable};
 use crate::custody::Observed;
 
 impl<C: WatchChain> Watcher<'_, C> {
-    /// Takes a poll's `read` of the chain: on a read, catches a trailing copy up from the bucket, checks the posted
-    /// head, reads what the store keeps, judges and proves; on a failure, lets go of the last poll's block (`unread`).
+    /// Takes a poll's `read` of the chain, with the instant on the watcher's monotonic clock at which the read
+    /// returned. On a read, it catches a trailing copy up from the bucket, checks the posted head, reads what the store
+    /// holds, judges and proves. On a failure, it lets go of the last poll's block (`unread`).
     /// Error cases:
     /// - the progress, a head or the proofs' progress cannot be written
-    pub(super) async fn take_read(&mut self, read: anyhow::Result<Observed>) -> anyhow::Result<()> {
+    pub(super) async fn take_read(&mut self, read: anyhow::Result<(Observed, Instant)>) -> anyhow::Result<()> {
         match read {
-            Ok(observed) => {
+            Ok((observed, read_at)) => {
                 note_readable(&mut self.unreadable);
                 self.signer = observed.signer;
                 self.follow_epoch_key(&observed).await;
@@ -41,7 +44,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                 self.check_head(&observed).await;
                 self.read_stored(&observed).await;
                 self.judge_inputs(&observed).await?;
-                self.judge(&observed)?;
+                self.judge_at(&observed, (read_at, Instant::now()))?;
                 self.prove(&observed).await?;
                 self.prove_inputs(&observed).await
             }
@@ -129,20 +132,20 @@ impl<C: WatchChain> Watcher<'_, C> {
         if self.window.is_none() {
             match self.read_window(observed).await {
                 Ok(window) => {
-                    let lead = self.lead().as_secs();
+                    let lead = whole_secs(self.lead());
                     if window <= lead {
                         warn!(
                             window,
                             lead,
                             "the vault's challenge window of {window} s is no longer than the {lead} s a challenge \
-                             needs, so a copy that takes a posting's commands too slowly is never found missing, only \
-                             one that stops"
+                             needs, so a copy that receives a posting's commands too slowly is never found missing, \
+                             only one that stops"
                         );
                     }
                     self.window = Some(window);
                 }
                 Err(e) => warn!(
-                    "the vault's challenge window could not be read, so a copy that takes a posting's commands too \
+                    "the vault's challenge window could not be read, so a copy that receives a posting's commands too \
                      slowly is not yet found missing: {e:#}"
                 ),
             }

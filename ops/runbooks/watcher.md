@@ -72,7 +72,7 @@ Each command in the log has a sequence number, `seq`, which the log and the aler
   one that the copy holds after the command at its `seq`. A signed head that the operator's stream
   carries is checked in the same way. Every such head is kept in `<data_dir>/evidence/heads.jsonl`.
 - **That the log is there.** A posting may name commands that the copy cannot get, or that the copy
-  gets too slowly to hold in time for a challenge. The watcher then raises a Warning, as
+  receives too slowly to hold in time for a challenge. The watcher then raises a Warning, as
   [`watch_log_missing`](#watch_log_missing) describes.
 - **Each checkpoint's input counters,** when the config names `input_proof`. See
   [Input counters](#input-counters).
@@ -755,11 +755,12 @@ raises Critical `watch_published_mismatch`.
 With `[availability.challenger]`, the watcher also challenges a checkpoint inside its challenge
 window whose instructions the copy lacks and no published range holds. It does so once
 `watch_log_missing` finds those instructions missing. Either the copy has stopped short of the
-checkpoint, or the copy takes the instructions too slowly to hold them in time.
+checkpoint, or the copy receives the instructions too slowly to hold them in time.
 
 The watcher waits `grace`, 5 minutes by default, from the checkpoint's posting and from the poll
-that first found the copy short. It challenges the first range the copy lacks, and never one its
-copy holds.
+that first found the copy short. The wait ends no later than 3 minutes before the challenge window
+closes, so a copy found short late, as after a restart, is still challenged in time. The watcher
+challenges the first range the copy lacks, and never one its copy holds.
 
 The challenger account approves the current bond, $5,000 at launch and at most $40,000, from its
 own key. It then opens the challenge, with that bond as the challenge's maximum. Another challenge
@@ -1450,24 +1451,26 @@ fires in two cases:
 
 - The copy's last command has not moved for `log_grace`. Either the copy already holds every command
   that the operator has said that it has, or no operator or bucket serves any more commands.
-- The copy is still taking a checkpoint's commands, but too slowly to hold them in time for a
-  challenge. The message then says that the copy takes the commands too slowly.
+- The copy is still receiving a checkpoint's commands, but too slowly to hold them in time for a
+  challenge. The message then says that the copy receives the commands too slowly.
 
 The copy must hold a checkpoint's commands before a set time, which ends before the checkpoint's
-challenge window closes. That time allows for `log_grace`, for the availability `grace` and for two
-more minutes in which a challenge can land.
+challenge window closes. The time left after it allows for the availability `grace`, for two poll
+intervals and for 3 more minutes in which a challenge can land.
 
-At launch, the challenge window is 60 minutes, `log_grace` is 2 minutes and `grace` is 5 minutes.
-The copy must then hold the commands within 51 minutes of the checkpoint's posting.
+At launch, the challenge window is 60 minutes, `grace` is 5 minutes and the poll interval is 5
+seconds. The copy must then hold the commands within 51 minutes and 50 seconds of the checkpoint's
+posting.
 
 A challenge window no longer than that allowance leaves no set time. The watcher then logs a warning
 when it first reads the window. It raises the alert only for a copy whose last command has stopped
-moving.
+moving. A checkpoint whose challenge window has closed has no set time either, unless the watcher
+has already raised the alert for it.
 
 Once the copy has waited `log_grace` for a checkpoint, the watcher measures the copy's pace. The pace
-is the number of commands the copy has taken since the wait began, divided by the time since then. A
-copy whose pace would not reach the checkpoint before the set time is missing the commands. After
-the set time, a copy that has not reached the checkpoint is always missing them.
+is the number of commands the copy has received since the wait began, divided by the time since
+then. A copy whose pace would not reach the checkpoint before the set time is missing the commands.
+After the set time, a copy that has not reached the checkpoint is missing them at once.
 
 The message names the missing range, and `kind` says whether a checkpoint or a head names it. The
 operator published a checkpoint over commands that it does not serve, or serves too slowly.
@@ -1479,12 +1482,14 @@ operator published a checkpoint over commands that it does not serve, or serves 
    ```
 
 2. If the operator serves it, the watcher's follow is failing. Look for `watch_follow_failed`.
-3. If the message says that the copy takes the commands too slowly, check the watcher's own pace. A
-   watcher that is catching up after a restart, or whose host is slow, can be the cause. A challenge
-   from such a watcher costs the operator the gas to publish the range, and costs the challenger its
-   bond.
+3. If the message says that the copy receives the commands too slowly, compare the start of the
+   missing range across the alert's repeats in the watcher's log. The start is the copy's next
+   command. If it moves slowly while the operator's archive serves the range, the watcher is the slow
+   side. Check the load on the watcher's host. A challenge from a slow watcher costs the operator the
+   gas to publish the range, and costs the challenger its bond.
 4. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
-   can read cannot be replayed. A later part of the watchers' design strikes out such a checkpoint.
+   can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
+   The operator must then publish it on chain, or the checkpoint is struck.
 
 ### `watch_published_mismatch`
 

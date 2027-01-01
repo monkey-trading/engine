@@ -5,17 +5,19 @@
 //!
 //! - The copy's tip does not move for `log_grace`. An operator's heartbeats naming a head the copy lacks reset nothing.
 //!   Only commands reaching the copy do.
-//! - For a checkpoint, the copy moves too slowly to hold its seq in time. The caller gives the time by which the copy
-//!   must hold the seq, early enough that a challenge can still go out inside the checkpoint's challenge window. The
-//!   copy's pace is the number of commands it has taken since the wait began, divided by the time since then. Once the
-//!   wait has lasted `log_grace`, a copy whose pace does not take it to the seq by that time is missing the range.
+//! - For a checkpoint, the copy receives commands too slowly to hold its seq in time.
 //!
-//! Without the second rule, an operator could hold off the first one by streaming its log a command at a time, so that
-//! the copy moves at every poll but never reaches the seq. Once the time the caller gives has passed, no pace takes the
-//! copy to the seq in time. A posting the copy has not reached is then always missing.
+//! The second case needs a time by which the copy must hold the seq, which the caller gives. It is early enough for a
+//! challenge to land inside the checkpoint's challenge window. The copy's pace is the number of commands it has
+//! received since the wait began, divided by the time since then. Once the wait has lasted `log_grace`, a copy whose
+//! pace does not take it to the seq by the given time is missing the range. After the given time, a copy that has not
+//! reached the seq is missing the range at once, however long its wait has lasted.
+//!
+//! Without the second case, an operator could hold off the first one by streaming its log a command at a time. The
+//! copy would then move at every poll but never reach the seq.
 //!
 //! The checks do not read the chain. The caller, `judge`, works out the time by which the copy must hold a checkpoint's
-//! seq from what the vault's checkpoint store keeps.
+//! seq from the record that the vault's checkpoint store holds.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -27,11 +29,11 @@ use engine_core::eip712::B256;
 pub(super) enum Verdict {
     /// The copy holds the same root, or link, at that seq.
     Matches,
-    /// The copy has not reached the seq, and is still taking commands or has not waited `log_grace`.
+    /// The copy has not reached the seq. It is still receiving commands in time, or has not waited `log_grace`.
     Waiting,
     /// The copy lacks the commands from `from` to `to`. When `slow` is false, the copy's tip has not moved toward the
-    /// seq for `log_grace`. When `slow` is true, the copy is still taking commands, but too slowly to hold the seq by
-    /// the time the caller gave.
+    /// seq for `log_grace`. When `slow` is true, the copy is still receiving commands, but too slowly to hold the seq
+    /// by the time the caller gave.
     Missing { from: u64, to: u64, slow: bool },
     /// The copy reaches the seq and holds another root, or link, or for a root none.
     Differs { held: Option<B256> },
@@ -72,13 +74,14 @@ pub(super) enum Judged {
     Head(u64, B256),
 }
 
-/// A posting's wait for the copy to reach its seq. Each field holds a time and the seq of the copy's last command then.
+/// A posting's wait for the copy to reach its seq. Each field holds a time and the seq of the copy's last command at
+/// that time.
 #[derive(Clone, Copy, Debug)]
 struct Wait {
-    /// When the wait began, the start of the pace the copy is judged at. A copy whose tip falls below this tip, as when
-    /// it is cut back and rebuilt, starts its pace again from there.
+    /// When the wait began. The copy's pace is measured from this time. The pace starts again from the present time
+    /// when the copy's tip falls below the tip stored here, as when the copy is cut back and rebuilt.
     began: (Instant, Option<u64>),
-    /// When the wait last started over because the copy took commands, which the `log_grace` of a stall counts from.
+    /// When the copy last received commands. The `log_grace` of a stall counts from this time.
     moved: (Instant, Option<u64>),
 }
 
@@ -100,8 +103,8 @@ impl Checks {
         self.judge_by(what, held, now, None)
     }
 
-    /// Judges `what` against `held`, at `now`. When `reach_by` is given, a copy that the wait finds too slow to hold
-    /// the seq by that time is missing the range, as the module's documentation describes.
+    /// Judges `what` against `held`, at `now`. When `reach_by` is given, a copy too slow to hold the seq by that time
+    /// is missing the range, as the module's documentation describes.
     pub(super) fn judge_by(
         &mut self,
         what: Judged,
@@ -139,8 +142,12 @@ impl Checks {
                 }
                 let from = tip.map_or(0, |tip| tip + 1);
                 let stalled = now.duration_since(wait.moved.0) >= self.grace;
+                // Past the given time, no pace takes the copy to the seq in time, so the copy is missing at once. This
+                // holds for a wait that began late too, as after a restart.
                 let slow = reach_by.is_some_and(|reach_by| {
-                    now.duration_since(wait.began.0) >= self.grace && !keeps_pace(wait.began, (now, tip), seq, reach_by)
+                    now >= reach_by
+                        || (now.duration_since(wait.began.0) >= self.grace
+                            && !keeps_pace(wait.began, (now, tip), seq, reach_by))
                 });
                 if stalled || slow { Verdict::Missing { from, to: seq, slow: !stalled } } else { Verdict::Waiting }
             }
@@ -153,11 +160,11 @@ impl Checks {
     }
 }
 
-/// Returns the time by which the copy must hold a checkpoint's seq. The checkpoint was posted at `posted_at` and its
-/// challenge window lasts `window`, both in seconds of chain time. The time is `lead` before the window closes.
+/// Returns the time by which the copy must hold a checkpoint's seq. The checkpoint was posted at `posted_at`, in
+/// seconds of chain time. Its challenge window lasts `window` seconds. The time is `lead` before the window closes.
 ///
-/// The chain's times and the watcher's monotonic clock are lined up by the poll. At `now`, the poll's agreed block has
-/// the chain time `time`, in seconds. A time that has already passed is returned as `now`.
+/// The poll lines the chain's times up with the watcher's monotonic clock. At `now`, the poll's agreed block had the
+/// chain time `time`, in seconds. A time that has already passed is returned as `now`.
 ///
 /// Returns `None` in two cases:
 ///
@@ -166,17 +173,21 @@ impl Checks {
 /// - The time is too far ahead for the monotonic clock to hold. Only a window far past the store's limit of 12 hours
 ///   gives such a time.
 pub(super) fn reach_by(posted_at: u64, window: u64, lead: Duration, (now, time): (Instant, u64)) -> Option<Instant> {
-    // A lead with a fraction of a second counts as the next whole second, so the time comes no later than it should.
-    let lead = lead.as_secs() + u64::from(lead.subsec_nanos() > 0);
-    let room = window.checked_sub(lead).filter(|room| *room > 0)?;
+    let room = window.checked_sub(whole_secs(lead)).filter(|room| *room > 0)?;
     let deadline = posted_at.saturating_add(room);
     now.checked_add(Duration::from_secs(deadline.saturating_sub(time)))
 }
 
-/// Returns whether the copy, at the pace it has kept since `began`, holds `seq` by `reach_by`. The pace is the number of
-/// commands it has taken since `began`, divided by the time since then. The copy keeps pace when the commands it still lacks
-/// take no longer than the time left at that pace. The comparison multiplies rather than divides, so a copy that has
-/// taken nothing keeps pace only while it lacks nothing or no time has passed.
+/// Returns `duration` in whole seconds, a fraction of a second counting as the next whole second. A lead rounded this
+/// way brings the time by which the copy must hold a seq no later than the lead asks.
+pub(super) fn whole_secs(duration: Duration) -> u64 {
+    duration.as_secs() + u64::from(duration.subsec_nanos() > 0)
+}
+
+/// Returns whether the copy, at the pace it has kept since `began`, holds `seq` by `reach_by`. The pace is the number
+/// of commands the copy has received since `began`, divided by the time since then. The copy keeps pace when, at that
+/// pace, the commands it still lacks take no longer than the time left. The comparison multiplies rather than divides.
+/// A copy that has received nothing therefore keeps pace only while it lacks nothing, or while no time has passed.
 fn keeps_pace(began: (Instant, Option<u64>), (now, tip): (Instant, Option<u64>), seq: u64, reach_by: Instant) -> bool {
     let held = |tip: Option<u64>| tip.map_or(0, |tip| u128::from(tip) + 1);
     let lacking = (u128::from(seq) + 1).saturating_sub(held(tip));

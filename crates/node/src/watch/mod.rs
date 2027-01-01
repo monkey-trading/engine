@@ -320,9 +320,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers, key_id, refused, lag) = loop {
+        let ((observed, read_at), signers, key_id, refused, lag) = loop {
             let read = async {
                 let (observed, signers) = read_start(&chain, &mut scan, range).await?;
+                let read_at = Instant::now();
                 let key_id = following::operator_key_id(&chain, &cfg.follow, vault.0.into(), &observed).await?;
                 let refused = match &cfg.prove {
                     Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
@@ -332,7 +333,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     Some(contract) => Some(inputs::check(&chain, observed.at, vault.0.into(), contract).await?),
                     None => None,
                 };
-                anyhow::Ok((observed, signers, key_id, refused, lag))
+                anyhow::Ok(((observed, read_at), signers, key_id, refused, lag))
             };
             match read.await {
                 Ok(read) => break read,
@@ -460,7 +461,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
         watcher.judge_inputs(&observed).await?;
-        watcher.judge(&observed)?;
+        watcher.judge_at(&observed, (read_at, Instant::now()))?;
         watcher.prove(&observed).await?;
         watcher.prove_inputs(&observed).await?;
         Ok(watcher)
@@ -486,7 +487,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             following
                 .step(enclave, poll, async {
                     let reading = async {
-                        let read = read_chain(&*chain, scan, range).await;
+                        let read = read_chain(&*chain, scan, range).await.map(|observed| (observed, Instant::now()));
                         sleep(poll.saturating_sub(started.elapsed())).await;
                         read
                     };

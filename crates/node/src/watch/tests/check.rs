@@ -143,8 +143,8 @@ fn an_empty_copy_names_the_range_from_the_first_command() {
     assert_eq!(verdict, Verdict::Missing { from: 0, to: 4, slow: false });
 }
 
-/// A copy that takes one command every 10 seconds lacks 100 commands, and has 600 seconds to hold the seq. It waits
-/// for the grace, as a copy that keeps moving does, and is then found too slow: at its pace it would take 1,000 seconds.
+/// A copy that takes one command every 10 seconds lacks 100 commands, and has 600 seconds to hold the seq. It waits for
+/// the grace, as a copy that keeps moving does, and is then found too slow: at its pace it would take 1,000 seconds.
 #[test]
 fn a_copy_that_keeps_moving_too_slowly_to_hold_the_seq_in_time_is_missing_once_the_grace_has_passed() {
     let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
@@ -185,22 +185,44 @@ fn a_copy_whose_pace_holds_the_seq_in_time_waits_until_it_holds_it() {
     assert_eq!(checks.judge_by(what, &mut copy, start + Duration::from_secs(250), reach), Verdict::Matches);
 }
 
-/// Once the time given has passed, a copy that has not reached the seq is missing whatever its pace, but only after the
-/// grace from the start of its wait.
+/// Once the time given has passed, a copy that has not reached the seq is missing at the first judgment, with no grace,
+/// however fast it moves. A fresh wait, as after a restart, is missing at once too.
 #[test]
-fn past_the_time_given_a_copy_short_of_the_seq_is_missing_however_fast_it_moves() {
+fn past_the_time_given_a_copy_short_of_the_seq_is_missing_at_once_however_fast_it_moves() {
     let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
     let mut checks = Checks::new(GRACE);
     let start = Instant::now();
     let what = Judged::Checkpoint(103, hash(1));
     let reach = Some(start);
-    assert_eq!(checks.judge_by(what, &mut copy, start, reach), Verdict::Waiting);
-    copy.tip = Some(100);
-    assert_eq!(checks.judge_by(what, &mut copy, start + GRACE / 2, reach), Verdict::Waiting, "inside the grace");
+    assert_eq!(
+        checks.judge_by(what, &mut copy, start, reach),
+        Verdict::Missing { from: 4, to: 103, slow: true },
+        "the first judgment of a wait that begins past the time"
+    );
     copy.tip = Some(102);
     assert_eq!(
+        checks.judge_by(what, &mut copy, start + Duration::from_secs(1), reach),
+        Verdict::Missing { from: 103, to: 103, slow: true },
+        "a copy one command short, a second on"
+    );
+}
+
+/// Before the time given, a copy whose pace falls short is missing only once its wait has lasted the grace.
+#[test]
+fn before_the_time_given_a_slow_copy_waits_out_the_grace() {
+    let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    let reach = Some(start + Duration::from_secs(61));
+    assert_eq!(checks.judge_by(what, &mut copy, start, reach), Verdict::Waiting);
+    copy.tip = Some(4);
+    assert_eq!(checks.judge_by(what, &mut copy, start + GRACE / 2, reach), Verdict::Waiting, "inside the grace");
+    copy.tip = Some(5);
+    assert_eq!(
         checks.judge_by(what, &mut copy, start + GRACE, reach),
-        Verdict::Missing { from: 103, to: 103, slow: true }
+        Verdict::Missing { from: 6, to: 103, slow: true },
+        "two commands in a minute leave 98 for a second"
     );
 }
 

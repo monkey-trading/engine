@@ -3509,16 +3509,18 @@ vault anchor is the one exception.
 
 The watcher challenges a range that neither the operator's stream nor the archive has served in time.
 It challenges only a checkpoint that its missing-log check finds its copy lacks. The check finds a
-copy that has stopped short of the checkpoint. It also finds a copy that takes the checkpoint's
-instructions too slowly to hold them before a set time, which ends before the challenge window
-closes.
+copy that has stopped short of the checkpoint. It also finds a copy that receives the checkpoint's
+instructions too slowly to hold them before a set time.
+
+The set time comes before the challenge window closes by the watcher's grace, two poll intervals
+and 3 minutes. At launch, that is 8 minutes and 10 seconds. Once the set time has passed, a copy
+that has not reached the checkpoint is found short at once, however fast it moves.
+
+Without this check, an operator could stream its log one instruction at a time. The copy would then
+move at every poll, but never reach the checkpoint.
 
 The watcher waits a grace after the checkpoint is posted, and after the poll that first found its
-copy short.
-
-An operator could otherwise stream its log one instruction at a time, so that the copy moves at
-every poll but never reaches the checkpoint. Once the set time has passed, a copy that has not
-reached the checkpoint is always found short, however fast it moves.
+copy short. The grace ends no later than 3 minutes before the challenge window closes.
 
 The watcher counts the range as the trading server places the points, from the parent the vault
 records. It never challenges a range its copy holds.

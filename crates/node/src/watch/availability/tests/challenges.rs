@@ -118,6 +118,22 @@ async fn a_copy_that_falls_short_waits_out_the_grace_from_then() {
     assert_eq!(challenges_sent(&fake), [(2499, 2)]);
 }
 
+/// A copy found short late in a posting's window is challenged before the window closes, not the whole grace later:
+/// the grace ends `CHALLENGE_MARGIN` before the window closes, here 3,420 seconds after a posting at 0.
+#[tokio::test]
+async fn a_copy_found_short_late_in_the_window_is_challenged_before_it_closes() {
+    let own = OwnLog::write("watch-challenge-capped");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-capped");
+    let postings = postings(&fake, &[(2499, 0)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 3_300), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 3_419), &postings, Some(&lacking)).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "before the grace's capped end");
+    watch.step(&fake, (AT, 3_420), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+}
+
 /// One challenge at a time: with two postings due, the second waits for the first. Once the first is answered, nothing
 /// more is challenged until the copy moves.
 #[tokio::test]
