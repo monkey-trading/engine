@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
-# The house loss trigger's dev scenario (protocol V62): loopback Coinbase and Kraken stand-ins price
-# BTC-USD through a sequencer at the latest protocol, under the dev genesis with production's loss
-# threshold of zero at level 2 and a 30 s cooldown. Twice, a client buys at level 0 and the stand-ins
-# move its way until the house has lost money over the day: BTC rises to level 2 on that move, the
-# house's loss then is at most that one move's, and the client's next buy pays level 2's spread; the
-# stand-ins move back until the house is ahead, BTC holds level 2 through the cooldown and steps down,
-# and the client's close pays the band alone. The log then replays to every root, and a restart
-# recovers the same loss. Needs only Cargo: the venues are local stand-ins. About a minute and a half.
+# This script runs the dev scenario for the house loss trigger, which applies in protocol version `V62` and later.
+#
+# Loopback Coinbase and Kraken stand-ins price BTC-USD through a sequencer at the latest protocol version. The
+# sequencer runs under the dev genesis with production's loss threshold of zero at level 2 and a cooldown of 30 s.
+# The scenario runs this sequence twice:
+#   1. A client buys at level 0. The stand-ins move in the client's favour until the house has lost money over the
+#      day.
+#   2. BTC rises to level 2 on that move. At that moment, the house's loss is at most the loss from that one move.
+#      The client's next buy pays level 2's spread.
+#   3. The stand-ins move back until the house is ahead. BTC stays at level 2 through the cooldown, and then steps
+#      down.
+#   4. The client's close pays the band alone.
+# The log then replays to every root, and a restart recovers the same loss.
+#
+# The script needs only Cargo, because the venues are local stand-ins. It takes about a minute and a half.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 test=feeds::tests::loss_trigger::dev_scenario_loss_trigger

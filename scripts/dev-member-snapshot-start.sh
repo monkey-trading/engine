@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# A new member's start from a daily snapshot, on deterministic time with isolated temporary state: a node
-# writing launch flow on a small book across a UTC midnight has a signed snapshot, carrying the replay state, at
-# its first checkpoint and at its first past midnight; a member with an empty copy backfills the node's archive over HTTP, fetches the
-# newest snapshot its copy holds, and builds its replica from it with no whole replay, to what a whole replay of
-# the copy gives; it takes the node's turn through the tail handover and stamps its first command; a member whose
-# in-office member's turns began at midnight takes the snapshot before them; and a snapshot whose state its signer
-# did not vouch for is passed over with Warning `snapshot_start_refused`.
+# This script runs the dev scenario for a new member's start from a daily snapshot. The scenario runs on
+# deterministic time with isolated temporary state. It checks that:
+#   1. A node that writes launch flow on a small book across a UTC midnight has a signed snapshot at its first
+#      checkpoint and another at its first checkpoint past midnight. Each snapshot carries the replay state.
+#   2. A member with an empty copy backfills the node's archive over HTTP, and fetches the newest snapshot that its
+#      copy holds. The member builds its replica from that snapshot with no whole replay. The replica equals what a
+#      whole replay of the copy gives.
+#   3. The member takes the node's turn through the tail handover, and timestamps its first command.
+#   4. When the turns of the in-office member began at midnight, the member takes the snapshot from before those
+#      turns.
+#   5. A snapshot whose state its signer did not vouch for is passed over, with Warning `snapshot_start_refused`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=sequencer::recovery_scale::member_snapshot::dev_scenario_member_snapshot_start

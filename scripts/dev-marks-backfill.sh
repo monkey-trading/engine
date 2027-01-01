@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# The marks cache's provider backfill on a node's marks task under config/dev.toml's genesis, on loopback
-# stand-ins for Coinbase's candles, Massive's aggregates and Alpaca's bars, with deterministic time and isolated
-# temporary state:
-#  1. a crypto, an FX, a futures and a share market each map to the provider their feed connection names, with
-#     Alpaca serving the share while its key is held;
-#  2. `/v1/markets/{id}/marks` serves each at 1m, 1h and 1d with depth, every bucket stated as
-#     seeded_from_provider;
-#  3. the futures market's bars before its roll come from the earlier contract, shifted by the roll's gap, and
-#     those after it from the front contract;
-#  4. the keys travel in headers and never in a URL, and Massive is never asked for the share;
-#  5. a log mark takes over its own bucket as log_derived and leaves the rest as seeded.
-# Needs only Cargo.
+# This script runs the dev scenario for the marks cache's provider backfill. The scenario runs on a node's marks
+# task under the genesis of `config/dev.toml`. It uses loopback stand-ins for Coinbase's candles, Massive's
+# aggregates and Alpaca's bars, deterministic time, and isolated temporary state. The scenario checks that:
+#  1. A crypto market, an FX market, a futures market and a share market each map to the provider that their feed
+#     connection names. Alpaca serves the share market while its key is held.
+#  2. `/v1/markets/{id}/marks` serves each market at 1m, 1h and 1d with depth. Every bucket is stated as
+#     `seeded_from_provider`.
+#  3. The futures market's bars before its roll come from the earlier contract, shifted by the roll's gap. The bars
+#     after the roll come from the front contract.
+#  4. The keys travel in headers and never in a URL. Massive is never asked for the share market.
+#  5. A log mark takes over its own bucket as `log_derived`, and leaves the other buckets as seeded.
+#
+# The script needs only Cargo.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(

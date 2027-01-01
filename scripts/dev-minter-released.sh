@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
-# Runs the minter's limit on released emissions against an isolated Anvil: `MonkeyMinter`, at a period
-# budget of 1 MONKEY, follows a stand-in vault whose claim roots prove whatever entitlement the scenario
-# sets, as a false root that survived every check would. With three periods ended, a root proving 5
-# MONKEY is refused with `PastReleased`, naming the 3 released; a claim of 2 within it pays; at six
-# periods the 5 are still refused, as only 4 are released and unminted; and at seven they pay, the
-# total minted then the 7 released.
-# Needs Anvil, Forge, Cast, jq and installed Soldeer dependencies. No external RPC or keys are used.
-# ANVIL_PORT overrides 19566.
+# This script tests the minter's limit on released emissions against an isolated Anvil chain.
+#
+# `MonkeyMinter` has a period budget of 1 MONKEY. It follows a stand-in vault whose claim roots prove whatever
+# entitlement the scenario sets. The stand-in models a false root that survived every check. The scenario checks
+# that:
+#   1. Before the first period ends, a root that proves 5 MONKEY mints nothing.
+#   2. When three periods have ended, a root that proves 5 MONKEY is rejected with `PastReleased`, which names the 3
+#      MONKEY released. A claim of 2 MONKEY within the limit pays.
+#   3. When six periods have ended, the 5 MONKEY are still rejected, because only 4 MONKEY are released and unminted.
+#   4. When seven periods have ended, the 5 MONKEY pay. The total minted is then the 7 MONKEY released.
+#
+# The script needs Anvil, Forge, Cast, `jq` and the installed Soldeer dependencies. It uses no external RPC and no
+# keys. `ANVIL_PORT` overrides 19566.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 rpc="http://127.0.0.1:${ANVIL_PORT:-19566}"
-# Anvil's first default account deploys and relays; its key is published.
+# Anvil's first default account deploys the contracts and relays the calls. Its key is published.
 deployer="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 deployer_key="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
 alice="0x00000000000000000000000000000000000a11ce"
 bob="0x0000000000000000000000000000000000000b0b"
-# MONKEY in base units, past the reach of shell arithmetic.
+# Converts an amount in MONKEY to base units. The result is too large for shell arithmetic.
 units() { cast to-wei "$1"; }
 genesis=1800000000
 start=$((genesis + 600))
@@ -27,12 +32,12 @@ trap cleanup EXIT
 step() { echo "==> $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# The next block, and every call against it, at `$1`.
+# Sets the timestamp of the next block to `$1`, and mines that block.
 at() {
   cast rpc evm_setNextBlockTimestamp "$1" --rpc-url "$rpc" >/dev/null
   cast rpc anvil_mine --rpc-url "$rpc" >/dev/null
 }
-# A one-leaf state tree's root: `$1`'s emission entitlement of `$2` MONKEY.
+# Returns the root of a state tree with one leaf. The leaf is the emission entitlement of `$2` MONKEY for account `$1`.
 entitlement_root() {
   local key value
   key="$(cast keccak "0x08${1#0x}")"
@@ -40,7 +45,7 @@ entitlement_root() {
   cast keccak "0x00${key#0x}${value#0x}"
 }
 claim_args() { echo "$1" "$(units "$2")" "$3" '[]'; }
-# Fails unless claiming `$2` MONKEY for `$1` at root `$3` reverts with `PastReleased($2, $4, $5)`.
+# Fails unless claiming `$2` MONKEY for account `$1` at root `$3` reverts with `PastReleased($2, $4, $5)`.
 refused() {
   local expected output
   expected="$(cast calldata 'PastReleased(uint256,uint256,uint256)' "$(units "$2")" "$(units "$4")" "$(units "$5")")"
@@ -51,7 +56,7 @@ refused() {
   fi
   grep -qi "${expected#0x}" <<< "$output" || fail "the claim of $2 MONKEY was not refused as PastReleased: $output"
 }
-# Claims `$2` MONKEY for `$1` at root `$3`, then checks the account holds it.
+# Claims `$2` MONKEY for account `$1` at root `$3`, and then checks that the account holds the amount.
 paid() {
   # shellcheck disable=SC2046
   cast send "$minter" 'claimEmissions(address,uint256,uint64,bytes32[])' $(claim_args "$1" "$2" "$3") \
