@@ -1,8 +1,9 @@
 //! Accepted checkpoint history from the log's signed-parent chain and the vault's signer epochs.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, bail, ensure};
+use engine_core::eip712::B256;
 use engine_core::types::AccountId;
 
 use crate::checkpoints::{AcceptedCheckpoint, CheckpointChain, Observation, SignerHistory, signature};
@@ -14,8 +15,8 @@ use crate::log::{Checkpoint, CheckpointDomain, CheckpointParent};
 /// chain that ends at the vault's own anchor is its accepted history, each checkpoint signed by an
 /// epoch signer. `candidates` are those checkpoints in log order after `from`, the chain's start: none
 /// for the log's start, or a daily snapshot's checkpoint, which a start reads no log before, whose
-/// checkpoints' signers through `from` the snapshot carries as `prior`, so a start from it knows the earlier
-/// signers a replay from the log's start does; `payout_epochs` are the epochs typed payouts name, and `earlier`
+/// checkpoints' signers and roots through `from` the snapshot carries as `prior`, so a start from it knows the earlier
+/// signers a replay from the log's start does, and takes a fallback checkpoint over any earlier link; `payout_epochs` are the epochs typed payouts name, and `earlier`
 /// the seqs before `from` of the checkpoints they name, which the vault gives in one read.
 /// Error cases:
 /// - the chain breaks or misses the anchor, a signature fails, a signer has no epoch, or a custody
@@ -25,7 +26,7 @@ pub(crate) async fn accepted_history(
     chain: &impl CheckpointChain,
     at: &Observation,
     domain: CheckpointDomain,
-    (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
+    (anchor, from, prior): (CheckpointParent, CheckpointParent, &Prior),
     candidates: &[Checkpoint],
     payouts: (BTreeSet<u64>, BTreeSet<u64>),
 ) -> anyhow::Result<SignerHistory> {
@@ -43,12 +44,12 @@ pub(crate) async fn accepted_history_over_gaps(
     chain: &impl CheckpointChain,
     at: &Observation,
     domain: CheckpointDomain,
-    (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
+    (anchor, from, prior): (CheckpointParent, CheckpointParent, &Prior),
     (candidates, named): (&[Checkpoint], &[CheckpointParent]),
     payouts: (BTreeSet<u64>, BTreeSet<u64>),
 ) -> anyhow::Result<SignerHistory> {
     // A walk that takes every link the log lacks finds them all, and any other break before the vault is read.
-    let mut walk = SignedChain::new(from);
+    let mut walk = SignedChain::starting(from, prior);
     let mut lacking = Vec::new();
     for checkpoint in candidates {
         if let Some(parent) = checkpoint.parent.filter(|parent| !walk.extends(checkpoint) && walk.lacks(*parent)) {
@@ -89,13 +90,13 @@ async fn history_with(
     chain: &impl CheckpointChain,
     at: &Observation,
     domain: CheckpointDomain,
-    (anchor, from, prior): (CheckpointParent, CheckpointParent, &BTreeSet<AccountId>),
+    (anchor, from, prior): (CheckpointParent, CheckpointParent, &Prior),
     (candidates, vouched): (&[Checkpoint], &[AcceptedCheckpoint]),
     (payout_epochs, earlier): (BTreeSet<u64>, BTreeSet<u64>),
 ) -> anyhow::Result<SignerHistory> {
     let evidence = at.lifecycle.as_ref().context("signer history requires canonical lifecycle evidence")?;
-    let mut chain_from = SignedChain::new(from);
-    let mut historical = prior.iter().any(|signer| *signer != evidence.signer);
+    let mut chain_from = SignedChain::starting(from, prior);
+    let mut historical = prior.signers.iter().any(|signer| *signer != evidence.signer);
     let vouched_for = |link: CheckpointParent| {
         let root = link.root.to_string();
         vouched.iter().find(|accepted| accepted.seq == link.seq && accepted.root == root)
@@ -283,10 +284,40 @@ pub(crate) struct SignedChain {
     links: Vec<(CheckpointParent, Option<AccountId>)>,
 }
 
+/// What a daily snapshot carries of the checkpoints through its own, for a signed-parent chain that starts at it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Prior {
+    /// The signers of every checkpoint through the snapshot's.
+    pub signers: BTreeSet<AccountId>,
+    /// The root of every checkpoint through the snapshot's, by seq.
+    pub roots: BTreeMap<u64, B256>,
+}
+
 impl SignedChain {
     /// A chain at `from`: no checkpoint for the log's start.
     pub(crate) fn new(from: CheckpointParent) -> Self {
         Self { links: vec![(from, None)] }
+    }
+
+    /// A chain that starts at `from`. When `from` is a daily snapshot's checkpoint, the chain also holds the log's start
+    /// and each checkpoint of `prior` before `from`, as a chain walked from the log's start would. The node signs a
+    /// fallback checkpoint over one of them while the checkpoint after it is not final, and the log holds it after
+    /// `from`. Every such link has the signer of `from` when `prior` holds one signer, and a checkpoint goes beside
+    /// it only if it has that signer. When `prior` holds more than one, no later checkpoint goes beside them.
+    pub(crate) fn starting(from: CheckpointParent, prior: &Prior) -> Self {
+        if !from.has_checkpoint {
+            return Self::new(from);
+        }
+        let mut signers = prior.signers.iter();
+        let signer = signers.next().filter(|_| signers.next().is_none()).copied();
+        let earlier = prior
+            .roots
+            .range(..from.seq)
+            .map(|(seq, root)| (CheckpointParent { has_checkpoint: true, seq: *seq, root: *root }, signer));
+        let mut links = vec![(CheckpointParent::default(), None)];
+        links.extend(earlier);
+        links.push((from, signer));
+        Self { links }
     }
 
     /// The chain's last link.
@@ -524,5 +555,30 @@ mod tests {
             chain.take(&checkpoint(seq, parent, 7)).unwrap();
         }
         assert_eq!(chain.tip(), link(130));
+    }
+
+    /// A chain that starts at a snapshot's checkpoint holds the log's start and the checkpoints the snapshot carries
+    /// before it, so a fallback checkpoint over any of them goes beside the links after it. Only the snapshot's one
+    /// signer may do so, and with no one signer known, none may.
+    #[test]
+    fn a_chain_from_a_snapshot_holds_the_logs_start_and_the_checkpoints_before_it() {
+        let signer = AccountId([7; 20]);
+        let roots = [(2, link(2).root), (3, link(3).root)].into();
+        let prior = Prior { signers: BTreeSet::from([signer]), roots };
+        let over_start = Checkpoint { parent: Some(CheckpointParent::default()), ..checkpoint(39, 0, 7) };
+        let mut chain = SignedChain::starting(link(3), &prior);
+        assert!(chain.extends(&over_start), "over the log's start");
+        assert!(chain.extends(&checkpoint(39, 2, 7)), "over a checkpoint the snapshot carries");
+        assert!(chain.extends(&checkpoint(39, 3, 7)), "over the snapshot's checkpoint");
+        assert!(!chain.extends(&checkpoint(39, 2, 8)), "another key goes beside none of the snapshot's links");
+        assert!(!SignedChain::new(link(3)).extends(&over_start), "a chain with no seeds holds none of them");
+        chain.take(&over_start).unwrap();
+        assert_eq!(chain.tip(), link(39));
+
+        let unknown = Prior { signers: BTreeSet::from([signer, AccountId([8; 20])]), ..prior.clone() };
+        let chain = SignedChain::starting(link(3), &unknown);
+        assert!(!chain.extends(&over_start), "no one signer for the links before the snapshot's");
+        assert!(chain.extends(&checkpoint(39, 3, 7)), "the tip is still extended");
+        assert_eq!(SignedChain::starting(link(3), &Prior::default()).tip(), link(3));
     }
 }

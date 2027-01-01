@@ -414,7 +414,10 @@ async fn replay(
             .inspect_err(|e| error!(alert = "log_recovery_failed", "refusing to serve: {e:#}"))?;
     }
     let from = start.as_ref().map(|start| {
-        let prior = start.snapshot.carried.as_ref().map(|carried| carried.checkpoint_signers.clone());
+        let prior = start.snapshot.carried.as_ref().map(|carried| crate::checkpoints::Prior {
+            signers: carried.checkpoint_signers.clone(),
+            roots: carried.checkpoint_roots.clone(),
+        });
         (start.snapshot.offset, start.snapshot.checkpoint.clone(), prior.unwrap_or_default())
     });
     // A head at or under the snapshot's checkpoint, which the replay after it never reaches, is bound to the history

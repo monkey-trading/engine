@@ -6,14 +6,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::ensure;
-use engine_core::types::AccountId;
 
-use crate::checkpoints::{SignerHistory, accepted_history, setup::Setup};
+use crate::checkpoints::{Prior, SignerHistory, accepted_history, setup::Setup};
 use crate::log::{Checkpoint, CheckpointParent, LogEntry, Offset, SegmentedLog};
 
-/// Where a start from a daily snapshot goes on: its checkpoint's offset, the checkpoint, and the signers of every
-/// checkpoint through it, as the snapshot carries them.
-pub(super) type Start = (Offset, Checkpoint, BTreeSet<AccountId>);
+/// Where a start from a daily snapshot goes on: its checkpoint's offset, the checkpoint, and the signers and roots of
+/// every checkpoint through it, as the snapshot carries them.
+pub(super) type Start = (Offset, Checkpoint, Prior);
 
 /// Loads immutable accepted identities without opening the log for append or repairing history: from
 /// `start`, a daily snapshot the start takes, reading only the log after it, or from the log's start. A typed payout after the snapshot that names a checkpoint before it takes that

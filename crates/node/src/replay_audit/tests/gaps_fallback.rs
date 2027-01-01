@@ -54,7 +54,7 @@ async fn a_signer_history_walks_interleaved_main_and_fallback_chains() {
     let lifecycle = fixture.chain.at.lifecycle.as_mut().unwrap();
     (lifecycle.checkpoint_seq, lifecycle.checkpoint_root) = (Some(main.seq), Some(main.root.clone()));
     fixture.chain.accepted.lock().unwrap().insert(main.seq, accepted(&main, 2));
-    let none = BTreeSet::new();
+    let none = crate::checkpoints::Prior::default();
     let start = (checkpoint_parent(&main), CheckpointParent::default(), &none);
     let (chain, at, domain) = (&fixture.chain, &fixture.chain.at, fixture.domain);
     let history = crate::checkpoints::accepted_history(
