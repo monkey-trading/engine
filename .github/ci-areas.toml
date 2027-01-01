@@ -748,7 +748,7 @@ areas = [
 paths = ["crates/node/src/metrics/mod.rs", "crates/node/src/metrics/listener.rs"]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
-  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets",
+  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets", "watch",
 ]
 
 [[rules]]
@@ -817,6 +817,11 @@ areas = ["daily_rotation", "watch", "scenario_tests"]
 # the daily rotation job's proof scenario drives.
 paths = ["crates/node/src/watch/*"]
 areas = ["watch", "scenario_tests", "daily_rotation"]
+
+[[rules]]
+# The trading server's reads of the listed watchers' signed status, which the log watcher scenario drives.
+paths = ["crates/node/src/watchers/*", "crates/node/src/api/watchers.rs"]
+areas = ["watch"]
 
 [[rules]]
 # Feeds: the venue adapters and the mock feed. The sequencer's quote bound stamps every command, so it stays with the
@@ -1182,7 +1187,9 @@ paths = ["scripts/dev-log-heads.sh"]
 areas = ["log_heads"]
 
 [[rules]]
-paths = ["scripts/dev-watch.sh", "scripts/dev-watch-load.sh", "scripts/dev-watch-load-test.sh"]
+paths = [
+  "scripts/dev-watch.sh", "scripts/dev-watch-load.sh", "scripts/dev-watch-load-test.sh", "scripts/dev-watch-status.sh",
+]
 areas = ["watch"]
 
 [[rules]]

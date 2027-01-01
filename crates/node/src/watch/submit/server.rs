@@ -1,7 +1,8 @@
-//! Serves the evidence route over HTTPS. The TLS key and certificate come from the files that `[prove.client.listen]`
-//! names, and the route speaks HTTP/1.1. The watcher is outside any enclave, so there is no attested key to pin. The
-//! certificate is an ordinary one that a browser trusts, and an operator renews it by replacing the files and
-//! restarting the watcher.
+//! Serves the watcher's routes over HTTPS. The listener always serves the signed status on `GET /v1/status`. When the
+//! config also sets `[prove.client]`, it serves the evidence route on `POST /v1/evidence` too. The TLS key and
+//! certificate come from the files that `[listen]` names, and the listener speaks HTTP/1.1. The watcher is outside any
+//! enclave, so there is no attested key to pin. The certificate is an ordinary one that a browser trusts, and an
+//! operator renews it by replacing the files and restarting the watcher.
 //!
 //! A client that offers the X25519MLKEM768 key exchange gets it, as it does from the trading server.
 
@@ -37,11 +38,12 @@ use tracing::{Instrument as _, debug, info};
 use crate::config::ProxyProtocolSection;
 use crate::limits::{ConnectionCaps, ConnectionSlot, ThrottledAlert};
 use crate::watch::config::ListenSection;
+use crate::watch::status::Board;
 use crate::watch::submit::{Answer, Intake};
 
 /// The number of the next request, which names its span.
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
-/// The route's path.
+/// The evidence route's path.
 const PATH: &str = "/v1/evidence";
 /// How many connections are open at once, and how many one client address may hold.
 const CONNECTIONS: usize = 256;
@@ -65,11 +67,17 @@ type Configs = (Arc<ServerConfig>, Arc<ServerConfig>);
 
 /// What the connections share.
 struct Shared {
-    intake: Intake,
+    /// The evidence route's intake, with `[prove.client]`; none answers the route 404.
+    intake: Option<Intake>,
+    /// The newest status, which `GET /v1/status` serves.
+    board: Board,
     tls: Configs,
     origins: Vec<String>,
     proxy: Option<ProxyProtocolSection>,
     caps: Arc<ConnectionCaps>,
+    /// The connections that each client address has opened in the last minute. The listener limits them before the
+    /// TLS handshake, whether or not it serves the evidence route.
+    connections: std::sync::Mutex<super::limits::Limits>,
     refused: ThrottledAlert,
     accept_failed: ThrottledAlert,
 }
@@ -82,33 +90,47 @@ enum Place {
 }
 
 impl Listener {
-    /// Binds `listen`'s address and serves the route over `intake`.
+    /// Binds `listen`'s address and serves the status from `board`, and the evidence route over `intake` when there is
+    /// one.
     /// Error cases:
     /// - the certificate or key cannot be read or do not form a server config, or the address cannot be bound
-    pub(in crate::watch) async fn bind(listen: &ListenSection, intake: Intake) -> anyhow::Result<Self> {
+    pub(in crate::watch) async fn bind(
+        listen: &ListenSection,
+        intake: Option<Intake>,
+        board: Board,
+    ) -> anyhow::Result<Self> {
         let tls = server_configs(&listen.certificate, &listen.key)?;
         let tcp = TcpListener::bind(listen.address)
             .await
-            .with_context(|| format!("binding the evidence route on {}", listen.address))?;
-        let address = tcp.local_addr().context("the evidence route's address")?;
-        info!(%address, proxied = listen.proxy_protocol.is_some(), "the watcher takes clients' answers over HTTPS");
+            .with_context(|| format!("binding the watcher's listener on {}", listen.address))?;
+        let address = tcp.local_addr().context("the watcher's listener's address")?;
+        let evidence = intake.is_some();
+        info!(%address, evidence, proxied = listen.proxy_protocol.is_some(), "the watcher serves its status over HTTPS");
         let shared = Arc::new(Shared {
             intake,
+            board,
             tls,
             origins: listen.allowed_origins.clone(),
             proxy: listen.proxy_protocol.clone(),
+            connections: std::sync::Mutex::new(super::limits::Limits::new(
+                listen.requests_per_minute,
+                listen.bytes_per_minute,
+                listen.connections_per_minute,
+                listen.total_bytes_per_minute,
+                std::time::Instant::now(),
+            )),
             caps: ConnectionCaps::raising(
                 "watch_submit_connections_full",
-                "the evidence route's connections are all open; clients are being refused",
+                "the watcher's HTTPS connections are all open; clients are being refused",
                 (CONNECTIONS, PER_ADDRESS),
             ),
             accept_failed: ThrottledAlert::new(
                 "watch_submit_accept_failed",
-                "the evidence route cannot accept connections, as when the host is out of file descriptors",
+                "the watcher's HTTPS listener cannot accept connections, as when the host is out of file descriptors",
             ),
             refused: ThrottledAlert::new(
                 "watch_submit_proxy_refused",
-                "a connection to the evidence route has no valid PROXY protocol header; connections are being refused",
+                "a connection to the watcher's HTTPS listener has no valid PROXY protocol header; connections are being refused",
             ),
         });
         Ok(Self {
@@ -199,7 +221,7 @@ async fn serve(tcp: TcpListener, shared: Arc<Shared>) {
                 }
             };
             if timeout(LIFETIME, served).await.is_err() {
-                debug!("a connection to the evidence route was closed at its lifetime");
+                debug!("a connection to the watcher's HTTPS listener was closed at its lifetime");
             }
         });
     }
@@ -220,7 +242,13 @@ async fn handshake(
         }
     };
     // An address that opens connections faster than its share is closed before the handshake, which costs the route most.
-    if !shared.intake.admit_connection(client.ip()) {
+    let admitted = shared
+        .connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .charge_connection(client.ip(), std::time::Instant::now())
+        .is_ok();
+    if !admitted {
         debug!("a client address opened more connections than its share");
         return None;
     }
@@ -246,11 +274,12 @@ async fn accept(tcp: TcpStream, (default, hybrid): &Configs) -> io::Result<tokio
 /// Answers one request.
 async fn handle(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Response<Full<Bytes>> {
     let listed = listed_origin(shared, req.headers()).then(|| req.headers().get(ORIGIN).cloned()).flatten();
+    let status = req.uri().path() == engine_wire::watcher::STATUS_PATH;
     // One span for the request, which the check and the append log under. It names no address.
     let span = tracing::info_span!("evidence", request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
     let mut response = route(shared, client, req).instrument(span).await;
-    // A listed origin may read the answer, refusals included.
-    if let Some(origin) = listed {
+    // A listed origin may read the evidence route's answer, refusals included. The status route answers any origin.
+    if let Some(origin) = listed.filter(|_| !status) {
         let headers = response.headers_mut();
         headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, origin);
         headers.insert(VARY, "Origin".parse().expect("a header value"));
@@ -267,11 +296,14 @@ fn listed_origin(shared: &Shared, headers: &hyper::HeaderMap) -> bool {
         .is_some_and(|origin| shared.origins.iter().any(|listed| listed == origin))
 }
 
-/// Decides what the route does with `req`.
+/// Decides what the listener does with `req`.
 async fn route(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Response<Full<Bytes>> {
-    if req.uri().path() != PATH {
-        return reply(&Answer::refused(404, "no such route"));
+    if req.uri().path() == engine_wire::watcher::STATUS_PATH {
+        return status(shared, req.method());
     }
+    let Some(intake) = shared.intake.as_ref().filter(|_| req.uri().path() == PATH) else {
+        return reply(&Answer::refused(404, "no such route"));
+    };
     if req.method() == Method::OPTIONS {
         let mut response = reply(&Answer::done());
         let headers = response.headers_mut();
@@ -297,21 +329,55 @@ async fn route(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Respo
     }
     let length = req.headers().get(CONTENT_LENGTH).and_then(|value| value.to_str().ok()).and_then(|v| v.parse().ok());
     let Some(length) = length else { return reply(&Answer::refused(411, "send the body's Content-Length")) };
-    if let Err(answer) = shared.intake.admit(client, length) {
+    if let Err(answer) = intake.admit(client, length) {
         return reply(&answer);
     }
     // The unit that `admit` took goes back when the request ends before its record is found not to verify, as when its
     // body does not arrive or the connection ends.
-    let mut reservation = Reservation { intake: &shared.intake, client, refunds: true };
-    let limit = shared.intake.max_body;
+    let mut reservation = Reservation { intake, client, refunds: true };
+    let limit = intake.max_body;
     let body = match timeout(READ_TIMEOUT, Limited::new(req.into_body(), limit).collect()).await {
         Ok(Ok(body)) => body.to_bytes(),
         Ok(Err(_)) => return reply(&Answer::refused(413, format!("a body is at most {limit} bytes"))),
         Err(_) => return reply(&Answer::refused(408, "the body was not sent in time")),
     };
-    let (answer, invalid) = shared.intake.judge(&body).await;
+    let (answer, invalid) = intake.judge(&body).await;
     reservation.refunds = !invalid;
     reply(&answer)
+}
+
+/// Answers `GET /v1/status` with the newest status and its two signatures, which any page may read, since the status is
+/// public and signed. It answers 503 before the watcher has signed one.
+fn status(shared: &Shared, method: &Method) -> Response<Full<Bytes>> {
+    use engine_wire::watcher::{STATUS_SIGNATURE_HEADER, STATUS_SIGNATURE_PQ_HEADER};
+    let any_origin = |mut response: Response<Full<Bytes>>| {
+        let headers = response.headers_mut();
+        headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().expect("a header value"));
+        let exposed = format!("{STATUS_SIGNATURE_HEADER}, {STATUS_SIGNATURE_PQ_HEADER}, Retry-After");
+        headers.insert("access-control-expose-headers", exposed.parse().expect("a header value"));
+        response
+    };
+    if method == Method::OPTIONS {
+        let mut response = reply(&Answer::done());
+        response.headers_mut().insert(ACCESS_CONTROL_ALLOW_METHODS, "GET, OPTIONS".parse().expect("a header value"));
+        return any_origin(response);
+    }
+    if method != Method::GET {
+        return any_origin(reply(&Answer::refused(405, "GET the status here")));
+    }
+    let Some(published) = shared.board.latest() else {
+        let wait = engine_wire::watcher::STATUS_INTERVAL_MS / 1000;
+        return any_origin(reply(&Answer::refused(503, "the watcher has signed no status yet").after(wait)));
+    };
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "application/json")
+        .header("cache-control", "no-store")
+        .header(STATUS_SIGNATURE_HEADER, published.ecdsa)
+        .header(STATUS_SIGNATURE_PQ_HEADER, published.pq)
+        .body(Full::new(Bytes::copy_from_slice(&published.body)))
+        .expect("a response");
+    any_origin(response)
 }
 
 /// Holds the unit that `admit` took from a client address's allowance of records that do not verify. The unit goes

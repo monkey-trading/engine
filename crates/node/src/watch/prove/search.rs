@@ -16,8 +16,8 @@ pub(crate) struct Search {
     next: Option<u64>,
     /// When the search, once done, starts again.
     again: Option<Instant>,
-    /// When the search last paged that it found nothing or could not read.
-    paged: Option<Instant>,
+    /// When the search last paged that it found nothing or could not read, and the signer epoch it paged under.
+    paged: Option<(Instant, u64)>,
 }
 
 impl Search {
@@ -65,18 +65,24 @@ impl Search {
         true
     }
 
-    /// Whether a page that the search found nothing or could not read is due: at once, then once every `RETRY_AFTER`.
-    pub(crate) fn page_due(&mut self) -> bool {
-        if self.paged.is_some_and(|at| at.elapsed() < RETRY_AFTER) {
+    /// Returns whether a page under signer epoch `epoch` that the search found nothing or could not read is due. One
+    /// is due at once, then once every `RETRY_AFTER`. A page that is due is recorded under `epoch`.
+    pub(crate) fn page_due(&mut self, epoch: u64) -> bool {
+        if self.paged.is_some_and(|(at, _)| at.elapsed() < RETRY_AFTER) {
             return false;
         }
-        self.paged = Some(Instant::now());
+        self.paged = Some((Instant::now(), epoch));
         true
     }
 
-    /// Whether the search has paged.
+    /// Returns whether the search has paged.
     pub(crate) fn has_paged(&self) -> bool {
         self.paged.is_some()
+    }
+
+    /// Returns the signer epoch that the search last paged under, if it has paged.
+    pub(crate) fn paged_under(&self) -> Option<u64> {
+        self.paged.map(|(_, epoch)| epoch)
     }
 
     /// Whether the search has read back to its floor and waits to start again.

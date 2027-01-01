@@ -76,8 +76,8 @@ async fn dev_scenario_a_watcher_strikes_with_an_answer_a_client_submits_over_htt
     chain.rpc("anvil_setBalance", json!([format!("{account:#x}"), "0xde0b6b3a7640000"])).await;
     let recipient = named("the answer's watcher's recipient");
     let mut cfg = watch_config(&chain, &data, (log_heads, &key2), (&watcher_key, recipient), Some(&answers));
-    let client = cfg.prove.as_mut().and_then(|prove| prove.client.as_mut()).expect("[prove.client]");
-    client.listen = Some(ListenSection {
+    assert!(cfg.prove.as_ref().is_some_and(|prove| prove.client.is_some()), "[prove.client]");
+    cfg.listen = Some(ListenSection {
         address: "127.0.0.1:0".parse().unwrap(),
         certificate: data.join("route-cert.pem"),
         key: data.join("route-key.pem"),

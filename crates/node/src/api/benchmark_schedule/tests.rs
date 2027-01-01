@@ -154,6 +154,7 @@ fn state() -> (ApiState, mpsc::Receiver<Request>) {
         archive_objects: None,
         operators: None,
         operator_hostname: None,
+        watchers: None,
         signing: crate::test_support::signing(),
     };
     (state, requests)

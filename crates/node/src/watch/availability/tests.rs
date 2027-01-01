@@ -266,12 +266,16 @@ async fn a_failed_read_is_made_again_and_no_later_id_is_skipped() {
     let mut watch = Watch::open(&section(None), &scratch_dir("watch-retry-kept"), 31_337, ranges.clone()).unwrap();
     fake.fail_challenge.lock().unwrap().insert(2);
     *fake.fail_calls.lock().unwrap() = 1;
+    assert_eq!(watch.failing(), None, "nothing has failed yet");
     watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     assert_eq!(watch.next, 2, "the cursor stops at the id whose read failed");
     assert!(!ranges.hold(1200, 2199), "the first read-back failed");
+    let why = watch.failing().expect("the failed read fails the check");
+    assert!(why.starts_with("the availability challenges could not be read: "), "{why}");
     watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     assert_eq!(watch.next, 3);
     assert!(ranges.hold(1200, 2199) && ranges.hold(2200, 2499), "both ranges are read back on the next poll");
+    assert_eq!(watch.failing(), None, "a poll whose reads succeed ends the failure");
 }
 
 #[tokio::test]
@@ -367,17 +371,25 @@ async fn an_unreadable_publication_is_let_go_once_its_checkpoint_is_settled() {
     fake.calls.lock().unwrap()[0].clear();
     let mut watch =
         Watch::open(&section(None), &scratch_dir("watch-unreadable-kept"), 31_337, Ranges::default()).unwrap();
-    for _ in 0..3 {
+    for _ in 0..2 {
         watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     }
+    assert_eq!(watch.failing(), None, "a range unread for two polls does not fail the check");
+    watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     let paged = alerts.try_recv().expect("an alert raised during the step");
     assert_eq!(paged["alert"], "watch_published_unread");
     assert_eq!(watch.unread[&1].2, watch.polls + 1, "tried again after a space");
+    assert_eq!(
+        watch.failing().as_deref(),
+        Some("the range that challenge 1 published has not been read back for 3 polls"),
+        "a range unread for three polls fails the check"
+    );
     *fake.settled_through.lock().unwrap() = Some(2499);
     watch.step(&fake, (AT, 1_000_000), &[], Some(&copy(&own, None))).await;
     let resolved = resolutions.try_recv().expect("a resolve logged during the step");
     assert!(crate::alerts::resolution::ends_episode(&paged, &resolved));
     assert!(watch.unread.is_empty(), "let go once settled");
+    assert_eq!(watch.failing(), None);
 }
 
 /// A range kept before a restart whose posting the vault no longer holds is not compared with the copy: it binds

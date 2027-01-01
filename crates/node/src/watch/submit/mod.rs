@@ -1,5 +1,6 @@
-//! Accepts a client's v2 answer or stream frame on `POST /v1/evidence` (`[prove.client.listen]`). A trader whose
-//! browser holds an answer that contradicts the published log can then have it proven.
+//! Accepts a client's v2 answer or stream frame on `POST /v1/evidence`. The route exists only when the config sets both
+//! `[listen]` and `[prove.client]`. A trader whose browser holds an answer that contradicts the published log can then
+//! have it proven.
 //!
 //! The watcher treats a submission as a line of the client's file (`watch::client`). It checks the signatures as it
 //! checks a line and answers 422 when they do not verify. It appends a verified record to the file, and the next poll
@@ -22,7 +23,7 @@ mod append;
 pub(super) mod limits;
 #[cfg(test)]
 mod proxy_tests;
-mod server;
+pub(in crate::watch) mod server;
 mod service;
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,7 @@ use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, info};
 
 use crate::limits::ThrottledAlert;
@@ -121,6 +122,9 @@ pub(super) struct Intake {
     unwritable: ThrottledAlert,
     saturated: ThrottledAlert,
     pub(super) max_body: usize,
+    /// Whether the watcher's start is over. The poll loop checks submissions only after it, so the route answers each
+    /// submission 503 at once until then.
+    started: watch::Receiver<bool>,
 }
 
 impl Intake {
@@ -149,7 +153,16 @@ impl Intake {
                 "a limit that all clients of the evidence route share is used up; clients are being refused",
             ),
             max_body: listen.max_body_bytes,
+            started: watch::channel(true).1,
         }
+    }
+
+    /// Returns the intake for a watcher that is starting, and the sender that marks its start as over. Until then the
+    /// route answers each submission 503 at once, with no alert.
+    pub(super) fn starting(mut self) -> (Self, watch::Sender<bool>) {
+        let (started, receiver) = watch::channel(false);
+        self.started = receiver;
+        (self, started)
     }
 
     /// Charges a request of `length` body bytes from `client` before its body is read.
@@ -180,12 +193,6 @@ impl Intake {
         answer
     }
 
-    /// Returns whether `client` may open a connection, and counts it.
-    pub(super) fn admit_connection(&self, client: IpAddr) -> bool {
-        let mut limits = self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        limits.charge_connection(client, Instant::now()).is_ok()
-    }
-
     /// Gives back the unit that `admit` took from `client`'s allowance of records that do not verify.
     pub(super) fn refund(&self, client: IpAddr) {
         self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refund_invalid(client, Instant::now());
@@ -194,6 +201,10 @@ impl Intake {
     /// Returns the answer to `body`, and whether the record failed to verify. A record that failed keeps the unit that
     /// `admit` took from the address's allowance.
     pub(super) async fn judge(&self, body: &[u8]) -> (Answer, bool) {
+        if !*self.started.borrow() {
+            let answer = Answer::refused(503, "the watcher is starting and checks no submission until it has started");
+            return (answer.after(RETRY_LATER), false);
+        }
         let record: ClientRecord = match serde_json::from_slice(body) {
             Ok(record) => record,
             Err(e) => return (Answer::refused(400, format!("the body is not one answer or frame: {e}")), false),

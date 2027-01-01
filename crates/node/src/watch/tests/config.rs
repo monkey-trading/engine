@@ -81,15 +81,15 @@ fn an_input_proof_is_optional_and_never_the_zero_address() {
     assert_eq!(named, Some(alloy::primitives::address!("0x00000000000000000000000000000000000000f1")));
 }
 
-/// The dev config with a `[prove]` section whose client route has `listen` as its settings, and the poll interval
-/// `poll`.
+/// Returns the dev config with a `[prove]` section, a `[listen]` section that has `listen` as its settings, and the
+/// poll interval `poll`.
 fn with_route(listen: &str, poll: &str) -> PathBuf {
     let text = std::fs::read_to_string(dev_config()).unwrap().replace("poll_interval = \"1s\"", poll);
     let dir = crate::test_support::scratch_dir(&format!("watch-config-{}", NEXT.fetch_add(1, Ordering::Relaxed)));
     std::fs::create_dir_all(&dir).unwrap();
     let prove = "\n[prove]\nfault_proof = \"0x00000000000000000000000000000000000000f1\"\nkey_file = \"data/watch-key\"\n\
                  recipient = \"0x00000000000000000000000000000000000000f2\"\nmin_balance = \"0.05\"\n\
-                 [prove.client]\nanswers = \"data/client.jsonl\"\n[prove.client.listen]\naddress = \"127.0.0.1:0\"\n\
+                 [prove.client]\nanswers = \"data/client.jsonl\"\n[listen]\naddress = \"127.0.0.1:0\"\n\
                  certificate = \"data/cert.pem\"\nkey = \"data/key.pem\"\n";
     let path = dir.join("watch.toml");
     std::fs::write(&path, format!("{text}{prove}{listen}")).unwrap();
@@ -103,7 +103,7 @@ fn listen_refusal(listen: &str, poll: &str, mock: bool) -> String {
 #[test]
 fn a_clients_route_loads_with_its_defaults_and_refuses_settings_the_poll_cannot_serve() {
     let loaded = WatchConfig::load(&with_route("", "poll_interval = \"5s\""), true).expect("the defaults load");
-    let listen = loaded.prove.unwrap().client.unwrap().listen.unwrap();
+    let listen = loaded.listen.unwrap();
     assert_eq!((listen.requests_per_minute, listen.bytes_per_minute, listen.max_body_bytes), (10, 262_144, 65_536));
     assert_eq!(
         (listen.total_bytes_per_minute, listen.chain_reads_per_minute, listen.stored_per_minute),
@@ -116,6 +116,12 @@ fn a_clients_route_loads_with_its_defaults_and_refuses_settings_the_poll_cannot_
     assert!(WatchConfig::load(&with_route("stored_per_minute = 192\n", five), true).is_ok(), "the poll reads 192");
     assert!(listen_refusal("stored_per_minute = 193\n", five, true).contains("more than a poll reads"));
     assert!(listen_refusal("", "poll_interval = \"30s\"", true).contains("more than a poll reads"));
+    // A listener that serves the status alone appends nothing, whatever the poll.
+    let text = std::fs::read_to_string(with_route("", "poll_interval = \"30s\"")).unwrap();
+    let status_only = text.replace("[prove.client]\nanswers = \"data/client.jsonl\"\n", "");
+    let path = crate::test_support::scratch_dir("watch-config-status-only").join("watch.toml");
+    std::fs::create_dir_all(path.parent().unwrap()).and_then(|()| std::fs::write(&path, status_only)).unwrap();
+    assert!(WatchConfig::load(&path, true).is_ok(), "a status-only listener");
     assert!(listen_refusal("bytes_per_minute = 1000\n", five, true).contains("at least max_body_bytes"));
     assert!(listen_refusal("total_bytes_per_minute = 1000\n", five, true).contains("at least max_body_bytes"));
     assert!(listen_refusal("max_body_bytes = 65537\n", five, true).contains("max_body_bytes must be from 1"));
@@ -146,7 +152,7 @@ fn a_clients_route_loads_with_its_defaults_and_refuses_settings_the_poll_cannot_
 #[test]
 fn a_clients_route_behind_a_proxy_trusts_only_ranges_a_proxy_can_have() {
     let five = "poll_interval = \"5s\"";
-    let proxy = |range: &str| format!("[prove.client.listen.proxy_protocol]\ntrusted = [\"{range}\"]\n");
+    let proxy = |range: &str| format!("[listen.proxy_protocol]\ntrusted = [\"{range}\"]\n");
     assert!(WatchConfig::load(&with_route(&proxy("10.0.0.0/24"), five), true).is_ok());
     assert!(listen_refusal(&proxy("0.0.0.0/0"), five, true).contains("must not list every address"));
     assert!(listen_refusal(&proxy("::ffff:10.0.0.0/120"), five, true).contains("IPv4-mapped"));
@@ -160,22 +166,23 @@ fn a_run_without_a_mock_trusts_no_proxy_range_that_holds_loopback_or_is_wider_th
     use crate::config::ProxyProtocolSection;
     let five = "poll_interval = \"5s\"";
     let route = |range: &str| {
-        let listen = format!("[prove.client.listen.proxy_protocol]\ntrusted = [\"{range}\"]\n");
-        WatchConfig::load(&with_route(&listen, five), true).unwrap().prove.unwrap().client.unwrap().listen.unwrap()
+        let listen = format!("[listen.proxy_protocol]\ntrusted = [\"{range}\"]\n");
+        WatchConfig::load(&with_route(&listen, five), true).unwrap().listen.unwrap()
     };
-    let poll = Duration::from_secs(5);
+    let poll = Some(Duration::from_secs(5));
     assert!(route("10.0.0.0/24").validate_for(false, poll).is_ok());
     let loopback = format!("{:#}", route("127.0.0.0/8").validate_for(false, poll).unwrap_err());
     assert!(loopback.contains("trusts no loopback range"), "{loopback}");
     let wide = format!("{:#}", route("10.0.0.0/4").validate_for(false, poll).unwrap_err());
     assert!(wide.contains("no range wider than /8"), "{wide}");
     assert!(route("127.0.0.0/8").validate_for(true, poll).is_ok(), "a mock run may trust loopback");
-    // The records a route may store are bounded by what a poll reads.
-    let slow = route("10.0.0.0/24").validate_for(true, Duration::from_secs(30)).unwrap_err();
+    // The records a route may store are bounded by what a poll reads, once the listener accepts records.
+    let slow = route("10.0.0.0/24").validate_for(true, Some(Duration::from_secs(30))).unwrap_err();
     assert!(format!("{slow:#}").contains("more than a poll reads"), "{slow:#}");
+    assert!(route("10.0.0.0/24").validate_for(true, None).is_ok(), "a listener that serves only the status");
     // The ranges alone, as the trading server checks them.
     let range = |range: &str| ProxyProtocolSection { trusted: vec![range.parse().unwrap()] };
-    let section = "prove.client.listen.proxy_protocol";
+    let section = "listen.proxy_protocol";
     assert!(range("10.0.0.0/24").refuse_unsafe_in(section).is_ok());
     assert!(format!("{:#}", range("127.0.0.0/8").refuse_unsafe_in(section).unwrap_err()).contains(section));
 }

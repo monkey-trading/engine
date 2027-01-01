@@ -164,7 +164,8 @@ fn a_third_key_answers_challenges_on_the_deployments_availability_contract() {
     release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
     let key = release.write("responder.key", SECOND_TEST_KEY);
     let respond = format!("{PROVIDERS_AND_ALERTS}\n[respond]\nkey_file = \"{}\"\n", key.display());
-    let cfg = release.resolve(&respond).expect("a responder is accepted");
+    let mut cfg = release.resolve(&respond).expect("a responder is accepted");
+    cfg.data_dir = release.dir.join("data");
     let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
     let printed = check(&cfg, false, env).expect("the check passes");
     let line = format!("availability answers: from {SECOND_TEST_ACCOUNT}");
@@ -245,7 +246,9 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
     let release = Release::new();
     release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
     let key = release.write("watcher.key", TEST_KEY);
-    let cfg = release.resolve(&format!("{PROVIDERS_AND_ALERTS}\n[prove]\nkey_file = \"{}\"\n", key.display())).unwrap();
+    let mut cfg =
+        release.resolve(&format!("{PROVIDERS_AND_ALERTS}\n[prove]\nkey_file = \"{}\"\n", key.display())).unwrap();
+    cfg.data_dir = release.dir.join("data");
     let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
     let printed = check(&cfg, false, env).expect("the check passes");
     for line in [
@@ -258,9 +261,20 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
         "availability answers: off".to_owned(),
         "replay disputes: off".to_owned(),
         "alerts: Critical through WATCH_CRITICAL_URL, Warning through none".to_owned(),
+        "status: not served".to_owned(),
     ] {
         assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
     }
+    // The check makes the status key at its first run, and prints the pair that a deployment lists the watcher under.
+    // A second check prints the same pair.
+    let status_key = crate::watch::status::StatusKey::load_or_create(&cfg.data_dir).unwrap();
+    let pair = format!(
+        "status key: address 0x{}, pq_key_id 0x{}",
+        hex::encode(status_key.address()),
+        hex::encode(status_key.pq_public_key().key_id())
+    );
+    assert!(printed.lines().any(|printed| printed == pair), "no line {pair:?} in\n{printed}");
+    assert!(check(&cfg, false, env).unwrap().lines().any(|printed| printed == pair), "the same pair again");
     let shared = format!(
         "{PROVIDERS_AND_ALERTS}\n[prove]\nkey_file = \"{0}\"\n[challenge]\nkey_file = \"{0}\"\n",
         key.display()
@@ -276,7 +290,8 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
 
     let unrouted =
         release.resolve_mock(&PROVIDERS_AND_ALERTS.replace("critical = { url_env = \"WATCH_CRITICAL_URL\" }", ""));
-    let unrouted = unrouted.expect("a mock run may name no Critical route");
+    let mut unrouted = unrouted.expect("a mock run may name no Critical route");
+    unrouted.data_dir = release.dir.join("data");
     let refused = check(&unrouted, false, |_| None).unwrap_err();
     assert!(format!("{refused:#}").contains("no alerts.critical webhook"), "refused as {refused:#}");
     check(&unrouted, true, |_| None).expect("a mock run needs no Critical route");
@@ -288,6 +303,7 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
     release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
     let key = release.write("disputer.key", SECOND_TEST_KEY);
     let mut cfg = release.resolve(PROVIDERS_AND_ALERTS).unwrap();
+    cfg.data_dir = release.dir.join("data");
     let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
     for (defend, said) in [(true, "defending"), (false, "not defending")] {
         cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
@@ -319,6 +335,25 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
         "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on this machine"
     );
     assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
+}
+
+/// A short config's `listen` becomes the watcher's HTTPS listener, which serves its signed status, and the check says
+/// where. Without `listen`, the watcher serves its status to no one.
+#[test]
+fn a_short_configs_listener_serves_the_status() {
+    let release = Release::new();
+    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
+    let listen = "listen = { address = \"0.0.0.0:8443\", certificate = \"cert.pem\", key = \"key.pem\" }\n";
+    let mut cfg = release.resolve(&format!("{listen}{PROVIDERS_AND_ALERTS}")).unwrap();
+    let served = cfg.listen.as_ref().expect("the listener");
+    assert_eq!(served.address, "0.0.0.0:8443".parse().unwrap());
+    assert_eq!((served.certificate.as_path(), served.key.as_path()), (Path::new("cert.pem"), Path::new("key.pem")));
+    cfg.data_dir = release.dir.join("data");
+    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
+    let printed = check(&cfg, false, env).expect("the check passes");
+    let line = "status: served over HTTPS on 0.0.0.0:8443 at /v1/status";
+    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
+    assert!(release.resolve(PROVIDERS_AND_ALERTS).unwrap().listen.is_none(), "no listener without `listen`");
 }
 
 // ── Helpers ──

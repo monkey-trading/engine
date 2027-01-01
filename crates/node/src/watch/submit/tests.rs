@@ -122,6 +122,27 @@ async fn a_submission_that_verifies_is_appended_and_every_other_stores_nothing()
     assert_eq!(seqs, [(5, 0xaa), (8, 0xaa)], "only what verified, once: {seqs:?}");
 }
 
+/// While the watcher starts, the route answers each submission 503 at once, with a time to try again, and sends
+/// nothing to the poll loop. Once the start is over, it passes submissions on.
+#[tokio::test]
+async fn a_starting_watcher_answers_each_submission_503_at_once() {
+    let dir = dir("watch-submit-starting");
+    let client: IpAddr = CLIENT.parse().unwrap();
+    let (sender, mut received) = super::service::queue(64);
+    let (intake, started) = Intake::new(&listen(&dir), dir.join("client.jsonl"), sender).starting();
+    let answer =
+        tokio::time::timeout(std::time::Duration::from_secs(1), intake.submit(client, &body(&record(0xaa, 5))))
+            .await
+            .expect("a starting watcher answers at once");
+    assert_eq!((answer.status, answer.retry_after), (503, Some(30)));
+    assert!(answer.reason.as_deref().unwrap_or("").contains("is starting"), "{:?}", answer.reason);
+    assert!(received.try_recv().is_err(), "nothing goes to the poll loop");
+
+    started.send_replace(true);
+    stand_in(received);
+    assert_eq!(intake.submit(client, &body(&record(0xaa, 5))).await.status, 204, "checked once the start is over");
+}
+
 #[tokio::test]
 async fn a_route_with_no_watcher_behind_it_or_a_full_queue_answers_503_at_once() {
     let dir = dir("watch-submit-gone");
@@ -245,7 +266,8 @@ async fn the_route_over_tls_answers_a_client_as_it_answers_the_intake() {
     certificate(&dir);
     let listen = listen(&dir);
     let (intake, answers) = intake(&dir, &listen);
-    let listener = Listener::bind(&listen, intake).await.expect("the route binds");
+    let listener =
+        Listener::bind(&listen, Some(intake), crate::watch::status::Board::default()).await.expect("the route binds");
     let url = format!("https://localhost:{}/v1/evidence", listener.address.port());
     let client = reqwest::Client::builder().danger_accept_invalid_certs(true).build().unwrap();
     let console = "https://console.example.com";

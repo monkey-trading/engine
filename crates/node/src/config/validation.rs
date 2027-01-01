@@ -13,6 +13,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, registry};
 
 use crate::config::feeds::venues_quoting;
+use crate::config::watchers;
 use crate::config::{
     AuthMode, CustodyProvider, FeedProvider, HistorySection, MIN_OPERATORS_INTERVAL, MIN_QUOTE_INTERVAL,
     MIN_STATS_INTERVAL, NodeConfig, PRODUCTION_BUILD, StatsSection, TeeProvider, Venue, VenueConnection,
@@ -386,6 +387,7 @@ impl NodeConfig {
         self.validate_availability()?;
         self.validate_price_vote()?;
         self.validate_replay_dispute()?;
+        watchers::validate(&self.watchers, PRODUCTION_BUILD)?;
         self.validate_seed_relay()?;
         // Without a Critical webhook, Critical alerts reach only the node's own log, so a node
         // beside a real enclave or real funds must have one.

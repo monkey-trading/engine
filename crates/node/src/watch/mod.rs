@@ -55,6 +55,7 @@ mod prove;
 mod reads;
 mod short;
 mod state;
+mod status;
 mod submit;
 #[cfg(test)]
 mod tests;
@@ -81,7 +82,8 @@ pub struct WatchArgs {
     /// config names is read from them.
     #[arg(long, value_name = "DIR")]
     release: Option<PathBuf>,
-    /// Check the config, print what it watches and exit. Nothing is read from the network.
+    /// Check the config, print what it watches and exit. Nothing is read from the network. The check makes the status
+    /// key in the data directory when the directory holds none.
     #[arg(long)]
     check: bool,
     /// Accept plain HTTP to loopback and a certificate check that is off, for development against a dev node.
@@ -99,7 +101,8 @@ pub fn run_blocking(args: WatchArgs) -> anyhow::Result<()> {
 
 /// Runs the watcher until a shutdown signal or until a task it depends on stops, then delivers the alerts
 /// already logged. With `--release`, the config is the short form (`short::resolve`). With `--check`, it prints what
-/// the config watches and returns at once (`short::check`).
+/// the config watches and returns at once (`short::check`). The check makes the status key when the data directory
+/// holds none.
 /// Error cases:
 /// - `--allow-mock` in a production build, or the config, a webhook variable, the data directory or the alert
 ///   outbox cannot be loaded or opened
@@ -154,6 +157,7 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
+    let mut signing = watcher.signing.take().context("the status's signing task")?;
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
     // Each step hands the responder the copy that the step leaves open.
     watcher.answering = feed;
@@ -163,7 +167,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
         Some(responder) => {
             let mut answering = tokio::spawn(responder.run());
             let outcome = tokio::select! {
-                outcome = watch_loop(&mut watcher) => outcome,
+                outcome = watch_loop(&mut watcher, &mut signing) => outcome,
                 joined = &mut answering => match joined {
                     Ok(outcome) => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
                     Err(e) => Err(anyhow::anyhow!("the availability responder failed: {e}")),
@@ -172,19 +176,33 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
             answering.abort();
             outcome
         }
-        None => watch_loop(&mut watcher).await,
+        None => watch_loop(&mut watcher, &mut signing).await,
     }
 }
 
-/// Polls the watcher forever.
+/// Polls the watcher forever. The loop sends the watcher's state to the task that signs the status twice each poll. It
+/// sends the state once after the step, and again after `Watcher::dispute`.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
 /// - the disputes' task has stopped (`Watcher::dispute`)
-async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>) -> anyhow::Result<()> {
+/// - the task that signs the status, `signing`, has ended
+async fn watch_loop(
+    watcher: &mut Watcher<'_, WatchReader>,
+    signing: &mut tokio::task::JoinHandle<()>,
+) -> anyhow::Result<()> {
     loop {
-        watcher.step().await?;
-        watcher.availability().await;
-        watcher.dispute()?;
+        let stages = async {
+            watcher.step().await?;
+            watcher.report();
+            watcher.availability().await;
+            watcher.dispute()?;
+            watcher.report();
+            anyhow::Ok(())
+        };
+        tokio::select! {
+            done = stages => done?,
+            ended = &mut *signing => anyhow::bail!("the task that signs the watcher's status ended: {ended:?}"),
+        }
     }
 }
 
@@ -206,7 +224,7 @@ pub(crate) struct Watcher<'a, C> {
     frame_rx: Option<tokio::sync::mpsc::UnboundedReceiver<KeptFrame>>,
     /// The client's file of v2 answers and frames, for a watcher that proves (`[prove.client]`).
     client: Option<client::ClientFile>,
-    /// The route clients submit answers and frames on (`[prove.client.listen]`), with what it sent that waits to be
+    /// The watcher's listener (`[listen]`), with the answers and frames clients submitted that wait to be
     /// checked.
     route: Option<submit::Route>,
     /// The agreed block the last proving read, which a submission is checked at.
@@ -261,6 +279,14 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
+    /// The snapshot of the watcher's state that the signing task signs as its status (`status`), and the task, which
+    /// `watch` supervises. A watcher that a test builds runs no task.
+    status: status::Snapshot,
+    signing: Option<tokio::task::JoinHandle<()>>,
+    /// The parts of each status that do not change while the watcher runs.
+    status_frame: engine_wire::watcher::WatcherStatus,
+    /// The newest checkpoint that matched the replay, for the status.
+    judged: Option<engine_wire::watcher::Judged>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -280,7 +306,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
-    /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
+    /// - `[listen]`'s certificate and key cannot be read, or its address cannot be bound
     /// - `[availability]`'s directory or a key file of its own cannot be read, or two of `[prove]`,
     ///   `[availability.challenger]`, `[availability.responder]` and `[dispute]` share an account
     ///   (`availability::apart`)
@@ -317,6 +343,25 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let settled = kept.as_ref().map_or(evm.start_block.saturating_sub(1), |kept| kept.settled_through);
         let carried: Vec<(u64, B256)> = kept.map(|kept| kept.open).unwrap_or_default();
         let range = evm.max_block_range;
+        // The watcher signs and serves its status from the moment it starts, since a start can take hours. Until the
+        // start is over, it signs a starting status that says what the start waits for (`Snapshot::put_starting`).
+        let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
+        let signer = status::Signer::open(dir)?;
+        let board = signer.board();
+        let status_frame = status::status_frame(signer.signer(), cfg.custody.chain_id, &cfg.custody.vault);
+        let (status, snapshots) = status::snapshot();
+        let total = evm.providers.len() as u32;
+        let providers = |majority| engine_wire::watcher::Providers { total, majority };
+        status.put_starting(&status_frame, providers(false), "reads the chain");
+        let limits = status::Limits::for_poll(cfg.poll_interval);
+        let signing = Some(tokio::spawn(status::sign_from(signer, snapshots, limits)));
+        let route = match &cfg.listen {
+            Some(listen) => {
+                let answers = client.map(|client| client.answers.clone());
+                Some(submit::Route::bind(listen, answers, board, cfg.poll_interval).await?)
+            }
+            None => None,
+        };
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
         let (observed, signers, key_id, refused, lag) = loop {
@@ -340,11 +385,14 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 Err(e) if e.is::<inputs::Refused>() || e.is::<following::KeyUnrecorded>() => return Err(e),
                 Err(e) => {
                     note_unreadable(&mut unreadable, cfg.log_grace, &e);
+                    let waiting = "waits for a majority of its chain providers to agree";
+                    status.put_starting(&status_frame, providers(false), waiting);
                     sleep(START_RETRY).await;
                 }
             }
         };
         note_readable(&mut unreadable);
+        status.put_starting(&status_frame, providers(true), "replays its copy of the log");
         let prover = cfg
             .prove
             .as_ref()
@@ -386,6 +434,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                 Following::open(&dir.join(COPY_DIR), deployment, &cfg.follow, enclave, at_start).await?
             }
         };
+        status.put_starting(&status_frame, providers(true), "checks what it read from the chain at its start");
         let ranges = crate::availability::published::Ranges::default();
         let availability = match &cfg.availability {
             Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
@@ -399,13 +448,6 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         }
         // Only a watcher that proves asks for v2 frames, which it proves with.
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
-        let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
-        let route = match client.and_then(|client| client.listen.as_ref().map(|listen| (client, listen))) {
-            Some((client, listen)) => {
-                Some(submit::Route::bind(listen, client.answers.clone(), cfg.poll_interval).await?)
-            }
-            None => None,
-        };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = match &cfg.dispute {
@@ -453,6 +495,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             prover,
             inputs,
             answering: None,
+            status,
+            signing,
+            status_frame,
+            judged: None,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the
         // first poll does not walk the history again.
@@ -462,10 +508,15 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         watcher.judge(&observed)?;
         watcher.prove(&observed).await?;
         watcher.prove_inputs(&observed).await?;
+        // The start is over. The watcher's own state replaces the starting status, and the route passes submissions on.
+        watcher.report();
+        if let Some(route) = &watcher.route {
+            route.started();
+        }
         Ok(watcher)
     }
 
-    /// Returns the address that the evidence route listens on, once it is bound (`[prove.client.listen]`).
+    /// Returns the address that the watcher's listener listens on, once it is bound (`[listen]`).
     #[cfg(test)]
     pub(crate) fn submission_address(&self) -> Option<std::net::SocketAddr> {
         self.route.as_ref().and_then(submit::Route::address)
@@ -475,7 +526,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// what it can.
     /// Error cases:
     /// - the progress, a head or the proofs' progress cannot be written
-    /// - the task that accepts connections on the evidence route has ended
+    /// - the task that accepts connections on the HTTPS listener has ended
     pub(crate) async fn step(&mut self) -> anyhow::Result<()> {
         let started = Instant::now();
         let (poll, enclave) = (self.cfg.poll_interval, self.signer);
@@ -513,7 +564,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // The submissions that waited during the poll are answered whole, not inside the read, which ends when the poll
         // does and would cut a check short.
         if let Some(route) = self.route.as_mut() {
-            anyhow::ensure!(!route.ended(), "the evidence route stopped, so clients can hand the watcher nothing");
+            anyhow::ensure!(
+                !route.ended(),
+                "the watcher's HTTPS listener stopped, so it serves no status and takes no answers"
+            );
             route.check_certificate(std::time::SystemTime::now());
             if let Some(prover) = self.prover.as_mut() {
                 let attested = self.following.attested_key();
@@ -528,7 +582,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // What could not be written is written at every poll, whatever the stream and the chain do.
         self.heads.retry();
         self.answers.retry();
-        self.take_read(read).await
+        self.take_read(read).await?;
+        self.report();
+        Ok(())
     }
 }
 

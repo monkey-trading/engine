@@ -41,45 +41,68 @@ pub(super) fn queue(length: usize) -> (mpsc::Sender<Check>, mpsc::Receiver<Check
     mpsc::channel(length)
 }
 
-/// What the watcher holds of the route: the submissions that wait for it, the chain calls they may spend, and the
-/// listener that runs while the watcher does.
+/// What the watcher holds of its listener. It holds the listener, which runs while the watcher does. When the config
+/// sets `[prove.client]`, it also holds the submissions that wait for the poll loop, and the chain calls they may
+/// spend.
 pub(in crate::watch) struct Route {
-    received: mpsc::Receiver<Check>,
+    received: Option<mpsc::Receiver<Check>>,
     reads: Window,
     listener: Option<Listener>,
     /// When the served certificate expires, in seconds since the Unix epoch.
     not_after: Option<i64>,
     expiring: ThrottledAlert,
+    /// The sender that marks the watcher's start as over, when the route accepts submissions.
+    started: Option<tokio::sync::watch::Sender<bool>>,
 }
 
 impl Route {
-    /// Binds the route `listen` describes, which appends verified records to `answers`.
+    /// Binds the listener `listen` describes. It serves the status from `board`. With `answers`, it also accepts clients'
+    /// records on the evidence route and appends the verified ones to that file. The queue of records that wait for the
+    /// poll loop has the length that `queue_length` gives for `poll_interval`. That length is the number of records the
+    /// poll answers within `VERDICT_WAIT`, from 8 to 256.
     /// Error cases:
     /// - the listener cannot be bound, or its certificate and key cannot be read
     pub(in crate::watch) async fn bind(
         listen: &ListenSection,
-        answers: PathBuf,
+        answers: Option<PathBuf>,
+        board: crate::watch::status::Board,
         poll_interval: Duration,
     ) -> anyhow::Result<Self> {
-        let (sender, received) = queue(queue_length(poll_interval));
-        let intake = Intake::new(listen, answers, sender);
-        let listener = Listener::bind(listen, intake).await?;
+        let (intake, received) = match answers {
+            Some(answers) => {
+                let (sender, received) = queue(queue_length(poll_interval));
+                let (intake, started) = Intake::new(listen, answers, sender).starting();
+                (Some(intake), Some((received, started)))
+            }
+            None => (None, None),
+        };
+        let (received, started) = received.unzip();
+        let listener = Listener::bind(listen, intake, board).await?;
         let not_after = expiry(&listen.certificate);
-        Ok(Self::from_parts(received, listen.chain_reads_per_minute, Some(listener), not_after))
+        let mut route = Self::from_parts(received, listen.chain_reads_per_minute, Some(listener), not_after);
+        route.started = started;
+        Ok(route)
     }
 
     /// Creates a route over `received` that allows `reads` chain calls a minute.
     pub(in crate::watch) fn from_parts(
-        received: mpsc::Receiver<Check>,
+        received: Option<mpsc::Receiver<Check>>,
         reads: u32,
         listener: Option<Listener>,
         not_after: Option<i64>,
     ) -> Self {
         let expiring = ThrottledAlert::new(
             "watch_submit_certificate_expiring",
-            "the evidence route's certificate expires within 14 days; replace its files and restart the watcher",
+            "the watcher's HTTPS certificate expires within 14 days; replace its files and restart the watcher",
         );
-        Self { received, reads: Window::new(reads), listener, not_after, expiring }
+        Self { received, reads: Window::new(reads), listener, not_after, expiring, started: None }
+    }
+
+    /// Marks the watcher's start as over, from which the route passes submissions on to the poll loop.
+    pub(in crate::watch) fn started(&self) {
+        if let Some(started) = &self.started {
+            started.send_replace(true);
+        }
     }
 
     /// Returns whether the task that accepts connections has ended.
@@ -112,8 +135,9 @@ impl Route {
         answers: &Answers,
         attested: Option<&engine_wire::PqPublicKey>,
     ) {
+        let Some(received) = self.received.as_mut() else { return };
         for _ in 0..PER_POLL {
-            let Ok(check) = self.received.try_recv() else { return };
+            let Ok(check) = received.try_recv() else { return };
             if check.reply.is_closed() {
                 continue;
             }
@@ -142,7 +166,7 @@ fn expiry(path: &std::path::Path) -> Option<i64> {
     match X509Certificate::from_der(&der) {
         Ok((_, certificate)) => Some(certificate.validity().not_after.timestamp()),
         Err(e) => {
-            warn!("the evidence route's certificate has no readable expiry date: {e}");
+            warn!("the watcher's HTTPS certificate has no readable expiry date: {e}");
             None
         }
     }
