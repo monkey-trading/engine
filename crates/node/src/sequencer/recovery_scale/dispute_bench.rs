@@ -1,6 +1,6 @@
 //! Times the replay dispute's moves against launch flow, for the security model's figures. A log of launch flow on the
 //! launch book is followed as a side follows its log (`dispute::states::Follower`), storing a state at each checkpoint.
-//! Then 16, 4 and 1 games of the newest checkpoint at once, each on a thread of its own, compute the first round's
+//! Then 16, 4 and 1 games of the newest checkpoint at once, each a task of a tokio runtime whose replays and opening run on its blocking pool, as the node runs them, compute the first round's
 //! claims between commands. Each then opens a command as a move does: it checks the engine before the command against
 //! its root, copies it, and computes the opening's claims on the copy, from the newest state the round stored before
 //! it. The games open different commands, or with `DISPUTE_BENCH_SAME_INSTRUCTION` the checkpoint's last. Each game's
@@ -100,30 +100,41 @@ fn dispute_moves_at_launch_flow() {
                 peak
             })
         };
-        let threads: Vec<_> = (0..games)
+        // Each game runs as the node runs one: a task of the node's runtime whose replays and opening run on its blocking
+        // pool (`LogClaims::blocking`), so the threads that hold memory are the pool's, not one a game.
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("the node's runtime");
+        let tasks: Vec<_> = (0..games)
             .map(|game| {
                 let (log, positions) = (log.clone(), positions.clone());
                 // By default each game opens a different instruction. `DISPUTE_BENCH_SAME_INSTRUCTION` sets them all
                 // to the checkpoint's last, as challenges of one instruction ask.
                 let seq = if same { child - 1 } else { child - 1 - game as u64 };
-                std::thread::spawn(move || {
+                runtime.spawn(async move {
                     let started = Instant::now();
-                    log.command_claims(&positions).expect("the first round's claims");
-                    let between = started.elapsed();
+                    let between = log
+                        .blocking(move |log| log.command_claims(&positions).map(|_| ()))
+                        .await
+                        .map(|()| started.elapsed())
+                        .expect("the first round's claims");
                     // An opening as a move runs it (`dispute::play`): the state before the command, checked against the
                     // agreed claim, then a copy, the command's HALT and the claims on the copy.
                     let opened = Instant::now();
-                    let (mut engine, _, disputed) = log.before(seq).expect("the engine before the command");
-                    let _ = engine.state_root();
-                    let _place = log.replaying();
-                    let mut copy = LogClaims::copy(&engine).expect("a copy of the engine");
-                    disputed.halt(&mut engine).expect("the command's HALT");
-                    disputed.claims(&mut copy, &top_points(1 << 32)).expect("the command's claims");
+                    log.blocking(move |log| {
+                        let (mut engine, _, disputed) = log.before(seq)?;
+                        let _ = engine.state_root();
+                        let _place = log.replaying();
+                        let mut copy = LogClaims::copy(&engine)?;
+                        disputed.halt(&mut engine)?;
+                        disputed.claims(&mut copy, &top_points(1 << 32))
+                    })
+                    .await
+                    .expect("the command's opening");
                     (between, opened.elapsed())
                 })
             })
             .collect();
-        let (between, opening): (Vec<_>, Vec<_>) = threads.into_iter().map(|thread| thread.join().unwrap()).unzip();
+        let (between, opening): (Vec<_>, Vec<_>) =
+            tasks.into_iter().map(|task| runtime.block_on(task).unwrap()).unzip();
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         let peak = sampler.join().unwrap();
         println!(
