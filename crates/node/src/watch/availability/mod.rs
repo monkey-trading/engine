@@ -6,10 +6,12 @@
 //! differs from it is refused, and one the copy already holds pages Critical `watch_published_mismatch`. A range whose
 //! posting the vault no longer holds, as after a strike, binds nothing and is dropped.
 //!
-//! With `[availability.challenger]`, it also challenges, one challenge at a time: a checkpoint posted inside its
-//! challenge window, whose commands the copy lacks and no published range holds, once `[availability] grace` has passed
-//! since both its posting and the poll that first found the copy short, is challenged at the first range the copy
-//! lacks, counted as the sequencer places the points after the parent the vault records. A range the copy holds is
+//! With `[availability.challenger]`, it also challenges, one challenge at a time. A checkpoint posted inside its
+//! challenge window can have commands that the copy lacks and that no published range holds. The watcher's judgment
+//! finds those commands missing when the copy stops short of them, or takes them too slowly to hold them in time
+//! (`check`). Once `[availability] grace` has passed since both the posting and the poll that first found the copy
+//! short, the checkpoint is challenged at the first range the copy lacks, counted as the sequencer places the points
+//! after the parent the vault records. A range the copy holds is
 //! never challenged. The challenger account approves the bond in force and opens the challenge, at the nonce the custody
 //! providers vote, and the challenge counts as opened only once a voted read shows it open. After one of its challenges
 //! is answered, the watcher challenges nothing more until its copy moves, unless its copy holds the answered range. It
@@ -107,8 +109,9 @@ pub(crate) fn default_grace() -> Duration {
 }
 
 /// A checkpoint the vault holds, as the watcher judges it: its seq and root, and whether the watcher's check finds its
-/// commands missing, the copy's tip having stopped short of it for `log_grace`. When it was posted is read from the
-/// store.
+/// commands missing (`check::Verdict::Missing`). Either the copy's tip has stopped short of the checkpoint for
+/// `log_grace`, or the copy takes its commands too slowly to hold them in time for a challenge inside its window. When
+/// it was posted is read from the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Posting {
     pub seq: u64,

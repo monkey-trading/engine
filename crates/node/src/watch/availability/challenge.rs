@@ -40,7 +40,8 @@ impl Watch {
             None => *self.window.insert(view(chain, at, store, challengeWindowCall {}).await?),
         };
         let head = copy.head;
-        // Only a posting whose commands the copy has stopped receiving counts: one it is still catching up on does not.
+        // Only a posting the judge holds missing counts. The copy has stopped receiving its commands, or receives them
+        // too slowly to hold them in time for a challenge. A posting that the copy is catching up on in time does not.
         let short = postings.iter().any(|p| p.missing && head.is_none_or(|head| head < p.seq));
         if !short {
             self.short_since = None;

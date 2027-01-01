@@ -25,6 +25,7 @@ use crate::test_support::{capture_alerts, scratch_dir};
 mod answers;
 mod challenges;
 mod commands;
+mod judged;
 mod reads;
 mod standing;
 mod values;

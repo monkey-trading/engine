@@ -105,6 +105,7 @@ pub(super) fn watcher<'a, C: WatchChain>(
         cfg,
         stored: Default::default(),
         stored_final: Default::default(),
+        window: None,
         reread: Default::default(),
         scan: Scan::after(settled),
         checks: Checks::new(cfg.log_grace),

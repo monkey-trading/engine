@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use engine_core::eip712::B256;
 
-use crate::watch::check::{Checks, Held, Judged, Shown, Verdict};
+use crate::watch::check::{Checks, Held, Judged, Shown, Verdict, reach_by};
 
 const GRACE: Duration = Duration::from_secs(60);
 
@@ -104,7 +104,7 @@ fn commands_the_copy_cannot_get_are_missing_only_after_the_grace() {
     let what = Judged::Checkpoint(9, hash(1));
     assert_eq!(checks.judge(what, &mut copy, start), Verdict::Waiting);
     assert_eq!(checks.judge(what, &mut copy, start + GRACE - Duration::from_secs(1)), Verdict::Waiting);
-    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 4, to: 9 });
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 4, to: 9, slow: false });
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn a_copy_that_keeps_taking_commands_toward_the_seq_starts_its_wait_over_and_one
     assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Waiting, "a copy that moved is catching up");
     assert_eq!(
         checks.judge(what, &mut copy, start + GRACE * 2),
-        Verdict::Missing { from: 5, to: 9 },
+        Verdict::Missing { from: 5, to: 9, slow: false },
         "a copy that stood still for the grace is not"
     );
 }
@@ -132,7 +132,7 @@ fn heartbeats_naming_a_head_past_the_copy_do_not_hold_a_posting_the_operator_can
     let what = Judged::Checkpoint(9, hash(1));
     checks.judge(what, &mut copy, start);
     copy.tip = Some(5);
-    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 6, to: 9 });
+    assert_eq!(checks.judge(what, &mut copy, start + GRACE), Verdict::Missing { from: 6, to: 9, slow: false });
 }
 
 #[test]
@@ -140,5 +140,128 @@ fn an_empty_copy_names_the_range_from_the_first_command() {
     let mut copy = Copy { tip: None, ..Copy::default() };
     let mut checks = Checks::new(Duration::ZERO);
     let verdict = checks.judge(Judged::Head(4, hash(1)), &mut copy, Instant::now());
-    assert_eq!(verdict, Verdict::Missing { from: 0, to: 4 });
+    assert_eq!(verdict, Verdict::Missing { from: 0, to: 4, slow: false });
+}
+
+/// A copy that takes one command every 10 seconds lacks 100 commands, and has 600 seconds to hold the seq. It waits
+/// for the grace, as a copy that keeps moving does, and is then found too slow: at its pace it would take 1,000 seconds.
+#[test]
+fn a_copy_that_keeps_moving_too_slowly_to_hold_the_seq_in_time_is_missing_once_the_grace_has_passed() {
+    let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    let reach = Some(start + Duration::from_secs(600));
+    for step in 0..6u64 {
+        let now = start + Duration::from_secs(10 * step);
+        assert_eq!(checks.judge_by(what, &mut copy, now, reach), Verdict::Waiting, "inside the grace, step {step}");
+        copy.tip = copy.tip.map(|tip| tip + 1);
+    }
+    assert_eq!(
+        checks.judge_by(what, &mut copy, start + GRACE, reach),
+        Verdict::Missing { from: 10, to: 103, slow: true },
+        "six commands in the grace leave 94 for 540 seconds"
+    );
+}
+
+/// A copy whose pace holds the seq before the time given is never missing, though the grace passes many times over.
+#[test]
+fn a_copy_whose_pace_holds_the_seq_in_time_waits_until_it_holds_it() {
+    let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    let reach = Some(start + Duration::from_secs(600));
+    for step in 0..50u64 {
+        let now = start + Duration::from_secs(5 * step);
+        assert_eq!(
+            checks.judge_by(what, &mut copy, now, reach),
+            Verdict::Waiting,
+            "two commands each 5 s, step {step}"
+        );
+        copy.tip = copy.tip.map(|tip| tip + 2);
+    }
+    copy.roots.insert(103, hash(1));
+    assert_eq!(checks.judge_by(what, &mut copy, start + Duration::from_secs(250), reach), Verdict::Matches);
+}
+
+/// Once the time given has passed, a copy that has not reached the seq is missing whatever its pace, but only after the
+/// grace from the start of its wait.
+#[test]
+fn past_the_time_given_a_copy_short_of_the_seq_is_missing_however_fast_it_moves() {
+    let mut copy = Copy { tip: Some(3), operator_head: Some(200), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    let reach = Some(start);
+    assert_eq!(checks.judge_by(what, &mut copy, start, reach), Verdict::Waiting);
+    copy.tip = Some(100);
+    assert_eq!(checks.judge_by(what, &mut copy, start + GRACE / 2, reach), Verdict::Waiting, "inside the grace");
+    copy.tip = Some(102);
+    assert_eq!(
+        checks.judge_by(what, &mut copy, start + GRACE, reach),
+        Verdict::Missing { from: 103, to: 103, slow: true }
+    );
+}
+
+/// A copy that has stood still for the grace is missing as a stall, even when it is also too slow.
+#[test]
+fn a_stalled_copy_is_missing_as_a_stall_whatever_time_is_given() {
+    let mut copy = Copy { tip: Some(3), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    checks.judge_by(what, &mut copy, start, Some(start));
+    assert_eq!(
+        checks.judge_by(what, &mut copy, start + GRACE, Some(start)),
+        Verdict::Missing { from: 4, to: 103, slow: false }
+    );
+}
+
+/// With no time given, as for a head, a copy that keeps moving is never missing, however slowly it moves.
+#[test]
+fn with_no_time_given_a_copy_that_keeps_moving_is_never_missing() {
+    let mut copy = Copy { tip: Some(3), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Head(1_000_000, hash(1));
+    for step in 0..20u64 {
+        let now = start + Duration::from_secs(30 * step);
+        assert_eq!(checks.judge(what, &mut copy, now), Verdict::Waiting, "step {step}");
+        copy.tip = copy.tip.map(|tip| tip + 1);
+    }
+}
+
+/// A copy cut back below the tip its wait began at measures its pace from the cut. Measured from the start of the wait,
+/// its 20 commands in 90 seconds would leave the 33 it lacks for 148 seconds, past the 100 left. Measured from the cut,
+/// its 60 commands in 60 seconds leave them for 33.
+#[test]
+fn a_copy_cut_back_below_where_its_wait_began_measures_its_pace_from_the_cut() {
+    let mut copy = Copy { tip: Some(50), operator_head: Some(200), ..Copy::default() };
+    let mut checks = Checks::new(GRACE);
+    let start = Instant::now();
+    let what = Judged::Checkpoint(103, hash(1));
+    let reach = Some(start + Duration::from_secs(190));
+    checks.judge_by(what, &mut copy, start, reach);
+    copy.tip = Some(10);
+    assert_eq!(checks.judge_by(what, &mut copy, start + Duration::from_secs(30), reach), Verdict::Waiting);
+    copy.tip = Some(70);
+    assert_eq!(checks.judge_by(what, &mut copy, start + Duration::from_secs(90), reach), Verdict::Waiting);
+}
+
+/// The time by which the copy must hold a checkpoint's seq is the lead before its window closes, placed on the
+/// monotonic clock by the poll's chain time. A time passed is the poll's. A window no longer than the lead, and one the
+/// clock cannot hold, give none.
+#[test]
+fn the_time_to_hold_a_checkpoint_is_the_lead_before_its_window_closes() {
+    let now = Instant::now();
+    let lead = Duration::from_secs(540);
+    assert_eq!(reach_by(1_000, 3_600, lead, (now, 1_500)), Some(now + Duration::from_secs(2_560)));
+    assert_eq!(reach_by(1_000, 3_600, lead, (now, 5_000)), Some(now), "a time passed is the poll's");
+    assert_eq!(reach_by(1_000, 541, lead, (now, 1_000)), Some(now + Duration::from_secs(1)), "a second of room");
+    assert_eq!(reach_by(1_000, 540, lead, (now, 1_000)), None, "a window no longer than the lead");
+    let fraction = Duration::from_millis(540_500);
+    assert_eq!(reach_by(1_000, 541, fraction, (now, 1_000)), None, "a fraction of a second counts as a whole one");
+    assert_eq!(reach_by(1_000, 1, lead, (now, 1_000)), None, "a development window of a second");
+    assert_eq!(reach_by(0, u64::MAX, lead, (now, 0)), None, "a window the clock cannot hold");
 }

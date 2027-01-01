@@ -1,10 +1,13 @@
 //! What a poll does with what it reads from the chain. On a new signer epoch, the poll moves the follower to that
 //! epoch's ML-DSA-65 key. It checks the posted head's ML-DSA half and reads what the checkpoint store stores for each
-//! posting. After a read fails, nothing acts on the block that the last poll read.
+//! posting, and the store's challenge window until one read of it succeeds. After a read fails, nothing acts on the
+//! block that the last poll read.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use alloy::primitives::Address;
+use alloy::sol_types::SolCall;
+use anyhow::Context;
 use engine_core::eip712::B256;
 use tracing::warn;
 
@@ -108,7 +111,7 @@ impl<C: WatchChain> Watcher<'_, C> {
 
     /// Reads what the checkpoint store keeps of postings, at most `chain::MAX_WINDOWS_PER_POLL` a poll, at the agreed
     /// block of `observed`. It notes that block's finalized block beside each record. What a posting no longer judged
-    /// had is let go.
+    /// had is let go. Until one read of the store's challenge window succeeds, each poll first reads that too.
     ///
     /// The poll's reads go to two groups of postings:
     ///
@@ -123,6 +126,27 @@ impl<C: WatchChain> Watcher<'_, C> {
     /// at this poll when fewer than eight postings of its group are ahead of it. Each further eight postings ahead of
     /// it delay it by at most one poll.
     pub(super) async fn read_stored(&mut self, observed: &Observed) {
+        if self.window.is_none() {
+            match self.read_window(observed).await {
+                Ok(window) => {
+                    let lead = self.lead().as_secs();
+                    if window <= lead {
+                        warn!(
+                            window,
+                            lead,
+                            "the vault's challenge window of {window} s is no longer than the {lead} s a challenge \
+                             needs, so a copy that takes a posting's commands too slowly is never found missing, only \
+                             one that stops"
+                        );
+                    }
+                    self.window = Some(window);
+                }
+                Err(e) => warn!(
+                    "the vault's challenge window could not be read, so a copy that takes a posting's commands too \
+                     slowly is not yet found missing: {e:#}"
+                ),
+            }
+        }
         let mut postings: BTreeSet<(u64, B256)> =
             self.scan.events().iter().map(|event| (event.seq, event.root)).chain(observed.latest).collect();
         postings.extend(self.open_postings.keys().copied());
@@ -159,6 +183,22 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
             }
         }
+    }
+}
+
+impl<C: WatchChain> Watcher<'_, C> {
+    /// Reads the vault's challenge window, in seconds, from its checkpoint store at the agreed block of `observed`. The
+    /// store fixes the window when it is deployed, so one read serves the watcher's whole run.
+    /// Error cases:
+    /// - the providers have no quorum on the read, or the answer does not decode
+    async fn read_window(&self, observed: &Observed) -> anyhow::Result<u64> {
+        // `WatchConfig::validate` has parsed the vault, so a config the watcher runs on always holds an address.
+        let vault: Address = self.cfg.custody.vault.parse().expect("WatchConfig::validate parses custody.vault");
+        let store = crate::checkpoints::store::address(engine_core::types::AccountId(vault.into()));
+        let call = crate::checkpoints::store::challengeWindowCall {};
+        let out = self.chain.view(observed.at, "watch_challenge_window", store, call.abi_encode().into()).await?;
+        crate::checkpoints::store::challengeWindowCall::abi_decode_returns(&out)
+            .context("decoding the challenge window")
     }
 }
 

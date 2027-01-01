@@ -3507,9 +3507,18 @@ vault's finalized one, and for a vault anchor where a gap ends the log.
 The replay rejects a log that lacks a checkpoint the vault holds, unless a gap's edge proves it. The
 vault anchor is the one exception.
 
-The watcher challenges a range that neither the operator's stream nor the archive has served. It
-challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
-waits a grace after the checkpoint is posted, and after the poll that first found its copy short.
+The watcher challenges a range that neither the operator's stream nor the archive has served in time.
+It challenges only a checkpoint that its missing-log check finds its copy lacks. The check finds a
+copy that has stopped short of the checkpoint. It also finds a copy that takes the checkpoint's
+instructions too slowly to hold them before a set time, which ends before the challenge window
+closes.
+
+The watcher waits a grace after the checkpoint is posted, and after the poll that first found its
+copy short.
+
+An operator could otherwise stream its log one instruction at a time, so that the copy moves at
+every poll but never reaches the checkpoint. Once the set time has passed, a copy that has not
+reached the checkpoint is always found short, however fast it moves.
 
 The watcher counts the range as the trading server places the points, from the parent the vault
 records. It never challenges a range its copy holds.
@@ -7473,6 +7482,9 @@ Known limits:
   fault. So does a copy fed only by an operator that withholds its log.
 - A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
   `log_grace`.
+- A watcher that is catching up slowly, as after a restart, can find an honest checkpoint short and
+  challenge it. The operator then pays the gas to publish the range, and the challenger loses its
+  bond.
 - Inside a gap that the copy took from chain, a checkpoint whose entry the gap lacks has an
   unauthenticated seal link, points root, epoch and assignment. The copy can take that entry only
   while its last instruction is at the checkpoint's sequence number. Once the copy has passed it, the

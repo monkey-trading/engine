@@ -1,20 +1,30 @@
 //! What a poll makes of what the chain shows: each posted checkpoint and the posted head judged against the
 //! copy, the alerts raised for what does not hold and resolved when it no longer shows, the signed heads the
 //! stream carried kept, and the progress saved.
+//!
+//! The copy must reach a posted checkpoint early enough for the watcher to challenge the checkpoint inside its
+//! challenge window (`check::reach_by`). That time is `lead` before the window closes. The posting time comes from the
+//! record the checkpoint store keeps of the posting, and the window's length from the store itself.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use engine_core::eip712::B256;
 use tracing::{error, info, warn};
 
 use crate::custody::Observed;
 use crate::watch::Watcher;
+use crate::watch::availability::{AvailabilityWatch, default_grace};
 use crate::watch::chain::HeadVerdict;
 use crate::watch::chain::WatchChain;
 use crate::watch::check::{Judged, Verdict};
 use crate::watch::reads::read_again;
 use crate::watch::state::State;
+
+/// The time left for the watcher's own challenge of a checkpoint to land before the checkpoint's challenge window
+/// closes. It is two minutes. The watcher waits up to a minute for a challenge's transaction to land
+/// (`availability::LAND_WAIT`). The rest leaves room for a few polls, and for a retry after a send that fails.
+const CHALLENGE_MARGIN: Duration = Duration::from_secs(120);
 
 /// Where an open posting was seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,11 +144,20 @@ fn fields(
 }
 
 impl<C: WatchChain> Watcher<'_, C> {
-    /// Judges what `observed`, the events scanned so far and the postings still open show against the copy.
+    /// Judges what `observed`, the events scanned so far and the postings still open show against the copy, at the
+    /// current time.
     /// Error cases:
     /// - the progress cannot be written
     pub(super) fn judge(&mut self, observed: &Observed) -> anyhow::Result<()> {
-        let now = Instant::now();
+        self.judge_at(observed, Instant::now())
+    }
+
+    /// Judges what `observed`, the events scanned so far and the postings still open show against the copy, at `now`
+    /// on the watcher's monotonic clock.
+    /// Error cases:
+    /// - the progress cannot be written
+    pub(super) fn judge_at(&mut self, observed: &Observed, now: Instant) -> anyhow::Result<()> {
+        let lead = self.lead();
         let mut open = BTreeSet::new();
         let blocks: BTreeMap<(u64, B256), u64> =
             self.scan.events().iter().map(|event| ((event.seq, event.root), event.block)).collect();
@@ -180,7 +199,8 @@ impl<C: WatchChain> Watcher<'_, C> {
                 }
                 let (seq, root) = *posting;
                 let what = Judged::Checkpoint(seq, root);
-                let verdict = self.checks.judge(what, follower, now);
+                let reach_by = reach_by(self.stored.get(posting), root, self.window, lead, (now, observed.time));
+                let verdict = self.checks.judge_by(what, follower, now, reach_by);
                 let compared = matches!(verdict, Verdict::Matches)
                     .then(|| fields(self.stored.get(posting), follower.replica(), (seq, observed.epoch)));
                 match (verdict, compared) {
@@ -242,11 +262,16 @@ impl<C: WatchChain> Watcher<'_, C> {
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Differs(what));
                     }
-                    (Verdict::Missing { from, to }, _) => {
-                        warn!(
-                            alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint",
-                            "the copy cannot get commands {from} to {to}, which a posted checkpoint covers"
-                        );
+                    (Verdict::Missing { from, to, slow }, _) => {
+                        let why = if slow {
+                            format!(
+                                "the copy is taking commands {from} to {to}, which a posted checkpoint covers, too \
+                                 slowly to hold them in time for a challenge inside the checkpoint's challenge window"
+                            )
+                        } else {
+                            format!("the copy cannot get commands {from} to {to}, which a posted checkpoint covers")
+                        };
+                        warn!(alert = "watch_log_missing", seq, posted = %root, kind = "checkpoint", "{why}");
                         self.open_postings.entry(*posting).or_insert(seen_at(&blocks, posting, observed));
                         open.insert(Open::Missing(what));
                     }
@@ -288,7 +313,7 @@ impl<C: WatchChain> Watcher<'_, C> {
                         );
                         open.insert(Open::Differs(what));
                     }
-                    (Verdict::Missing { from, to }, None) => {
+                    (Verdict::Missing { from, to, .. }, None) => {
                         warn!(
                             alert = "watch_log_missing", seq, posted = %link, kind = "head",
                             "the copy cannot get commands {from} to {to}, which a posted log head covers{unread}"
@@ -329,6 +354,12 @@ impl<C: WatchChain> Watcher<'_, C> {
         });
         self.resolve(open);
         self.settle(observed)
+    }
+
+    /// Returns how long before a checkpoint's challenge window closes the copy must hold its seq, by this watcher's
+    /// config (`lead`).
+    pub(super) fn lead(&self) -> Duration {
+        lead(self.cfg.log_grace, self.cfg.availability.as_ref())
     }
 
     /// Resolves the alerts the last poll had open that this one does not find.
@@ -419,6 +450,38 @@ impl<C: WatchChain> Watcher<'_, C> {
         }
         Ok(())
     }
+}
+
+/// Returns how long before a checkpoint's challenge window closes the copy must hold its seq (`check::reach_by`). The
+/// lead is the sum of three times, in the order a challenge meets them:
+///
+/// - `log_grace`. A wait is judged only once it has lasted `log_grace`. A wait that began late, as after a restart, can
+///   therefore find the copy missing up to `log_grace` after the time.
+/// - The challenger's grace, which the challenger waits after the copy is found missing. It is the `grace` of
+///   `availability`, the watcher's `[availability]` section, or the default grace when the section is absent.
+/// - `CHALLENGE_MARGIN`, the time for the challenge's transaction to land inside the window.
+pub(super) fn lead(log_grace: Duration, availability: Option<&AvailabilityWatch>) -> Duration {
+    let grace = availability.map_or_else(default_grace, |availability| availability.grace);
+    log_grace + grace + CHALLENGE_MARGIN
+}
+
+/// Returns the time by which the copy must hold the seq of the posting of `root` (`check::reach_by`). That time is
+/// `lead` before the posting's challenge window closes. The posting time comes from `stored`, the record the checkpoint
+/// store keeps at the posting's seq. The window's length comes from `window`, in seconds. At `now`, the poll's agreed
+/// block has the chain time `time`, in seconds.
+///
+/// Returns `None` while either `stored` or `window` is unread. Also returns `None` for a record with no signer or with
+/// another root. The vault then no longer holds the posting, as after a strike or a posting again at the seq, so no
+/// challenge window runs for it.
+pub(super) fn reach_by(
+    stored: Option<&crate::checkpoints::store::StoredCheckpoint>,
+    root: B256,
+    window: Option<u64>,
+    lead: Duration,
+    (now, time): (Instant, u64),
+) -> Option<Instant> {
+    let stored = stored.filter(|stored| !stored.signer.is_zero() && stored.root.0 == root.0)?;
+    crate::watch::check::reach_by(stored.postedAt, window?, lead, (now, time))
 }
 
 /// Whether `block` is final at the poll that read `observed`.
