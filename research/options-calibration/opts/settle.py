@@ -19,7 +19,7 @@ def settlement_times(ts_s, hour=8):
 
 
 def average_and_print(close, ts_s, idx, window=30):
-    """Returns the single print, the average and the index of each settlement minute in `idx`.
+    """Returns the single print, the average and the position of each settlement minute in `idx` that it keeps.
 
     For a settlement minute index `i`, the single print is the close of the minute before `i`. The average is the mean
     of the closes of the `window` minutes that end there. The function skips a settlement when the window has a gap or

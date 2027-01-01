@@ -58,11 +58,10 @@ def ratio_at(ratios, hours_left):
 
 
 def all_ratios(short):
-    """Returns the largest multiple of the volatility index at which a bet of each kind is quoted, as a list for the
-    kinds hourly, daily and weekly.
+    """Returns the multiple of the volatility index that the study uses as the largest for each kind of bet.
 
-    An hourly bet takes the factor of the busiest hour. A daily or weekly bet takes the day's root mean square, which
-    is 1.
+    The result is a list for the kinds hourly, daily and weekly. An hourly bet takes the factor of the busiest hour.
+    A daily or weekly bet takes the day's root mean square, which is 1.
     """
     r = short["ratios"]
     return [r["hourly"] * max(short["hour_profile"]), r["daily"], r["weekly"]]
@@ -83,7 +82,7 @@ def levels_at(cur, short, kind, hours_left):
 
 
 def bound_levels(cur, short):
-    """Returns the lowest and highest quoted levels that a bound must hold, at every hour of the index's history.
+    """Returns the lowest and highest quoted levels that the limits must hold, at every hour of the index's history.
 
     Each is the index times a multiple at which a bet can be quoted. An hourly bet takes the lowest and highest
     factors of the hours of the day. A daily or weekly bet takes the factor of its last hour, from 07:00 to 08:00,

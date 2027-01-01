@@ -37,7 +37,8 @@ EXPIRY_W = np.array([0.45, 0.25, 0.30])
 STRIKE_W = np.array([0.15, 0.20, 0.30, 0.35, 0.35, 0.30, 0.20, 0.15])
 LIST_DAYS = (14.0, 14.0, 45.0)
 CLASS_OF = (0, 0, 1)  # weekly, weekly, monthly
-# Beyond this many standard deviations the smile is flat, because no trade has fitted a quadratic wing there.
+# The smile is held flat beyond this many standard deviations. The fit uses only trades within `FIT_RANGE` of 2.5
+# standard deviations, so no trade has fitted the quadratic wing beyond it.
 M_CLAMP = 3.0
 _erf = np.vectorize(math.erf, otypes=[float])
 
@@ -70,7 +71,7 @@ class Mix:
     buy_share: float = 0.8  # The share of trades in which the client buys.
     trades: float = 60.0  # The mean number of trades in a book.
     size_sigma: float = 1.0  # The sigma of the log-normal distribution of a trade's size.
-    call_tilt: tuple = (5.0, 5.0)  # The Beta distribution of the calls' weight against the puts' weight.
+    call_tilt: tuple = (5.0, 5.0)  # The two shape parameters of the Beta distribution that draws the calls' weight.
     t_weekly_days: tuple = (0.1, 7.0)  # The range of days left of the first weekly.
     t_monthly_days: tuple = (7.0, 45.0)  # The range of days left of the monthly.
 

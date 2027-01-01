@@ -5,8 +5,8 @@ The reference is mpmath at 60 digits, with `mpmath.exp`, `mpmath.log` and `mpmat
 correct to far more digits than the nine decimals of the engine's `Fixed` values.
 
 Black-Scholes is written on a unit forward with no discounting, which is Black-76 at a rate of zero. This is the
-form that the house quotes in. With `s = sigma * sqrt(T)` and `d1 = (-ln K + s^2 / 2) / s`, the call is
-`N(d1) - K N(d2)` and the put is `K N(-d2) - N(-d1)`.
+form that the house quotes in. Let `s = sigma * sqrt(T)` and `d1 = (-ln K + s^2 / 2) / s`. Then the call is
+`N(d1) - K N(d2)`, and the put is `K N(-d2) - N(-d1)`.
 
 This module does not choose the inputs or write the vectors. `opts.vectors` does that.
 """

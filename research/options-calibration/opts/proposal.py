@@ -2,7 +2,8 @@
 
 It rounds the figures outward into the values proposed, and it formats them as the genesis file's section.
 
-This module does not run the studies. `opts.stage_bounds` and `opts.stage_house` produce the figures that it reads.
+This module does not run the studies or read their results. `run.py` reads the results of `opts.stage_bounds` and
+`opts.stage_house` and passes them to `pick`.
 """
 
 import json
@@ -29,9 +30,11 @@ def tenth_bps(share: float) -> int:
 
 def pick(bounds: dict, house: dict) -> dict:
     """Returns the values to propose for each currency, by rounding the figures of the studies outward.
+
     The caps are the exception, because `tenth_bps` rounds them down, which makes them tighter.
 
-    The argument `bounds` is the result of `opts.stage_bounds` and `house` is the result of `opts.stage_house`. The
+    The argument `bounds` is the content of `bounds.json`, which `opts.stage_bounds` writes, with `staleness_drift`
+    added by `run.py`. The argument `house` is the content of `house.json`, which `opts.stage_house` writes. The
     level floor is rounded down, and the level ceiling, the steps and the spread are rounded up. The ceiling is 1.1
     times the highest level that the study saw. The staleness is the longest candidate, in minutes, whose drift in
     `staleness_drift` is at most the spread, or one minute when none is.

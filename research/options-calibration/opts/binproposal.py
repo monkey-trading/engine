@@ -12,7 +12,8 @@ import math
 from opts.common import CURRENCIES
 
 KINDS = ("hourly", "daily", "weekly")
-# The expiries that the proposal lists. Hourly expiries are analysed and not listed.
+# The expiries that the proposal lists. Hourly expiries are analysed and not listed, because at a 5-minute window their
+# per-strike ceilings, about $11 for BTC and $110 for ETH, are too small to list.
 LAUNCH_KINDS = ("daily", "weekly")
 # The weekly grid sits half a daily rung from the daily grid, so that no strike is on both grids.
 WEEKLY_OFFSET_OF_DAILY_RUNG = 0.5
@@ -64,9 +65,9 @@ def bad_quote_shift_bps(window_min):
 def pick_window(kind, spacing_bps):
     """Returns the settlement window of a bet of `kind`, in minutes.
 
-    Daily and weekly bets settle over the option series' window. An hourly bet takes the shortest window that is at
-    most `MAX_WINDOW_SHARE` of its life and under which a bad quote moves the average by at most `REACH` of a
-    rung's spacing. The argument `spacing_bps` is that spacing in basis points of the index. When no window
+    Daily and weekly bets settle over the option series' window. An hourly bet takes the shortest window that meets
+    two conditions. The window is at most `MAX_WINDOW_SHARE` of the bet's life. Under it, a bad quote moves the average
+    by at most `REACH` of a rung's spacing. The argument `spacing_bps` is that spacing in basis points of the index. When no window
     qualifies, the function returns the longest window that the share allows.
     """
     if kind != "hourly":
@@ -90,10 +91,10 @@ def pick_cutoff(window_min, lag_spreads):
 def base_spread(tails):
     """Returns the base spread of one horizon's table.
 
-    The spread is twice the largest gap, at distances inside the first floor's distance, between two prices. One is
+    The spread is twice the largest gap, at distances `k` below `FLOOR_FROM_K`, between two prices. One is
     the normal price of a strike. The other is the share of history that finished beyond it, taken as the mean of
     the two sides, so that the sample's drift is not priced. The result is rounded up to `BASE_SPREAD_STEP` and is
-    at least `BASE_SPREAD_FLOOR`. Beyond that distance, the tail floors take the price to history's share.
+    at least `BASE_SPREAD_FLOOR`. From `FLOOR_FROM_K` on, the tail floors take the price to history's share.
 
     The argument `tails` is the horizon's rows of `jump_tails`, with the fields `k`, `up`, `down` and
     `normal_one_side`, which is the normal's one-sided share. A bet of a longer kind passes through the life of

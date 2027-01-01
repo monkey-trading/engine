@@ -4,7 +4,7 @@ Run it from a virtualenv with `requirements.txt`, in this directory. Each stage 
 A stage skips the files that are already on disk, except `depth`, which adds snapshots on each run.
 
     python -I fetch.py dvol
-        Pulls the volatility index, hourly since April 2021 and per minute for the last months.
+        Pulls the volatility index, hourly since April 2021 and per minute since 21 May 2026.
     python -I fetch.py trades --currency BTC|ETH [--from YYYY-MM-DD] [--windows-only]
         Pulls option trades with their implied volatilities. Each day has two hours of trades, and every seventh day
         is whole, counted from the first day pulled. The optional `--from` starts at a later day. The flag

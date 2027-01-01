@@ -38,8 +38,8 @@ def weighted_median(x, w):
 def atm_estimate(strike, fwd, iv, t_years, weight, min_near=5, iterations=3):
     """Returns the ATM level as the weighted median IV of the trades within one standard deviation of the forward.
 
-    The scale of the moneyness is the level itself. The function iterates to it, starting from the median of the
-    nearest fifth of the trades, and never fewer than three. It returns `(level in vol points, number of trades used)`.
+    The scale of the moneyness is the level itself. The function iterates to it. The start is the median of the
+    nearest fifth of the trades, or of the nearest three when a fifth is fewer than three. It returns `(level in vol points, number of trades used)`.
     It returns `None` in three cases. One is fewer than `min_near` trades with a positive IV. Another is fewer than
     `min_near` trades near the money. The last is only one strike among the trades near the money.
 
@@ -100,8 +100,6 @@ def vol_multiplier(z, q):
 
 def _erfinv(y):
     """Returns the inverse error function of `y`, computed with 60 Newton steps on `math.erf`, starting from zero.
-
-    The steps reach the precision of `math.erf` for each `y` up to at least 0.99999.
     """
     x = 0.0
     for _ in range(60):

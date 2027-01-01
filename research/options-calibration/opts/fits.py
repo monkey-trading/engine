@@ -4,7 +4,7 @@ The daily fits use the trades from 12:00 to 14:00 UTC of each day, for the weekl
 hourly fits use the weekly class on the days that were pulled whole. The quote age is the gap between two
 consecutive near-the-money trades of the weekly class. It shows how long the tape goes without a new quote.
 
-This module does not read the raw files. `opts.io` reads them. The `smiles` stage of `run.py` calls `daily`,
+This module reads the raw files only through `opts.io`. The `smiles` stage of `run.py` calls `daily`,
 `hourly` and `write`. `opts.stage_bounds` and `opts.stage_house` read the files that `write` makes.
 """
 
@@ -72,10 +72,10 @@ def daily(cur: str):
 
 
 def hourly(cur: str):
-    """Returns `(fits, ages)` for the days that were pulled whole, which are the days whose trades span at least 20
-    hours.
+    """Returns `(fits, ages)` for the days that were pulled whole.
 
-    The first list has one fit for each hour and weekly expiry. The second list has the age of each near-the-money
+    A day was pulled whole when its trades span at least 20 hours. The first list has one fit for each hour and weekly
+    expiry. The second list has the age of each near-the-money
     quote of the weekly class, as the gap in seconds from one trade to the next, with the date and the hour of the day
     of the earlier trade. A trade is near the money when its moneyness is at most 1 in absolute value, at the median
     volatility of its expiry's trades that day. A day with five or fewer such trades has no ages.
