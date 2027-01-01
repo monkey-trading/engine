@@ -20,7 +20,8 @@
 //! - RWA markets keep venue hours; nothing fills while a market is closed.
 //! - Rules are versioned, and a log activates each version at a recorded seq. From `V3`, orders,
 //!   cancels, and withdrawals are authorised as the log's client auth records: by the account's
-//!   EIP-712 signature, next nonce, and expiry, or, in dev logs only, unsigned. From `V41`, one
+//!   EIP-712 signature, next nonce, and expiry, or, in dev logs only, unsigned, except under `V24` and from `V26`, which refuse an unsigned request whatever
+//!   the log records. From `V41`, one
 //!   account-signed registration also authorises a short-lived session key to place and cancel
 //!   orders on the key's own nonce sequence; withdrawals keep requiring the account key. From
 //!   `V5`, every

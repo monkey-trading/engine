@@ -28,8 +28,8 @@ pub const MAX_EXIT_GAPS: usize = 64;
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ExitTerms {
-    /// One past the highest vault deposit id the root holds, credited, pending, or held: the exit
-    /// refunds every deposit from it on to its payer.
+    /// One past the highest vault deposit id a live receipt in the root holds, credited, pending, or held, and
+    /// at least `deposit_base`: the exit refunds every deposit from it on to its payer.
     pub deposit_cursor: u64,
     /// The finalised custody frontier's deposit count: every id below it has settled, so the exit
     /// attributes and reserves only the span from it to the cursor.

@@ -4,9 +4,10 @@
 //! An instance that the stand-in creates runs its startup script with `bash`, as Container-Optimized OS would, with
 //! the script's metadata, storage and Docker pointing at the stand-in and the command the test names. A test can make
 //! the stand-in reject a machine type, as Compute Engine rejects one when a zone has no capacity left. It can also make
-//! insertions, deletions and reads of an instance fail, keep an idle instance's prover from starting, stop an
-//! instance, and issue tokens of a short lifetime. Like Compute Engine with the G2 and C3 machine types, it rejects a
-//! boot disk of no type.
+//! insertions, deletions, reads of an instance and reads of an object fail, slow insertions and the reads of a proof's
+//! parts, keep an idle instance's prover from starting, stop an instance, list every instance whatever a list's filter
+//! says, and issue tokens of a short lifetime. Like Compute Engine with the G2 and C3 machine types, it rejects a boot
+//! disk of no type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -55,12 +56,20 @@ struct Stand {
     silent: BTreeSet<String>,
     /// How many reads of an instance are left to fail with 503.
     failing_reads: usize,
+    /// How many reads of an object are left to fail with 503.
+    failing_object_reads: usize,
+    /// Whether a list returns every instance, whatever its filter says.
+    ignores_filter: bool,
     /// The machine types whose insertions fail with 503, each with how many are left to fail.
     failing_inserts: BTreeMap<String, usize>,
     /// How many deletions are left to fail with 503.
     failing_deletes: usize,
     /// The lifetime, in seconds, of each token the endpoint issues.
     token_secs: u64,
+    /// The machine types whose insertions answer only after a wait, each with the wait.
+    slow_inserts: BTreeMap<String, std::time::Duration>,
+    /// How long a read of an object under a proof's `parts/` waits before it answers.
+    slow_part_reads: std::time::Duration,
     /// Every insertion asked for, as its zone and machine type.
     insertions: Vec<(String, String)>,
     /// How many instances the stand-in has created, which numbers each one's directory, so an instance of a name used
@@ -80,37 +89,47 @@ struct Instance {
     stopped: bool,
 }
 
+/// Returns a new service account key's RSA public key and the key's JSON, as Google issues it, with `token_uri` as its
+/// token endpoint.
+pub(crate) fn service_key(token_uri: &str) -> (Vec<u8>, Vec<u8>) {
+    use aws_lc_rs::encoding::AsDer;
+    use aws_lc_rs::signature::KeyPair as _;
+    let key = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("an RSA key");
+    let der: aws_lc_rs::encoding::Pkcs8V1Der<'_> = key.as_der().expect("the key's PKCS #8 DER");
+    let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
+    let lines: Vec<&str> = body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).expect("base64")).collect();
+    let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"));
+    let key_json = json!({
+        "type": "service_account",
+        "client_email": "prover@p.iam.gserviceaccount.com",
+        "private_key": pem,
+        "token_uri": token_uri,
+    });
+    (key.public_key().as_ref().to_vec(), serde_json::to_vec(&key_json).expect("the key's JSON"))
+}
+
 impl StandIn {
     /// Starts a stand-in whose instances run `runner`, with a service account key of its own, `key_json`.
     pub(crate) async fn start(runner: Runner) -> Self {
-        use aws_lc_rs::encoding::AsDer;
-        use aws_lc_rs::signature::KeyPair as _;
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a loopback port");
         let url = format!("http://{}", listener.local_addr().expect("the port's address"));
-        let key = aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).expect("an RSA key");
-        let der: aws_lc_rs::encoding::Pkcs8V1Der<'_> = key.as_der().expect("the key's PKCS #8 DER");
-        let body = base64::engine::general_purpose::STANDARD.encode(der.as_ref());
-        let lines: Vec<&str> =
-            body.as_bytes().chunks(64).map(|line| std::str::from_utf8(line).expect("base64")).collect();
-        let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", lines.join("\n"));
-        let key_json = json!({
-            "type": "service_account",
-            "client_email": "prover@p.iam.gserviceaccount.com",
-            "private_key": pem,
-            "token_uri": format!("{url}/token"),
-        });
-        let key_json = Arc::new(serde_json::to_vec(&key_json).expect("the key's JSON"));
+        let (public_key, key_json) = service_key(&format!("{url}/token"));
+        let key_json = Arc::new(key_json);
         let stand = Stand {
-            public_key: key.public_key().as_ref().to_vec(),
+            public_key,
             runner,
             objects: BTreeMap::new(),
             instances: BTreeMap::new(),
             rejections: BTreeMap::new(),
             silent: BTreeSet::new(),
             failing_reads: 0,
+            failing_object_reads: 0,
+            ignores_filter: false,
             failing_inserts: BTreeMap::new(),
             failing_deletes: 0,
             token_secs: 3_600,
+            slow_inserts: BTreeMap::new(),
+            slow_part_reads: std::time::Duration::ZERO,
             insertions: Vec::new(),
             created: 0,
             tokens: 0,
@@ -136,6 +155,16 @@ impl StandIn {
         self.lock().failing_reads = times;
     }
 
+    /// Fails the next `times` reads of an object with 503.
+    pub(crate) fn fail_object_reads(&self, times: usize) {
+        self.lock().failing_object_reads = times;
+    }
+
+    /// Makes every list return every instance, whatever its filter says.
+    pub(crate) fn ignore_filter(&self) {
+        self.lock().ignores_filter = true;
+    }
+
     /// Fails the next `times` insertions of `machine_type` with 503, creating nothing.
     pub(crate) fn fail_inserts(&self, machine_type: &str, times: usize) {
         self.lock().failing_inserts.insert(machine_type.to_owned(), times);
@@ -144,6 +173,17 @@ impl StandIn {
     /// Fails the next `times` deletions of an instance that exists with 503, deleting nothing.
     pub(crate) fn fail_deletes(&self, times: usize) {
         self.lock().failing_deletes = times;
+    }
+
+    /// Makes every insertion of `machine_type` wait `wait` before it answers. An insertion whose caller gives up first
+    /// creates nothing, as the wait ends with the caller's connection.
+    pub(crate) fn delay_inserts(&self, machine_type: &str, wait: std::time::Duration) {
+        self.lock().slow_inserts.insert(machine_type.to_owned(), wait);
+    }
+
+    /// Makes every read of an object under a proof's `parts/` wait `wait` before it answers.
+    pub(crate) fn delay_part_reads(&self, wait: std::time::Duration) {
+        self.lock().slow_part_reads = wait;
     }
 
     /// Issues each token from now on for `secs` seconds.
@@ -203,7 +243,16 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
         (Method::POST, ["token"]) => token(&stand_in, &body),
-        (Method::POST, ["compute", "v1", "projects", _, "zones", zone, "instances"]) => insert(&stand_in, zone, &body),
+        (Method::POST, ["compute", "v1", "projects", _, "zones", zone, "instances"]) => {
+            let machine_type = serde_json::from_slice::<Value>(&body)
+                .ok()
+                .and_then(|body| Some(body["machineType"].as_str()?.rsplit('/').next()?.to_owned()));
+            let wait = machine_type.and_then(|machine_type| stand_in.lock().slow_inserts.get(&machine_type).copied());
+            if let Some(wait) = wait {
+                tokio::time::sleep(wait).await;
+            }
+            insert(&stand_in, zone, &body)
+        }
         (Method::GET, ["compute", "v1", "projects", _, "aggregated", "instances"]) => list(&stand_in, &query),
         (Method::GET, ["compute", "v1", "projects", _, "zones", zone, "instances", name]) => {
             let mut stand = stand_in.lock();
@@ -241,10 +290,24 @@ async fn answer(State(stand_in): State<StandIn>, method: Method, uri: Uri, body:
             stand_in.lock().objects.insert((bucket.to_string(), name.clone()), body.to_vec());
             json_answer(json!({ "name": name }))
         }
-        (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => match stand_in.object(bucket, &decode(name)) {
-            Some(bytes) => Response::new(Body::from(bytes)),
-            None => StatusCode::NOT_FOUND.into_response(),
-        },
+        (Method::GET, ["storage", "v1", "b", bucket, "o", name]) => {
+            let wait = {
+                let mut stand = stand_in.lock();
+                if stand.failing_object_reads > 0 {
+                    stand.failing_object_reads -= 1;
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
+                stand.slow_part_reads
+            };
+            let name = decode(name);
+            if name.contains("/parts/") && !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            match stand_in.object(bucket, &name) {
+                Some(bytes) => Response::new(Body::from(bytes)),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
         (Method::GET, ["metadata", zone, name, "computeMetadata", "v1", "instance", rest @ ..]) => {
             metadata(&stand_in, zone, name, rest)
         }
@@ -336,14 +399,15 @@ fn insert(stand_in: &StandIn, zone: &str, body: &[u8]) -> Response {
 }
 
 /// Lists the instances in every zone whose `engine-prover` label matches the query's filter, grouped by zone, as
-/// Compute Engine's aggregated list does.
+/// Compute Engine's aggregated list does. The filter is `labels.engine-prover = "<prefix>"`. A stand-in that ignores
+/// filters lists every instance.
 fn list(stand_in: &StandIn, query: &str) -> Response {
-    let wanted = query.split('&').find_map(|pair| pair.strip_prefix("filter=")).map(decode).unwrap_or_default();
-    let wanted = wanted.strip_prefix("labels.engine-prover=").unwrap_or_default().to_owned();
+    let filter = query.split('&').find_map(|pair| pair.strip_prefix("filter=")).map(decode).unwrap_or_default();
+    let wanted = filter.strip_prefix("labels.engine-prover = \"").and_then(|rest| rest.strip_suffix('"'));
     let stand = stand_in.lock();
     let mut zones: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for ((zone, name), instance) in &stand.instances {
-        if instance.labels["engine-prover"].as_str() == Some(wanted.as_str()) {
+        if stand.ignores_filter || instance.labels["engine-prover"].as_str() == wanted {
             let zone_url = format!("https://compute.googleapis.com/compute/v1/projects/p/zones/{zone}");
             let listed = json!({ "name": name, "zone": zone_url, "labels": instance.labels });
             zones.entry(format!("zones/{zone}")).or_default().push(listed);
