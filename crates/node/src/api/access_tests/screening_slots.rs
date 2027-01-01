@@ -62,15 +62,26 @@ async fn one_wallets_burst_holds_only_its_share_of_the_screening_slots() {
     );
     assert_eq!(screened(&node) - before, 3, "each of them called the source and took a slot");
 
-    // Past the wallet's share, the burst reaches the log with a failed screening. The first of each sequence's
-    // requests the engine takes is rejected for it, and every other one for its nonce, the held ones included.
+    // Past the wallet's share, the burst reaches the log with a failed screening. The first request of each sequence
+    // that the engine takes is rejected for it, and every other one for its nonce, the held ones included. Under load,
+    // the API may admit a request of the burst only after the log shows its nonce used. From `V126` the API refuses
+    // such a request before the log (`admit_logged`). It never refuses a held one so, since it admitted those first.
     gate.add_permits(8);
     let answers = burst.await;
-    assert!(answers.iter().all(|(status, _)| *status == StatusCode::OK), "{answers:?}");
-    let reasons: Vec<&Value> = answers.iter().map(|(_, events)| &events[0]["reason"]).collect();
-    let capacity = reasons.iter().filter(|reason| reason["reason"] == "screening_capacity").count();
-    let stale = reasons.iter().filter(|reason| reason["kind"] == "invalid_nonce").count();
-    assert_eq!((capacity, stale), (2, 6), "{reasons:?}");
+    // The wallet's own orders come first in the burst, on nonce 2, and its session key's after them, on nonce 0.
+    let used =
+        |i: usize| (StatusCode::CONFLICT, json!({"error": "invalid nonce", "expected": if i < 4 { 3 } else { 1 }}));
+    let unlogged = answers.iter().enumerate().filter(|(i, answer)| **answer == used(*i)).count();
+    let logged: Vec<&Value> = answers
+        .iter()
+        .filter(|(status, _)| *status == StatusCode::OK)
+        .map(|(_, events)| &events[0]["reason"])
+        .collect();
+    assert_eq!(logged.len() + unlogged, answers.len(), "{answers:?}");
+    let capacity = logged.iter().filter(|reason| reason["reason"] == "screening_capacity").count();
+    let stale = logged.iter().filter(|reason| reason["kind"] == "invalid_nonce").count();
+    assert_eq!((capacity, stale + unlogged), (2, 6), "{answers:?}");
+    assert!(stale >= 2, "the held requests reach the log: {answers:?}");
 }
 
 /// Three wallets' new orders from two clients hold every slot outside the reserve: the first client
