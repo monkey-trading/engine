@@ -39,7 +39,8 @@ def holidays(year: int) -> set[date]:
     A fixed holiday that falls on a Saturday is observed on the Friday before it, and one that falls on a Sunday is
     observed on the Monday after it. The fixed holidays are 1 January, 19 June, 4 July and 25 December. The other
     holidays are the third Monday of January and of February, Good Friday, the last Monday of May, the first Monday
-    of September and the fourth Thursday of November.
+    of September and the fourth Thursday of November. The set can include 31 December of the year before `year`,
+    when 1 January falls on a Saturday.
     """
     fixed = [date(year, 1, 1), date(year, 6, 19), date(year, 7, 4), date(year, 12, 25)]
     out = {d + timedelta(days={5: -1, 6: 1}.get(d.weekday(), 0)) for d in fixed}

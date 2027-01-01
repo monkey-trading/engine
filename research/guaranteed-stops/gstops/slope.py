@@ -6,15 +6,16 @@ milli:
 
     premium_tenth(d) = base_tenth + ceil(slope_milli x (d - dmin) / 1000)
 
-Here `d` and `dmin` are in bps. For a candidate maximum distance `D`, the slope is the smallest one, and at least 1 milli, at which
-every priced grid distance in the range from `dmin`, excluded, to `D`, included, meets one condition. The
-premium times `(1 + TOLERANCE)` must be at least the loaded cost per trigger.
+Here `d` and `dmin` are in bps. Take a candidate maximum distance `D`. The slope is the smallest one, and at least
+1 milli, at which every priced grid distance above `dmin` and up to `D` meets one condition. The premium times
+`(1 + TOLERANCE)` must be at least the loaded cost per trigger.
 
 The maximum distance is the widest `D` that meets three conditions. The sloped premium at `D` is within a third
 of `D`. It is also within the engine's ceiling of 1,000 bps. Finally, `D` is no wider than the last distance that
 the data prices without a gap after the minimum distance.
 
-This module does not compute the loaded costs or write results. `stages.slope_rows` does.
+This module does not compute the loaded costs. `stages.loaded_curves` does, and `stages.slope_rows` reads them from
+`premium_curves.csv`. `stages.stage_slope` writes the results.
 """
 
 import math
@@ -41,7 +42,8 @@ def milli_up(slope_bps: float) -> int:
 def premium_tenth(base_bps: float, slope_milli: int, d: float, d_min: float) -> int:
     """Returns the premium at distance `d` in tenths of a bp, in the engine form that the proposal uses.
 
-    The base premium `base_bps` is in bps, and `d` and `d_min` are in bps.
+    The base premium `base_bps` is in bps, and the function rounds it to the nearest tenth. The distances `d` and
+    `d_min` are in bps.
     """
     return round(base_bps * 10) + math.ceil(slope_milli * (d - d_min) / 1000 - 1e-9)
 
@@ -68,7 +70,7 @@ def fit(grid, loaded, at: int, base_bps: float, share: float = SHARE_OF_DISTANCE
     premium is within `share` of `D` and within `ceiling`. The search stops at the first distance that the data
     does not price. When no wider distance qualifies, the result has the minimum distance as its top and a
     slope of 1. The keys of the result are `slope_milli`, `top`, which is an index into `grid`, and
-    `premium_tenth`.
+    `premium_tenth`, which is in tenths of a bp.
     """
     d_min = grid[at]
     best = {"slope_milli": 1, "top": at, "premium_tenth": premium_tenth(base_bps, 1, d_min, d_min)}

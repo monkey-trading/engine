@@ -91,7 +91,7 @@ def repriced(symbol: str, track: Track, deltas: dict[int, float], index_rows: li
 
 
 def gap_sensitivity(symbol: str, hourly: Track, events: list[dict]) -> list[dict]:
-    """Returns the market's row from the committed results, then its row without each of `events`, then without all of them."""
+    """Returns the market's row priced again from the committed results, then its row without each of `events`, then without all of them."""
     index_rows, tail = io.read_rows("stops.csv"), io.read_rows("tail_ratio.csv")
     sigma = {r["symbol"]: r["sigma_gap_bps"] / 1e4 for r in io.read_rows("gap_sigma.csv")}
     gaps = closure_gaps(hourly)

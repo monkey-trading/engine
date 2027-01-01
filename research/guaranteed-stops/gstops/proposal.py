@@ -37,7 +37,10 @@ HEADER = """# PROPOSAL for the owner (#636). Nothing here is decided, and nothin
 
 
 def round_up(x: float, step: float) -> float:
-    """Returns `x` rounded up to a multiple of `step`, A quotient within 1e-9 above a whole number of steps is not rounded up."""
+    """Returns `x` rounded up to a multiple of `step`.
+
+    A quotient that exceeds a whole number of steps by at most 1e-9 is not rounded up.
+    """
     return math.ceil(x / step - 1e-9) * step
 
 
@@ -52,10 +55,13 @@ def three_figures(x: float) -> int:
 def proposal_toml() -> str:
     """Returns the text of the proposal, read from the result files of the earlier stages.
 
-    A market's premium is rounded up to a tenth of a basis point. Its caps are the cap ratios times the
-    market's own house cap, and the total cap is the total ratio times the genesis's total house cap. Each cap
+    A market's premium is rounded up to a tenth of a basis point. Its minimum and maximum distances are rounded to
+    the nearest basis point. Its caps are the cap ratios times the
+    market's own house cap, and the total cap is the total ratio times the genesis's total house cap. Each cap in
+    bps is truncated to a whole number. Each cap
     floor is rounded down to three significant figures. The multiples of the minimum distance at stress levels
-    1 and 2 are 1 when the stress stage has no value for the market's asset class.
+    1 and 2 are 1 when the stress stage has no value for the market's asset class. A multiple is written in bps, so
+    10000 means 1 times the minimum distance, and the multiple at stress level 0 is always 10000.
     """
     g = genesis()
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}

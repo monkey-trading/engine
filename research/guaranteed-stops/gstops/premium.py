@@ -24,14 +24,12 @@ The data does not say which traders follow which pattern. The premium is therefo
 cost of a book in which a stated share of the stops is gap-timed (`mixture`). The table of several such shares
 shows what each share would charge. The earnings releases of the shares are reported beside it.
 
-The module loads the premium for tail error. The loaded shortfall part is the 90th percentile of
-`E[shortfall | trigger]` over 400 resamples of the weeks. The bootstrap prices the sampling error of the sample's
-gaps.
-
-The shortfall part of each curve that the hourly window supplies is also multiplied by the tail ratio of the long
+The premium is loaded for tail error in two steps. First, `stops.py` gives `boot90_bps`, which is the 90th
+percentile of `E[shortfall | trigger]` over 400 resamples of the weeks. The bootstrap prices the sampling error of
+the sample's gaps. `premium_curve` reads that value. Second, the shortfall part of each curve that the hourly window supplies is also multiplied by the tail ratio of the long
 daily history (`gaps.tail_ratio`, never below 1). `stages.loaded_curves` applies the ratio, because the window
 covers a market for only two years. The ratio prices the chance that the sample's years are quieter or noisier
-than the long history. The pooled gap-timed and earnings curves of the shares come from the daily history since
+than the long history. The pooled gap-timed and earnings curves of the shares come from the daily history from
 2016, so `stages.loaded_curves` does not multiply them.
 
 This module does not simulate stops or fit the slope. `sim.py` and `stops.py` simulate stops, and `slope.py`
@@ -88,8 +86,9 @@ def mixture(cost_a, p_a, cost_g, p_g, selection: float) -> np.ndarray:
 
     The gap-timed cost never falls as the distance grows. A priced gap-timed cost is raised to the last priced
     cost before it, when that is higher. A gap-timed cost that is unpriced takes the last priced cost and the
-    last priced chance. A distance beyond the data is therefore not cheaper for gap-timed stops. The result is
-    NaN where the random-entry cost is unpriced.
+    last priced chance. A gap-timed cost before the first priced one stays unpriced and has no weight. A distance
+    beyond the data is therefore not cheaper for gap-timed stops. The result is NaN where the random-entry cost is
+    unpriced.
     """
     cost_g, p_g = np.array(cost_g, dtype=float), np.array(p_g, dtype=float)
     last = None

@@ -27,7 +27,8 @@ The simulation has three kinds of entry. The argument `mode` of `entries_for` se
 - `gap`: the last open step before each closure of 3 hours or more, held until the reopening;
 - `earnings`: for the shares, the last session before each earnings release, held until the reopening.
 
-An entry that is less than `HOLD_DAYS` from the end of the track is dropped in every mode.
+An entry that is at most `HOLD_DAYS` from the end of the track is dropped in every mode, whatever the hold of
+the mode is.
 
 This module does not sum the results by week or price the premium. `stops.py` and `premium.py` do.
 """
@@ -38,7 +39,7 @@ import numpy as np
 
 from gstops.tracks import JUMP_RANGES, Track
 
-HOLD_DAYS = 5.0  # The longest time, in days, that a stop of the `all` mode is held.
+HOLD_DAYS = 5.0  # The longest time, in days, that a stop of the `all` mode is held. It is also the distance from the end of the track within which an entry is dropped.
 SIEGMUND = 0.5826  # Siegmund's correction for the overshoot of a discretely monitored random walk.
 QUOTE_GAP_S = 1.0  # The time, in seconds, between the quotes that read the index.
 RHO_1S = 0.5814  # The ratio of the crypto grids' measured 1-second move to the Brownian scaling, from spread-calibration lag_moves.json.

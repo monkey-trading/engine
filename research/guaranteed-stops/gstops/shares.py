@@ -10,8 +10,9 @@ millionths. They are the gap, and the high, low and close, each against the open
 
 The gap of an earnings release is the gap of the first session that opens after EDGAR accepted the issuer's Form
 8-K that carries Item 2.02. A session opens at 9:30 New York time. A release before 9:30 gaps into the session of
-the same day. A release at or after 9:30, including one during the session, gaps into the next session's open.
-`derive` drops a release whose session is 5 or more days after the release's UTC date.
+the same day, when that day is a session. A release at or after 9:30, including one during the session, gaps
+into the next session's open. `derive` drops a release that has no session after it, and a release whose session
+is 5 or more days after the release's UTC date.
 
 The module does not download data. `fetch.py` does.
 """
@@ -65,7 +66,8 @@ def bars(raw: dict) -> dict[date, tuple[int, int, int, int]]:
 
     A session with a missing price, or a price that is not positive, is dropped. The first session kept has a gap
     of 0. Each later gap is measured from the close of the previous session kept, with the day's dividend added
-    back to the open.
+    back to the open. On a split day, `adjust_split` also takes the split's ratio off the gap when the bar before the
+    split is raw.
     """
     out, prev_close = {}, None
     for i, day in enumerate(raw["days"]):

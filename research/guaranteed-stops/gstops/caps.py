@@ -12,11 +12,12 @@ Across markets, the weeks are the same calendar weeks. Gaps that cluster in one 
 
 The caps follow the stress levels. Stress level 1 starts when a market's exposure reaches the share `u1` of its
 cap. The launch genesis sets `u1` to 80%. The house therefore already accepts a loss from ordinary positions at `u1` of a market's cap. A gap `G` of
-that market costs `u1 x cap x G`. A book of guaranteed stops may use a stated share `w` of that accepted loss. Its notional cap is `w x u1 x cap x G / h`, and never
-more than the market's own cap.
+that market costs `u1 x cap x G`. A book of guaranteed stops may use a stated share `w` of that accepted loss.
+Its notional cap is `w x u1 x cap x G / h`, and never more than the market's own cap.
 
-The total cap is the same calculation over the worst joint week of the launch market mix. The design intends that the guaranteed
-stops alone never reach stress level 1.
+The total cap is the same calculation over the worst joint week of the launch market mix. The design intends that
+the guaranteed stops
+alone never reach stress level 1.
 """
 
 from datetime import date

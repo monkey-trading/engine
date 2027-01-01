@@ -42,10 +42,11 @@ def closure_gaps(track: Track) -> dict[str, np.ndarray]:
 
 
 def tail_row(x: np.ndarray) -> dict:
-    """Returns the count of `x`, then its mean absolute value and the quantiles of its downside and upside, in bps.
+    """Returns a row of statistics of `x`. The keys are `n`, the count, and `mean_abs_bps`, the mean absolute value.
+    The keys `down_q<k>` and `up_q<k>` hold the quantiles, and `down_max` and `up_max` hold the largest values.
+    Each value but `n` is in bps. The digits `k` are the quantile times 1000.
 
-    The downside is `-x`, which is the side on which long stops lose. The upside is `x`. Each row also holds the
-    largest value on each side. The function returns only `{"n": 0}` when `x` is empty.
+    The downside is `-x`, which is the side on which long stops lose. The upside is `x`. The function returns only `{"n": 0}` when `x` is empty.
     """
     if len(x) == 0:
         return {"n": 0}
