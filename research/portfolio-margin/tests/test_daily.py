@@ -1,3 +1,5 @@
+"""These tests check the committed daily history and the returns over the dates that a pair of markets has."""
+
 import numpy as np
 
 from pm import daily

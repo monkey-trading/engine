@@ -1,14 +1,23 @@
-"""The cap study's hourly bars for the launch markets, as the returns this study reads.
+"""This module reads the cap study's hourly bars for the launch markets and turns them into returns.
 
-`hourly_bars.npz` (`research/cap-calibration`): per UTC hour of 102 weeks and per market, the gap, high,
-low and close of the hour as log returns in millionths, `CLOSED` for a closed hour. Here:
+The file `hourly_bars.npz` in `research/cap-calibration` holds the bars. For every UTC hour of 102 weeks and
+every market, it has four log returns in millionths. The first is the hour's gap, which is its open against the
+previous bar's close. The other three are its high, its low and its close, each against its own open. A closed
+hour is `CLOSED`. The cap study's cleaning sets a gap across a one-hour step to zero.
 
-- `hour_ret[t, m]`: the hour's return, open to close, plus its gap when the previous hour was open
-  as well (the cleaned bars leave such gaps at zero but for the daily break's), NaN when closed. A
-  hour that follows a closure carries its in-bar move only; the closure's gap is read apart.
-- `closure_gaps(m)`: each closure of a market as (kind, last open hour, reopening hour, gap), the
-  gap being the log return from the last close to the reopening's open. The kinds are
-  `caps.gaps.KINDS`: a daily break (under 3 hours), a closure (3 to 40) and a weekend (over 40).
+`Hourly` keeps the bars of the launch markets, in the genesis order. It provides the following.
+
+- `hour_ret[t, m]` is the return of market `m` in hour `t`. It is the hour's close plus its gap when the
+  previous hour was open as well, and NaN when the hour is closed. The cleaning leaves that gap at zero, so the
+  gap adds nothing. An hour that follows a closure carries only its move inside the bar, so a daily break's gap
+  is not added. The closure's gap is read apart.
+- `closure_gaps(m)` lists each closure of a market as its kind, its last open hour, its reopening hour and its
+  gap. The gap is the log return from the last close to the reopening's open. The kinds are in
+  `caps.gaps.KINDS`. A daily break lasts under 3 hours and a closure lasts 3 hours to under 40 hours. A weekend
+  lasts 40 hours or more.
+- `joint_hours(symbols)` gives the hours in which every one of several markets has a return.
+
+This module does not compute statistics of the returns, which `comove` and `calibrate` do.
 """
 
 import sys
@@ -25,6 +34,8 @@ CLOSED = np.iinfo(np.int32).min
 
 
 class Hourly:
+    """The hourly bars and returns of the launch markets."""
+
     def __init__(self):
         from model.prices import load_bars
 
@@ -42,6 +53,7 @@ class Hourly:
         self.hours = self.bars.shape[0]
 
     def closure_gaps(self, symbol: str) -> list[tuple[str, int, int, float]]:
+        """Returns each closure of `symbol` as its kind, last open hour, reopening hour and gap."""
         from caps.gaps import KINDS, closures, log_levels
 
         m = self.index[symbol]
@@ -54,7 +66,7 @@ class Hourly:
         return out
 
     def joint_hours(self, symbols: list[str]) -> tuple[np.ndarray, np.ndarray]:
-        """(hour indices, returns) of the hours every one of `symbols` has a return."""
+        """Returns the hour indices and the returns of the hours in which every one of `symbols` has a return."""
         cols = [self.index[s] for s in symbols]
         r = self.hour_ret[:, cols]
         ok = np.isfinite(r).all(axis=1)

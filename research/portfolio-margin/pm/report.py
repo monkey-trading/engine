@@ -1,4 +1,13 @@
-"""The proposal in the production genesis's format, and the backtest tables built from the groups stage."""
+"""This module renders the study's proposal in the production genesis's format and builds the backtest tables.
+
+`toml` reads the result of the `groups` stage, `results/groups.json`. `backtest` also reads the rows of the
+stage's books, which are in `results/groups_rows.csv`.
+
+The text that `toml` returns, including its comment lines, is the content of `results/proposal.toml`. The
+node's production genesis test reads that file.
+
+This module does not run the simulations, which `groups` does.
+"""
 
 import numpy as np
 
@@ -6,6 +15,12 @@ from pm.common import CANDIDATES
 
 
 def toml(groups_json: dict) -> str:
+    """Returns the proposal as TOML text.
+
+    Each kept group becomes a table with its floor share in basis points. Each of its members has a loading in
+    thousandths and a residual shock in tenths of a basis point, and also a weekend shock if the group has one.
+    A dropped group becomes a comment that gives its reason.
+    """
     q, h = groups_json["quantile"], groups_json["horizon_s"]
     out = [
         "# Portfolio margin's launch values, proposed by research/portfolio-margin (#914) for the owner's",
@@ -37,8 +52,15 @@ def toml(groups_json: dict) -> str:
 
 
 def backtest(rows: list[dict], groups_json: dict, shares=(0.0, 0.1, 0.25, 0.5, 1.0)) -> tuple[list[dict], list[dict]]:
-    """(hedged against single, backtest by hedged share of flow) at each kept group's share, from the groups
-    stage's books. A lone leg runs the same under both rules, so the single position is the bands' run."""
+    """Returns two tables, each with rows for every kept group at its floor share.
+
+    The rows come from the books of the `groups` stage.
+
+    The first table compares each hedged pair with its single position, and gives the share of margin that
+    the rule releases. It uses the single position's figures under the bands. In the second table, each row
+    mixes the hedged pair and the single position in proportion to a hedged share of the flow. The shares are
+    those in `shares`. The mix uses the single position's figures under each rule for that rule.
+    """
     hvs, bt = [], []
     for name, g in groups_json["groups"].items():
         if not g["kept"]:

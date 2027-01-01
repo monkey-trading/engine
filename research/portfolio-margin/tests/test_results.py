@@ -1,4 +1,9 @@
-"""The committed results against the genesis and D3's rule for a group."""
+"""These tests check the committed results against the production genesis.
+
+A kept group must have members that share an asset class, a schedule and a USD quote. A kept group's loadings
+and shocks must be positive. Each floor share must be in range, and a lone position must be unchanged. The
+proposal must name exactly the kept groups.
+"""
 
 import json
 import tomllib

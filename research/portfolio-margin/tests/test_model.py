@@ -1,3 +1,5 @@
+"""These tests check the requirement under both rules on small books."""
+
 import numpy as np
 
 from pm import model
@@ -50,9 +52,9 @@ def test_a_lone_position_and_a_same_side_book_keep_their_per_position_requiremen
 def test_matched_exposure_is_the_gross_loading_weighted_exposure_less_the_absolute_net():
     g = group()
     g.beta = {"EUR-USD": 1.0, "GBP-USD": 2.0}
-    book = {"EUR-USD": np.array([3e6]), "GBP-USD": np.array([-1e6])}  # x = +3m and -2m
+    book = {"EUR-USD": np.array([3e6]), "GBP-USD": np.array([-1e6])}  # The exposures are +3m and -2m.
     assert model.matched_exposure(g, book)[0] == 4e6
-    # the larger side is matched in part: 2/3 of EUR-USD against all of GBP-USD
+    # The larger side is matched in part. Two thirds of EUR-USD offsets all of GBP-USD.
     f = model._group_arrays(g, book, False)
     assert abs(f["EUR-USD"][0] - 2 / 3) < 1e-12 and f["GBP-USD"][0] == 1.0
 
@@ -89,7 +91,7 @@ def test_over_a_weekend_gap_the_rule_never_exceeds_per_position_margin_and_a_lon
     s = specs()
     p = model.Params([group()], 0.0)
     for book in ({"EUR-USD": np.array([4e6]), "GBP-USD": np.array([-4e6])}, {"EUR-USD": np.array([4e6])}):
-        # EUR-USD and GBP-USD have no weekend rate, so none of this book has a requirement over the gap
+        # EUR-USD and GBP-USD have no weekend rate, so none of this book has a requirement over the gap.
         assert model.requirement(s, p, book, 0.0, weekend=True)[0] == 0.0
     s["GBP-USD"].weekend = 0.02
     book = {"EUR-USD": np.array([4e6]), "GBP-USD": np.array([-4e6])}

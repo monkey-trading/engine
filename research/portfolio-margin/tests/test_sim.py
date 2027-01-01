@@ -1,3 +1,5 @@
+"""These tests check the account simulator on a fake window with hand-built moves."""
+
 import numpy as np
 
 from pm import model, sim
@@ -5,7 +7,10 @@ from pm.checks import pair_book
 
 
 class FakeWindow:
-    """Two always-open members that move together, then one member jumps."""
+    """A window of two members that are open in every hour.
+
+    Their returns are zero, except that `jump` gives the returns of hour 50.
+    """
 
     def __init__(self, hours=400, jump=None):
         self.members = ["EUR-USD", "GBP-USD"]
@@ -47,4 +52,4 @@ def test_a_jump_past_the_balance_is_the_houses_and_equity_never_goes_below_zero(
     w = FakeWindow(jump=[-0.2, 0.0])
     r = run(w, "portfolio", 0.5)
     assert r["closed_out"].all() and (r["past_balance"] > 0).all()
-    assert np.allclose(r["house"], r["e0"])  # the client loses its whole balance, the house the rest
+    assert np.allclose(r["house"], r["e0"])  # The client loses its whole balance, and the house takes the rest.
