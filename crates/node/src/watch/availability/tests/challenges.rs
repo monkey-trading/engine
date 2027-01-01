@@ -118,6 +118,35 @@ async fn a_copy_that_falls_short_waits_out_the_grace_from_then() {
     assert_eq!(challenges_sent(&fake), [(2499, 2)]);
 }
 
+/// A copy found short late in a posting's window is challenged before the window closes, not the whole grace later. The
+/// grace ends `CHALLENGE_MARGIN` before the window closes, here 3,420 seconds after a posting at 0.
+#[tokio::test]
+async fn a_copy_found_short_late_in_the_window_is_challenged_before_it_closes() {
+    let own = OwnLog::write("watch-challenge-capped");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-capped");
+    let postings = postings(&fake, &[(2499, 0)]);
+    let lacking = copy(&own, Some(2350));
+    watch.step(&fake, (AT, 3_300), &postings, Some(&lacking)).await;
+    watch.step(&fake, (AT, 3_419), &postings, Some(&lacking)).await;
+    assert!(fake.sent.lock().unwrap().is_empty(), "before the grace's capped end");
+    watch.step(&fake, (AT, 3_420), &postings, Some(&lacking)).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+}
+
+/// A watcher that polls every two minutes keeps two polls in hand beyond `CHALLENGE_MARGIN`, so its grace ends 3,180
+/// seconds after a posting at 0. A copy found short 3,300 seconds on, as after a restart, is challenged at that poll.
+/// The next poll would act on a chain time two minutes old, and its challenge could land after the window closes.
+#[tokio::test]
+async fn a_watcher_with_long_polls_keeps_two_polls_in_hand_before_the_window_closes() {
+    let own = OwnLog::write("watch-challenge-paced");
+    let fake = Fake::holding(&own);
+    let mut watch = challenger_watch("watch-challenge-paced").paced(Duration::from_secs(120));
+    let postings = postings(&fake, &[(2499, 0)]);
+    watch.step(&fake, (AT, 3_300), &postings, Some(&copy(&own, Some(2350)))).await;
+    assert_eq!(challenges_sent(&fake), [(2499, 2)]);
+}
+
 /// One challenge at a time: with two postings due, the second waits for the first. Once the first is answered, nothing
 /// more is challenged until the copy moves.
 #[tokio::test]

@@ -22,3 +22,4 @@ mod short;
 mod stored;
 mod stream_frames;
 mod submitted;
+mod trickle;

@@ -9,8 +9,8 @@ use anyhow::Context;
 use tracing::{info, warn};
 
 use super::{
-    ANSWERED, LAND_WAIT, Own, PUBLISHED, Posting, Watch, allowanceCall, approveCall, balanceOfCall, bondOfCall,
-    closeCall, escrowCall, openChallengeCall, publishedCall, strikeCall, subject_of, usdcCall, view,
+    ANSWERED, CHALLENGE_MARGIN, LAND_WAIT, Own, PUBLISHED, Posting, Watch, allowanceCall, approveCall, balanceOfCall,
+    bondOfCall, closeCall, escrowCall, openChallengeCall, publishedCall, strikeCall, subject_of, usdcCall, view,
 };
 use crate::availability::chain::{Challenge, OPEN, challengeCall, challengeCountCall, challengeOfCall};
 use crate::checkpoints::store::{challengeWindowCall, checkpointAtCall, parentOfCall};
@@ -40,7 +40,9 @@ impl Watch {
             None => *self.window.insert(view(chain, at, store, challengeWindowCall {}).await?),
         };
         let head = copy.head;
-        // Only a posting whose commands the copy has stopped receiving counts: one it is still catching up on does not.
+        // Only a posting that the judge holds missing counts. The copy has stopped receiving its commands, or receives
+        // them too slowly to hold them in time for a challenge. A posting that the copy is catching up on in time does
+        // not count.
         let short = postings.iter().any(|p| p.missing && head.is_none_or(|head| head < p.seq));
         if !short {
             self.short_since = None;
@@ -70,7 +72,13 @@ impl Watch {
                 // Struck, or posted again: no longer the posting the scan saw.
                 continue;
             }
-            let due = record.postedAt.max(since) + self.grace.as_secs();
+            // The grace never runs past the last time a challenge can still land inside the window. A copy found
+            // short late, as after a restart, is therefore challenged in time. A poll reads the chain time at its
+            // start. The poll acts on that time about a poll interval later. The next poll acts a poll interval later
+            // again. Two poll intervals are therefore kept in hand, in addition to `CHALLENGE_MARGIN`.
+            let kept = CHALLENGE_MARGIN + self.poll * 2;
+            let last = record.postedAt + window.saturating_sub(crate::watch::check::whole_secs(kept));
+            let due = (record.postedAt.max(since) + self.grace.as_secs()).min(last);
             if time < due || time >= record.postedAt + window {
                 continue;
             }

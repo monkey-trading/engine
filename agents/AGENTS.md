@@ -1491,7 +1491,8 @@ an index: load only the rule whose hint matches the current action.
   `watch_published_untaken`, and a copy left behind its replica (`OutOfStep`) ending the
   following, and with `[availability.challenger]` challenges,
   one at a time, the first range its copy lacks of a
-  posting past its grace from the posting and from the poll that found the copy short, counted from the parent the
+  posting that the judgment finds missing (`watch/check.rs`), past its grace from the posting and from the poll that
+  found the copy short (`watch/availability/challenge.rs`), counted from the parent the
   store records, from a key of its own at the voted nonce, paging Warning `watch_range_challenged` once a voted read
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer

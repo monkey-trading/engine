@@ -242,6 +242,9 @@ pub(crate) struct Watcher<'a, C> {
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
     /// The finalized block of the poll each record in `stored` was read at, none for a poll with no finalized block.
     stored_final: BTreeMap<(u64, B256), u64>,
+    /// The vault's challenge window in seconds, read once from its checkpoint store. It is `None` until a read
+    /// succeeds, and until then no posting has a time by which the copy must hold its seq (`judge::reach_by`).
+    window: Option<u64>,
     /// The postings whose stored record a poll reads again, first asked first. A poll reads a posting that waits here
     /// only at its turn (`reads::rereads`). The postings that wait here are of four kinds:
     ///
@@ -329,9 +332,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers, key_id, refused, lag) = loop {
+        let ((observed, read_at), signers, key_id, refused, lag) = loop {
             let read = async {
-                let (observed, signers) = read_start(&chain, &mut scan, range).await?;
+                let ((observed, read_at), signers) = read_start(&chain, &mut scan, range).await?;
                 let key_id = following::operator_key_id(&chain, &cfg.follow, vault.0.into(), &observed).await?;
                 let refused = match &cfg.prove {
                     Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
@@ -341,7 +344,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     Some(contract) => Some(inputs::check(&chain, observed.at, vault.0.into(), contract).await?),
                     None => None,
                 };
-                anyhow::Ok((observed, signers, key_id, refused, lag))
+                anyhow::Ok(((observed, read_at), signers, key_id, refused, lag))
             };
             match read.await {
                 Ok(read) => break read,
@@ -398,7 +401,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         };
         let ranges = crate::availability::published::Ranges::default();
         let availability = match &cfg.availability {
-            Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
+            Some(section) => {
+                let watch = availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?;
+                Some(watch.paced(cfg.poll_interval))
+            }
             None => None,
         };
         let mut following = following;
@@ -459,6 +465,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_unread: None,
             stored: BTreeMap::new(),
             stored_final: BTreeMap::new(),
+            window: None,
             reread: VecDeque::new(),
             prover,
             inputs,
@@ -469,7 +476,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
         watcher.judge_inputs(&observed).await?;
-        watcher.judge(&observed)?;
+        watcher.judge_at(&observed, (read_at, Instant::now()))?;
         watcher.prove(&observed).await?;
         watcher.prove_inputs(&observed).await?;
         Ok(watcher)
@@ -569,15 +576,17 @@ fn note_readable(since: &mut Option<Instant>) {
 }
 
 /// The chain at the start: the vault's signer and every signer of its epochs, and every checkpoint the vault has
-/// posted since the progress kept, which `scan` holds.
+/// posted since the progress kept, which `scan` holds. The agreed block comes with the instant on the watcher's
+/// monotonic clock at which its read returned, before the walk over the vault's history.
 /// Error cases:
 /// - the providers have no quorum on a read
 async fn read_start(
     chain: &impl WatchChain,
     scan: &mut Scan,
     range: u64,
-) -> anyhow::Result<(Observed, BTreeSet<AccountId>)> {
+) -> anyhow::Result<((Observed, Instant), BTreeSet<AccountId>)> {
     let observed = chain.observe().await?;
+    let read_at = Instant::now();
     loop {
         scan.read(chain, observed.at, range).await?;
         if scan.pass_done() {
@@ -586,14 +595,16 @@ async fn read_start(
     }
     let mut signers = chain.signers(observed.at, observed.epoch).await?;
     signers.insert(observed.signer);
-    Ok((observed, signers))
+    Ok(((observed, read_at), signers))
 }
 
-/// Reads the latest agreed block and walks the vault's events up to it.
+/// Reads the latest agreed block and walks the vault's events up to it. Returns the block with the instant on the
+/// watcher's monotonic clock at which its read returned, before the walk.
 /// Error cases:
 /// - the providers have no quorum, or a window cannot be read
-async fn read_chain(chain: &impl WatchChain, scan: &mut Scan, range: u64) -> anyhow::Result<Observed> {
+async fn read_chain(chain: &impl WatchChain, scan: &mut Scan, range: u64) -> anyhow::Result<(Observed, Instant)> {
     let observed = chain.observe().await?;
+    let read_at = Instant::now();
     scan.read(chain, observed.at, range).await?;
-    Ok(observed)
+    Ok((observed, read_at))
 }

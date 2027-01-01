@@ -14,7 +14,8 @@ data_dir = "data/watch"
 # How often the chain is read: a posting is judged within this and a block of it. Default "5s".
 poll_interval = "1s"
 # How long a posting's commands may be missing from a copy that holds every command the operator has before
-# `watch_log_missing` pages. Default "2m".
+# `watch_log_missing` pages. It is also how long the watcher measures the copy's pace toward a posted checkpoint. The
+# watcher then judges whether, at that pace, the copy reaches the checkpoint in time for a challenge. Default "2m".
 log_grace = "30s"
 # The deployment's LogHeads contract.
 log_heads = "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9"
@@ -121,7 +122,8 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [availability]
 # contract = "0x..."
 # How long the copy may lack a posted checkpoint's commands, from the posting and from the poll that first found the
-# copy short, before the watcher challenges.
+# copy short, before the watcher challenges. The wait ends no later than 3 minutes and two poll intervals before the
+# challenge window closes.
 # grace = "5m"
 # [availability.challenger]
 # A file holding the challenger's private key in hex. Fund the challenger's account with ether for gas and USDC for the
