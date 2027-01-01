@@ -8,8 +8,8 @@ after it, against the close of the last open step before it. On a calendar-day t
 sessions is also a closure, which is the night between them.
 
 The public series of a futures-priced market has a roll artefact. The prices of two contracts differ by their
-calendar spread (`rolls.py`). The engine's index adds each roll's gap to the older contract, so a closure across a
-roll has no gap to find.
+calendar spread (`rolls.py`). The engine's index is the median of the front contract's quotes plus the sum of every roll's gap, so a
+closure across a roll has no gap to find.
 
 `flag_rolls` marks those closures. `replace_flagged` gives each marked closure the gap of the nearest earlier
 closure of its kind that no roll touches. The replacement keeps the count and the kinds of the closures, and the
@@ -28,14 +28,14 @@ from gstops.common import BARS, FUTURES, SHARES, UNIT, launch_markets, week0
 
 CLOSED = np.iinfo(np.int32).min
 BREAK_HOURS = 3       # A closure shorter than this many hours is the futures' daily break, not a session gap.
-WEEKEND_HOURS = 40    # A closure of at least this many hours is not an overnight closure. It is the threshold of the launch-caps study's `KINDS`.
+WEEKEND_HOURS = 40    # A closure of at least this many hours is a holiday or a weekend, not an overnight closure. The value is the lower limit of the `weekend` kind in the launch-caps study's `KINDS`.
 LONG_WEEKEND_HOURS = 80  # A closure with a Saturday in it and at least this many hours is a long weekend.
 JUMP_RANGES = 6.0     # An open step is a jump step when its range is at least this many times the market's median range.
 
 
 @dataclass
 class Track:
-    """One market's path, with a value for each step. The array fields all have one entry for each step."""
+    """One market's path, with a value for each step. The per-step fields have one entry for each step."""
 
     symbol: str
     asset_class: str
@@ -53,7 +53,7 @@ class Track:
     earnings: np.ndarray = None                    # For each step, whether its gap is an earnings release's gap.
     stamp: list = field(default_factory=list)      # For each step, the datetime or date at which it starts. Rolls and reports use it.
     week_offset: int = 0                           # The weekday of the origin, with Monday as 0, so that a week id is a calendar week.
-    replaced: dict = field(default_factory=dict)   # Maps each reopening step whose roll-flagged gap was replaced to the gap before and the gap after.
+    replaced: dict = field(default_factory=dict)   # Maps each reopening step with a replaced roll-flagged gap to the gap before and the gap after the replacement.
 
 
 def day_of(stamp):
@@ -62,7 +62,9 @@ def day_of(stamp):
 
 
 def closure_kind(hours_closed: float, saturday: bool) -> str:
-    """Returns the kind of a closure of `hours_closed` hours, which is `saturday` when a Saturday lies inside it.
+    """Returns the kind of a closure that lasts `hours_closed` hours.
+
+    The argument `saturday` says whether a Saturday lies inside the closure.
 
     The kinds are `break` (under `BREAK_HOURS`), `overnight` (under `WEEKEND_HOURS`), and `holiday` (longer, with
     no Saturday inside). A closure with a Saturday inside is a `weekend`, or a `long_weekend` from
@@ -80,7 +82,7 @@ def closure_kind(hours_closed: float, saturday: bool) -> str:
 def build(symbol: str, asset_class: str, bar: np.ndarray, step_days: float, session_hours: float, origin, earnings=None) -> Track:
     """Returns a track from the (N, 4) integer array `bar` of gap, high, low and close, in millionths.
 
-    A step that is shut holds `CLOSED`. The gap is against the previous close, and the high, low and close are
+    A step that is shut holds `CLOSED` in the gap column. The gap is against the previous close, and the high, low and close are
     against the open. The track starts at `origin`, and each step lasts `step_days` days. The array `earnings`
     flags the steps whose gap is an earnings release's gap.
     """

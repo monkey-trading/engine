@@ -17,7 +17,7 @@ def bars(rows):
 def test_closure_kinds_follow_hours_and_whether_a_saturday_is_inside():
     assert closure_kind(1, False) == "break"
     assert closure_kind(17.5, False) == "overnight"
-    assert closure_kind(41.5, False) == "holiday"   # Thanksgiving: the closure runs from Wednesday's close to Friday's open.
+    assert closure_kind(41.5, False) == "holiday"   # Thanksgiving closes the market from Wednesday's close to Friday's open.
     assert closure_kind(65.5, True) == "weekend"
     assert closure_kind(89.5, True) == "long_weekend"
 

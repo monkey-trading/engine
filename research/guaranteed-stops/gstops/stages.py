@@ -97,7 +97,8 @@ def pooled_curve(index: dict, mode: str, group: str, sigma: float, spread: float
     Both come from the pooled curve of the market's group, which is in units of the members' closure-gap sigma.
     At a distance `d`, the cost is `sigma x E[shortfall | trigger]` read at `d / sigma`, plus the closing spread.
     The function interpolates in log distance. A distance outside the pooled grid has an unpriced cost and a
-    chance of 0.
+    chance of 0. The cost is also unpriced where fewer than two priced points of the pooled grid surround
+    `d / sigma`.
     """
     by_side = index[(group, "pooled", mode)]
     cost = np.full(len(sim.DISTANCES), np.nan)
@@ -179,7 +180,7 @@ def market_premium(m: dict, loaded: np.ndarray, share: float, lc: dict) -> dict:
     """Returns a market's minimum distance and premium, and what that premium does at the distances that the data prices.
 
     The argument `lc` holds the market's loaded curves. The function returns an empty dictionary when no distance
-    at or above the market's minimum level distance has a premium within `share` of the distance.
+    at or above the market's minimum level distance has a priced premium within `share` of the distance.
     """
     at = premium.minimum_distance(loaded, share, m["min_level_distance_bps"] / 1e4)
     if at is None:
@@ -301,8 +302,8 @@ def stress_mask(quantile: float):
 def point_curve(track, mask_fn, spread_bps: float) -> tuple[np.ndarray, int]:
     """Returns `E[shortfall | trigger]` plus the closing spread, in bps over the grid, and the number of entries.
 
-    The curve is the dearer of the two sides, for the `all` entries that `mask_fn` keeps. It is NaN at a distance
-    with fewer than `stops.MIN_TRIGGERS` triggers. The function does not bootstrap.
+    The curve is the dearer of the two sides, for the `all` entries that `mask_fn` selects. It is NaN at a distance
+    where neither side has `stops.MIN_TRIGGERS` triggers. The function does not bootstrap.
     """
     best = np.full(len(sim.DISTANCES), np.nan)
     n = 0
@@ -355,7 +356,7 @@ def stage_stress() -> None:
             filled = np.where(np.isfinite(ratio), ratio, np.nanmedian(ratio) if np.isfinite(ratio).any() else 1.0)  # An unpriced ratio takes the median ratio, or 1 when none is priced.
             at = premium.minimum_distance((loaded - sp) * np.maximum(filled, 1.0) + sp, prem[t.symbol]["share_used"], floors[t.symbol])
             base = prem[t.symbol]["min_distance_bps"]
-            widened = float(sim.DISTANCES[at] * 1e4) if at is not None else float(sim.DISTANCES[-1] * 1e4)  # When no distance is priced, the widened distance is the grid's widest.
+            widened = float(sim.DISTANCES[at] * 1e4) if at is not None else float(sim.DISTANCES[-1] * 1e4)  # When no distance is priced, the widened distance is set to the grid's widest, which is a lower limit.
             rows.append({"symbol": t.symbol, "asset_class": t.asset_class, "level": level, "stress_entries": n,
                          "median_cost_ratio": float(np.nanmedian(filled)), "priced": at is not None,
                          "min_distance_bps": widened, "normal_min_distance_bps": base, "multiple": widened / base,
@@ -517,7 +518,7 @@ CHECKED_SHARE = "MSFT"   # the share whose row the study checks against its larg
 
 
 def stage_events() -> None:
-    """Writes `earnings_window.csv`, `largest_gaps.csv` and `gap_sensitivity.csv` for `CHECKED_SHARE`."""
+    """Writes `earnings_window.csv` for every share, and `largest_gaps.csv` and `gap_sensitivity.csv` for `CHECKED_SHARE`."""
     from gstops import events
 
     io.write_rows("earnings_window.csv", events.earnings_window(inputs.share_tracks()))

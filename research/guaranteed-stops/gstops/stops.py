@@ -51,7 +51,7 @@ def aggregate(track: Track, mode: str, side: str, mask_fn=None, distances=None, 
 
     The argument `distances` replaces the grid `sim.DISTANCES`. The argument `scale` divides each shortfall, so
     that the markets of one group can be pooled in their own units. The function `mask_fn(track, entries)`, when
-    given, returns a flag for each entry, and only the entries with a true flag are kept. A stop whose `mode` is
+    given, returns a flag for each entry, and only the entries with a true flag are selected. A stop whose `mode` is
     not `all` triggers at its last step only through a gap.
     """
     entries, limit = sim.entries_for(track, mode)
@@ -78,8 +78,8 @@ def aggregate(track: Track, mode: str, side: str, mask_fn=None, distances=None, 
 def pool(aggs: list[Agg]) -> Agg:
     """Returns the sum of several markets' aggregates over calendar weeks.
 
-    The week ids of the markets align only when the tracks start on the same date, as the tracks of one pooled group do. The largest shortfall is the
-    largest over the markets.
+    The week ids of the markets align only when the tracks start on the same date, as the tracks of one
+    pooled group do. The largest shortfall is the largest over the markets.
     """
     weeks = np.array(sorted({int(w) for a in aggs for w in a.weeks}))
     pos = {int(w): i for i, w in enumerate(weeks)}
@@ -117,8 +117,9 @@ def rows(symbol: str, source: str, mode: str, side: str, agg: Agg, grid=None) ->
     """Returns one row of statistics for each distance of `grid`, which defaults to `sim.DISTANCES`.
 
     A distance is estimable when it has at least `MIN_TRIGGERS` triggers and more than 90% of the resamples have
-    a value. The value `boot90_bps` is NaN where the distance is not estimable. The statistics are in bps, and
-    the hazard is in triggers per day.
+    a value. The value `boot90_bps` is NaN where the distance is not estimable. The columns that end in `_bps` are
+    in basis points. The column `hazard_per_day` is in triggers per day. The columns `trigger_share` and
+    `gap_share_of_triggers` are fractions.
     """
     trig, short, days = agg.totals()
     est = es_given_trig(short, trig)
