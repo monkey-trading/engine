@@ -132,12 +132,9 @@ def simulate_stage(stage: str, args) -> None:
 
 
 def retained_stage(np, scenario, markets, bars, flow, args) -> dict:
-    """Runs the retained-NAV study (`model/retained.py`): the baseline at every market count, and the sensitivities.
-
-    Each run appends its rows to `results/retained_nav.csv`. Deleting that file starts the study over.
-    `model/retained.py` sets the paths and batch size of each run, so `--paths` does not change them.
-    Returns the manifest entries that record the plan, the floor grid and the class weights.
-    """
+    """The retained-NAV study (`model/retained.py`): the baseline at every market count and the
+    sensitivities, appended to `results/retained_nav.csv` run by run; delete the file to start
+    over. The paths and batch size of each run are set there, not by `--paths`."""
     import csv
 
     from model import expansion, retained
@@ -150,12 +147,10 @@ def retained_stage(np, scenario, markets, bars, flow, args) -> dict:
 
 
 def stress_stage(experiments, np, scenario, markets, bars, flow, args) -> dict:
-    """Runs the stress-trigger calibration and returns the manifest entries that record its settings.
-
-    The move thresholds come from minute-scale simulations of each market's trading hours. The divergence
-    shares come from the stale-fill cost model. The utilisation levels come from the Monte Carlo's hourly
-    books at three families of floors. The stage writes the three tables and the choice to `results/`.
-    """
+    """The stress-trigger calibration: move thresholds from minute-scale simulations of each
+    market's hours, divergence shares from the stale-fill cost model, and utilisation levels from
+    the Monte Carlo's hourly books at three floor families. Writes the tables and the choice, and
+    returns the manifest extras recording the stage's own settings."""
     import json
 
     from catalogue import load_genesis
@@ -215,11 +210,7 @@ def stress_stage(experiments, np, scenario, markets, bars, flow, args) -> dict:
 
 
 def stress_house_cash_floors(symbols: list[str]) -> "np.ndarray":
-    """Returns the per-market floors of the house-cash 1% family, in the order of `symbols`.
-
-    The floors come from the row of `results/joint_p_short.csv` whose family is `p_short` and whose level
-    is 1.0. Raises `ValueError` when that file has no such row.
-    """
+    """The house-cash 1% family's per-market floors, from the committed joint run's binding row."""
     import json
 
     import numpy as np
@@ -232,13 +223,10 @@ def stress_house_cash_floors(symbols: list[str]) -> "np.ndarray":
 
 
 def toxicity_stage(experiments, markets, bars, flow, args) -> dict:
-    """Runs the toxicity calibration and returns the manifest entries that record its settings.
-
-    The stage takes each market's fill-size quantiles from the observed size distribution. It takes the
-    markout scales from the bars' Parkinson volatility. It then chooses the memory, the prior, the tier
-    thresholds and the spreads, using the drift, the climb and the benign false-positive limits. The stage
-    writes the table and the choice to `results/`.
-    """
+    """The toxicity calibration: fill-size quantiles per market from the observed size
+    distribution, markout scales from the bars' Parkinson volatility, then memory, prior, tier
+    thresholds and spreads from the drift, climb, and benign false-positive bounds. Writes the
+    tables and the choice."""
     import json
 
     from catalogue import load_genesis
