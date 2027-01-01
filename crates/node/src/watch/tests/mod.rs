@@ -18,6 +18,7 @@ mod late;
 mod operator_key;
 mod poll;
 mod prove;
+mod read_instant;
 mod short;
 mod stored;
 mod stream_frames;
