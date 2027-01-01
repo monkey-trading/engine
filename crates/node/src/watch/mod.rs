@@ -82,7 +82,8 @@ pub struct WatchArgs {
     /// config names is read from them.
     #[arg(long, value_name = "DIR")]
     release: Option<PathBuf>,
-    /// Check the config, print what it watches and exit. Nothing is read from the network.
+    /// Check the config, print what it watches and exit. Nothing is read from the network. The check makes the status
+    /// key in the data directory when the directory holds none.
     #[arg(long)]
     check: bool,
     /// Accept plain HTTP to loopback and a certificate check that is off, for development against a dev node.
@@ -100,7 +101,8 @@ pub fn run_blocking(args: WatchArgs) -> anyhow::Result<()> {
 
 /// Runs the watcher until a shutdown signal or until a task it depends on stops, then delivers the alerts
 /// already logged. With `--release`, the config is the short form (`short::resolve`). With `--check`, it prints what
-/// the config watches and returns at once (`short::check`).
+/// the config watches and returns at once (`short::check`). The check makes the status key when the data directory
+/// holds none.
 /// Error cases:
 /// - `--allow-mock` in a production build, or the config, a webhook variable, the data directory or the alert
 ///   outbox cannot be loaded or opened
@@ -178,8 +180,8 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     }
 }
 
-/// Polls the watcher forever. The watcher's state goes into its status after the step and after the disputes are
-/// handed their poll.
+/// Polls the watcher forever. The loop sends the watcher's state to the task that signs the status twice each poll. It
+/// sends the state once after the step, and again after `Watcher::dispute`.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
 /// - the disputes' task has stopped (`Watcher::dispute`)

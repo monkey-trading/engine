@@ -62,7 +62,8 @@ struct Client {
     connections: Bucket,
 }
 
-/// The limits `[listen]` sets for the evidence route.
+/// The limits `[listen]` sets. The evidence route charges each request against them. The listener also keeps a table of
+/// its own, in which it charges only each connection.
 #[derive(Debug)]
 pub(super) struct Limits {
     requests: f64,
@@ -151,8 +152,8 @@ impl Limits {
     }
 
     /// Drops the addresses whose buckets have refilled, which a new address would start with anyway. If that leaves the
-    /// table full, it drops the half of the addresses that sent a request longest ago. It counts addresses, so that
-    /// addresses that sent at one instant are not all dropped together.
+    /// table full, it drops the half of the addresses whose last charge of any kind was longest ago. It counts
+    /// addresses, so that addresses that were charged at one instant are not all dropped together.
     fn forget_idle(&mut self, now: Instant) {
         let (requests, bytes, connections) = (self.requests, self.bytes, self.connections);
         self.clients.retain(|_, client| {
@@ -162,8 +163,10 @@ impl Limits {
                 || client.connections.level(connections, now) < connections
         });
         if self.clients.len() >= TRACKED {
+            let latest =
+                |state: &Client| state.requests.at.max(state.bytes.at).max(state.invalid.at).max(state.connections.at);
             let mut by_age: Vec<(Instant, IpAddr)> =
-                self.clients.iter().map(|(client, state)| (state.requests.at, *client)).collect();
+                self.clients.iter().map(|(client, state)| (latest(state), *client)).collect();
             by_age.sort_unstable();
             for (_, client) in by_age.into_iter().take(TRACKED / 2) {
                 self.clients.remove(&client);
@@ -301,6 +304,20 @@ mod tests {
             "the newest stay"
         );
         assert!(!limits.clients.contains_key(&IpAddr::V4(std::net::Ipv4Addr::from(0))), "the oldest go");
+    }
+
+    #[test]
+    fn a_full_table_of_connections_drops_the_addresses_charged_longest_ago() {
+        let start = Instant::now();
+        let mut limits = Limits::new(10, 1_000, 10, u64::MAX / 2, start);
+        let address = |n: u32| IpAddr::V4(std::net::Ipv4Addr::from(n));
+        for n in 0..TRACKED as u32 {
+            limits.charge_connection(address(n), start + Duration::from_micros(u64::from(n))).unwrap();
+        }
+        limits.charge_connection(address(0), start + Duration::from_micros(TRACKED as u64)).unwrap();
+        limits.charge_connection(address(TRACKED as u32 + 1), start + Duration::from_secs(1)).unwrap();
+        assert!(limits.clients.contains_key(&address(0)), "the address that connected again stays");
+        assert!(!limits.clients.contains_key(&address(1)), "the address charged longest ago goes");
     }
 
     #[test]

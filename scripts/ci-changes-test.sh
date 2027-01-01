@@ -326,7 +326,7 @@ case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snap
   venue_load engine_build" crates/node/src/monitor/mod.rs
 # A metric a scenario scrapes runs that scenario where it is registered and served.
 each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
-  venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build" crates/node/src/metrics/mod.rs \
+  venue_load vault_deposits acme alert_outbox ct_watch production_secrets watch engine_build" crates/node/src/metrics/mod.rs \
   crates/node/src/metrics/listener.rs
 case_ pull_request "$node_code metrics_alerts alert_outbox ct_watch production_secrets engine_build" crates/node/src/alerts/mod.rs
 case_ pull_request \

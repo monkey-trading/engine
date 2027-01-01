@@ -111,6 +111,7 @@ async fn the_status_reports_each_failing_check_with_its_reason() {
         contract: Address::repeat_byte(0x0a),
         grace: std::time::Duration::from_secs(300),
         challenger: None,
+        responder: None,
     };
     let ranges = crate::availability::published::Ranges::default();
     let mut availability =

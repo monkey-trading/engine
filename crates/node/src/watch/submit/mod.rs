@@ -181,12 +181,6 @@ impl Intake {
         answer
     }
 
-    /// Returns whether `client` may open a connection, and counts it.
-    pub(super) fn admit_connection(&self, client: IpAddr) -> bool {
-        let mut limits = self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        limits.charge_connection(client, Instant::now()).is_ok()
-    }
-
     /// Gives back the unit that `admit` took from `client`'s allowance of records that do not verify.
     pub(super) fn refund(&self, client: IpAddr) {
         self.limits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).refund_invalid(client, Instant::now());

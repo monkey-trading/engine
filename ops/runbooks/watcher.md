@@ -181,6 +181,7 @@ pages them again.
   - the submitting account's `key_file` in `[prove]`
     ([Prove what it finds](#prove-what-it-finds));
   - the challenger's `key_file` in `[availability.challenger]`;
+  - the responder's `key_file` in `[availability.responder]`;
   - the account's `key_file` in `[dispute]`;
   - the private key that `[listen]` names;
   - the voter's `key_file` in `[vote]`, and the vendors' key files in `[vote.sources]`.
@@ -189,8 +190,8 @@ pages them again.
   watcher's config also stores each vote's salt under `vote/`, which stays secret until the vote is
   revealed.
 - **Seeding a watcher.** To seed a watcher from another watcher's data directory, delete
-  `status-key.json` and `vote/` from the copied directory before the new watcher starts. The new
-  watcher then makes its own key.
+  `status-key.json` and `vote/` from the copied directory before you run `engine watch --check` or
+  start the new watcher. The new watcher then makes its own key.
 
 ## Run one
 
@@ -282,6 +283,13 @@ its ML-DSA-65 key, `pq_key_id`:
 the watcher signs its status with this pair, which a deployment lists it under address=0x… pq_key_id=0x…
 ```
 
+`engine watch --check` prints the same pair, and makes the key first when the data directory holds
+none:
+
+```text
+status key: address 0x…, pq_key_id 0x…
+```
+
 The status gives these facts:
 
 - the watcher's version, and the chain and vault that it watches;
@@ -329,6 +337,10 @@ section sets up. With `[prove.client]` too, the listener also accepts clients' a
 ([Accept answers from clients over HTTPS](#accept-answers-from-clients-over-https)). A watcher with
 no `[listen]` section still signs its status, but serves it to no one. The route answers 503 until
 the first status is signed. Any page may read the status, whatever its origin.
+
+The listener accepts at most `connections_per_minute` connections a minute from one client address,
+30 by default. It closes each connection beyond that limit before the TLS handshake. Readers behind
+one shared address share the limit.
 
 The answer's body is the status as JSON. The status digest is the Keccak-256 hash of
 `engine.watcher-status.v1` followed by the body's exact bytes. The header `x-watcher-signature`
@@ -774,13 +786,14 @@ poll may then read the record. When the client tries again, the route syncs the 
 append the record again. The route remembers up to 4,096 lines. It forgets all of them when it
 reaches that count. It also forgets them when it restarts.
 
-These settings of `[listen]` bound what the evidence route accepts. Each has a default:
+These settings of `[listen]` bound what the listener accepts. A listener that serves only the status
+uses `connections_per_minute` alone. Each setting has a default:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
 | `bytes_per_minute` | 262144 | Body bytes from one client address. |
-| `connections_per_minute` | 30 | Connections from one client address. The route closes a connection beyond it before its handshake. |
+| `connections_per_minute` | 30 | Connections from one client address. The listener closes a connection beyond this limit before its handshake, whether or not it serves the evidence route. |
 | `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
 | `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
 | `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |

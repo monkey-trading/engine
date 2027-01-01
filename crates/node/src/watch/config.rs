@@ -99,7 +99,8 @@ pub struct ClientSection {
 }
 
 /// Describes the watcher's HTTPS listener (`watch::submit`). It serves the watcher's status, and with `[prove.client]`
-/// accepts clients' v2 answers and frames. The limits apply to the answers and frames.
+/// accepts clients' v2 answers and frames. `connections_per_minute` applies to every connection to the listener. The
+/// other limits apply to the answers and frames.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListenSection {
@@ -123,8 +124,8 @@ pub struct ListenSection {
     /// How many body bytes one client address may send in a minute.
     #[serde(default = "default_address_bytes")]
     pub bytes_per_minute: u64,
-    /// How many connections one client address may open in a minute. The route closes a connection beyond that one
-    /// before its handshake.
+    /// How many connections one client address may open in a minute. The listener closes a connection beyond that one
+    /// before its handshake, whether or not it serves the evidence route.
     #[serde(default = "default_connections")]
     pub connections_per_minute: u32,
     /// How many body bytes all clients together may send in a minute, counted for bodies that parse as a record.
@@ -319,8 +320,8 @@ impl WatchConfig {
         }
         if let Some(listen) = &self.listen {
             listen.validate()?;
-            // Without `[prove.client]`, the listener serves the status alone and appends nothing, so the poll's pace
-            // bounds nothing.
+            // Without `[prove.client]`, the listener serves only the status. It appends no records, so
+            // `stored_per_minute` is not checked against the poll interval.
             let evidence = self.prove.as_ref().is_some_and(|prove| prove.client.is_some());
             listen.validate_for(allow_mock, evidence.then_some(self.poll_interval))?;
         }
@@ -330,8 +331,9 @@ impl WatchConfig {
 
 impl ListenSection {
     /// Checks the settings against the run that uses them. With the evidence route, `evidence` gives the poll interval.
-    /// The route may then append at most what the poll reads, which is 16 lines a poll at that interval. A run without
-    /// `--allow-mock` trusts no proxy range that holds loopback or is wider than a proxy's.
+    /// The route may then append at most what the poll reads, which is 16 lines a poll at that interval. `evidence` is
+    /// `None` when the listener serves only the status, and the function then does not check `stored_per_minute`.
+    /// A run without `--allow-mock` trusts no proxy range that holds loopback or is wider than a proxy's.
     /// Error cases:
     /// - with the evidence route, `stored_per_minute` is more than the poll reads in a minute
     /// - the run is not a mock run, and a proxy range holds loopback or is wider than a proxy's

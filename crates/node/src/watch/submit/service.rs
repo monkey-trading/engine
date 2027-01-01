@@ -56,7 +56,8 @@ pub(in crate::watch) struct Route {
 impl Route {
     /// Binds the listener `listen` describes. It serves the status from `board`. With `answers`, it also accepts clients'
     /// records on the evidence route and appends the verified ones to that file. The queue of records that wait for the
-    /// poll loop holds what the poll answers every `poll_interval` within the wait a submission is given.
+    /// poll loop has the length that `queue_length` gives for `poll_interval`. That length is the number of records the
+    /// poll answers within `VERDICT_WAIT`, from 8 to 256.
     /// Error cases:
     /// - the listener cannot be bound, or its certificate and key cannot be read
     pub(in crate::watch) async fn bind(

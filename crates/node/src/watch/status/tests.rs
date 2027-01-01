@@ -162,14 +162,20 @@ async fn the_listener_serves_the_newest_status_to_any_origin() {
     drop(listener);
 }
 
-/// A listener on a self-signed certificate for `localhost`, serving `board`'s status.
+/// A listener on a self-signed certificate for `localhost`, serving `board`'s status. It accepts 100,000 connections a
+/// minute from one address, so that only the test of that limit meets it.
 async fn listen(dir: &std::path::Path, board: Board) -> Listener {
+    listen_limited(dir, board, 100_000).await
+}
+
+/// A listener as `listen` binds it, which accepts `connections` connections a minute from one address.
+async fn listen_limited(dir: &std::path::Path, board: Board, connections: u32) -> Listener {
     let key = rcgen::KeyPair::generate().unwrap();
     let certificate = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap().self_signed(&key).unwrap();
     std::fs::write(dir.join("cert.pem"), certificate.pem()).unwrap();
     std::fs::write(dir.join("key.pem"), key.serialize_pem()).unwrap();
     let text = format!(
-        "address = \"127.0.0.1:0\"\ncertificate = {:?}\nkey = {:?}\n",
+        "address = \"127.0.0.1:0\"\ncertificate = {:?}\nkey = {:?}\nconnections_per_minute = {connections}\n",
         dir.join("cert.pem"),
         dir.join("key.pem")
     );
@@ -300,5 +306,23 @@ async fn a_status_past_the_bound_is_not_read() {
     })
     .await;
     tasks.abort_all();
+    drop(listener);
+}
+
+/// A listener that serves only the status still limits the connections that each client address opens in a minute. It
+/// closes the connection past the limit before its TLS handshake.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_status_listener_limits_each_addresss_connections() {
+    let dir = dir("watch-status-connections");
+    let mut signer = Signer::open(&dir).unwrap();
+    let listener = listen_limited(&dir, signer.board(), 1).await;
+    let written = status(&signer);
+    signer.publish(&written, Instant::now());
+    let url = format!("https://localhost:{}/v1/status", listener.address.port());
+    // Each request uses a new client, so that each request opens its own connection.
+    let fresh =
+        || reqwest::Client::builder().danger_accept_invalid_certs(true).pool_max_idle_per_host(0).build().unwrap();
+    assert_eq!(fresh().get(&url).send().await.unwrap().status(), 200, "the first connection of the minute");
+    assert!(fresh().get(&url).send().await.is_err(), "the second connection of the minute is closed");
     drop(listener);
 }

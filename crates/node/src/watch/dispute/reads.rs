@@ -444,4 +444,4 @@ pub(super) fn stands_by(mut claims: impl Iterator<Item = GameClaim>, challenge: 
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::watch::dispute) mod tests;

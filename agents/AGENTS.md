@@ -3456,11 +3456,11 @@ Run from the repo root:
 - Log watcher: `cargo run -p engine-node -- watch --config config/watch.toml` (outside the enclave;
   `--allow-mock` accepts loopback HTTP and a certificate check that is off, dev only, refused in a
   `production` build). `--release config/release --config <short config>` starts it from the short config, and
-  `--check` prints what a config watches and exits. Its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge, OpenSSL
-  and installed Soldeer dependencies; a dev node under trading load, then the watcher's legs through two restarts, a
-  watcher from the short config over the node's own configuration, and a false checkpoint,
-  a leg of three watchers' signed status (`scripts/dev-watch-status.sh`, which `dev-watch.sh` sources),
-  its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
+  `--check` prints what a config watches and exits. The check makes the status key when the data directory holds none.
+  Its dev scenario: `./scripts/dev-watch.sh` (Anvil, Forge, OpenSSL and installed Soldeer dependencies; a dev node
+  under trading load, then the watcher's legs through two restarts, a watcher from the short config over the node's
+  own configuration, a leg of three watchers' signed status (`scripts/dev-watch-status.sh`, which `dev-watch.sh`
+  sources), and a false checkpoint, its page bounded by the next block and a poll, and the proof leg, `./scripts/dev-watch-proves.sh`, which also
   runs alone), its input proofs' dev scenario: `./scripts/dev-input-proofs.sh` (Anvil, Forge, Python 3 and installed
   Soldeer dependencies; four Anvil chains, three false checkpoints proven and an honest reorganisation proving
   nothing), and its

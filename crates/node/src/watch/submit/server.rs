@@ -75,6 +75,9 @@ struct Shared {
     origins: Vec<String>,
     proxy: Option<ProxyProtocolSection>,
     caps: Arc<ConnectionCaps>,
+    /// The connections that each client address has opened in the last minute. The listener limits them before the
+    /// TLS handshake, whether or not it serves the evidence route.
+    connections: std::sync::Mutex<super::limits::Limits>,
     refused: ThrottledAlert,
     accept_failed: ThrottledAlert,
 }
@@ -109,6 +112,13 @@ impl Listener {
             tls,
             origins: listen.allowed_origins.clone(),
             proxy: listen.proxy_protocol.clone(),
+            connections: std::sync::Mutex::new(super::limits::Limits::new(
+                listen.requests_per_minute,
+                listen.bytes_per_minute,
+                listen.connections_per_minute,
+                listen.total_bytes_per_minute,
+                std::time::Instant::now(),
+            )),
             caps: ConnectionCaps::raising(
                 "watch_submit_connections_full",
                 "the watcher's HTTPS connections are all open; clients are being refused",
@@ -232,7 +242,13 @@ async fn handshake(
         }
     };
     // An address that opens connections faster than its share is closed before the handshake, which costs the route most.
-    if !shared.intake.admit_connection(client.ip()) {
+    let admitted = shared
+        .connections
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .charge_connection(client.ip(), std::time::Instant::now())
+        .is_ok();
+    if !admitted {
         debug!("a client address opened more connections than its share");
         return None;
     }

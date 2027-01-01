@@ -35,7 +35,7 @@ use crate::config::{
 };
 use crate::watch::availability::{AvailabilityWatch, ChallengerSection, ResponderSection, default_grace};
 use crate::watch::config::{
-    FollowSection, ProveSection, WatchAlerts, WatchConfig, default_log_grace, default_poll_interval,
+    FollowSection, ListenSection, ProveSection, WatchAlerts, WatchConfig, default_log_grace, default_poll_interval,
 };
 use crate::watch::prove::account::Account;
 
@@ -88,6 +88,11 @@ pub(super) struct ShortConfig {
     /// Accept an operator's self-signed certificate. It is for development only, and a production build rejects it.
     #[serde(default)]
     danger_accept_invalid_certs: bool,
+    /// The HTTPS listener that serves the watcher's signed status at `GET /v1/status`. It accepts the same keys as the
+    /// `[listen]` section of a full config. Without it, the watcher signs its status every 30 seconds and serves it to no
+    /// one.
+    #[serde(default)]
+    listen: Option<ListenSection>,
 }
 
 /// Where alerts go. Each route gives the environment variable that holds its webhook URL.
@@ -274,7 +279,6 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
     // TODO(#2356): turn on the on-demand cloud prover here when the short config gives cloud credentials. The replay
     // dispute game (`dispute`) can then be turned on too, since the cloud prover makes the game's proofs. The watcher
     // config's `[dispute]` section needs a key file for an account apart from the proving and challenging ones.
-    // TODO(#2371): turn the watcher's heartbeat on here by default.
     Ok(WatchConfig {
         data_dir: short.data_dir.clone(),
         poll_interval: default_poll_interval(),
@@ -306,6 +310,7 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
         availability,
         dispute: None,
         vote: None,
+        listen: short.listen,
     })
 }
 
@@ -319,11 +324,14 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 
 /// Returns what `cfg` watches and where it pages, as `engine watch --check` prints it. It serves a config written in
 /// full as well as one built from the short form. It reads nothing from the network. `env` gives the alert routes'
-/// environment variables.
+/// environment variables. It also prints the status key's address and ML-DSA-65 key id, the pair that a deployment
+/// lists the watcher under. When the data directory holds no status key, the check makes one there, in the same way
+/// that the watcher's first start does. It makes the key only once every other check has passed.
 /// Error cases:
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
 /// - a key file of `[prove]`, the challenger, the responder or `[dispute]` holds no key, or two hold one account's key
 ///   (`availability::apart`)
+/// - the data directory cannot be created, or the status key cannot be read or made (`StatusKey::load_or_create`)
 pub(super) fn check(
     cfg: &WatchConfig,
     allow_mock: bool,
@@ -379,6 +387,18 @@ pub(super) fn check(
         }
         None => "off".to_owned(),
     };
+    // The status key is made last, once every other check has passed, so that a failed check leaves no key behind.
+    std::fs::create_dir_all(&cfg.data_dir).with_context(|| format!("creating {}", cfg.data_dir.display()))?;
+    let pair = crate::watch::status::StatusKey::load_or_create(&cfg.data_dir)?;
+    let status_key = format!(
+        "status key: address 0x{}, pq_key_id 0x{}",
+        hex::encode(pair.address()),
+        hex::encode(pair.pq_public_key().key_id())
+    );
+    let serving = match &cfg.listen {
+        Some(listen) => format!("status: served over HTTPS on {} at /v1/status", listen.address),
+        None => "status: not served".to_owned(),
+    };
     Ok([
         format!("chain {}, vault {}", cfg.custody.chain_id, cfg.custody.vault),
         format!("operators: {}", cfg.follow.operators.join(", ")),
@@ -392,6 +412,8 @@ pub(super) fn check(
         format!("availability answers: {answering}"),
         format!("replay disputes: {disputing}"),
         alerts,
+        status_key,
+        serving,
         format!("data: {}", cfg.data_dir.display()),
     ]
     .join("\n"))

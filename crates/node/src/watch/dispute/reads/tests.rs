@@ -102,7 +102,7 @@ fn a_taken_defence_is_opened_again_until_an_attempt_does_not_fail() {
 }
 
 /// The watcher's disputes, with no challenge read yet.
-fn disputes() -> crate::watch::dispute::Disputes {
+pub(in crate::watch::dispute) fn disputes() -> crate::watch::dispute::Disputes {
     let key = k256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
     let account = std::sync::Arc::new(crate::watch::availability::Account::from_key(key, 31_337));
     crate::watch::dispute::Disputes {
@@ -167,7 +167,7 @@ fn a_failed_challenge_of_a_posting_that_no_longer_differs_ends_its_warning() {
 }
 
 /// A reader whose three providers refuse every connection.
-fn unreachable_reader() -> crate::custody::WatchReader {
+pub(in crate::watch::dispute) fn unreachable_reader() -> crate::custody::WatchReader {
     let mut cfg = crate::config::NodeConfig::load(std::path::Path::new(crate::test_support::ANVIL_CONFIG)).unwrap();
     let evm = cfg.custody.evm.as_mut().expect("EVM custody");
     evm.providers = (0..3)

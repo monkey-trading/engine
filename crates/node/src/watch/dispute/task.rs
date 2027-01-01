@@ -63,10 +63,14 @@ impl Player for Watched {
     }
 }
 
+/// Why the disputes are failing before the task's first follow has brought the states up to the copy.
+const CATCHING_UP: &str = "the replay dispute's states are catching up with the copy";
+
 /// The handle of the disputes' task.
 pub(crate) struct DisputeTask {
     polls: watch::Sender<Option<Poll>>,
-    /// Why the disputes are failing, as the task last found after a follow or a play.
+    /// Why the disputes are failing, as the task last found after a follow or a play. It starts as `CATCHING_UP`, since
+    /// the task plays nothing until its first follow, which can take hours after a start.
     failing: watch::Receiver<Option<String>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -83,7 +87,7 @@ impl DisputeTask {
     /// are the chain's as it is now. A follower that fails for good ends the task, so the watcher stops.
     fn playing(mut player: impl Player) -> Self {
         let (polls, mut handed) = watch::channel(None::<Poll>);
-        let (failed, failing) = watch::channel(None);
+        let (failed, failing) = watch::channel(Some(CATCHING_UP.to_owned()));
         let task = tokio::spawn(async move {
             while handed.changed().await.is_ok() {
                 let Some(poll) = handed.borrow_and_update().clone() else { continue };
@@ -210,21 +214,40 @@ mod tests {
         assert_eq!(plays.recv().await, Some(2), "the next poll handed is played");
     }
 
-    /// The handle reports why the disputes are failing, as the task found after it last played, for the watcher's
-    /// status.
+    /// The handle reports the disputes as catching up until the first follow ends. After that, it reports why they
+    /// fail as the task found after it last played, for the watcher's status.
     #[tokio::test]
     async fn the_handle_reports_why_the_disputes_fail() {
-        let task = DisputeTask::playing(Failing);
-        assert_eq!(task.failing(), None, "nothing played yet");
+        let (started, following) = oneshot::channel();
+        let (release, gate) = oneshot::channel();
+        let task = DisputeTask::playing(Failing { first: Some((started, gate)), played: false });
+        assert_eq!(task.failing().as_deref(), Some(CATCHING_UP), "nothing followed yet");
         task.hand(poll(1)).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while task.failing().is_none() {
+        following.await.unwrap();
+        assert_eq!(task.failing().as_deref(), Some(CATCHING_UP), "the first follow is under way");
+        release.send(()).unwrap();
+        let reported = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(why) = task.failing().filter(|why| why != CATCHING_UP) {
+                    return why;
+                }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("the failure is reported");
-        assert_eq!(task.failing().as_deref(), Some("the last poll failed"));
+        assert_eq!(reported, "the last poll failed", "the report after the play");
+    }
+
+    /// A poll whose custody quorum admits no provider fails the dispute check, as the play reports it.
+    #[tokio::test]
+    async fn a_quorum_that_admits_no_provider_fails_the_dispute_check() {
+        use crate::watch::dispute::reads::tests::{disputes, unreachable_reader};
+        let mut watched = Watched { disputes: disputes(), reader: unreachable_reader() };
+        assert_eq!(watched.failing(), None);
+        watched.play(poll(1)).await;
+        let why = watched.failing().expect("the play failed");
+        assert!(why.contains("custody quorum"), "{why}");
     }
 
     /// Dropping the handle ends the task, and with it the player.
@@ -266,18 +289,28 @@ mod tests {
         }
     }
 
-    /// A player whose disputes fail.
-    struct Failing;
+    /// A player whose first follow says it started and then waits to be released, and whose disputes fail once it
+    /// has played.
+    struct Failing {
+        first: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+        played: bool,
+    }
 
     impl Player for Failing {
         async fn follow(&mut self, _: &Poll) -> anyhow::Result<()> {
+            if let Some((started, gate)) = self.first.take() {
+                started.send(()).unwrap();
+                gate.await.unwrap();
+            }
             Ok(())
         }
 
-        async fn play(&mut self, _: Poll) {}
+        async fn play(&mut self, _: Poll) {
+            self.played = true;
+        }
 
         fn failing(&self) -> Option<String> {
-            Some("the last poll failed".to_owned())
+            self.played.then(|| "the last poll failed".to_owned())
         }
     }
 
