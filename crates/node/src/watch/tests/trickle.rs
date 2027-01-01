@@ -117,6 +117,8 @@ struct Run {
     failing: u32,
     /// How long after each poll's chain read the poll judges, in seconds.
     late: u64,
+    /// Whether the store's record loses its signer, as after a strike, at the poll after the first page.
+    strike: bool,
 }
 
 /// What the polls found.
@@ -127,6 +129,8 @@ struct Polled {
     held_missing: bool,
     /// Whether the last poll found the checkpoint matched.
     matched: bool,
+    /// How many pages the polls after the strike raised.
+    paged_after_strike: u32,
     /// How many times the window was read, and the window the watcher holds at the end.
     reads: u32,
     window: Option<u64>,
@@ -185,12 +189,23 @@ async fn poll_feeding(name: &str, run: Run) -> Polled {
     watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
     let (_guard, mut alerts) = capture_alerts();
     let start = Instant::now();
-    let mut polled = Polled { paged: None, held_missing: false, matched: false, reads: 0, window: None };
+    let mut polled =
+        Polled { paged: None, held_missing: false, matched: false, paged_after_strike: 0, reads: 0, window: None };
+    let mut struck = false;
     for elapsed in (0..window).step_by(POLL as usize) {
         let at = start + Duration::from_secs(elapsed);
         observed.time = POSTED + elapsed;
+        if polled.paged.is_some() && run.strike {
+            watcher.chain.record.signer = Address::ZERO;
+            struck = true;
+        }
         watcher.read_stored(&observed).await;
         watcher.judge_at(&observed, (at, at + Duration::from_secs(run.late))).unwrap();
+        if struck {
+            while alerts.try_recv().is_ok() {
+                polled.paged_after_strike += 1;
+            }
+        }
         if let (None, Ok(alert)) = (&polled.paged, alerts.try_recv()) {
             polled.paged = Some((elapsed, alert["alert"].clone(), alert["message"].clone()));
             polled.held_missing = watcher.open.contains(&Open::Missing(Judged::Checkpoint(seq, posted_root)));
@@ -213,7 +228,7 @@ async fn poll_feeding(name: &str, run: Run) -> Polled {
 /// watcher also holds the posting missing, which hands it to the challenger.
 #[tokio::test]
 async fn a_false_checkpoint_over_a_trickled_stream_pages_once_the_grace_has_passed() {
-    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 0, late: 0 };
+    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 0, late: 0, strike: false };
     let polled = poll_feeding("watch-trickle-false", run).await;
     let (at, alert, message) = polled.paged.expect("a page");
     let grace = config(&scratch_dir("watch-trickle-false-cfg")).log_grace.as_secs();
@@ -223,11 +238,23 @@ async fn a_false_checkpoint_over_a_trickled_stream_pages_once_the_grace_has_pass
     assert!(at < TO_HOLD, "paged before the time the copy must hold the seq");
 }
 
+/// A posting the watcher holds missing has its store record read again at each poll. A strike that leaves the record
+/// no signer then takes its set time away, and the trickled copy, which keeps moving, pages no more as too slow. Read
+/// once, the record would keep its signer, and the page would repeat at every poll.
+#[tokio::test]
+async fn a_struck_posting_held_missing_pages_no_more_as_too_slow() {
+    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 0, late: 0, strike: true };
+    let polled = poll_feeding("watch-trickle-struck", run).await;
+    assert!(polled.held_missing, "the posting was held missing");
+    assert_eq!(polled.paged_after_strike, 0, "no page once the record lost its signer");
+}
+
 /// An honest checkpoint over a copy that catches up in eight polls, 40 seconds before it must, raises nothing. It
 /// matches once the copy holds it.
 #[tokio::test]
 async fn an_honest_checkpoint_over_a_copy_catching_up_in_time_raises_nothing() {
-    let run = Run { pace: |short| short.div_ceil(8), false_root: false, room: TO_HOLD, failing: 0, late: 0 };
+    let run =
+        Run { pace: |short| short.div_ceil(8), false_root: false, room: TO_HOLD, failing: 0, late: 0, strike: false };
     let polled = poll_feeding("watch-trickle-honest", run).await;
     assert_eq!(polled.paged.map(|(_, alert, message)| (alert, message)), None);
     assert!(polled.matched, "the checkpoint matches once the copy holds it");
@@ -238,7 +265,7 @@ async fn an_honest_checkpoint_over_a_copy_catching_up_in_time_raises_nothing() {
 /// with no page. The copy is already too slow, so it pages at the poll that reads the window.
 #[tokio::test]
 async fn a_window_that_does_not_read_is_read_again_until_it_does_and_then_held() {
-    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 4, late: 0 };
+    let run = Run { pace: |_| 1, false_root: true, room: TO_HOLD, failing: 4, late: 0, strike: false };
     let polled = poll_feeding("watch-trickle-unread", run).await;
     let (at, alert, _) = polled.paged.expect("a page");
     let grace = config(&scratch_dir("watch-trickle-unread-cfg")).log_grace.as_secs();
@@ -251,7 +278,7 @@ async fn a_window_that_does_not_read_is_read_again_until_it_does_and_then_held()
 /// moves one command a poll is then left to the stall rule, and pages nothing while it moves.
 #[tokio::test]
 async fn a_window_no_longer_than_the_lead_leaves_a_trickled_copy_to_the_stall_rule() {
-    let run = Run { pace: |_| 1, false_root: false, room: 0, failing: 0, late: 0 };
+    let run = Run { pace: |_| 1, false_root: false, room: 0, failing: 0, late: 0, strike: false };
     let polled = poll_feeding("watch-trickle-short-window", run).await;
     assert_eq!(polled.paged.map(|(_, alert, message)| (alert, message)), None);
     assert_eq!(polled.reads, 1, "the window is read once");
@@ -263,7 +290,7 @@ async fn a_window_no_longer_than_the_lead_leaves_a_trickled_copy_to_the_stall_ru
 /// judgment, the time would still be 5 seconds away.
 #[tokio::test]
 async fn a_set_time_is_reckoned_from_the_chain_read_not_the_later_judgment() {
-    let run = Run { pace: |_| 1, false_root: true, room: 5, failing: 0, late: 10 };
+    let run = Run { pace: |_| 1, false_root: true, room: 5, failing: 0, late: 10, strike: false };
     let polled = poll_feeding("watch-trickle-late", run).await;
     let (at, alert, _) = polled.paged.expect("a page");
     assert_eq!((at, alert.as_str()), (0, "watch_log_missing"), "paged at the first poll");

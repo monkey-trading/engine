@@ -73,6 +73,46 @@ async fn a_stored_record_the_copy_does_not_hold_pages_unless_an_ended_epoch_post
     assert!(watcher.matched.contains(&(seq, root)));
 }
 
+/// A posting paged for a record that differs has its record read again at the next poll. A store that then keeps
+/// nothing there, as after a strike, leaves nothing to differ, so the page resolves. A record read once would keep the
+/// page up for good.
+#[tokio::test]
+async fn a_page_for_a_differing_record_resolves_once_a_read_shows_the_record_gone() {
+    let (operator, dir) = (scratch_dir("watch-stored-struck-operator"), scratch_dir("watch-stored-struck-data"));
+    ticks(&operator, 12).await;
+    let (seq, root) = checkpoints(&operator)[0];
+    let observed = Observed {
+        at: block(20),
+        time: 0,
+        signer: signer(),
+        epoch: 1,
+        latest: Some((seq, root)),
+        head: None,
+        finalized: Some(block(20)),
+    };
+    let cfg = config(&dir);
+    let (_guard, mut alerts, mut resolved) = capture_alerts_and_resolutions();
+    let chain = Scripted { observed, verdict: None, asked: Default::default(), events: vec![posted(seq, root, 5)] };
+    let mut watcher = watcher(&cfg, &operator, chain, 0);
+    watcher.scan.read(&watcher.chain, block(20), 1_000).await.unwrap();
+    let record = StoredCheckpoint {
+        root: alloy::primitives::B256::from(root.0),
+        prefix: B256::repeat_byte(0x77),
+        signer: Address::from(signer().0),
+        epoch: observed.epoch,
+        ..StoredCheckpoint::absent()
+    };
+    watcher.stored.insert((seq, root), record);
+    watcher.judge(&observed).unwrap();
+    assert_eq!(alerts.try_recv().expect("a page for the record")["field"].as_str(), "prefix");
+    // The chain now keeps nothing at the seq, and the next poll reads it.
+    watcher.read_stored(&observed).await;
+    watcher.judge(&observed).unwrap();
+    assert!(alerts.try_recv().is_err(), "no page once the record is gone");
+    let ended = resolved.try_recv().expect("the episode resolves");
+    assert_eq!(ended["alert_resolved"].as_str(), "watch_checkpoint_mismatch");
+}
+
 /// A mismatch found on the copy's link stays the same field while its episode is open, however far the replica goes
 /// past the link's window: the link is kept, so the episode neither resolves as a match nor opens as another field.
 #[tokio::test]
