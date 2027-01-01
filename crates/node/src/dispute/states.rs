@@ -21,7 +21,9 @@
 //! The store is therefore shared behind locks, not owned by one task. At most `replays_at_once` replays run at once,
 //! each holding an engine. The follower's pass and the claims a game computes inside an opening or an answer take a
 //! place among them too. A game also holds up to two engines while it computes an opening's claims, the one its replay
-//! returns and a copy of it, which the security model states.
+//! returns and a copy of it, which the security model states. An opening takes a place among the openings before it
+//! loads its engine, and at most `replays_at_once` of them hold one, so the memory that games waiting for a replay hold
+//! follows the replay limit, not the number of open games.
 //!
 //! The states come from the host's files: the log and the daily snapshots. Each round's check that the copy stands at
 //! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
@@ -109,12 +111,42 @@ pub(crate) struct States {
     /// The commands games replay to, each with the lock the first game to ask holds while it replays.
     commands: Mutex<BTreeMap<u64, Ordered>>,
     /// The replays running, which a replay waits on while `limit` run.
-    replaying: Mutex<usize>,
-    /// The most replays that run at once, from the server's cores.
+    replays: Gate,
+    /// The openings holding an engine, which an opening waits on while `limit` hold one.
+    openings: Gate,
+    /// The most replays that run at once, and the most openings that hold an engine, from the server's cores.
     limit: usize,
-    freed: Condvar,
     /// The positions of the bases a replay found false. A daily snapshot standing at one starts no replay.
     refused: Mutex<BTreeSet<u64>>,
+}
+
+/// A count of the holders of a place, which a holder waits on while a limit hold one.
+#[derive(Default)]
+struct Gate {
+    held: Mutex<usize>,
+    freed: Condvar,
+    /// The most holders at once, for a test.
+    #[cfg(test)]
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl Gate {
+    /// Waits until fewer than `limit` hold a place, then takes one.
+    fn enter(&self, limit: usize) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        while *held >= limit {
+            held = self.freed.wait(held).unwrap_or_else(PoisonError::into_inner);
+        }
+        *held += 1;
+        #[cfg(test)]
+        self.most.fetch_max(*held, Ordering::Relaxed);
+    }
+
+    /// Gives up a place.
+    fn leave(&self) {
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.freed.notify_one();
+    }
 }
 
 /// A replay's place among those running at once, given up when it drops.
@@ -122,8 +154,17 @@ pub(crate) struct Replaying<'a>(&'a States);
 
 impl Drop for Replaying<'_> {
     fn drop(&mut self) {
-        *self.0.replaying.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
-        self.0.freed.notify_one();
+        self.0.replays.leave();
+    }
+}
+
+/// An opening's place among those holding an engine, given up when it drops. An opening takes it before it loads its
+/// engine, so the engines that wait for a place among the replays are no more than the limit.
+pub(crate) struct Opening(Arc<States>);
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.0.openings.leave();
     }
 }
 
@@ -166,9 +207,9 @@ impl States {
             budget,
             claimed: Mutex::default(),
             commands: Mutex::default(),
-            replaying: Mutex::default(),
+            replays: Gate::default(),
+            openings: Gate::default(),
             limit: replays_at_once(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)),
-            freed: Condvar::new(),
             refused: Mutex::default(),
         }
     }
@@ -181,12 +222,22 @@ impl States {
 
     /// Waits until fewer than the limit of replays run, then returns this one's place among them.
     pub(crate) fn replaying(&self) -> Replaying<'_> {
-        let mut running = self.replaying.lock().unwrap_or_else(PoisonError::into_inner);
-        while *running >= self.limit {
-            running = self.freed.wait(running).unwrap_or_else(PoisonError::into_inner);
-        }
-        *running += 1;
+        self.replays.enter(self.limit);
         Replaying(self)
+    }
+
+    /// Returns the most openings that held an engine at once.
+    #[cfg(test)]
+    pub(crate) fn most_openings(&self) -> usize {
+        self.openings.most.load(Ordering::Relaxed)
+    }
+
+    /// Waits until fewer than the limit of openings hold an engine, then returns this one's place among them. An
+    /// opening takes it before a command's lock or a place among the replays, and holds neither while it waits here, so
+    /// no opening waits on another through them.
+    pub(crate) fn opening(self: &Arc<Self>) -> Opening {
+        self.openings.enter(self.limit);
+        Opening(self.clone())
     }
 
     /// Returns the lock a replay to the command at `seq` holds, so a second game asking meanwhile waits and then starts

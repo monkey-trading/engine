@@ -5,8 +5,10 @@
 //! its root, copies it, and computes the opening's claims on the copy, from the newest state the round stored before
 //! it. The games open different commands, or with `DISPUTE_BENCH_SAME_INSTRUCTION` the checkpoint's last. Each game's
 //! time to the round's claims, and then to the opening's, is printed, with the states' sizes, the time one state takes
-//! to encode and the peak resident memory, sampled every 100 ms while the games run. Each set of
-//! games starts with a store that holds the parent checkpoint's state alone, as a trading server's holds it when a
+//! to encode and the peak resident memory, sampled every 100 ms while the games run. `DISPUTE_BENCH_GAMES` names the
+//! group sizes, as `16,4,1`, and a process of its own can measure each alone. Each group asserts that no more openings
+//! hold an engine than the replay limit allows. Each set of games starts with a store that holds the parent
+//! checkpoint's state alone, as a trading server's holds it when a
 //! challenge arrives.
 //!
 //! `REPLAY_BENCH_DIR` holds the book's encoding and the log, written on the first run as `replay_bench` writes them and
@@ -73,14 +75,18 @@ fn dispute_moves_at_launch_flow() {
     drop(followed);
     let positions = round(parent, child);
     let same = std::env::var_os("DISPUTE_BENCH_SAME_INSTRUCTION").is_some();
-    for games in [16, 4, 1] {
+    // `DISPUTE_BENCH_GAMES` names the group sizes, one process each for a peak that no earlier group's memory raises.
+    let groups: Vec<usize> = std::env::var("DISPUTE_BENCH_GAMES")
+        .map(|groups| groups.split(',').map(|games| games.parse().expect("a group size")).collect())
+        .unwrap_or_else(|_| vec![16, 4, 1]);
+    for games in groups {
         // A store holding the parent's state alone, as a trading server's holds it once a challenge arrives: no claims
         // and no state before the command stored by another set.
         let states = Arc::new(States::default());
         let encoding = Instant::now();
         states.store(parent, &parent_engine, (stored.prefix, stored.logged), 0).expect("the parent's state encodes");
         let encoded = encoding.elapsed();
-        let log = log.clone().with_states(states);
+        let log = log.clone().with_states(states.clone());
         // The resident memory is sampled while the games run, so the peak is reported and not what remains after.
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let sampler = {
@@ -126,5 +132,7 @@ fn dispute_moves_at_launch_flow() {
             times(between),
             times(opening),
         );
+        // However many games open at once, no more openings than the limit hold an engine.
+        assert!(states.most_openings() <= states.replay_limit(), "{} openings held engines", states.most_openings());
     }
 }
