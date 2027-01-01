@@ -26,6 +26,7 @@ mod answers;
 mod challenges;
 mod commands;
 mod judged;
+mod polled;
 mod reads;
 mod standing;
 mod values;
