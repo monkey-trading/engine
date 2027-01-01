@@ -20,8 +20,9 @@ use crate::test_support::{copy_dir, log_entries, scratch_dir};
 
 /// The log's key, `EnclaveKey::test_key`, is the promoted key. The outgoing key signed its own copies of the last link
 /// and of the checkpoint over it, which the vault never took. A third key's recovery passes over both copies and
-/// anchors on the promoted key's checkpoint. It also does so where the vault's checkpoint is the link, at the log's
-/// end. Where the vault's record names another root, the outgoing key's copy refuses the replay.
+/// anchors on the promoted key's checkpoint. It also does so where the vault's checkpoint is the link at the log's end.
+/// There the log holds the outgoing key's checkpoint entry at the link's seq and root too, and a start anchors on the
+/// promoted key's link. Where the vault's record names another root, the outgoing key's copy refuses the replay.
 #[test]
 fn a_third_keys_recovery_passes_over_a_copy_the_vault_replaced() {
     let mut node = capped(Node::new("replaced-copies"));
@@ -117,7 +118,8 @@ fn a_third_keys_recovery_passes_over_a_copy_the_vault_replaced() {
     };
     anchored(replay(&dir, &over, None).expect("the outgoing key's copies are passed over"), &over);
 
-    // The same log ending at the link's command and the two copies of the link, as the vault's checkpoint.
+    // The same log ending at the link's command and the two copies of the link, as the vault's checkpoint. The outgoing
+    // key's checkpoint entry at the link's seq and root follows the command, as its gate logged one there.
     let last = scratch_dir("replaced-copies-link");
     copy_dir(&dir, &last);
     let (lines, write) = segment(&last);
@@ -127,9 +129,25 @@ fn a_third_keys_recovery_passes_over_a_copy_the_vault_replaced() {
     let links = lines.iter().filter(
         |line| matches!(parsed(line), LogEntry::Link(entry) if entry.work.checkpoint.seq == link.checkpoint.seq),
     );
-    let kept: Vec<String> = lines[..=command.unwrap()].iter().chain(links).cloned().collect();
+    let entry = LogEntry::Checkpoint(signed(&link.checkpoint, &outgoing_key, domain));
+    let entry = [serde_json::to_string(&entry).unwrap()];
+    let kept: Vec<String> = lines[..=command.unwrap()].iter().chain(&entry).chain(links).cloned().collect();
     write(&kept);
-    anchored(replay(&last, &link.checkpoint, None).expect("the outgoing key's link is passed over"), &link.checkpoint);
+    anchored(
+        replay(&last, &link.checkpoint, None).expect("the outgoing key's copies are passed over"),
+        &link.checkpoint,
+    );
+    // A start anchors on the replay's checkpoint there, the promoted key's link, and not on the entry the log holds at
+    // the vault's seq (`node::recovery::start_anchor`).
+    let log = replay(&last, &link.checkpoint, None).unwrap();
+    let observed = log_entries(&last).into_iter().rev().find_map(|entry| match entry {
+        LogEntry::Checkpoint(checkpoint) if checkpoint.seq == link.checkpoint.seq => Some(checkpoint),
+        _ => None,
+    });
+    assert!(observed.as_ref().is_some_and(|checkpoint| checkpoint.signer.parse::<AccountId>().ok() == Some(outgoing)));
+    let replayed = log.replayed.recovery_anchor_work.as_ref().map(|work| &work.checkpoint);
+    let start = crate::node::recovery::start_anchor(Some(link.checkpoint.seq), observed, replayed);
+    assert_eq!(start.as_ref(), Some(&link.checkpoint), "the promoted key's link anchors the start");
 
     let other = format!("0x{}", hex::encode([7; 32]));
     for (at, what) in [(link.checkpoint.seq, "a link"), (over.seq, "a checkpoint entry")] {

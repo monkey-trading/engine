@@ -112,12 +112,29 @@ pub(super) async fn recover(
     if log.snapshot_seq.is_none() {
         metrics.full_replays.inc();
     }
-    // A vault checkpoint the log holds no entry for anchors as the replay found it (#595).
-    let unheld = log.replayed.recovery_anchor_work.as_ref().map(|work| &work.checkpoint);
-    let anchor = anchor.or_else(|| unheld.filter(|checkpoint| Some(checkpoint.seq) == posted_seq).cloned());
+    let replayed = log.replayed.recovery_anchor_work.as_ref().map(|work| &work.checkpoint);
+    let anchor = start_anchor(posted_seq, anchor, replayed);
     let from = fresh_start(cfg, &log, &history).await?;
     let history = history.fresh_from(from);
     Ok(Recovered { log, history, pending, anchor, stats })
+}
+
+/// Returns the checkpoint a start anchors on at the vault's finalized seq `posted`. `replayed` is the recovery's anchor,
+/// the checkpoint the replay held to the vault's record there. It is a checkpoint entry or a rebuilt link, and never a
+/// copy the vault replaced with another key's (`Replay::replaced`), so a signed one is taken. `observed` is the last
+/// checkpoint entry the log holds at `posted`, which may be such a copy. It stands in where the replay's anchor is
+/// unsigned, as the state at a vault checkpoint the log holds no entry for (#595). It also stands in where the replay
+/// took no anchor there.
+pub(crate) fn start_anchor(
+    posted: Option<u64>,
+    observed: Option<crate::log::Checkpoint>,
+    replayed: Option<&crate::log::Checkpoint>,
+) -> Option<crate::log::Checkpoint> {
+    let replayed = replayed.filter(|checkpoint| Some(checkpoint.seq) == posted);
+    match replayed {
+        Some(checkpoint) if !checkpoint.signature.is_empty() => Some(checkpoint.clone()),
+        replayed => observed.or_else(|| replayed.cloned()),
+    }
 }
 
 /// The posted head `capture` bound to the history the daily snapshot `start` carries
