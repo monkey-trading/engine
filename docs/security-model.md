@@ -3925,15 +3925,23 @@ so the openings do not share their work.
 
 An opening takes a place among the openings before it loads its engine, and as many openings
 as replays can hold one at once. So the memory of an opening is held by at most two openings on the
-production guest, whatever the number of open games. Each running opening held about 2.9 GiB: its
-engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
+production guest, whatever the number of open games. Each running opening added about 3 GiB to the peak:
+its engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
 openings held an engine than the replays' limit.
 
-The bench measured the peak resident memory of its process, sampled while a group ran, with the host
-limited to four cores. One game peaked at 6.2 GiB and two at 9.1 GiB. Sixteen games peaked at
-16.8 GiB, where the same bench before the bound measured 29.7 GiB. The growth past two games is not
-engines: with `MALLOC_ARENA_MAX=2` sixteen games peaked at 11.2 GiB. Each blocking thread that ran
-an opening keeps the memory it freed in an arena of its own.
+The bench runs each game as the trading server does. A game is a task of a tokio runtime, and its
+replays and opening run on the runtime's blocking pool, the opening taking its place first. The bench
+measured its process's peak resident memory, sampled while a group ran. The host was limited to four
+cores, and each group size ran in a process of its own.
+
+Built for `x86_64-unknown-linux-musl`, as the enclave's node is, one game peaked at 4,915 MiB and
+two at 8,343 MiB. Four peaked at 8,342 MiB and sixteen at 8,351 MiB. The peak follows the replay
+limit, and no allocator setting is needed.
+
+Built for glibc, as the host's and the watcher's builds are, the same games peaked at 6,206, 9,135,
+11,451 and 22,229 MiB. There each blocking thread that ran an opening keeps the memory it freed in an
+arena of its own, so the peak grows with the threads that ran openings. `MALLOC_ARENA_MAX` limits the
+arenas there and does nothing in the musl build.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
