@@ -1,8 +1,7 @@
-"""The simulation's accounting on one deterministic week of one market, in USD or quoted in
-another currency.
+"""Tests the simulation's accounting on one deterministic week of one market, quoted in USD or in another currency.
 
-The history is a single week, so every path replays it. Each hour 1 USD of margin opens a long at
-200:1 (200 of notional, a balance of 1) that the model closes an hour later.
+The history is a single week, so every path replays it. Each hour, 1 USD of margin opens a long at 200:1. That is
+200 of notional with a balance of 1. The model closes the long an hour later.
 """
 
 import numpy as np
@@ -13,13 +12,16 @@ from model import flow as model_flow
 from model.flow import Flow, FlowClass
 
 LEVERAGE = 200.0
-TINY_ORDERS = (np.array([1e-6, 1e9]), np.array([1.0, 1.0]))  # every order fits any positive room
+# A size profile in which every order fits any positive room.
+TINY_ORDERS = (np.array([1e-6, 1e9]), np.array([1.0, 1.0]))
 
 
 def bars(gap_at: int | None = None, gap: float = 0.0, fx_gap_at: int | None = None, fx_gap: float = 0.0, closed: tuple = (), hour_moves: dict | None = None) -> np.ndarray:
-    """One week of a flat market (column 0) and of its FX market (column 1), each with an
-    optional gap at the open of one hour; `closed` hours of the market, and `hour_moves` as
-    {hour: (high, low, close)} log moves of the market's bar against its open."""
+    """Returns one week of a flat market in column 0 and of its FX market in column 1.
+
+    Each market has an optional gap at the open of one hour. The market's hours in `closed` are closed. `hour_moves`
+    maps an hour to the (high, low, close) log moves of the market's bar against its open.
+    """
     b = np.zeros((prices.WEEK, 2, 4), dtype=np.int32)
     for hour, (high, low, close) in (hour_moves or {}).items():
         b[hour, 0, 1:] = [round(high * 1e6), round(low * 1e6), round(close * 1e6)]
@@ -33,8 +35,11 @@ def bars(gap_at: int | None = None, gap: float = 0.0, fx_gap_at: int | None = No
 
 
 def market(fin: float = 0.0, quoted_in_fx: bool = False, fin_short: float | None = None, self_quoted: bool = False) -> simulate.Markets:
-    """The market; `quoted_in_fx` converts at column 1's price, and `self_quoted` at the reciprocal
-    of its own, as USD-JPY does."""
+    """Returns the market under test.
+
+    With `quoted_in_fx`, the market converts to USD at column 1's price. With `self_quoted`, it converts at the
+    reciprocal of its own price, as USD-JPY does.
+    """
     return simulate.Markets(
         symbols=["TEST"],
         margin_rate=np.array([1 / LEVERAGE]),
@@ -77,22 +82,22 @@ def test_a_flat_path_conserves_cash():
     assert out["fee"] == out["bad_debt"] == out["financing"] == 0.0
     assert out["refused"] == 0.0
     assert float(out["identity_gap"]) < 1e-9
-    # Margin is recycled: the first hour's deposit funds every later position.
+    # Margin is recycled. The first hour's deposit funds every later position.
     assert out["deposits"] == pytest.approx(1.0)
 
 
 def test_financing_is_the_only_income_on_a_flat_path():
     rate = 1e-4
     out = run(bars(), market(fin=rate), flow())
-    # 200 of notional is open across each 22:00 rollover; 7 rollovers in the week.
+    # 200 of notional is open across each 22:00 rollover, and the week has 7 rollovers.
     assert out["financing"] == pytest.approx(7 * 200 * rate)
     assert out["nav_end"] == pytest.approx(out["financing"])
 
 
 def test_a_gap_through_the_balance_is_bad_debt():
     out = run(bars(gap_at=50, gap=-0.01), market(), flow())
-    # The long opened at hour 49 is closed out at the 1% gap: it loses its balance of 1 and the
-    # other 1 of the 2 loss is written off.
+    # The long opened at hour 49 is closed out at the 1% gap. It loses its balance of 1, and the other 1 of its loss
+    # of 2 is written off.
     assert out["bad_debt"] == pytest.approx(1.0, rel=1e-4)
     assert out["mint_basis"] == pytest.approx(1.0, rel=1e-4)
     assert out["nav_end"] == pytest.approx(1.0, rel=1e-4)
@@ -101,14 +106,15 @@ def test_a_gap_through_the_balance_is_bad_debt():
 
 def test_a_winning_close_pays_the_profit_fee():
     out = run(bars(gap_at=50, gap=0.01), market(), flow())
-    # The long opened at hour 49 closes at hour 50, 1% up: a gain of 2 that pays 0.2.
+    # The long opened at hour 49 closes at hour 50, 1% up. Its gain of 2 pays a fee of 0.2.
     assert out["fee"] == pytest.approx(0.2, rel=1e-4)
     assert out["nav_end"] == pytest.approx(-1.8, rel=1e-4)
 
 
 def test_the_cap_refuses_the_crowded_side_past_the_floor():
     out = run(bars(), market(), flow(), floor=100.0)
-    # Each hour wants 200 long against a 100 cap at zero NAV: half is refused, in the first week too.
+    # Each hour wants 200 of long notional against a cap of 100 at zero NAV, so half is refused. The same holds in
+    # the first week.
     assert out["refused"] / out["desired"] == pytest.approx(0.5)
     assert out["refused_week1"] / out["desired_week1"] == pytest.approx(0.5)
 
@@ -116,8 +122,8 @@ def test_the_cap_refuses_the_crowded_side_past_the_floor():
 def test_a_pair_never_moves_exposure_and_gaps_cost_the_house():
     out = run(bars(gap_at=50, gap=-0.01), market(), flow("hedged"))
     assert out["max_gross_exposure"] == 0.0
-    # Legs of 100 each: the long loses its balance of 0.5 and 0.5 more is bad debt, the short
-    # gains 1 and pays 0.1.
+    # Each leg has a notional of 100. The long loses its balance of 0.5, and 0.5 more is bad debt. The short gains 1
+    # and pays a fee of 0.1.
     assert out["bad_debt"] == pytest.approx(0.5, rel=1e-4)
     assert out["fee"] == pytest.approx(0.1, rel=1e-4)
     assert out["nav_end"] == pytest.approx(-0.4, rel=1e-4)
@@ -125,22 +131,22 @@ def test_a_pair_never_moves_exposure_and_gaps_cost_the_house():
 
 def test_a_shortfall_queues_the_withdrawal_the_vault_cannot_pay():
     out = run(bars(gap_at=50, gap=0.01), market(), flow(), withdraw_on_exit=1.0)
-    # The winner is owed 2.8 (balance 1 plus 1.8 net profit). Its 1 funds the next position and
-    # the vault holds that position's 1, so 1 is paid and 0.8 waits.
+    # The winner is owed 2.8, which is its balance of 1 plus a net profit of 1.8. Its 1 funds the next position, and
+    # the vault holds that position's 1. The vault therefore pays 1, and the other 0.8 waits.
     assert out["queued"]
     assert out["max_queue"] == pytest.approx(0.8, rel=1e-4)
     assert float(out["identity_gap"]) < 1e-9
 
 
 def test_the_shortfall_is_house_cash_below_client_balances():
-    # After the winning close the house has paid out 1.8 it never had.
+    # After the winning close, the house has paid out 1.8 that it did not have.
     out = run(bars(gap_at=50, gap=0.01), market(), flow())
     assert out["min_cash"] == pytest.approx(-1.8, rel=1e-4)
     assert run(bars(), market(), flow())["min_cash"] == pytest.approx(0.0, abs=1e-12)
 
 
 def test_nothing_opens_without_room_under_a_cap():
-    # At zero NAV and a zero floor every cap is zero, so no order of any size fits.
+    # At zero NAV and a zero floor, every cap is zero, so no order of any size fits.
     for kind in ("directional", "hedged"):
         out = run(bars(gap_at=50, gap=-0.01), market(), flow(kind), floor=0.0)
         assert out["deposits"] == 0.0
@@ -149,8 +155,8 @@ def test_nothing_opens_without_room_under_a_cap():
 
 
 def test_orders_that_would_take_the_exposure_past_the_cap_are_refused():
-    # Half the margin sits in orders of 200 of notional, half in orders of 2,000: under a 1,000 cap
-    # only the small ones can fill.
+    # Half the margin is in orders of 200 of notional, and half is in orders of 2,000. Under a cap of 1,000, only the
+    # small orders can fill.
     sizes = (np.array([199.9, 200.0, 1999.9, 2000.0]), np.array([0.0, 0.5, 0.5, 1.0]))
     f = flow()
     f.sizes = {key: sizes for key in f.sizes}
@@ -159,7 +165,7 @@ def test_orders_that_would_take_the_exposure_past_the_cap_are_refused():
 
 
 def test_a_currency_move_alone_leaves_a_quoted_position_flat():
-    # Settled in its quote currency, a position carries FX risk on its PnL only, not its notional.
+    # A position is settled in its quote currency, so it carries FX risk on its PnL only and not on its notional.
     out = run(bars(fx_gap_at=50, fx_gap=0.10), market(quoted_in_fx=True), flow())
     assert out["nav_end"] == pytest.approx(0.0, abs=1e-9)
     assert out["fee"] == 0.0
@@ -167,15 +173,15 @@ def test_a_currency_move_alone_leaves_a_quoted_position_flat():
 
 def test_a_quoted_gain_converts_at_the_fx_of_the_fill():
     out = run(bars(gap_at=50, gap=0.01, fx_gap_at=50, fx_gap=0.10), market(quoted_in_fx=True), flow())
-    # The long opened at hour 49 gains 1% of 200 in the quote currency, worth 2.2 at the new FX.
+    # The long opened at hour 49 gains 1% of 200 in the quote currency. That gain is worth 2.2 at the new FX rate.
     assert out["fee"] == pytest.approx(0.22, rel=1e-4)
     assert out["nav_end"] == pytest.approx(-1.98, rel=1e-4)
 
 
 def test_a_stronger_quote_currency_brings_a_close_out_forward():
-    # A 200:1 long that falls 0.23% in its quote currency keeps 0.27% of equity against a 0.25%
-    # close-out level. A quote currency 10% stronger in USD turns the fall into 0.253% and lifts the
-    # requirement 10%, so the same bar closes it out.
+    # A 200:1 long that falls 0.23% in its quote currency keeps 0.27% of equity against a close-out level of 0.25%.
+    # If the quote currency is 10% stronger in USD, the fall becomes 0.253% and the requirement rises by 10%. The
+    # same bar then closes the position out.
     def paths(fx_move: float) -> prices.Paths:
         ones = np.ones((1, 3, 1))
         low = ones.copy()
@@ -187,14 +193,14 @@ def test_a_stronger_quote_currency_brings_a_close_out_forward():
     balance, margin_rate = np.array([[0.005]]), np.array([0.005])
     assert simulate.first_crossings(paths(0.0), balance, margin_rate, 2)[0, 0, 0, 0, 0] == 0
     assert simulate.first_crossings(paths(0.10), balance, margin_rate, 2)[0, 0, 0, 0, 0] == 1
-    # The fill price for the close-out uses the same scaled balance.
+    # The fill price of the close-out uses the same scaled balance.
     x = accounting.closeout_trigger(1, 0.005 / 1.1, 0.005)
     assert 0.005 + (x - 1) * 1.1 == pytest.approx(0.5 * 0.005 * x * 1.1)
 
 
 def test_the_cap_measures_a_quoted_market_in_usd():
-    # Positions held 4 hours carry exposure into later cap checks. Valued in USD, a position opened
-    # after the currency gains 10% fills the 100 cap as it would with no currency move.
+    # Positions held for 4 hours carry their exposure into later cap checks. Valued in USD, a position that opens
+    # after the currency gains 10% fills the cap of 100 as it would with no currency move.
     quoted = run(bars(fx_gap_at=10, fx_gap=0.10), market(quoted_in_fx=True), flow(hold_h=4), floor=100.0)
     usd = run(bars(), market(), flow(hold_h=4), floor=100.0)
     assert usd["refused"] / usd["desired"] > 0.5
@@ -202,21 +208,22 @@ def test_the_cap_measures_a_quoted_market_in_usd():
 
 
 def test_churn_pays_the_fee_on_its_expected_gain_and_its_dues_are_funded():
-    # Every hour ranges 1% either side; churn held a quarter hour pays 10% of its expected gain.
+    # Every hour ranges 1% either side of its open. Churn that is held for a quarter hour pays 10% of its expected
+    # gain.
     moves = {h: (0.01, -0.01, 0.0) for h in range(prices.WEEK)}
     out = run(bars(hour_moves=moves), market(), flow(hold_h=0, mean_hold_h=0.25))
     sigma = 0.02 / np.sqrt(4 * np.log(2))
     expected = 0.1 * simulate.GAIN_PER_SD * sigma * np.sqrt(0.25) * 200 * prices.WEEK
     assert out["fee"] == pytest.approx(expected, rel=1e-6)
-    assert out["deposits"] == pytest.approx(expected, rel=1e-6)  # churners bring what they pay
+    assert out["deposits"] == pytest.approx(expected, rel=1e-6)  # Churners bring the cash that they pay.
     assert float(out["identity_gap"]) < 1e-9
 
 
 def test_churn_open_notional_takes_the_hours_move():
-    # Long churn held half an hour, 200 an hour: the 1% rise inside hour 50 costs the house 1, less
-    # the fee churn pays on its expected gain.
+    # Long churn is held for half an hour, at 200 of notional an hour. The 1% rise inside hour 50 costs the house 1,
+    # less the fee that churn pays on its expected gain.
     out = run(bars(hour_moves={50: (0.01, 0.0, np.log(1.01))}), market(), flow(hold_h=0, mean_hold_h=0.5))
-    assert out["nav_end"] == pytest.approx(-0.5 * 200 * 0.01 + out["fee"], rel=1e-4)  # bars hold millionths
+    assert out["nav_end"] == pytest.approx(-0.5 * 200 * 0.01 + out["fee"], rel=1e-4)  # The bars hold values in millionths, so the comparison has a tolerance.
 
 
 def test_the_total_cap_cuts_growth_past_its_room():
@@ -225,8 +232,9 @@ def test_the_total_cap_cuts_growth_past_its_room():
 
 
 def test_exiting_before_a_closure_avoids_its_reopening_gap():
-    # Closed 30 to 40, reopening 1% down. Held through, the 4-hour longs opened at 26 to 29 all
-    # lose their balance to the gap; exiting before the close, only the one opened at 29 does.
+    # The market is closed from hour 30 to hour 40 and reopens 1% down. If the longs are held through the closure,
+    # the 4-hour longs opened at hours 26 to 29 all lose their balance to the gap. If they exit before the closure,
+    # only the one opened at hour 29 does.
     b = bars(gap_at=41, gap=-0.01, closed=tuple(range(30, 41)))
     through = run(b, market(), flow(hold_h=4))
     before = run(b, market(), flow(hold_h=4), hold_through_closures=False)
@@ -235,9 +243,9 @@ def test_exiting_before_a_closure_avoids_its_reopening_gap():
 
 
 def test_pairs_held_through_a_closure_lose_the_gap_past_their_balance():
-    # Pairs at 200:1 opened at hour 29, the last before a closure, lose 0.5% of each leg past the
-    # loser's balance on a 1% reopening gap. Each leg is half the stressed share of the hedged
-    # margin accepted over about the past week: 1 an hour, decaying with a one-week constant.
+    # Pairs at 200:1 opened at hour 29, which is the last hour before a closure. On a 1% reopening gap, they lose
+    # 0.5% of each leg past the loser's balance. Each leg is half of the stressed share of the hedged margin accepted
+    # over about the past week. That margin is 1 an hour, decaying with a time constant of one week.
     b = bars(gap_at=41, gap=-0.01, closed=tuple(range(30, 41)))
     base = run(b, market(), flow("hedged"))
     stressed = run(b, market(), flow("hedged"), gap_pair_share=0.5)
@@ -245,8 +253,8 @@ def test_pairs_held_through_a_closure_lose_the_gap_past_their_balance():
     week_margin = (1 - decay**29) / (1 - decay)
     leg = 0.5 * week_margin / 2 * LEVERAGE
     assert stressed["bad_debt"] - base["bad_debt"] == pytest.approx(leg * 0.005, rel=1e-4)
-    # Under a 1,000 cap that half the orders fit, half the past week's margin was accepted and half
-    # of the stressed pairs fit now: a quarter of the uncapped stress.
+    # Under a cap of 1,000, half of the orders fit. Half of the past week's margin was therefore accepted, and half
+    # of the stressed pairs fit now. The stress is a quarter of the uncapped stress.
     sizes = (np.array([199.9, 200.0, 1999.9, 2000.0]), np.array([0.0, 0.5, 0.5, 1.0]))
     f = flow("hedged")
     f.sizes = {key: sizes for key in f.sizes}
@@ -256,41 +264,41 @@ def test_pairs_held_through_a_closure_lose_the_gap_past_their_balance():
 
 def test_margin_in_positions_matches_the_positions_left_open():
     out = run(bars(), market(), flow(hold_h=4))
-    assert out["in_positions_end"] == pytest.approx(4.0)  # the four cohorts opened at hours 164-167
+    assert out["in_positions_end"] == pytest.approx(4.0)  # The four cohorts opened at hours 164 to 167 are still open.
 
 
 def test_financing_is_charged_at_each_rollover_on_the_marked_notional():
-    # 4-hour longs, 200 each, and a 10% rise at hour 20. At the 22:00 rollover the two opened
-    # before the rise are worth 220 each and the two after it 200; at the six later rollovers,
-    # four positions of 200.
+    # The longs are held for 4 hours, at 200 each, and the price rises 10% at hour 20. At the 22:00 rollover, the two
+    # longs opened before the rise are worth 220 each, and the two opened after it are worth 200 each. At each of
+    # the six later rollovers, four positions of 200 are open.
     rate = 1e-4
     out = run(bars(gap_at=20, gap=0.10), market(fin=rate), flow(hold_h=4))
     assert out["financing"] == pytest.approx((2 * 220 + 2 * 200 + 6 * 4 * 200) * rate, rel=1e-6)
 
 
 def test_an_order_that_shrinks_the_exposure_fits_whatever_its_size():
-    # Half the margin sits in orders of 200, half in orders of 2,000, under a 1,000 cap. With
-    # clients net short 800, buys fit up to 1,800 and sells up to 200: half of each fits, for
-    # pairs as for single orders.
+    # Half the margin is in orders of 200, and half is in orders of 2,000, under a cap of 1,000. Clients are net
+    # short 800. Buys fit up to 1,800 and sells fit up to 200, so half of each fits. The same holds for pairs and for
+    # single orders.
     sizes = (np.array([199.9, 200.0, 1999.9, 2000.0]), np.array([0.0, 0.5, 0.5, 1.0]))
     f = flow()
     f.sizes = {key: sizes for key in f.sizes}
     cap, total_cap = np.full((1, 1, 1), 1000.0), np.full((1, 1), 1e12)
     fits = simulate.order_fits(np.full((1, 1, 1), -800.0), cap, total_cap, f, "capped", ["S"])
     assert fits["long"][0, 0, 0] == fits["short"][0, 0, 0] == fits["pair"][0, 0, 0] == pytest.approx(0.5)
-    # Net short 1,100, past the cap: a 2,000 buy leaves clients 900 long, less exposure than
-    # before, so every buy fits and no sell. A pair is refused, whichever leg its accounts open
-    # first — the engine checks each leg in turn, and the returning leg lands the exposure back
-    # at -1,100, past the cap (`execution.rs`, `check_risk`).
+    # Clients are net short 1,100, which is past the cap. A buy of 2,000 leaves clients 900 long, which is less
+    # exposure than before. Every buy therefore fits, and no sell fits. A pair is rejected, whichever leg its
+    # accounts open first. The engine checks each leg in turn, and the returning leg lands the exposure back at
+    # -1,100, which is past the cap. This follows `check_risk` in `crates/core/src/execution/risk.rs`.
     fits = simulate.order_fits(np.full((1, 1, 1), -1100.0), cap, total_cap, f, "capped", ["S"])
     assert fits["long"][0, 0, 0] == 1.0
     assert fits["short"][0, 0, 0] == fits["pair"][0, 0, 0] == 0.0
 
 
 def test_a_pair_past_the_cap_is_refused_whichever_leg_opens_first():
-    # |exposure| > cap is a state the house reaches when NAV falls and the caps shrink below the
-    # exposure. From it the engine refuses a symmetric pair in either order: the restoring leg's
-    # fill leaves the exposure no larger, but the returning leg's lands it back past the cap.
+    # The house reaches a state with |exposure| > cap when NAV falls and the caps shrink below the exposure. From
+    # that state, the engine rejects a symmetric pair in either order. The restoring leg's fill leaves the exposure
+    # no larger, but the returning leg's fill lands the exposure back past the cap.
     f = flow("hedged")
     f.sizes = {key: TINY_ORDERS for key in f.sizes}
     cap, total_cap = np.full((1, 1, 1), 1000.0), np.full((1, 1), 1e12)
@@ -302,9 +310,9 @@ def test_a_pair_past_the_cap_is_refused_whichever_leg_opens_first():
 
 
 def test_a_pair_checks_the_total_cap_with_the_other_markets_gross():
-    # Two markets: the first net short 800, the second long 300, under market caps that do not
-    # bind and a total cap of 1,300. The returning leg is checked with the first leg on the books,
-    # so the pair fits while 800 + 300 stays within the total cap; at 1,000 it does not.
+    # The first of two markets is net short 800, and the second is long 300. The market caps do not bind, and the
+    # total cap is 1,300. The returning leg is checked with the first leg on the books. The pair therefore fits
+    # while 800 + 300 stays within the total cap, and it does not fit when the total cap is 1,000.
     f = flow("hedged")
     f.sizes = {key: TINY_ORDERS for key in f.sizes}
     exposure = np.array([[[-800.0], [300.0]]])
@@ -316,29 +324,31 @@ def test_a_pair_checks_the_total_cap_with_the_other_markets_gross():
 
 
 def test_pairs_stop_opening_once_the_exposure_is_past_the_cap():
-    # Longs held a day push the exposure to the 1,000 floor; a 10% rise at hour 10 lifts it to
-    # 1,100, past the cap, and from that hour the engine refuses every order that does not shrink
-    # it — both legs of any pair, whichever opens first — until the day ends with nothing exited.
+    # Longs that are held for a day push the exposure to the floor of 1,000. A 10% rise at hour 10 lifts the
+    # exposure to 1,100, which is past the cap. From that hour, the engine rejects every order that does not shrink
+    # the exposure, including both legs of any pair, whichever opens first. The rejections last until the day ends,
+    # and no position exits before then.
     b = bars(gap_at=10, gap=0.10)
     f = flow(hold_h=24)
     f.classes = f.classes + [FlowClass(kind="hedged", hold_h=1, bucket=0, margin_share=1.0, mean_hold_h=1.0, mean_sqrt_hold_h=1.0, long_share=0.5)]
     out = run(b, market(), f, floor=1000.0, days=1)
-    # Hours 0-19 the pairs fit (the last ten hours of them at the cap, which still admits a pair
-    # whose returning leg lands the exposure back within it); hours 10-23 do not open.
+    # In hours 0 to 9, the pairs fit. In hours 10 to 23, the exposure is past the cap, so no pair opens. That is 14
+    # hours, and each hour refuses two legs of 100.
     assert out["refused_hedged"] == pytest.approx(14 * 2 * 100.0, rel=1e-9)
 
 
 @pytest.mark.parametrize(
     "accumulate,gap,churn_share,expected",
-    # Hours 0-4 accumulate (the churn clipped to the cap), 5-9 idle at it, and 10-23 are past it,
-    # the churn exempt. The short book's gap stays under the 200:1 close-out trigger.
+    # In hours 0 to 4, the clients accumulate and the churn is clipped to the cap. In hours 5 to 9, the exposure idles
+    # at the cap. In hours 10 to 23, the exposure is past the cap and the churn is exempt. The gap of the short book
+    # stays under the 200:1 close-out trigger.
     [("long", 0.10, 10.75, 7300.0), ("short", 0.002, 10.015, 5830.0)],
 )
 def test_a_shrinking_order_past_the_cap_is_not_refused(accumulate, gap, churn_share, expected):
-    # Clients accumulate positions of one side until a gap at hour 10 takes |exposure| past the
-    # 1,000 floor; churn on the other side then arrives in orders larger than cap + |exposure|,
-    # and the engine exempts every fill that moves the exposure toward zero — also across it —
-    # so the final acceptance stage accepts it in full and counts no refusal.
+    # Clients accumulate positions on one side until a gap at hour 10 takes |exposure| past the floor of 1,000. Churn
+    # on the other side then arrives in orders larger than cap + |exposure|. The engine exempts every fill that moves
+    # the exposure toward zero, including a fill that moves it across zero. The final acceptance stage therefore
+    # accepts the churn in full and counts no refusal.
     long_side = accumulate == "long"
     b = bars(gap_at=10, gap=gap)
     f = flow(hold_h=24, long_share=1.0 if long_side else 0.0)
@@ -351,8 +361,8 @@ def test_a_shrinking_order_past_the_cap_is_not_refused(accumulate, gap, churn_sh
 
 def test_accepted_share_exempts_a_step_that_moves_the_exposure_toward_zero():
     cap = np.array([1000.0])
-    # Past the cap, a netted step that moves the exposure toward zero — including across it — is
-    # accepted in full on both sides; a step that grows it clips the crowded side to the cap.
+    # Past the cap, a netted step that moves the exposure toward zero, including across zero, is accepted in full on
+    # both sides. A step that grows the exposure clips the crowded side to the cap.
     long_ok, short_ok = accounting.accepted_share(np.array([-1100.0]), cap, np.array([2150.0]), np.array([0.0]))
     assert long_ok == pytest.approx(1.0)
     assert short_ok == pytest.approx(1.0)
@@ -364,26 +374,26 @@ def test_accepted_share_exempts_a_step_that_moves_the_exposure_toward_zero():
 
 
 def test_hedged_churn_pays_the_pair_fee_for_its_two_accounts():
-    # Hedged churn is a pair in two accounts: each account pays the profit fee on its own positive
-    # realised PnL, so per pair the expectation is 0.1 * N * E[max(R,0) + max(-R,0)] = 0.2 * N *
-    # gain for symmetric R — 10% of both legs' expected gain, the same identity `pair_exit`
-    # charges ex post (`execution.rs`, `profit_fee`). The mint basis is the losing leg's loss,
-    # N * E|R| = 2 * N * gain.
+    # Hedged churn is a pair in two accounts. Each account pays the profit fee on its own positive realised PnL. For
+    # each pair, the expected fee is 0.1 * N * E[max(R,0) + max(-R,0)], which is 0.2 * N * gain for a symmetric
+    # return R. That is 10% of both legs' expected gain. `pair_exit` charges the same amount after the fact, as
+    # `profit_fee` in `crates/core/src/execution/validation.rs` does. The mint basis is the losing leg's loss, which
+    # is N * E|R| = 2 * N * gain.
     moves = {h: (0.01, -0.01, 0.0) for h in range(prices.WEEK)}
     f = flow("hedged", hold_h=0, mean_hold_h=0.25)
     out = run(bars(hour_moves=moves), market(), f)
     sigma = 0.02 / np.sqrt(4 * np.log(2))
     gain = simulate.GAIN_PER_SD * sigma * np.sqrt(0.25)
-    both_legs = 200.0  # the class's whole margin at 200:1, two legs of 100
+    both_legs = 200.0  # The class's whole margin at 200:1, which is two legs of 100.
     expected = 0.1 * both_legs * gain * prices.WEEK
     assert out["fee"] == pytest.approx(expected, rel=1e-6)
     assert out["mint_basis"] == pytest.approx(both_legs * gain * prices.WEEK, rel=1e-6)
-    assert out["deposits"] == pytest.approx(expected, rel=1e-6)  # churners bring what they pay
+    assert out["deposits"] == pytest.approx(expected, rel=1e-6)  # Churners bring the cash that they pay.
 
 
 def test_a_kind_missing_its_profiles_opens_nothing():
-    # A kind with no rows in the size and leverage profiles (it had no weight in the derivation
-    # sample) opens nothing rather than crashing on the missing keys.
+    # A kind has no rows in the size and leverage profiles when it had no weight in the derivation sample. Such a kind
+    # opens nothing, and the simulation does not crash on the missing keys.
     f = flow("hedged")
     f.sizes = {key: value for key, value in f.sizes.items() if key[0] == "directional"}
     f.leverage = {key: value for key, value in f.leverage.items() if key[0] == "directional"}
@@ -393,8 +403,8 @@ def test_a_kind_missing_its_profiles_opens_nothing():
 
 
 def test_churn_takes_no_reopening_gap():
-    # Churn opens after the open, so a market that reopens 1% up after a closure moves only the
-    # positions held through it, and churn has none.
+    # Churn opens after the open. A market that reopens 1% up after a closure therefore moves only the positions held
+    # through the closure, and churn has none.
     b = bars(gap_at=41, gap=0.01, closed=tuple(range(30, 41)))
     out = run(b, market(), flow(hold_h=0, mean_hold_h=0.5))
     assert out["nav_end"] == pytest.approx(0.0, abs=1e-9)
@@ -406,7 +416,7 @@ def test_a_currency_move_alone_leaves_churn_flat():
 
 
 def test_churn_on_a_market_quoted_in_its_own_currency_converts_its_gain():
-    # USD-JPY: a long that gains 1% in yen inside the hour is worth 1% / 1.01 in USD at the close.
+    # In USD-JPY, a long that gains 1% in yen inside the hour is worth 1% / 1.01 in USD at the close.
     moves = {50: (0.01, 0.0, np.log(1.01))}
     out = run(bars(hour_moves=moves), market(self_quoted=True), flow(hold_h=0, mean_hold_h=0.5))
     gain = 0.5 * 200 * 0.01 / 1.01
@@ -415,17 +425,17 @@ def test_churn_on_a_market_quoted_in_its_own_currency_converts_its_gain():
 
 
 def test_a_financing_credit_absorbs_part_of_a_loss_past_the_balance():
-    # Shorts held 4 hours are credited 0.02 (1 bp of 200) at the 22:00 rollover. A 1% rise at 23
-    # closes out the four open shorts, each 2 down on a balance of 1: the three opened before the
-    # rollover lose 0.98 past their balance, the one opened at 22 loses 1.
+    # Shorts that are held for 4 hours are credited 0.02, which is 1 bp of 200, at the 22:00 rollover. A 1% rise at
+    # hour 23 closes out the four open shorts, each of which is down 2 on a balance of 1. The three opened before the
+    # rollover lose 0.98 past their balance, and the one opened at hour 22 loses 1.
     out = run(bars(gap_at=23, gap=0.01), market(fin=0.0, fin_short=-1e-4), flow(hold_h=4, long_share=0.0))
     assert out["bad_debt"] == pytest.approx(3 * 0.98 + 1.0, rel=1e-4)
 
 
 def test_each_account_of_a_pair_pays_its_own_financing():
-    # Pairs held 4 hours, legs of 100 with balances of 0.5, each paying 0.01 at the 22:00 rollover.
-    # A 1% fall at 23 closes them: the long loses 1, and for the three pairs that crossed the
-    # rollover its 0.01 of financing is written off with the 0.5 past its balance.
+    # Pairs are held for 4 hours. Each leg has a notional of 100 and a balance of 0.5, and each pays 0.01 at the 22:00
+    # rollover. A 1% fall at hour 23 closes the pairs. The long loses 1. For the three pairs that crossed the
+    # rollover, its 0.01 of financing is written off together with the 0.5 past its balance.
     out = run(bars(gap_at=23, gap=-0.01), market(fin=1e-4), flow("hedged", hold_h=4))
     assert out["bad_debt"] == pytest.approx(3 * 0.51 + 0.5, rel=1e-4)
 
@@ -455,16 +465,16 @@ def test_spreads_are_house_income_on_a_flat_path():
 def test_a_winning_close_pays_the_schedules_fee_at_its_hold_on_its_gain_after_the_spread(spread_bps, gain):
     schedule = accounting.HoldFee(points=((3600.0, 0.5), (7200.0, 0.1)), interp="log")
     out = run(bars(gap_at=50, gap=0.01), market(), flow(), fee_schedule=schedule, spread_bps=spread_bps)
-    # The hour-long hold pays the schedule's 50% on its gain of 2, against the standard 0.2; with a
-    # spread, on the 2 less both fills' 2 bps on its 200 of notional.
+    # The hour-long hold pays the schedule's 50% on its gain of 2, against the standard fee of 0.2. With a spread, the
+    # fee is on the gain of 2 less the 2 bps of both fills on the 200 of notional.
     assert out["fee"] == pytest.approx(0.5 * gain, rel=1e-4)
 
 
 @pytest.mark.parametrize("f", [flow(), flow("hedged"), flow(hold_h=0, mean_hold_h=0.25), flow("hedged", hold_h=0, mean_hold_h=0.25)],
                          ids=["directional", "pair", "churn", "hedged churn"])
 def test_every_fill_pays_the_spread_on_its_notional(f):
-    # 200 of notional opens each hour, as one position or a pair's two legs of 100; each pays the
-    # spread at its open and at its close.
+    # 200 of notional opens each hour, as one position or as a pair's two legs of 100. Each fill pays the spread at
+    # its open and at its close.
     out = run(bars(), market(), f, spread_bps=(2.0,))
     assert out["spread_income"] == pytest.approx(2 * 2e-4 * 200 * prices.WEEK, rel=1e-9)
     assert out["nav_end"] == pytest.approx(out["spread_income"], rel=1e-9)
@@ -477,10 +487,11 @@ SCHEDULE = accounting.HoldFee(points=((60.0, 1.0), (7200.0, 0.1)), interp="log")
 @pytest.mark.parametrize("spread_bps", [None, 2.0])
 @pytest.mark.parametrize("kind, legs", [("directional", 1), ("hedged", 2)])
 def test_churn_pays_the_schedules_fee_on_its_gain_after_the_spread(kind, legs, spread_bps):
-    # As the standard-fee churn tests, at the schedule's fee for a quarter-hour hold, the class's
-    # every hold (its mean root's square is its mean): each account pays it on its own expected gain
-    # after both fills' spreads, `sigma sqrt(h) psi(2 s / (sigma sqrt(h)))`, so a pair's two
-    # accounts pay it on both legs. With no spread that is #623's `GAIN_PER_SD * sigma * sqrt(h)`.
+    # This test follows the churn tests for the standard fee, but uses the schedule's fee for a quarter-hour hold.
+    # Every hold of the class is a quarter hour, because the square of its mean square-root hold equals its mean
+    # hold. Each account pays the fee on its own expected gain after both fills' spreads, which is
+    # `sigma sqrt(h) psi(2 s / (sigma sqrt(h)))`. A pair's two accounts therefore pay it on both legs. With no
+    # spread, the expected gain is `GAIN_PER_SD * sigma * sqrt(h)`.
     rate = float(accounting.fee_bps_at(SCHEDULE, 900.0)) / 1e4
     assert 0.1 < rate < 1.0
     moves = {h: (0.01, -0.01, 0.0) for h in range(prices.WEEK)}
@@ -501,9 +512,9 @@ def test_churn_pays_the_schedules_fee_on_its_gain_after_the_spread(kind, legs, s
 
 @pytest.mark.parametrize("spread_bps", [None, 2.0])
 def test_a_pairs_winning_leg_pays_the_schedules_fee_at_its_hold(spread_bps):
-    # As `test_a_pair_never_moves_exposure_and_gaps_cost_the_house`, held an hour under a schedule:
-    # the short gains 1 and pays the schedule's fee at an hour on it, less both fills' spreads on
-    # its 100; the long's loss past its balance is bad debt either way.
+    # This test repeats `test_a_pair_never_moves_exposure_and_gaps_cost_the_house` with a fee schedule and an hour's
+    # hold. The short gains 1 and pays the schedule's fee for an hour on that gain, less both fills' spreads on its
+    # notional of 100. The long's loss past its balance is bad debt either way.
     rate = float(accounting.fee_bps_at(SCHEDULE, 3600.0)) / 1e4
     assert 0.1 < rate < 1.0
     spread = (spread_bps,) if spread_bps else None
@@ -514,16 +525,18 @@ def test_a_pairs_winning_leg_pays_the_schedules_fee_at_its_hold(spread_bps):
     assert out["nav_end"] == pytest.approx(rate * gain - 0.5 + out["spread_income"], rel=1e-4)
 
 
-TWO_SIZES = (np.array([1.0, 199.9, 200.0, 1999.9, 2000.0]), np.array([0.0, 0.0, 0.5, 0.5, 1.0]))  # half the margin in orders of 200, half in 2,000
-TWO_BANDS = ((1000.0, 2.0), (None, 6.0))  # 2 bps to 1,000 of notional, 6 above
-# The large orders' cell runs from 1,999.9 to 2,000 and pays the rate at its lower bound
-# (`flow.spread_table`): (1,000 * 2 + 999.9 * 6) / 1,999.9, a hair under 4 bps.
+# A size profile with half of the margin in orders of 200 and half in orders of 2,000.
+TWO_SIZES = (np.array([1.0, 199.9, 200.0, 1999.9, 2000.0]), np.array([0.0, 0.0, 0.5, 0.5, 1.0]))
+# Spread bands of 2 bps up to 1,000 of notional and 6 bps above that.
+TWO_BANDS = ((1000.0, 2.0), (None, 6.0))
+# The cell of the large orders runs from 1,999.9 to 2,000. It pays the rate at its lower bound (`flow.spread_table`),
+# which is (1,000 * 2 + 999.9 * 6) / 1,999.9 bps, a little under 4 bps.
 LARGE_BPS = float(accounting.staircase_rate(1999.9, TWO_BANDS))
 
 
 def test_the_orders_that_fit_pay_their_own_mean_spread():
-    # Under a room of 1,000 only the orders of 200 fit, all in the first band; with a room past
-    # 2,000 the orders of 2,000 fit too and pay about (1,000 * 2 + 1,000 * 6) / 2,000 = 4 bps.
+    # Under a room of 1,000, only the orders of 200 fit, and all of them are in the first band. With a room past
+    # 2,000, the orders of 2,000 fit too. They pay about (1,000 * 2 + 1,000 * 6) / 2,000 = 4 bps.
     f = flow()
     f.sizes = {key: TWO_SIZES for key in f.sizes}
     tables = {kind: [model_flow.spread_table(TWO_SIZES, TWO_BANDS)] for kind in simulate.KINDS}
@@ -541,8 +554,8 @@ def test_the_orders_that_fit_pay_their_own_mean_spread():
 
 @pytest.mark.parametrize("f", [flow(hold_h=0, mean_hold_h=0.25), flow("hedged", hold_h=0, mean_hold_h=0.25)], ids=["churn", "hedged churn"])
 def test_one_band_prices_churn_as_its_spread(f):
-    # A single band is a flat spread, and churn pays both fills within its hour: the same income,
-    # fees and NAV as `spread_bps`.
+    # A single band is a flat spread, and churn pays both fills within its hour. The income, the fees and the NAV are
+    # therefore the same as with `spread_bps`.
     moves = {h: (0.01, -0.01, 0.0) for h in range(prices.WEEK)}
     flat = run(bars(hour_moves=moves), market(), f, spread_bps=(2.0,), fee_schedule=SCHEDULE)
     banded = run(bars(hour_moves=moves), market(), f, spread_bands=(((None, 2.0),),), fee_schedule=SCHEDULE)
@@ -552,9 +565,9 @@ def test_one_band_prices_churn_as_its_spread(f):
 
 @pytest.mark.parametrize("f", [flow(), flow("hedged")], ids=["directional", "pair"])
 def test_with_size_bands_a_position_pays_its_closing_spread_at_its_exit(f):
-    # Each hour opens 200 of notional held an hour. `spread_bps` charges both fills at the open; with
-    # bands the closing fill pays at the exit, so the position opened in the week's last hour, which
-    # settles past the horizon, has paid only its opening spread.
+    # Each hour opens 200 of notional that is held for an hour. `spread_bps` charges both fills at the open. With
+    # bands, the closing fill pays at the exit. The position opened in the week's last hour settles past the
+    # horizon, so it has paid only its opening spread.
     flat = run(bars(), market(), f, spread_bps=(2.0,))
     banded = run(bars(), market(), f, spread_bands=(((None, 2.0),),))
     last_close = 2e-4 * 200
@@ -565,8 +578,8 @@ def test_with_size_bands_a_position_pays_its_closing_spread_at_its_exit(f):
 
 
 def test_a_position_past_its_balance_pays_no_closing_spread():
-    # The long opened at hour 49 gaps 1% against it at hour 50's open: at 200:1 it loses 2 on a balance
-    # of 1, leaves nothing to its client, and the house takes no closing spread from it.
+    # The long opened at hour 49 gaps 1% against it at hour 50's open. At 200:1, it loses 2 on a balance of 1, so it
+    # leaves nothing to its client, and the house takes no closing spread from it.
     calm = run(bars(), market(), flow(), spread_bands=(((None, 2.0),),))
     gapped = run(bars(gap_at=50, gap=-0.01), market(), flow(), spread_bands=(((None, 2.0),),))
     assert gapped["bad_debt"] > 0
@@ -575,15 +588,16 @@ def test_a_position_past_its_balance_pays_no_closing_spread():
 
 
 def test_with_size_bands_each_order_pays_its_own_bands():
-    # Half the margin in orders of 200 of notional, half in 2,000, each hour with room for both: the
-    # income is both fills of each at its own staircase, 2 bps on the small orders and 4 on the large,
-    # but for the closing fill of the last hour's position, which settles past the horizon.
+    # Half of the margin is in orders of 200 of notional, and half is in orders of 2,000. Each hour has room for
+    # both. The income is both fills of each order at its own staircase, which is 2 bps on the small orders and 4 bps
+    # on the large orders. The exception is the closing fill of the last hour's position, which settles past the
+    # horizon.
     f = flow()
     f.sizes = {key: TWO_SIZES for key in f.sizes}
     out = run(bars(), market(), f, spread_bands=(TWO_BANDS,))
     assert out["spread_income"] == pytest.approx((0.5 * 2e-4 + 0.5 * LARGE_BPS / 1e4) * 200 * (2 * prices.WEEK - 1), rel=1e-9)
     assert out["nav_end"] == pytest.approx(out["spread_income"], rel=1e-9)
-    # Under a 1,000 floor the large orders never fit, and the small ones pay the first band.
+    # Under a floor of 1,000, the large orders never fit, and the small orders pay the first band.
     small = run(bars(), market(), f, floor=1000.0, spread_bands=(TWO_BANDS,))
     assert small["filled"] == pytest.approx(0.5 * 200 * prices.WEEK, rel=1e-9)
     assert small["spread_income"] == pytest.approx(2e-4 * small["filled"] * (2 * prices.WEEK - 1) / prices.WEEK, rel=1e-9)

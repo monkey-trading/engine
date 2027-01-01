@@ -21,10 +21,15 @@ RAW = ROOT / "data" / "raw"
 DERIVED = ROOT / "data" / "derived"
 RESULTS = ROOT / "results"
 STAGES = ("per-market", "joint", "sensitivity")
-DEFAULTS = {"per-market": (2000, 500), "joint": (2000, 25), "sensitivity": (1000, 25), "stress": (2000, 25), "retained": (1, 1)}  # paths, batch paths; the retained stage sets its own (model/retained.py)
-TOXICITY_MC_TRIALS = 40_000  # benign false-positive trials per market and threshold
-BASE_TARGET = 0.01  # the total-floor sweep and the sensitivities start from the floors chosen for this target
-SENSITIVITY_MEASURE = "p_short"  # whose choice at BASE_TARGET the sensitivities start from
+# Each stage's default number of paths and paths per batch. The `retained` entry is a placeholder, because
+# that stage sets the paths and batch size of each run itself (`model/retained.py`).
+DEFAULTS = {"per-market": (2000, 500), "joint": (2000, 25), "sensitivity": (1000, 25), "stress": (2000, 25), "retained": (1, 1)}
+# The number of benign trials, for each market and threshold, that measure the toxicity false-positive rate.
+TOXICITY_MC_TRIALS = 40_000
+# The target share of paths. The total-floor sweep and the sensitivities start from the floors chosen for it.
+BASE_TARGET = 0.01
+# The measure whose choice at `BASE_TARGET` is the starting point of the sensitivities.
+SENSITIVITY_MEASURE = "p_short"
 
 
 def inputs():
@@ -37,8 +42,8 @@ def inputs():
 
     bars, symbols = prices.load_bars(DERIVED / "hourly_bars.npz")
     genesis = load_genesis()
-    # The derived bars cover every market the study has priced; the genesis lists the launch markets
-    # (#685 deferred DE40, UK100 and BRENT), and the study runs on those.
+    # The derived bars cover every market the study has priced. The genesis does not list DE40, UK100
+    # or BRENT, so the study keeps only the markets that the genesis lists.
     listed = {m["symbol"] for m in genesis["markets"]}
     missing = sorted(listed - set(symbols))
     if missing:
@@ -127,9 +132,12 @@ def simulate_stage(stage: str, args) -> None:
 
 
 def retained_stage(np, scenario, markets, bars, flow, args) -> dict:
-    """The retained-NAV study (`model/retained.py`): the baseline at every market count and the
-    sensitivities, appended to `results/retained_nav.csv` run by run; delete the file to start
-    over. The paths and batch size of each run are set there, not by `--paths`."""
+    """Runs the retained-NAV study (`model/retained.py`): the baseline at every market count, and the sensitivities.
+
+    Each run appends its rows to `results/retained_nav.csv`. Deleting that file starts the study over.
+    `model/retained.py` sets the paths and batch size of each run, so `--paths` does not change them.
+    Returns the manifest entries that record the plan, the floor grid and the class weights.
+    """
     import csv
 
     from model import expansion, retained
@@ -142,10 +150,12 @@ def retained_stage(np, scenario, markets, bars, flow, args) -> dict:
 
 
 def stress_stage(experiments, np, scenario, markets, bars, flow, args) -> dict:
-    """The stress-trigger calibration: move thresholds from minute-scale simulations of each
-    market's hours, divergence shares from the stale-fill cost model, and utilisation levels from
-    the Monte Carlo's hourly books at three floor families. Writes the tables and the choice, and
-    returns the manifest extras recording the stage's own settings."""
+    """Runs the stress-trigger calibration and returns the manifest entries that record its settings.
+
+    The move thresholds come from minute-scale simulations of each market's trading hours. The divergence
+    shares come from the stale-fill cost model. The utilisation levels come from the Monte Carlo's hourly
+    books at three families of floors. The stage writes the three tables and the choice to `results/`.
+    """
     import json
 
     from catalogue import load_genesis
@@ -198,14 +208,18 @@ def stress_stage(experiments, np, scenario, markets, bars, flow, args) -> dict:
         "stress_move_window_ms": window_s * 1000,
         "stress_cooldown_ms": cooldown_s * 1000,
         "floor_families": {name: ("uniform" if name.startswith("uniform") else "per-market") for name in floors_by_family},
-        # The house-cash family comes from the committed joint run; record its source and the
-        # effective inputs so a joint rerun cannot change the stress results silently.
+        # The house-cash family comes from the committed joint run. The hash records that run's file and
+        # the floors used, so a rerun of the joint stage shows up as a different hash.
         "house_cash_floors_sha256": f"floors:{floors_inputs},source:{floors_source}",
     }
 
 
 def stress_house_cash_floors(symbols: list[str]) -> "np.ndarray":
-    """The house-cash 1% family's per-market floors, from the committed joint run's binding row."""
+    """Returns the per-market floors of the house-cash 1% family, in the order of `symbols`.
+
+    The floors come from the row of `results/joint_p_short.csv` whose family is `p_short` and whose level
+    is 1.0. Raises `ValueError` when that file has no such row.
+    """
     import json
 
     import numpy as np
@@ -218,10 +232,13 @@ def stress_house_cash_floors(symbols: list[str]) -> "np.ndarray":
 
 
 def toxicity_stage(experiments, markets, bars, flow, args) -> dict:
-    """The toxicity calibration: fill-size quantiles per market from the observed size
-    distribution, markout scales from the bars' Parkinson volatility, then memory, prior, tier
-    thresholds and spreads from the drift, climb, and benign false-positive bounds. Writes the
-    tables and the choice."""
+    """Runs the toxicity calibration and returns the manifest entries that record its settings.
+
+    The stage takes each market's fill-size quantiles from the observed size distribution. It takes the
+    markout scales from the bars' Parkinson volatility. It then chooses the memory, the prior, the tier
+    thresholds and the spreads, using the drift, the climb and the benign false-positive limits. The stage
+    writes the table and the choice to `results/`.
+    """
     import json
 
     from catalogue import load_genesis
@@ -246,7 +263,7 @@ def toxicity_stage(experiments, markets, bars, flow, args) -> dict:
     memory_choice = toxicity.choose_memory(sigma, symbols, sizes)
     prior_choice = toxicity.choose_prior(memory_choice["memory_usd"], sizes, symbols)
     tier_choice = toxicity.choose_tiers(sigma, symbols, sizes, memory_choice["memory_usd"], prior_choice["prior_usd"], args.seed, TOXICITY_MC_TRIALS)
-    # per-market drift at the chosen memory, for the table
+    # Add each market's drift at the chosen memory to its row of the table.
     for row in rows:
         m = symbols.index(row["symbol"])
         for q in ("n50", "n99"):
@@ -322,7 +339,8 @@ def main() -> None:
         extras = toxicity_stage(experiments_mod, markets, bars, flow, tox_args)
         record = {
             "command": sys.argv[1:],
-            # no scenario: the calibration is exact recurrences and trials, not a Monte Carlo
+            # The record has no scenario, because the calibration uses exact recurrences and benign trials
+            # rather than simulated paths.
             "derived_sha256": manifest(args, None)["derived_sha256"],
             "seconds": round(time.time() - started),
         } | extras

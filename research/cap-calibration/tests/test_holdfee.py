@@ -1,4 +1,4 @@
-"""The expected profit fee of a class of short holds, with the spread inside the gain."""
+"""Tests the expected profit fee of a class of short holds, with the spread inside the gain."""
 
 import math
 
@@ -22,7 +22,8 @@ def test_psi_is_the_expected_excess_of_a_standard_normal():
 
 
 def test_one_hold_at_no_spread_and_a_flat_fee_is_the_gain_the_model_charged_before():
-    # A class whose mean root's square is its mean holds every position at the mean.
+    # The square of the class's mean square-root hold equals its mean hold. Every position is therefore held for
+    # exactly the mean hold.
     table = holdfee.bound_table(FLAT, 0.25, 0.5)
     sigma = np.array([0.01, 0.02])
     expected = 0.1 * simulate.GAIN_PER_SD * sigma * 0.5
@@ -31,12 +32,13 @@ def test_one_hold_at_no_spread_and_a_flat_fee_is_the_gain_the_model_charged_befo
 
 
 def test_a_spread_takes_the_fee_off_the_gain_it_eats():
-    # Two bps a fill on a 15-minute hold with a 1.2% hourly sigma: the fee is on E[max(gain - 2 s, 0)].
+    # Each fill pays a spread of 2 bps, the hold is 15 minutes and the hourly sigma is 1.2%. The fee is then on
+    # E[max(gain - 2 s, 0)].
     table = holdfee.bound_table(FLAT, 0.25, 0.5)
     sigma, s = 0.012, 2e-4
     expected = 0.1 * sigma * 0.5 * float(holdfee.psi(2 * s / (sigma * 0.5)))
     assert float(holdfee.unit_fee(table, sigma, 2 * s)) == pytest.approx(expected, rel=1e-4)
-    assert float(holdfee.unit_fee(table, 0.0, 2 * s)) == 0.0  # no variation, no gain
+    assert float(holdfee.unit_fee(table, 0.0, 2 * s)) == 0.0  # With no variation there is no gain.
 
 
 def test_every_bound_support_has_the_class_moments():
@@ -49,7 +51,8 @@ def test_every_bound_support_has_the_class_moments():
 
 
 def test_the_bound_is_at_most_the_fee_of_any_distribution_with_the_moments():
-    # Two-hold distributions on the bound's grid with known moments: none pays less than the bound.
+    # The test draws distributions of two holds on the bound's grid, and computes their moments. None of them pays a
+    # fee below the bound.
     grid = holdfee.hold_grid()
     rng = np.random.default_rng(1)
     v = np.array([0.0, 0.02, 0.2])
@@ -81,7 +84,8 @@ def test_the_central_estimate_has_the_moments_and_sits_above_the_bound():
 
 
 def test_a_class_held_past_the_curve_pays_the_discounted_base_on_every_hold():
-    # The target flow's kept class: holds of 15 minutes to an hour, where only the base applies.
+    # The class holds positions from 15 minutes to an hour. The curve ends at 900 seconds, so only the discounted base
+    # fee applies.
     lo, hi = 0.25, 1.0
     m1 = (hi - lo) / math.log(hi / lo)
     m2 = 2 * (math.sqrt(hi) - math.sqrt(lo)) / math.log(hi / lo)

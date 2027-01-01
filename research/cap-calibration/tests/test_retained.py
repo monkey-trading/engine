@@ -1,5 +1,8 @@
-"""The retained-NAV study: capital and sweeps in the simulation, cloned markets and their
-correlation, and the floor the grid picks."""
+"""Tests the retained-NAV study.
+
+The tests cover the capital and the sweeps in the simulation, cloned markets and their correlation, and the floor
+that the grid picks.
+"""
 
 import numpy as np
 import pytest
@@ -23,14 +26,14 @@ def test_capital_is_house_cash_and_nav_from_the_first_hour():
 
 
 def test_capital_absorbs_a_loss_that_would_leave_cash_short():
-    # The winning close at hour 50 costs the house 1.8 it never had.
+    # The winning close at hour 50 costs the house 1.8. With no capital, the house did not have that cash.
     assert run_with(bars(gap_at=50, gap=0.01), market(), flow(), capital=0.0)["min_cash"] == pytest.approx(-1.8, rel=1e-4)
     out = run_with(bars(gap_at=50, gap=0.01), market(), flow(), capital=5.0)
     assert out["min_cash"] == pytest.approx(3.2, rel=1e-4)
 
 
 def test_a_sweep_pays_out_only_what_is_above_the_capital():
-    # A 1% fall closes the long at a gain to the house, which builds NAV unless it is swept.
+    # A 1% fall closes the long at a gain to the house. The gain builds NAV unless a sweep pays it out.
     kept = run_with(bars(gap_at=50, gap=-0.01), market(), flow(), capital=10.0)
     swept = run_with(bars(gap_at=50, gap=-0.01), market(), flow(), capital=10.0, sweep=1)
     assert kept["nav_end"] > 10.0
@@ -77,7 +80,7 @@ def test_a_fully_shared_market_is_unchanged_and_an_unshared_one_is_independent_o
 
 
 def test_shared_weight_sets_the_correlation_with_the_template_and_keeps_the_variance():
-    # Column 1 repeats column 0's history and mixes it with weight 0.7 on column 0's weeks.
+    # Column 1 repeats column 0's history. Its returns follow column 0's sampled weeks with weight 0.7.
     b = history()
     b[:, 1] = b[:, 0]
     rng = np.random.default_rng(2)
@@ -148,7 +151,7 @@ def test_a_clone_takes_its_templates_terms_and_columns_and_follows_its_history()
 
 def test_flow_modes():
     assert expanded(flow_scale=2.0)[0].mix[5:].tolist() == [0.4, 0.2, 0.4, 0.2]
-    assert expanded(flow_mode="tail")[0].mix[5:].tolist() == [0.1] * 4  # the smallest listed equity
+    assert expanded(flow_mode="tail")[0].mix[5:].tolist() == [0.1] * 4  # 0.1 is the mix of the smallest listed equity.
     assert expanded(flow_mode="fixed_total")[0].mix.sum() == pytest.approx(1.0)
     with pytest.raises(ValueError):
         expanded(flow_mode="other")
@@ -167,7 +170,7 @@ def test_the_retained_floor_serves_the_flow_and_stays_safe_at_every_higher_floor
     rows = [row(1, 0.5, 0.0), row(2, 0.02, 0.0), row(3, 0.005, 0.02), row(4, 0.0, 0.0), row(5, 0.0, 0.0)]
     got = retained.retained_nav(rows)
     assert got["serve_floor"] == 3 and got["safe_floor"] == 4 and got["retained_nav"] == 4
-    # Throttled small floors look safe but are not served: only the service limit moves them.
+    # Throttled small floors look safe but do not serve the flow. Only the limit on refusals excludes them.
     assert retained.retained_nav([row(1, 0.5, 0.0), row(2, 0.0, 0.0)])["retained_nav"] == 2
     assert retained.retained_nav([row(1, 0.0, 0.5), row(2, 0.0, 0.5)])["retained_nav"] is None
 
@@ -196,7 +199,7 @@ def test_a_schedule_with_the_same_first_tier_keeps_small_orders_and_shrinks_larg
     base = base.__class__(classes=classes, leverage={("directional", "capped", schedule_key(source)): np.array([25.0, 80.0, 100.0])}, daily_margin=base.daily_margin, sizes={("directional", "capped", schedule_key(source)): (bounds, np.array([0.25, 0.5, 0.75, 1.0]))}, long_share_ar1=0.0, long_share_resid_sd=0.0, long_share_slope=0.0)
     out = with_schedule(base, source, tiers)
     moved, shares = out.sizes[("directional", "capped", schedule_key(tiers))]
-    assert moved[0] == 1e5 and moved[1] == 1e6  # at or under the first bound: unchanged
+    assert moved[0] == 1e5 and moved[1] == 1e6  # A size at or under the first band's upper limit is unchanged.
     assert moved[2] == pytest.approx(1e6 + (20_000 - 10_000) / 0.2) and moved[3] < 1e7
     assert shares.tolist() == [0.25, 0.5, 0.75, 1.0]
     ratio = out.leverage[("directional", "capped", schedule_key(tiers))]

@@ -1,4 +1,8 @@
-"""Writes `results/report.md`: the data summary and every results table, from the stage outputs."""
+"""Writes `results/report.md`, which holds the data summary and every results table.
+
+The report is built from the stage outputs in `data/derived/` and `results/`. `run.py report` and `run.py all` call
+`write`. The module formats existing results and runs no simulation.
+"""
 
 import csv
 import json
@@ -26,7 +30,7 @@ def usd(x) -> str:
 
 
 def pct(x, digits: int = 2) -> str:
-    x = max(float(x), 0.0)  # refused shares can come out a rounding error below zero
+    x = max(float(x), 0.0)  # A refused share can come out a rounding error below zero.
     if x == 0:
         return "0"
     if x < 0.0001:
@@ -35,7 +39,7 @@ def pct(x, digits: int = 2) -> str:
 
 
 def counted(row: dict, key: str) -> str:
-    """A measure as its share of paths, the count, and the 95% upper bound."""
+    """Returns a measure as its share of paths, the count of paths, and the 95% upper bound, as one string."""
     count = int(row["ever_paths" if key == "p_ever" else "short_paths"])
     return f"{pct(row[key], 2)} ({count}; <{pct(row[key + '_upper'], 2)})"
 
@@ -47,7 +51,7 @@ def table(header: list[str], rows: list[list]) -> str:
 
 
 def read(path: Path) -> list[dict]:
-    """Rows with every numeric field as a float."""
+    """Returns the rows of a CSV file, with every field that parses as a number converted to a float."""
     with path.open() as fh:
         rows = list(csv.DictReader(fh))
     for row in rows:
@@ -221,8 +225,11 @@ def sensitivity_section(results: Path) -> str:
 
 
 def retained_section(results: Path) -> str:
-    """The retained-NAV study (`model/retained.py`): the baseline at every market count, the
-    stability of the 37-market answer in the number of paths, and the sensitivities."""
+    """Returns the report section for the retained-NAV study (`model/retained.py`).
+
+    The section has three tables: the baseline at every market count, the stability of the 37-market answer as the
+    number of paths grows, and the sensitivities.
+    """
     from model import retained
 
     rows = read(results / "retained_nav.csv")
@@ -237,9 +244,9 @@ def retained_section(results: Path) -> str:
         dollar = variant in retained.DOLLAR_PATHS
         got = retained.retained_nav(run_rows, refusal=None if dollar else retained.REFUSAL_LIMIT)
         at = got["row"]
-        # The highest share of paths with house cash below zero at any floor that serves the flow.
-        # Dollar-cap variants measure no refusals, so every floor serves and the worst is taken at
-        # and above the retained NAV instead.
+        # The worst value is the highest share of paths with house cash below zero, at any floor that serves the
+        # flow. Dollar-cap variants measure no refusals, so every floor serves the flow. For them, the worst value
+        # is taken at the retained NAV and above it.
         floor_from = got["retained_nav"] if dollar else got["serve_floor"]
         served = [r for r in run_rows if r["floor"] >= (floor_from if floor_from is not None else float("inf"))]
         worst = max((r["p_short"] for r in served), default=float("nan"))

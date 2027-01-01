@@ -1,4 +1,7 @@
-"""The data derivation on small synthetic inputs: gap cleaning, holidays, hedges, and the check."""
+"""Tests the data derivation on small synthetic inputs.
+
+The tests cover gap cleaning, holidays, hedge detection, the weekly check and the calibration outputs.
+"""
 
 import csv
 import gzip
@@ -13,7 +16,7 @@ from derive import markets, papertrade
 
 
 def bars_at(hours, gaps):
-    """Flat bars at `hours` after WEEK0; bar i opens `gaps[i]` above the previous close."""
+    """Returns flat bars at `hours` after `WEEK0`, where bar i opens `gaps[i]` above the previous close."""
     ts = np.array([int(markets.WEEK0.timestamp()) + 3600 * h for h in hours])
     close = np.ones(len(hours))
     open_ = close * np.exp(np.array(gaps))
@@ -34,12 +37,12 @@ def test_continuous_gaps_keep_breaks_weekends_and_holidays_only():
     gaps = [0.0, 0.01, 0.02, 0.03, 0.0, 0.04, 0.0, 0.05, 0.0, 0.06]
     grid = markets.hourly_grid(*bars_at(hours, gaps), kind="continuous")
     got = gaps_of(grid, hours)
-    assert got[1] == 0.0  # a one-hour step: contract alternation
-    assert got[2] == pytest.approx(0.02, abs=1e-6)  # the daily break
-    assert got[3] == 0.0  # a 6-hour weekday hole: a contract switch
+    assert got[1] == 0.0  # A one-hour step is contract alternation, so the gap is dropped.
+    assert got[2] == pytest.approx(0.02, abs=1e-6)  # The daily break keeps its gap.
+    assert got[3] == 0.0  # A six-hour hole on a weekday is a contract switch, so the gap is dropped.
     assert got[5] == 0.0
-    assert got[7] == pytest.approx(0.05, abs=1e-6)  # a holiday halt
-    assert got[9] == pytest.approx(0.06, abs=1e-6)  # 50 hours: a weekend
+    assert got[7] == pytest.approx(0.05, abs=1e-6)  # A holiday halt keeps its gap.
+    assert got[9] == pytest.approx(0.06, abs=1e-6)  # A step of 50 hours is a weekend, so the gap is kept.
 
 
 def test_share_gaps_are_kept_and_folded_indices_move_weekday_gaps_into_the_bar():
@@ -48,7 +51,7 @@ def test_share_gaps_are_kept_and_folded_indices_move_weekday_gaps_into_the_bar()
     assert gaps_of(session, hours)[1] == pytest.approx(0.02, abs=1e-6)
     folded = markets.hourly_grid(*bars_at(hours, gaps), kind="folded")
     assert folded[18, 0] == 0 and folded[18, 3] / markets.UNIT == pytest.approx(0.02, abs=1e-6)
-    assert folded[85, 0] / markets.UNIT == pytest.approx(0.03, abs=1e-6)  # a weekend stays a gap
+    assert folded[85, 0] / markets.UNIT == pytest.approx(0.03, abs=1e-6)  # A weekend stays a gap.
 
 
 def test_us_closure_dates():
@@ -78,26 +81,26 @@ def positions(rows):
 
 def test_hedges_flag_both_legs_within_and_across_accounts():
     pos = positions([
-        (1, 0, 1, 100, 500, 10.0, 1, 5),  # account 1 long ...
-        (1, 0, -1, 200, 400, 10.0, 2, 4),  # ... then short while the long is open: a hedge
-        (2, 0, 1, 300, 900, 7.0, 3, 9),  # account 2 alone: directional
-        (3, 0, 1, 1000, 2000, 5.0, 10, 20),  # accounts 3 and 4 pair up ...
-        (4, 0, -1, 1100, 2100, 5.0, 11, 21),  # ... within two blocks at open and close
-        (5, 0, -1, 1200, 2200, 6.0, 12, 22),  # a different notional: no pair
+        (1, 0, 1, 100, 500, 10.0, 1, 5),  # Account 1 is long.
+        (1, 0, -1, 200, 400, 10.0, 2, 4),  # Account 1 then goes short while the long is open, which is a hedge.
+        (2, 0, 1, 300, 900, 7.0, 3, 9),  # Account 2 trades alone, so its position is directional.
+        (3, 0, 1, 1000, 2000, 5.0, 10, 20),  # Accounts 3 and 4 pair up.
+        (4, 0, -1, 1100, 2100, 5.0, 11, 21),  # They open and close within two blocks of each other.
+        (5, 0, -1, 1200, 2200, 6.0, 12, 22),  # This position has a different notional, so it makes no pair.
     ])
     assert papertrade.hedges(pos).tolist() == [1.0, 1.0, 0.0, 1.0, 1.0, 0.0]
 
 
 def test_a_hedge_counts_only_the_notional_it_offsets_and_offsets_it_once():
     pos = positions([
-        (1, 0, 1, 100, 900, 20.0, 1, 9),  # long 20 ...
-        (1, 0, -1, 200, 900, 10.0, 2, 9),  # ... a short offsets half of it ...
-        (1, 0, -1, 300, 900, 10.0, 3, 9),  # ... another short the other half ...
-        (1, 0, -1, 400, 900, 10.0, 4, 9),  # ... and a third has nothing left to offset
-        (2, 0, 1, 100, 900, 10.0, 1, 9),  # long 10 ...
-        (2, 0, -1, 200, 300, 10.0, 2, 3),  # ... offset by a short that closes ...
-        (2, 0, -1, 400, 900, 10.0, 4, 9),  # ... so a later short offsets the long again
-        (2, 0, -1, 500, 900, 10.0, 5, 9),  # ... and the next one does not
+        (1, 0, 1, 100, 900, 20.0, 1, 9),  # Account 1 is long 20.
+        (1, 0, -1, 200, 900, 10.0, 2, 9),  # A short offsets half of the long.
+        (1, 0, -1, 300, 900, 10.0, 3, 9),  # Another short offsets the other half.
+        (1, 0, -1, 400, 900, 10.0, 4, 9),  # A third short has nothing left to offset.
+        (2, 0, 1, 100, 900, 10.0, 1, 9),  # Account 2 is long 10.
+        (2, 0, -1, 200, 300, 10.0, 2, 3),  # A short offsets the long and then closes.
+        (2, 0, -1, 400, 900, 10.0, 4, 9),  # A later short offsets the long again.
+        (2, 0, -1, 500, 900, 10.0, 5, 9),  # The next short does not, because the long is already offset.
     ])
     assert papertrade.hedges(pos).tolist() == [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0]
     partial = positions([(1, 0, 1, 100, 900, 20.0, 1, 9), (1, 0, -1, 200, 900, 10.0, 2, 9)])
@@ -105,8 +108,9 @@ def test_a_hedge_counts_only_the_notional_it_offsets_and_offsets_it_once():
 
 
 def test_margin_buys_notional_band_by_band():
-    # BTC-USD: 10% to $1M, 20% above; shares: 10% to $500k, 20% to $2M, 50% above (market.rs,
-    # staircase). At 10:1, $1M of margin buys $5.5M of BTC and $3.3M of a share, not $10M.
+    # BTC-USD has a margin of 10% up to $1M of notional and 20% above that. The share has 10% up to $500k, 20% up to
+    # $2M and 50% above that. These bands apply as `staircase` in `crates/core/src/market/mod.rs` applies them. At a
+    # leverage of 10:1, $1M of margin buys $5.5M of BTC and $3.3M of the share, and not $10M.
     btc = [{"up_to": "1000000", "bps": 1000}, {"bps": 2000}]
     share = [{"up_to": "500000", "bps": 1000}, {"up_to": "2000000", "bps": 2000}, {"bps": 5000}]
     margin, leverage = np.array([1e4, 1e6]), np.array([10.0, 1000.0])
@@ -114,23 +118,24 @@ def test_margin_buys_notional_band_by_band():
     assert papertrade.mapped_notional(margin, leverage, share, "capped").tolist() == pytest.approx([1e5, 3.3e6])
 
 
-D0 = 1_699_920_000  # a UTC midnight (day 19675); the block clock below runs 100 s per block
-# (user, side, margin, leverage, open block, close block, exit, adjusted pnl, fee). Blocks 0 and
-# 3456 anchor to D0 and D0 + 4 days, so days 0 and 3 are partial — the first open lands after day
-# 0's start and the last close before day 3's end — and their flow is nothing like the full days'.
+# A UTC midnight, at day 19675 since the Unix epoch. The block clock in these tests runs 100 seconds per block.
+D0 = 1_699_920_000
+# Each position is (user, side, margin, leverage, open block, close block, exit, adjusted PnL, fee). Blocks 0 and 3456
+# are anchored to D0 and D0 plus four days. Days 0 and 3 are therefore partial: the first open lands after the start
+# of day 0, and the last close lands before the end of day 3. Their flow is very different from the full days' flow.
 POSITIONS = [
-    ("0xa1", -1, 1e6, 1000, 72, 108, 49900, 1.6e6, 3.2e4),  # day 0: two huge 1000x shorts
+    ("0xa1", -1, 1e6, 1000, 72, 108, 49900, 1.6e6, 3.2e4),  # Day 0 has two very large shorts at 1000x.
     ("0xa2", -1, 1e6, 1000, 72, 108, 49900, 1.6e6, 3.2e4),
-    ("0xa3", 1, 1e3, 10, 1692, 1728, 50100, 16, 0.32),  # day 1, full
+    ("0xa3", 1, 1e3, 10, 1692, 1728, 50100, 16, 0.32),  # Day 1 is a full day.
     ("0xa4", 1, 1e3, 10, 1692, 1728, 50100, 16, 0.32),
-    ("0xa5", 1, 1e3, 10, 1728, 1764, 50100, 16, 0.32),  # day 2, full
+    ("0xa5", 1, 1e3, 10, 1728, 1764, 50100, 16, 0.32),  # Day 2 is a full day.
     ("0xa6", 1, 1e3, 10, 1728, 1764, 50100, 16, 0.32),
-    ("0xa7", -1, 1e5, 500, 2628, 2664, 50050, -4e4, 800),  # day 3: one huge 500x short
+    ("0xa7", -1, 1e5, 500, 2628, 2664, 50050, -4e4, 800),  # Day 3 has one very large short at 500x.
 ]
 
 
 def calibrate_logs(tmp_path):
-    """Writes the synthetic papertrade logs and Binance klines, runs derive(), returns the out dir."""
+    """Writes the synthetic paper-trading logs and Binance klines, runs `derive`, and returns the output directory."""
 
     def words(*values):
         return "0x" + "".join(f"{int(round(v)) % (1 << 256):064x}" for v in values)
@@ -174,13 +179,13 @@ def test_flow_sizes_leverage_and_long_share_come_from_full_days_only(tmp_path):
     out = calibrate_logs(tmp_path)
     summary = json.loads((out / "papertrade_summary.json").read_text())
 
-    # Only the four positions opened on days 1 and 2 reach the full-day sample the profiles use.
+    # Only the four positions that open on days 1 and 2 reach the full-day sample that the profiles use.
     assert summary["days"] == 3.0
     assert summary["full_days_positions"] == 4
     assert summary["full_days_hedged_share_of_notional"] == 0.0
 
-    # The flow profile is just those four longs: one directional class, the 1-50 leverage bin,
-    # $4k of margin; the partial days' 1000x and 500x shorts appear in no bin.
+    # The flow profile holds only those four longs. It has one directional class, the 1-50 leverage bin and $4k of
+    # margin. The shorts of the partial days, at 1000x and 500x, appear in no bin.
     (flow,) = read_csv(out / "papertrade_flow.csv")
     assert flow["kind"] == "directional" and int(flow["hold_class_h"]) == 1
     assert flow["leverage_bin"] == "1-50"
@@ -189,14 +194,13 @@ def test_flow_sizes_leverage_and_long_share_come_from_full_days_only(tmp_path):
     assert float(flow["margin_usd"]) == 4000.0
     assert float(flow["long_share"]) == 1.0
 
-    # The hedged kind has no weight in the full-day sample, so the profiles emit no rows for it
-    # (its divide would have no weights); every row that is emitted is finite.
+    # The hedged kind has no weight in the full-day sample, so the profiles emit no rows for it. Normalising
+    # by its weights would divide by zero. Every row that the profiles emit is finite.
     size_rows = read_csv(out / "papertrade_sizes.csv")
     assert {r["kind"] for r in size_rows} == {"directional"}
     assert all(np.isfinite(float(r["margin_share"])) for r in size_rows)
-    # All four full-day positions map to a single notional per schedule, so each margin share
-    # jumps straight from 0 to 1; any partial-day leak (at 1e6 or 5e5 of mapped notional) lands
-    # in between.
+    # All four full-day positions map to a single notional for each schedule, so each margin share jumps straight
+    # from 0 to 1. A leak from a partial day, at a mapped notional of 1e6 or 5e5, would land in between.
     assert {float(r["margin_share"]) for r in size_rows} == {0.0, 1.0}
 
     # The leverage profile holds only the 1-50 bin, with all $4k of the full-day margin.
@@ -204,13 +208,13 @@ def test_flow_sizes_leverage_and_long_share_come_from_full_days_only(tmp_path):
     assert {r["leverage_bin"] for r in lev} == {"1-50"}
     assert {float(r["margin_usd"]) for r in lev} == {4000.0}
 
-    # The long-share fit sees the same days: every sampled open is long, over the two consecutive
-    # hours of days 1 and 2; the partial days' shorts would pull the mean below 1.
+    # The long-share fit sees the same days. Every sampled open is long, over the two consecutive hours of days 1 and
+    # 2. The shorts of the partial days would pull the mean below 1.
     assert summary["long_share_mean"] == 1.0
     assert summary["long_share_resid_sd"] == 0.0
     assert summary["hours"] == 1
 
-    # The daily CSV's full_day flag: the partial edge days are False, the covered middle days True.
+    # In the daily CSV, the `full_day` flag is False for the partial days at the edges and True for the middle days.
     daily = read_csv(out / "papertrade_daily.csv")
     assert [r["full_day"] for r in daily] == ["False", "True", "True", "False"]
     assert [int(r["positions"]) for r in daily] == [2, 2, 2, 1]
