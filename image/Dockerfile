@@ -1,45 +1,47 @@
 # check=skip=FromPlatformFlagConstDisallowed
-# Every stage pins linux/amd64 on purpose: the image is x86_64 whatever machine builds it.
+# Each base image below is pinned to linux/amd64 on purpose, and the stages built on `tools` inherit it.
+# The image is x86_64 whichever machine builds it.
 #
-# The enclave image: the engine in a busybox initramfs, a Linux kernel for AMD SEV-SNP guests, the
-# OVMF firmware that boots them, and the SEV-SNP launch measurement of all three. Every input is
-# pinned by digest, checksum, or commit, and every timestamp comes from SOURCE_DATE_EPOCH, so a
-# commit builds to the same bytes on any machine. Every download a build step makes runs under
-# image/retry, which runs the same pinned download up to five times, waiting about four minutes in
-# all between attempts, so a brief outage of a source does not fail the build.
+# The enclave image holds the engine in a busybox initramfs, a Linux kernel for AMD SEV-SNP guests, and the
+# OVMF firmware that boots them. It also holds the SEV-SNP launch measurement of all three. Every input is
+# pinned by digest, checksum, commit, lockfile, or Debian snapshot date. The kernel's build timestamp and the
+# initramfs's file timestamps come from SOURCE_DATE_EPOCH, so a commit builds to the same bytes on any machine.
+# Each download that a build step makes runs under image/retry. It runs the same pinned download up to five
+# times, waiting about four minutes in all between the attempts, so a brief outage of a source does not fail
+# the build.
 #
-# Build it with scripts/build-image.sh, which feeds in the committed tree and sets
-# SOURCE_DATE_EPOCH to the commit time. The output is vmlinuz, initramfs.cpio.gz, OVMF.fd,
-# measurement.json, and SHA256SUMS.
+# scripts/build-image.sh builds the image. It passes in the committed tree and sets SOURCE_DATE_EPOCH to the
+# commit time. The output is vmlinuz, initramfs.cpio.gz, OVMF.fd, measurement.json, and SHA256SUMS.
 
 ARG SOURCE_DATE_EPOCH
-# `production` refuses mock TEE, custody, and feed providers; `dev` allows them.
+# `production` builds the node with its `production` feature, which rejects mock TEE, custody, and feed
+# providers. `dev` builds without that feature, so the node accepts them.
 ARG VARIANT=production
 ARG DEBIAN_SNAPSHOT=20261005T000000Z
-# The toolchain of the rust base image, which its digest below pins.
+# The Rust toolchain version of the base image of the `node` stage. The image's digest pins the same toolchain.
 ARG RUST_VERSION=1.99.1
 ARG RUST_STD_MUSL_SHA256=1dd241eaeb19ff3b5180461c77bdee93d6cafc669eda9de834e7c06b0ec3ca95
 ARG KERNEL_VERSION=6.18.57
 ARG KERNEL_SHA256=5bd9acdc82ec5efc3790ae840e5aaa40dfde7efff261cf6dde902dc570acf98c
-# edk2-stable202608
+# The commit of the edk2 release tag edk2-stable202608.
 ARG EDK2_COMMIT=2970e5699ba6267f3384ffab20f96647578aebc8
-# The guest the launch measurement is computed for. The VM must launch with the same values.
+# The guest that the launch measurement is computed for. The VM must launch with the same values.
 ARG VCPUS=4
 ARG VCPU_TYPE=EPYC-v4
-# SEV_FEATURES of every vCPU: SNPActive (bit 0) and SecureTSC (bit 9), so the guest's TSC is the
-# processor's, scaled by a factor the firmware sets, which the host cannot change. Each VMSA's
-# SEV_FEATURES is in the launch measurement, so a launch without Secure TSC measures differently.
+# The SEV_FEATURES of every vCPU: SNPActive (bit 0) and SecureTSC (bit 9). With Secure TSC, the guest's TSC
+# is the processor's TSC scaled by a factor that the firmware sets and the host cannot change. The launch
+# measurement covers each VMSA's SEV_FEATURES, so a launch without Secure TSC has a different measurement.
 ARG GUEST_FEATURES=0x201
-# no-kvmclock: kvm-clock's scale is in memory the host writes, and it outranks the TSC when the
-# host hides the invariant TSC. The kernel has no ACPI processor driver (kernel.config), so nothing
+# no-kvmclock: the host writes the memory that holds kvm-clock's scale, and kvm-clock outranks the TSC when the
+# host hides the invariant TSC. The kernel has no ACPI processor driver (see kernel.config), so nothing
 # reads the host's C-states after boot to mark the TSC unstable.
 ARG CMDLINE="console=ttyS0 ip=dhcp panic=-1 no-kvmclock"
-# The SEV-SNP guest policy a verifier requires: SMT allowed, debug and migration agent off. The
-# launch digest does not cover it, so the report must be checked for it separately.
+# The SEV-SNP guest policy that a verifier requires: SMT allowed, debug and migration agent off. The
+# launch digest does not cover the policy, so a verifier checks the report's policy separately.
 ARG POLICY=0x30000
 
-# Build tools for the kernel, firmware, and initramfs, from a fixed Debian snapshot, with the apt
-# settings in apt.conf.
+# The build tools for the kernel, firmware, and initramfs. They come from a fixed Debian snapshot, and
+# image/apt.conf sets the apt settings.
 FROM --platform=linux/amd64 debian:trixie-20261005-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f AS tools
 ARG DEBIAN_SNAPSHOT
 COPY image/retry /usr/local/bin/retry
@@ -63,7 +65,7 @@ RUN printf '%s\n' \
       libelf-dev libssl-dev nasm python3 uuid-dev xz-utils \
  && rm -rf /var/lib/apt/lists/*
 
-# The musl target's standard library for the pinned toolchain, checked against its SHA-256.
+# The standard library of the musl target for the pinned toolchain. The build checks its SHA-256.
 FROM tools AS rust-std
 ARG RUST_VERSION
 ARG RUST_STD_MUSL_SHA256
@@ -74,12 +76,12 @@ RUN retry curl -fsSL --connect-timeout 30 --speed-limit 1000 --speed-time 60 \
  && tar -xJf rust-std.tar.xz \
  && mv "rust-std-$RUST_VERSION-x86_64-unknown-linux-musl/rust-std-x86_64-unknown-linux-musl/lib/rustlib/x86_64-unknown-linux-musl" /rust-std
 
-# The engine as one static x86_64 binary.
+# The engine, built as one static x86_64 binary.
 FROM --platform=linux/amd64 rust:${RUST_VERSION}-slim-trixie@sha256:4df2ae8cfdfebdfc13a65da7f253b73d68983dc0339f2719bc17a279c913b13d AS node
 ARG VARIANT
 COPY --from=rust-std /rust-std /tmp/rust-std
 RUN mv /tmp/rust-std "$(rustc --print sysroot)/lib/rustlib/x86_64-unknown-linux-musl"
-# ring compiles C for the target, so the musl C compiler comes from the same Debian snapshot.
+# The `ring` crate compiles C for the target, so the musl C compiler comes from the same Debian snapshot.
 COPY --from=tools /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/debian.sources
 COPY --from=tools /etc/apt/apt.conf.d/80snapshot /etc/apt/apt.conf.d/80snapshot
 COPY --from=tools /usr/local/bin/retry /usr/local/bin/retry
@@ -90,9 +92,10 @@ ENV CC_x86_64_unknown_linux_musl=musl-gcc
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
-# Embedded in the binary: the published test keys a real enclave refuses as its operator key.
+# The binary embeds this file. It lists the published test keys, which a node whose TEE is not the mock
+# rejects as its operator key.
 COPY config/test-keys.toml ./config/test-keys.toml
-# The crates download under retry, then the build runs offline.
+# The crates download under retry. Then `cargo build --frozen` builds without network access.
 RUN case "$VARIANT" in \
       production) features="--features production" ;; \
       dev) features="" ;; \
@@ -102,7 +105,7 @@ RUN case "$VARIANT" in \
  && cargo build --frozen --release --target x86_64-unknown-linux-musl -p engine-node --bin engine $features \
  && cp target/x86_64-unknown-linux-musl/release/engine /engine
 
-# Linux for an SEV-SNP guest: one bzImage, no loadable modules.
+# Linux for an SEV-SNP guest, built as one bzImage with no loadable modules.
 FROM tools AS kernel
 ARG SOURCE_DATE_EPOCH
 ARG KERNEL_VERSION
@@ -129,25 +132,25 @@ RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH must be set}" \
  && cp arch/x86/boot/bzImage /vmlinuz
 
 # OVMF for SEV-SNP direct boot (AmdSevX64). It checks the kernel, initramfs, and command line
-# against the hashes QEMU places in the measured launch, so the launch measurement covers them.
+# against the hashes that QEMU places in the measured launch, so the launch measurement covers them.
 FROM tools AS ovmf
 ARG EDK2_COMMIT
-# A fetch slower than 1 KB/s for a minute aborts and is retried, so a stalled mirror fails the
-# build instead of hanging it.
+# Git aborts a fetch that stays slower than 1 KB/s for a minute, and `retry` runs the fetch again. A stalled
+# mirror therefore fails the build instead of hanging it.
 ENV GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60
 WORKDIR /build/edk2
 RUN git init -q \
  && retry git fetch -q --depth 1 https://github.com/tianocore/edk2.git "$EDK2_COMMIT" \
  && git checkout -q FETCH_HEAD \
  && retry git submodule update -q --init --depth 1 --jobs 8
-# An empty grub.efi skips building GRUB: the image always boots its kernel directly.
+# An empty grub.efi makes the build skip GRUB, because the image always boots its kernel directly.
 RUN make -s -C BaseTools -j"$(nproc)" \
  && touch OvmfPkg/AmdSev/Grub/grub.efi \
  && bash -c '. ./edksetup.sh && build -q -a X64 -b RELEASE -t GCC -p OvmfPkg/AmdSev/AmdSevX64.dsc -n "$(nproc)"' \
  && cp Build/AmdSev/RELEASE_GCC/FV/OVMF.fd /OVMF.fd
 
-# The initramfs: busybox for the init script, and the engine. The kernel's DHCP client writes the
-# network's resolvers to /proc/net/pnp, which resolv.conf points at.
+# The initramfs holds busybox for the init script, and the engine. The kernel's DHCP client writes the
+# network's resolvers to /proc/net/pnp, and /etc/resolv.conf is a link to that file.
 FROM tools AS initramfs
 ARG SOURCE_DATE_EPOCH
 WORKDIR /initramfs
@@ -164,12 +167,12 @@ RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH must be set}" \
     | cpio --quiet --null --create --format=newc --owner=0:0 --reproducible \
     | gzip -9 -n > /initramfs.cpio.gz
 
-# The SEV-SNP launch measurement of the firmware, kernel, initramfs, and command line together.
+# The SEV-SNP launch measurement, computed over the firmware, kernel, initramfs, and command line together.
 FROM --platform=linux/amd64 python:3.14.8-slim-trixie@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS measure
 COPY image/requirements.txt /measure/requirements.txt
 COPY image/retry /usr/local/bin/retry
-# pip's own retries wait as long as a server's Retry-After asks, up to six hours, so only retry
-# repeats it.
+# pip runs with `--retries 0`: its own retries wait as long as a server's Retry-After asks, up to six hours.
+# Only `retry` repeats the install.
 RUN retry pip install --quiet --no-cache-dir --root-user-action=ignore --no-deps --only-binary=:all: \
       --retries 0 --require-hashes -r /measure/requirements.txt
 WORKDIR /out
