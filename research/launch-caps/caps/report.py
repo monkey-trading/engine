@@ -15,7 +15,7 @@ from caps.common import SPREAD, genesis
 DAYS = 90
 OPERATOR_SHARE = 0.20  # The honest operator's share of what the house distributes, which is the launch criterion of the spread-calibration study.
 OPERATOR_KEEPS = 0.8  # The share of its own accounts' profit that the operator keeps, in the rogue-operator study's model.
-TIERS = house.BRACKET  # The two ends of the tier range, at which every stage runs.
+TIERS = house.BRACKET  # The tiers that the stages run at. The launch design runs at the two ends of the tier range.
 MEASURE_NAMES = {"p_ever": "NAV below zero at some hour", "p_short": "house cash below zero at some hour"}
 
 
@@ -341,7 +341,7 @@ def proposed_total(results: Path) -> float | None:
 def proposal_toml(results: Path) -> str:
     """Returns the proposed floors and the level-1 utilisation as TOML text in the genesis's fields.
 
-    The text is a proposal for the owner to apply, and the study does not apply it. The function returns an empty text
+    The text is a proposal, and the study does not apply it. The function returns an empty text
     when there is no proposal."""
     prop = load(results, "proposal.json")
     choice = prop and prop.get(f"p_short@{house.TARGET}")

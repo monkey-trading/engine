@@ -25,7 +25,7 @@ launch design are:
 - **Leverage.** The margin floor sets the initial requirement only, which applies to new risk and to withdrawals.
   Close-outs use the market's own bands. Tier 0's floor gives every market that allows more than 20x leverage a
   flat 5% schedule. The derived data has no client-flow profiles for that schedule, so `with_flat_schedule`
-  approximates them from the profiles of another schedule, which `with_tier` chooses.
+  approximates them from the profiles of the schedule that `with_tier` chooses. At the floor of 5%, that is the 10x schedule.
 
 This module does not simulate the house. `caps/house.py` does that.
 """
@@ -133,8 +133,8 @@ def initial_bands(margin_tiers: list[dict], floor_bps: int) -> list[dict]:
 def bin_leverage(flow_rows: list[dict]) -> dict:
     """Returns the margin-weighted mean leverage E[L] of each leverage bin in the paper-trading flow.
 
-    The key is a pair of the flow's kind and the bin's label. The value is the bin's notional divided by its margin, summed over
-    the rows of `papertrade_flow.csv`."""
+    The key is a pair of the flow's kind and the bin's label. The value is the bin's total notional divided by its total
+    margin. Each total is the sum over the rows of `papertrade_flow.csv`."""
     out = {}
     for r in flow_rows:
         n, m = out.get((r["kind"], r["leverage_bin"]), (0.0, 0.0))
@@ -227,7 +227,7 @@ def with_discount(flow, source: list[dict], tiers: list[dict], means: dict, labe
     - A bin whose lowest leverage is at least the new maximum buys the new maximum.
     - A bin whose top is above the old maximum and at most the new maximum buys its mean leverage.
     - Any other bin straddles the new maximum, and it buys `straddling_leverage`.
-    - Finally, a bin buys at most `1 / (1 - discount)` times what it bought on the source. A bin may buy less than
+    - Finally, any bin that the first rule did not leave unchanged buys at most `1 / (1 - discount)` times what it bought on the source. A bin may buy less than
       its maximum on the source because its larger positions pay higher bands. This limit keeps the effect of
       those bands.
 
@@ -271,9 +271,9 @@ def with_tier(markets, flow, specs: list[dict], tier: int, means: dict, labels: 
     """Returns the cap model's markets and flow for accounts at `tier`.
 
     Each market's schedule key identifies its initial-margin bands under the tier's floor and discount. The returned
-    flow has profiles for any new schedule. The close-out still uses each market's first band (`markets.margin_rate`).
-    The function raises `NotImplementedError` when a floor gives a market several bands and the flow has no profile for
-    them."""
+    flow has profiles for any new schedule. The close-out uses each market's first band (`markets.margin_rate`).
+    The function raises `NotImplementedError` when a floor gives a market more than one band, and those bands differ from
+    the market's current schedule."""
     from model.flow import schedule_key
 
     floor, discount = TIERS[tier].margin_floor_bps, TIERS[tier].margin_discount

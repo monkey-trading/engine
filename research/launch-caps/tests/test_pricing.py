@@ -35,7 +35,7 @@ def test_tenths_of_a_bp_price_fx_below_one_bp():
 def test_the_fee_holds_the_full_fee_to_10s_and_the_discounted_base_from_15_minutes(tier, hold_s, fee):
     schedule = pricing.fee_schedule(tier, genesis()["params"])
     assert float(schedule.bps(hold_s)) / 1e4 == pytest.approx(fee)
-    # Just short of 15 minutes, every tier still pays the curve, which is at or above the base.
+    # Just short of 15 minutes, every tier pays the curve, which is at or above the base.
     assert float(schedule.bps(899.0)) / 1e4 >= 0.10
 
 
@@ -166,7 +166,7 @@ def test_a_bin_that_bought_less_than_its_maximum_because_of_higher_bands_gains_a
     lev = pricing.with_discount(flow, source, bands, means, labels).leverage[("directional", "capped", key)]
     assert lev[0] == 8.0  # The bin is under the old maximum.
     assert lev[1] == pytest.approx(11.0)  # Every position in the bin is under the new maximum, so it buys its mean. That is within 1.25 times 9.9.
-    assert lev[2] == pytest.approx(min(pricing.straddling_leverage(9.0, 10.0, 12.5, 50.0, 28.0), 9.0 * 1.25))  # The result is the midpoint of the chord, and it is within the limit.
+    assert lev[2] == pytest.approx(min(pricing.straddling_leverage(9.0, 10.0, 12.5, 50.0, 28.0), 9.0 * 1.25))  # The result is the smaller of the chord's midpoint and the limit.
     assert lev[3] == pytest.approx(9.0 * 1.25)  # The new maximum of 12.5 would give more than the margin can buy.
     assert (lev <= np.array([8.0, 9.9, 9.0, 9.0]) * 1.25 + 1e-9).all()
 

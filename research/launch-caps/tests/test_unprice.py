@@ -26,7 +26,7 @@ def test_a_stress_level_multiplies_the_first_band_and_adds_its_minimum():
     (0.008, 30.0, 2, 400.0, 1),  # The move reads 80 basis points. Level 2 changed 400 seconds earlier, which is past its cooldown, so the level falls to 1.
     (0.008, 30.0, 2, 100.0, 2),  # The move is the same, but level 2 changed only 130 seconds earlier, so the level holds.
     (0.025, 120.0, 2, 50.0, 2),  # The spell is longer than the window, so the repricing reads no move. The change was 170 seconds earlier, so the level holds.
-    (0.025, 300.0, 2, 0.0, 0),  # The market was unpriced for longer than the cooldown, so the level falls to 0.
+    (0.025, 300.0, 2, 0.0, 0),  # The market was unpriced for at least as long as the cooldown, so the level falls to 0.
 ])
 def test_the_close_pays_the_level_the_engine_sets_at_the_repricing(move, unpriced_s, level0, since0_s, level):
     assert unprice.close_level(move, unpriced_s, level0, since0_s, TERMS) == level
@@ -50,8 +50,8 @@ def run(x, level0: int, since0: float, opens: str) -> dict:
 
 def test_a_jump_past_the_balance_pays_the_pair_at_the_moves_level():
     # The price jumps by 2.5% in one second. The market is unpriced at once, and priced again 3 seconds later, past the
-    # goal. Both legs close at level 2. The pair opens at the trigger's level 0, so each fill on average pays half of
-    # each.
+    # goal. Both legs close at level 2. The pair opens at the trigger's level 0, so each leg's opening fill pays the
+    # level-0 spread and its closing fill pays the level-2 spread.
     out = run(jump_path(0.025, 1, first=0.025), 0, 1000.0, "trigger")
     s_close = float(unprice.level_spread(2, S1, TERMS))
     winner, _ = gaps.leg_results(0.025, S1, s_close, unprice.MARGIN, FEE, 0.0)

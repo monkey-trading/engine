@@ -108,7 +108,7 @@ def test_a_margin_discount_takes_its_share_off_the_markets_first_band():
     assert row["margin"] == pytest.approx(0.0035)  # The margin is the 0.5% band less a discount of 30%.
     floored = replace(tier, margin_floor_bps=100)
     (row,) = gaps.pair_rows(b, ["US500", "BTC-USD"], specs, {"US500": 0.0}, {"US500": 0.0}, {0: floored}, 0.10)
-    assert row["margin"] == pytest.approx(0.01)  # A floor that is above the discounted band still applies.
+    assert row["margin"] == pytest.approx(0.01)  # A floor that is above the discounted band applies.
 
 
 def test_the_breakeven_sweep_runs_on_the_markets_own_bands_whatever_discount_the_tier_carries():

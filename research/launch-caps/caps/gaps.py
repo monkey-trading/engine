@@ -15,7 +15,7 @@ The terms are:
 
 - `pnl` is the leg's price move in USD. It is `J` for the long and `-J` for the short. For a market that is quoted in
   another currency, it is also multiplied by the change in the quote currency's USD value.
-- `s` is the spread of one fill. It is the market's first band, because each leg stays within the account's best-price
+- `s` is the spread of one fill. It is the market's first spread band, because each leg stays within the account's best-price
   size.
 - `m` is the tier's initial requirement. It is the market's first band less the tier's margin discount, or the
   tier's margin floor, whichever is higher.

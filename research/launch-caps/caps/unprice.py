@@ -206,7 +206,7 @@ def check_734(h, s1: float, terms: dict) -> dict:
     The measure applies the rogue-operator study's rule with a spell of 300 seconds, a trigger of 40 basis points and
     tier 3's 8% fee. Each fill is priced with `level_spread`, and a close is priced at the level that the move reads.
     Each move is counted from no earlier than the last repricing. The payoff form is
-    `(1 - f)(J - s_close) - min(J + s_close, m) - 2 s_open`, which is that study's form.
+    `(1 - f)(J - s_close) - min(J + s_close, m) - 2 s_open`, which is the rogue-operator study's form.
 
     The result maps each opening in `OPENS` to a payoff per unit of notional on each side. With `trigger`, the pairs
     are reopened before each spell at the level of the trigger's second, whereas `causal_spells` uses the level of the

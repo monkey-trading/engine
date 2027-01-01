@@ -21,12 +21,12 @@ GAP_MARKETS = ("EUR-USD", "US500", "US100", "JP225", "XAG-USD", "XAU-USD", "WTI"
 
 
 def pct_tag(share: float) -> str:
-    """Returns a discount in per cent as the name of its results directory spells it, without rounding: `0.05` is `5`, and `0.101` is `10.1`."""
+    """Returns a discount in per cent as the name of its results directory spells it, rounded to six decimal places: `0.05` is `5`, and `0.101` is `10.1`."""
     return f"{round(100 * share, 6):g}"
 
 
 def label(share: float) -> str:
-    """Returns a discount as a table spells it, in per cent and without rounding."""
+    """Returns a discount as a table spells it, in per cent and rounded to six decimal places."""
     return f"{pct_tag(share)}%"
 
 
@@ -112,7 +112,8 @@ def loss_rate(d: str, name: str) -> dict | None:
 
 
 def trigger_section(disc: dict) -> list[str]:
-    """Returns the trigger tables, with one row for each discount run. The trigger depends only on the margin that the flow posts, and not on the tier."""
+    """Returns two tables, one for the proposed trigger and one for the alternative. Each has one row for each flow and discount.
+    The trigger depends only on the margin that the flow posts, and not on the tier."""
     body, alt = [], []
     shares = sorted({disc[t] for t in TIERS} | {d / 100 for d in CURVE})
     for flow in ("current", "target"):
@@ -178,7 +179,10 @@ def carried(points: list[tuple[int, float]], budget: float, full: int, want: tup
 
 
 def bracket(points: list[tuple[int, float]], budget: float) -> str:
-    """Returns a text that names the run before the loss first passes `budget`, and the first run over it."""
+    """Returns a text that names the run before the loss first passes `budget`, and the first run over it.
+
+    When the first run is already over the budget, the text names that run as over. When no run passes the budget, it
+    names the last run as within."""
     if points[0][1] > budget:
         return f"{points[0][0]}% over"
     for (d0, _), (d1, l1) in zip(points, points[1:]):

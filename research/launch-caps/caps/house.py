@@ -3,14 +3,15 @@
 The stages run in the way that `research/cap-calibration` runs them. Each fill is priced through its market's spread
 bands at the tier's best-price size, and each close pays the tier's fee (`caps/pricing.py`).
 
-The derived flow has no account volumes, so the share of the flow at each tier is unknown. Each stage therefore runs
-at the two ends of the tier range. At tier 0, every account is a fresh wallet. It pays the most spread and fee, and
+The derived flow has no account volumes, so the share of the flow at each tier is unknown. Each stage in the launch design therefore
+runs at the two ends of the tier range. At tier 0, every account is a fresh wallet. It pays the most spread and fee, and
 it takes at most 20x leverage. At tier 3, every account pays the least and takes each market's own leverage.
 
 The two ends matter because every account starts at tier 0, and tier 2 needs counted volume on at least five days. The
 house's first days, when the floors carry the house, are therefore tier 0's.
 
-A floor set meets a target only if it meets the target at both ends. `propose` applies this rule.
+In the launch design, a floor set meets a target only if it meets the target at both ends. `propose` applies this rule. The
+discount design runs at all four tiers, and a floor set must then meet the target at each of them.
 
 This module does not price fills or build the tiers. `caps/pricing.py` does that. The `run.py` stages call this
 module and write the results.
@@ -25,7 +26,7 @@ import numpy as np
 from caps import pricing
 from caps.common import STUDIES, genesis, use
 
-BRACKET = (0, 3)  # The two ends of the tier range, which the stages run at.
+BRACKET = (0, 3)  # The tiers that the stages run at, which are the two ends of the tier range. The discount design sets all four tiers.
 UNIFORM_FLOORS = (1e5, 3e5, 1e6, 3e6, 1e7, 3e7)  # The floors in US dollars that the joint run applies to every market alike.
 TARGET = 0.01  # The largest probability of the target event (the `p_short` or `p_ever` measure) that a proposed floor set may allow.
 
