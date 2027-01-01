@@ -31,6 +31,9 @@ impl<C: WatchChain> Watcher<'_, C> {
                 self.signer = observed.signer;
                 self.follow_epoch_key(&observed).await;
                 self.observed = Some((observed.at, observed.time, observed.finalized));
+                if let Some(availability) = self.availability.as_mut() {
+                    availability.note_read(read_at);
+                }
                 // With no operator serving, a copy that trails what the vault accepted catches up from the bucket.
                 let posted: Vec<(u64, B256)> = self
                     .scan

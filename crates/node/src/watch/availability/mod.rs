@@ -23,7 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, U256, keccak256};
 use alloy::sol;
@@ -211,10 +211,16 @@ pub(crate) struct Watch {
     lower_due: BTreeSet<B256>,
     /// When a poll first found the copy short of a posting inside its window, while it still is.
     short_since: Option<u64>,
-    /// The watcher's poll interval. It is zero until `paced` sets it. A poll reads the chain time at its start. The
-    /// poll acts on that time about a poll interval later. The next poll acts a poll interval later again. The grace
-    /// therefore ends two poll intervals earlier than `CHALLENGE_MARGIN` alone asks.
+    /// The watcher's poll interval. It is zero until `paced` sets it. The challenger keeps a poll interval in hand
+    /// for the time between the poll's chain read and its act, and the longer of a poll interval and the last measured
+    /// cycle for the next poll. The grace therefore ends two poll intervals earlier than `CHALLENGE_MARGIN` alone asks,
+    /// or more when polls run long.
     poll: Duration,
+    /// The instant on the watcher's monotonic clock at which the last poll's chain read returned, and how long the
+    /// poll before it took from its read to this one's (`note_read`). A poll acts on its agreed block's chain time
+    /// plus the time since the read, and the next poll acts a measured cycle later, whichever is longer than `poll`.
+    read_at: Option<Instant>,
+    cycle: Duration,
     /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps
     /// stood at its block (`standing`).
     standing: bool,
@@ -268,6 +274,8 @@ impl Watch {
             polls: 0,
             short_since: None,
             poll: Duration::ZERO,
+            read_at: None,
+            cycle: Duration::ZERO,
             standing: false,
         })
     }
@@ -331,6 +339,15 @@ impl Watch {
     #[cfg(test)]
     pub(in crate::watch) fn kept_poll(&self) -> Duration {
         self.poll
+    }
+
+    /// Notes that a poll's chain read returned at `at`. The time from the last poll's read is the cycle the next poll
+    /// may take, which the challenger keeps in hand when it is longer than the poll interval.
+    pub(in crate::watch) fn note_read(&mut self, at: Instant) {
+        if let Some(last) = self.read_at {
+            self.cycle = at.saturating_duration_since(last);
+        }
+        self.read_at = Some(at);
     }
 
     /// Whether a challenge the last read showed open or published names `subject`.

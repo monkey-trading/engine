@@ -34,6 +34,9 @@ impl Watch {
         copy: Option<&CopyView>,
     ) -> anyhow::Result<()> {
         let Some(copy) = copy else { return Ok(()) };
+        // The poll acts some time after its chain read, so the challenge is timed by the chain time now: the read's
+        // chain time plus the time since the read.
+        let time = time + self.read_at.map_or(0, |read| read.elapsed().as_secs());
         let store = Self::store(chain);
         let window = match self.window {
             Some(window) => window,
@@ -73,10 +76,10 @@ impl Watch {
                 continue;
             }
             // The grace never runs past the last time a challenge can still land inside the window. A copy found
-            // short late, as after a restart, is therefore challenged in time. A poll reads the chain time at its
-            // start. The poll acts on that time about a poll interval later. The next poll acts a poll interval later
-            // again. Two poll intervals are therefore kept in hand, in addition to `CHALLENGE_MARGIN`.
-            let kept = CHALLENGE_MARGIN + self.poll * 2;
+            // short late, as after a restart, is therefore challenged in time. Beyond `CHALLENGE_MARGIN`, a poll interval
+            // is kept in hand, and the next poll acts a cycle later, the longer of a poll interval and the last cycle
+            // measured from one poll's chain read to the next's.
+            let kept = CHALLENGE_MARGIN + self.poll + self.poll.max(self.cycle);
             let last = record.postedAt + window.saturating_sub(crate::watch::check::whole_secs(kept));
             let due = (record.postedAt.max(since) + self.grace.as_secs()).min(last);
             if time < due || time >= record.postedAt + window {
