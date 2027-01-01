@@ -795,10 +795,10 @@ Fund the account with ether for gas and USDC for the capped bond, $40,000 at lau
 doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
 watcher never logs it.
 
-The account must not be the one that `[prove]`, `[availability.responder]` or `[dispute]` sends
-from, because two senders at one account take each other's nonces. The watcher refuses to start on
-such a config. Nor may it be the staker's account that `engine vote` sends from, which the voter
-refuses.
+The account must not be the one that `[prove]`, `[availability.responder]`, `[dispute]` or
+`[quotes.challenger]` sends from, because two senders at one account take each other's nonces. The
+watcher does not start on such a config. Nor may it be the staker's account that `engine vote`
+sends from, which the voter rejects.
 
 ### Answering challenges
 
@@ -1487,9 +1487,9 @@ game's instruction deposits, at most 40,000 USDC.
 Keep the key file readable by the watcher alone. The watcher never logs it. Two senders at one
 account take each other's nonces, so use an account of its own:
 
-- The account must differ from the `[prove]`, `[availability.challenger]` and
-  `[availability.responder]` accounts. The watcher refuses to start when two of its sections name
-  one account.
+- The account must differ from the `[prove]`, `[availability.challenger]`,
+  `[availability.responder]` and `[quotes.challenger]` accounts. The watcher does not start when two
+  of its sections name one account.
 - The account must also differ from the staker's account that `engine vote` sends from. The voter
   refuses to start when its account is one that the watcher sends from.
 

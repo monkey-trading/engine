@@ -324,8 +324,8 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// environment variables.
 /// Error cases:
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
-/// - a key file of `[prove]`, the challenger, the responder, `[dispute]` or `[quotes.challenger]` holds no key, or
-///   two hold one account's key (`availability::apart`)
+/// - a key file of `[prove]`, `[availability.challenger]`, `[availability.responder]`, `[dispute]` or
+///   `[quotes.challenger]` holds no key, or two hold one account's key (`availability::apart`)
 pub(super) fn check(
     cfg: &WatchConfig,
     allow_mock: bool,

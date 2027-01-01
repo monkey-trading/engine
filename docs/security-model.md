@@ -7289,7 +7289,10 @@ only from accounts of its own. Each of these config sections specifies the key f
 - `[dispute]`, for an account that challenges checkpoints in the replay dispute game and plays the
   games of those challenges. With the section's `defend` setting true, the watcher also defends
   challenges of checkpoints that its copy reaches, as
-  [The replay dispute game](#the-replay-dispute-game) describes.
+  [The replay dispute game](#the-replay-dispute-game) describes;
+- `[quotes.challenger]`, for an account that challenges false venue quotes on `PriceVote`. It
+  approves a challenge's bond, challenges a quote, and sends a transfer of nothing in place of a
+  stored challenge that it does not send again.
 
 The watcher does not start when two of these sections specify the same account.
 

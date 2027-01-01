@@ -289,8 +289,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
     /// - `[availability]`'s directory or a key file of its own cannot be read, or two of `[prove]`,
-    ///   `[availability.challenger]`, `[availability.responder]` and `[dispute]` share an account
-    ///   (`availability::apart`)
+    ///   `[availability.challenger]`, `[availability.responder]`, `[dispute]` and `[quotes.challenger]` share an
+    ///   account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
