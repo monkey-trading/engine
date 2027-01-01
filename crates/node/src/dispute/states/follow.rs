@@ -22,6 +22,14 @@
 //! A log cut back under the follower pages nothing, as the node cuts its own log too: a member cuts a failed
 //! operator's provisional tail, and a promotion cuts its copy.
 //!
+//! A store with an interval cap also has a state stored at each place a rebuilt link may stand: a whole number of caps
+//! after the last checkpoint entry the follower passed, or after the log's start before one, and after a base that
+//! stands at a checkpoint entry. The log holds a link after the commands since its seq, so the state there is gone by
+//! the time the follower reads it. A game over a link then replays from the link before it, as a game over a
+//! checkpoint entry replays from its parent, and not from the checkpoint entry its run of links extends. The state is
+//! stored right before the next command applies, so a checkpoint entry that stands there is checked first, as every
+//! checkpoint entry is.
+//!
 //! A command whose apply succeeds but whose identity then cannot be computed leaves the engine past what the follower
 //! counts, so the next pass starts again from the base. A pass that stops because what owns the follower stopped
 //! keeps its engine and the stored states.
@@ -61,6 +69,11 @@ struct At {
     base: u64,
     /// Whether the follower has checked a checkpoint entry's root since the base, over this pass and those before it.
     checked: bool,
+    /// The seq of the last checkpoint entry passed, or of the base's checkpoint; none while the log's first links
+    /// are counted from its start. The places a link may stand are counted from it.
+    anchor: Option<u64>,
+    /// The position a link may stand at, whose state is stored before the next command applies.
+    boundary: Option<u64>,
 }
 
 /// How a pass ended.
@@ -92,6 +105,8 @@ pub(crate) struct Follower {
     followed: bool,
     /// Whether a root that is not a checkpoint entry's starts the follower again.
     checks_roots: bool,
+    /// The checkpoint store's interval cap, which places the links a rebuild takes, or none for a store with no cap.
+    link_cap: Option<u64>,
     /// The positions of checkpoint entries whose roots a replay from the follower's base does not reach. Those roots
     /// are false, and the follower follows on past them.
     false_roots: BTreeSet<u64>,
@@ -121,6 +136,7 @@ impl Follower {
             failures: 0,
             followed: false,
             checks_roots: false,
+            link_cap: None,
             false_roots: BTreeSet::new(),
             below: None,
             stop: Arc::default(),
@@ -130,6 +146,12 @@ impl Follower {
     /// Returns this follower, stopping when `stop` is set.
     pub(crate) fn stopping_with(self, stop: Arc<AtomicBool>) -> Self {
         Self { stop, ..self }
+    }
+
+    /// Returns this follower, storing the state where a link may stand, at each whole `cap` commands after a checkpoint
+    /// entry. A cap of none or zero stores none.
+    pub(crate) fn with_link_cap(self, cap: Option<u64>) -> Self {
+        Self { link_cap: cap.filter(|cap| *cap > 0), ..self }
     }
 
     /// Returns this follower, starting again from its base when a root is not its checkpoint entry's.
@@ -210,8 +232,20 @@ impl Follower {
             None => {
                 // Past a false base at `below`, the newest base before it.
                 let (engine, prefix, logged, applied) = self.log.base(self.below.take().map_or(u64::MAX, |at| at - 1));
-                let start =
-                    At { engine, prefix, logged, applied, last: None, stored: applied, base: applied, checked: false };
+                // A base after the log's first command stands at a checkpoint entry, or at a place a link may stand.
+                let anchor = applied.checked_sub(1);
+                let start = At {
+                    engine,
+                    prefix,
+                    logged,
+                    applied,
+                    last: None,
+                    stored: applied,
+                    base: applied,
+                    checked: false,
+                    anchor,
+                    boundary: None,
+                };
                 self.at.insert(start)
             }
         };
@@ -233,6 +267,7 @@ impl Follower {
         let (mut stopped, mut applying) = (false, false);
         let (states, stop, checks_roots, false_roots) =
             (&self.states, &self.stop, self.checks_roots, &mut self.false_roots);
+        let link_cap = self.link_cap;
         let read = self.log.read(last.unwrap_or(at.applied), |entry| match entry {
             // What owns the follower has stopped: the pass ends here, and keeps what it applied.
             LogEntry::Command(_) if stop.load(Ordering::Relaxed) => {
@@ -253,6 +288,13 @@ impl Follower {
                     command.sequenced.seq
                 );
                 let digest = log::command_digest(&command)?;
+                // The state where a link may stand is stored before the command after it, unless a checkpoint entry
+                // there took its place. The root drops the engine's record of the keys that changed, as a checkpoint
+                // entry's does.
+                if at.boundary.take() == Some(at.applied) {
+                    at.engine.state_root();
+                    states.store(at.applied, &at.engine, (at.prefix, at.logged), generation)?;
+                }
                 // An apply that fails changes nothing, but once it succeeds the engine stands past the command. One that
                 // fails before any root was checked since a base is the base's: no history the log holds leads to it.
                 let events = match at.engine.apply(&command.sequenced) {
@@ -274,9 +316,19 @@ impl Follower {
                 at.logged = log::extend_command_prefix(at.logged, digest);
                 at.last = Some(digest);
                 at.applied += 1;
+                // The commands since the last checkpoint entry, or since the log's start, reach a whole cap.
+                let since = at.anchor.map_or(Some(at.applied), |anchor| at.applied.checked_sub(anchor + 1));
+                at.boundary =
+                    link_cap.zip(since).filter(|(cap, since)| *since > 0 && since % cap == 0).map(|_| at.applied);
+                Ok(())
+            }
+            // A checkpoint entry passed again starts the count of the places a link may stand as well.
+            LogEntry::Checkpoint(checkpoint) if checkpoint.seq + 1 == at.applied && at.applied <= at.stored => {
+                (at.anchor, at.boundary) = (Some(checkpoint.seq), None);
                 Ok(())
             }
             LogEntry::Checkpoint(checkpoint) if checkpoint.seq + 1 == at.applied && at.applied > at.stored => {
+                (at.anchor, at.boundary) = (Some(checkpoint.seq), None);
                 // The root drops the engine's record of the keys that changed, which no other read drains.
                 let root = format!("{:#x}", B256::from(at.engine.state_root()));
                 let first = checks_roots && !std::mem::replace(&mut at.checked, true);

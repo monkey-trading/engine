@@ -44,6 +44,39 @@ pub(crate) async fn read_configured(cfg: &NodeConfig, vault: AccountId) -> anyho
     read(&cfg.custody, vault, (checkpoints.retry_interval, evm.finality_stalled_after)).await
 }
 
+/// A read of the store's interval cap that owns what it reads through, for a task that outlives the config:
+/// `read_configured` as a value.
+pub(crate) struct CapReader {
+    quorum: ContractQuorum,
+    store: Address,
+    configured: (u64, Address),
+    terms: (Duration, Duration),
+}
+
+impl CapReader {
+    /// A reader of the cap of the store of the vault at `vault`, over `cfg`'s custody quorum, with `read_configured`'s
+    /// retry terms.
+    /// Error cases:
+    /// - as `read_configured`, without the read itself
+    pub(crate) fn configured(cfg: &NodeConfig, vault: AccountId) -> anyhow::Result<Self> {
+        let checkpoints = cfg.checkpoints.as_ref().context("reading the store's interval cap needs [checkpoints]")?;
+        let evm = cfg.custody.evm.as_ref().context("reading the store's interval cap needs [custody.evm]")?;
+        Ok(Self {
+            quorum: ContractQuorum::connect(&cfg.custody, "checkpoint_store_cap")?,
+            store: crate::checkpoints::store::address(vault),
+            configured: (cfg.custody.chain_id, evm.usdc),
+            terms: (checkpoints.retry_interval, evm.finality_stalled_after),
+        })
+    }
+
+    /// The cap, as `read` reads it.
+    /// Error cases:
+    /// - no read succeeds within the finality budget
+    pub(crate) async fn read(&self) -> anyhow::Result<Option<u64>> {
+        retrying(|| read_on(self.quorum.quorum(), self.store, self.configured), self.terms.0, self.terms.1).await
+    }
+}
+
 /// `read` once, over `quorum`, whose providers must serve chain `chain_id` and the vault token `token`, at its final
 /// block: the cap of the store at `store`, or `None` when a strict majority agrees the call reverts.
 /// Error cases:

@@ -458,3 +458,4 @@ fn altered(name: &str) -> PathBuf {
 }
 
 mod bases;
+mod link_cap;

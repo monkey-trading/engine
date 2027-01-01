@@ -119,6 +119,7 @@ pub(crate) fn spawn(
     let log_heads = cfg.log_heads.as_ref().context("[replay_dispute] requires [log_heads]")?;
     cfg.custody.evm.as_ref().context("[replay_dispute] requires EVM custody")?;
     let vault: Address = cfg.custody.vault.parse().context("custody.vault")?;
+    let vault_id: engine_core::types::AccountId = cfg.custody.vault.parse().context("custody.vault")?;
     let chain = StandbyReader::connect_named(&cfg.custody, log_heads.contract, "replay_dispute")?;
     // A reader of its own for each game playing at once, so no play waits for another's read session.
     let readers = (0..defend::PLAYS_AT_ONCE)
@@ -133,8 +134,21 @@ pub(crate) fn spawn(
     let log = LogClaims::new(&cfg.node.log_dir).with_snapshots(snapshots);
     let states = Arc::new(states::States::default());
     let claims = log.clone().with_states(states.clone());
+    // The follower stores a state at each place the store's interval cap puts a rebuilt link, so a game over a link
+    // replays from the link before it.
+    let cap = crate::custody::store_cap::CapReader::configured(cfg, vault_id)?;
     tasks.spawn(async move {
-        ("replay_dispute_states", states::Follower::new(log, states).checking_roots().run(states::FOLLOW_EVERY).await)
+        let cap = cap.read().await.unwrap_or_else(|e| {
+            warn!(
+                "the replay dispute's states cannot read the checkpoint store's interval cap, so store none at links: \
+                 {e:#}"
+            );
+            None
+        });
+        (
+            "replay_dispute_states",
+            states::Follower::new(log, states).with_link_cap(cap).checking_roots().run(states::FOLLOW_EVERY).await,
+        )
     });
     let poll = section.poll_interval;
     let key = held.subscribe();
