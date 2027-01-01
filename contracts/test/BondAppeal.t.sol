@@ -2,6 +2,7 @@
 pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 import {BondAppeal} from "../src/BondAppeal.sol";
 import {BondEscrow} from "../src/BondEscrow.sol";
@@ -10,7 +11,10 @@ import {CheckpointHolds} from "../src/CheckpointHolds.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
 import {LogHeads} from "../src/LogHeads.sol";
 import {PriceVote} from "../src/PriceVote.sol";
+import {Staking} from "../src/Staking.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {TestDispute} from "./mocks/TestDispute.sol";
+import {TestHolds} from "./mocks/TestHolds.sol";
 import {LivenessTest} from "./helpers/LivenessTest.sol";
 import {checkpointDigestOf, nextCheckpoint} from "./helpers/CheckpointSigning.sol";
 import {BOND_BURN_BPS} from "./helpers/BondBurnTerms.sol";
@@ -29,6 +33,11 @@ contract BondAppealTest is LivenessTest {
     address internal holdsDeployer = makeAddr("holds deployer");
     address internal voteDeployer = makeAddr("price vote deployer");
     address internal appealDeployer = makeAddr("appeal deployer");
+    address internal replacementDeployer = makeAddr("replacement appeal deployer");
+    /// @dev The deployer of the test hold store, `testHolds`. Only this account can make a hold there.
+    address internal holdsTester = makeAddr("holds tester");
+    /// @dev The deployer of the test dispute contract, `dispute`. That contract accepts calls only from this account.
+    address internal disputeTester = makeAddr("dispute tester");
     address internal challenger = makeAddr("challenger");
     address internal voter = makeAddr("voter");
     address internal minor = makeAddr("minor voter");
@@ -37,7 +46,13 @@ contract BondAppealTest is LivenessTest {
     BondEscrow internal escrow;
     PriceVote internal priceVote;
     BondAppeal internal appeals;
+    /// @dev A second appeal contract over the same price vote, which the timelock adds as a replacement.
+    BondAppeal internal replacement;
     MockUSDC internal usdc;
+    /// @dev A dispute contract that holds MONKEY for any member's appeal, so a test can open several appeals at once.
+    TestHolds internal testHolds;
+    /// @dev A dispute contract through which a test reserves stake, slashes stake and slashes self-bonds.
+    TestDispute internal dispute;
 
     function setUp() public {
         _deployLiveness();
@@ -60,12 +75,20 @@ contract BondAppealTest is LivenessTest {
         );
         vm.prank(appealDeployer);
         appeals = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
+        vm.prank(replacementDeployer);
+        replacement = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
+        vm.prank(holdsTester);
+        testHolds = new TestHolds(vault, monkey);
+        vm.prank(disputeTester);
+        dispute = new TestDispute(staking);
         usdc.mint(challenger, 10 * PRICE_BOND);
         vm.prank(challenger);
         usdc.approve(address(priceVote), type(uint256).max);
         usdc.mint(alice, 10 * PRICE_BOND);
-        vm.prank(alice);
+        vm.startPrank(alice);
         usdc.approve(address(appeals), type(uint256).max);
+        usdc.approve(address(replacement), type(uint256).max);
+        vm.stopPrank();
         _stake(voter, 1_000_000e18);
         _stake(minor, 100_000e18);
         _startTurn();
@@ -111,11 +134,84 @@ contract BondAppealTest is LivenessTest {
         assertEq(monkey.totalSupply(), supply, "nothing burned yet");
     }
 
-    function test_onlyADisputeContractTheVaultNamesReleasesAHold() public {
+    function test_onlyADisputeContractTheVaultNamesReleasesOrAppealsAHold() public {
         _strike();
         vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, alice));
         vm.prank(alice);
         priceVote.releaseHold(1, alice);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, alice));
+        vm.prank(alice);
+        priceVote.appealHold(1);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.UnknownHold.selector, 2));
+        vm.prank(address(replacement));
+        priceVote.appealHold(2);
+        assertEq(priceVote.appealedBy(1), address(0), "no appeal open");
+    }
+
+    // ── Two appeal contracts ──
+
+    /// Alice appeals in the first appeal contract an hour before the appeal period ends, so the vote runs past it.
+    /// The first contract records itself on the hold. While it decides the appeal, the replacement can neither appeal
+    /// the hold nor burn it as unappealed. The first contract then resolves the appeal and returns the held half.
+    /// An appeal contract that the vault does not list yet cannot open an appeal. The member's appeal reverts, and the
+    /// member keeps the bond.
+    function test_anAppealContractTheVaultDoesNotListCannotOpenAnAppeal() public {
+        _strike();
+        BondAppeal unlisted = new BondAppeal(vault, priceVote, APPEAL_PERIOD);
+        vm.warp(block.timestamp + 1);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        uint256 cash = usdc.balanceOf(alice);
+        vm.startPrank(alice);
+        usdc.approve(address(unlisted), type(uint256).max);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.NotDisputeContract.selector, address(unlisted)));
+        unlisted.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(alice), cash, "the member keeps the bond");
+        assertEq(priceVote.appealedBy(1), address(0), "the hold names no appeal contract");
+    }
+
+    function test_aReplacementAppealContractCannotTakeAHoldTheFirstIsDeciding() public {
+        _strike();
+        uint256 closesAt = block.timestamp + APPEAL_PERIOD;
+        vm.warp(closesAt - 1 hours);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.expectEmit(true, true, false, false, address(priceVote));
+        emit BondHoldStore.HoldAppealed(1, address(appeals));
+        vm.prank(alice);
+        uint256 id = appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        assertEq(priceVote.appealedBy(1), address(appeals), "the first contract hears the appeal");
+        bytes memory elsewhere = abi.encodeWithSelector(BondHoldStore.AppealedElsewhere.selector, 1, address(appeals));
+        vm.expectRevert(elsewhere);
+        vm.prank(alice);
+        replacement.appeal(address(priceVote), 1, BondAppeal.Grounds.ReleaseBug, PRICE_BOND);
+        _commit(id, voter, BondAppeal.Answer.Uphold);
+        // The commit period ends with the appeal period, and the vote's reveal period runs an hour past it.
+        vm.warp(closesAt);
+        vm.expectRevert(elsewhere);
+        replacement.burnUnappealed(address(priceVote), 1);
+        _reveal(id, voter, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        uint256 before = monkey.balanceOf(alice);
+        appeals.resolve(id);
+        assertEq(monkey.balanceOf(alice) - before, MIN_BOND / 2, "the held half back");
+        appeals.claimBond(id);
+        appeals.settle(id, voter);
+        assertEq(usdc.balanceOf(address(replacement)), 0, "the replacement took no bond");
+    }
+
+    /// A hold that no contract has appealed is burned by whichever appeal contract is called once the period ends.
+    /// The first contract then finds it released.
+    function test_aHoldNoContractAppealedIsBurnedByEitherOnceThePeriodEnds() public {
+        _strike();
+        vm.warp(block.timestamp + APPEAL_PERIOD);
+        uint256 supply = monkey.totalSupply();
+        replacement.burnUnappealed(address(priceVote), 1);
+        assertEq(supply - monkey.totalSupply(), MIN_BOND / 2, "the held half burned");
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.HoldReleased.selector, address(priceVote), 1));
+        appeals.burnUnappealed(address(priceVote), 1);
+        vm.expectRevert(abi.encodeWithSelector(BondHoldStore.AlreadyReleased.selector, 1));
+        vm.prank(address(appeals));
+        priceVote.appealHold(1);
     }
 
     // ── Appeals ──
@@ -264,6 +360,44 @@ contract BondAppealTest is LivenessTest {
         assertEq(usdc.balanceOf(voter), PRICE_BOND, "and the bond");
     }
 
+    /// The minor voter reveals an answer to uphold the appeal. The voter and the peer voter reveal answers to reject
+    /// the appeal, and the appeal is rejected with quorum. Settling the minor voter's commitment slashes a tenth of its
+    /// counted weight. The two rejecting voters share the slashed MONKEY and the bond by counted weight, one part to
+    /// three.
+    function test_aRejectedAppealSlashesItsRevealedUpholdingVotersToItsRejectingOnes() public {
+        address peer = makeAddr("peer voter");
+        _stake(peer, 3_000_000e18);
+        _strike();
+        uint256 id = _appeal();
+        _commit(id, voter, BondAppeal.Answer.Reject);
+        _commit(id, peer, BondAppeal.Answer.Reject);
+        _commit(id, minor, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, BondAppeal.Answer.Reject);
+        _reveal(id, peer, BondAppeal.Answer.Reject);
+        _reveal(id, minor, BondAppeal.Answer.Uphold);
+        vm.warp(block.timestamp + PERIOD);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.Rejected));
+        uint256 stake = staking.stakes(minor);
+        appeals.settle(id, minor);
+        assertEq(stake - staking.stakes(minor), 10_000e18, "the upholding voter loses a tenth of its weight");
+        assertEq(appeals.voteOf(id, minor).slashed, 10_000e18);
+        assertEq(appeals.appealDetails(id).pool, 10_000e18);
+        assertEq(staking.reservations(address(appeals), minor), 0, "and its reservation is released");
+        vm.prank(voter);
+        appeals.claim(id);
+        vm.prank(peer);
+        appeals.claim(id);
+        assertEq(monkey.balanceOf(voter), 2_500e18, "the rejecting voters share the slash by weight");
+        assertEq(monkey.balanceOf(peer), 7_500e18);
+        assertEq(usdc.balanceOf(voter), PRICE_BOND / 4, "and the bond");
+        assertEq(usdc.balanceOf(peer), PRICE_BOND * 3 / 4);
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.NotPayee.selector, id, minor));
+        vm.prank(minor);
+        appeals.claim(id);
+    }
+
     function test_aVoteWithoutQuorumPaysNoVoterAndKeepsItsSlashes() public {
         _strike();
         uint256 id = _appeal();
@@ -388,6 +522,43 @@ contract BondAppealTest is LivenessTest {
         vm.expectRevert(BondAppeal.NoRegistry.selector);
         vm.prank(alice);
         appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+    }
+
+    /// After a move to a new vault, the registry follows the new vault, and `Staking` accepts no reservation from this
+    /// vault's dispute contracts. An appeal opened before the move then accepts no new commitment. The commitments made
+    /// before the move still reveal and decide it, and a losing voter's settlement slashes nothing. An appeal after the
+    /// move is rejected.
+    function test_anAppealIsRejectedWhileTheRegistryFollowsAnotherVault() public {
+        _strike();
+        address launch = makeAddr("launch vault");
+        uint256 snapshot = vm.snapshotState();
+        uint256 id = _appeal();
+        _commit(id, voter, BondAppeal.Answer.Uphold);
+        _commit(id, minor, BondAppeal.Answer.Reject);
+        vm.mockCall(address(registry), abi.encodeWithSignature("vault()"), abi.encode(launch));
+        bytes32 commitment = appeals.commitmentOf(id, bob, BondAppeal.Answer.Reject, bytes32(0));
+        vm.expectRevert(abi.encodeWithSelector(Staking.NotDisputeContract.selector, address(appeals)));
+        vm.prank(bob);
+        appeals.commit(id, commitment);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, BondAppeal.Answer.Uphold);
+        _reveal(id, minor, BondAppeal.Answer.Reject);
+        vm.warp(block.timestamp + PERIOD);
+        uint256 held = monkey.balanceOf(alice);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.Upheld), "decided before the move");
+        assertEq(monkey.balanceOf(alice) - held, MIN_BOND / 2, "the held half back");
+        appeals.settle(id, minor);
+        assertEq(appeals.voteOf(id, minor).slashed, 0, "the losing voter's slash is rejected");
+        assertEq(staking.reservations(address(appeals), minor), 0, "and its reservation released");
+        vm.revertToState(snapshot);
+        vm.warp(block.timestamp + 1);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.mockCall(address(registry), abi.encodeWithSignature("vault()"), abi.encode(launch));
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.VaultNotFollowed.selector, launch));
+        vm.prank(alice);
+        appeals.appeal(address(priceVote), 1, BondAppeal.Grounds.VendorError, PRICE_BOND);
+        assertEq(appeals.appealOf(address(priceVote), 1), 0, "no appeal opened");
     }
 
     function test_theVoteRejectsCallsOutOfTurn() public {
@@ -561,6 +732,28 @@ contract BondAppealTest is LivenessTest {
         assertEq(appeals.houseOwed(), 0);
     }
 
+    function test_aHousePaymentWithNothingOwedDoesNothing() public {
+        _payNothing("before any bond is owed");
+        _strike();
+        uint256 id = _appeal();
+        vm.warp(block.timestamp + 2 * PERIOD);
+        appeals.resolve(id);
+        assertEq(uint8(appeals.appealDetails(id).status), uint8(BondAppeal.Status.NoQuorum));
+        assertEq(appeals.houseOwed(), 0, "the quorumless appeal's bond paid at its resolution");
+        _payNothing("after the bond is paid");
+    }
+
+    /// @dev Calls `payHouse` with nothing owed. The call must log no event and move no USDC.
+    function _payNothing(string memory when) internal {
+        uint256 house = usdc.balanceOf(address(vault));
+        vm.recordLogs();
+        appeals.payHouse();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 0, when);
+        assertEq(usdc.balanceOf(address(vault)), house, when);
+        assertEq(appeals.houseOwed(), 0, when);
+    }
+
     function test_aPaymentThatTakesMoreFromTheContractIsRejected() public {
         _strike();
         uint256 id = _appeal();
@@ -585,7 +778,139 @@ contract BondAppealTest is LivenessTest {
         assertEq(usdc.balanceOf(address(appeals)), PRICE_BOND, "the other bond untouched");
     }
 
+    // ── Reservation shares ──
+
+    /// Bob commits in two appeals at once. Bob upholds the first and rejects the second, and both are upheld. Another
+    /// dispute contract reserves all of Bob's 30,000 MONKEY of stake except 6,000 MONKEY, which Bob's two commitments
+    /// reserve. A slash of Bob's 1,000 MONKEY self-bond then cuts Bob's reservations by 1,000 MONKEY in proportion. The
+    /// appeal contract's 6,000 MONKEY reservation falls by 200 MONKEY, and each commitment's share falls from 3,000 to
+    /// 2,900 MONKEY. Whether it settles first or last, the losing commitment is slashed its share of 2,900 MONKEY.
+    function test_aCutReservationIsSharedByEveryCommitmentInEitherOrder() public {
+        vm.prank(disputeTester);
+        dispute.reserve(bob, 24_000e18);
+        (uint256 heldWon, uint256 heldLost) = (_holdFor(alice), _holdFor(alice));
+        (uint256 won, uint256 lost) = (_appealHold(heldWon), _appealHold(heldLost));
+        _commit(won, bob, BondAppeal.Answer.Uphold);
+        _commit(lost, bob, BondAppeal.Answer.Reject);
+        _commit(won, voter, BondAppeal.Answer.Uphold);
+        _commit(lost, voter, BondAppeal.Answer.Uphold);
+        assertEq(staking.reservations(address(appeals), bob), 6_000e18, "a tenth of 30,000 for each");
+        vm.prank(disputeTester);
+        dispute.slashBond(bob, MIN_BOND, disputeTester);
+        assertEq(staking.reservations(address(appeals), bob), 5_800e18, "the cut's share of the appeals' reservation");
+        vm.warp(block.timestamp + PERIOD);
+        for (uint256 i; i < 2; ++i) {
+            uint256 id = i == 0 ? won : lost;
+            _reveal(id, bob, i == 0 ? BondAppeal.Answer.Uphold : BondAppeal.Answer.Reject);
+            _reveal(id, voter, BondAppeal.Answer.Uphold);
+        }
+        vm.warp(block.timestamp + PERIOD);
+        appeals.resolve(won);
+        appeals.resolve(lost);
+        assertEq(uint8(appeals.appealDetails(lost).status), uint8(BondAppeal.Status.Upheld));
+        uint256 snapshot = vm.snapshotState();
+        appeals.settle(won, bob);
+        appeals.settle(lost, bob);
+        assertEq(appeals.voteOf(lost, bob).slashed, 2_900e18, "settled last, the losing commitment loses its share");
+        assertEq(staking.reservations(address(appeals), bob), 0);
+        vm.revertToState(snapshot);
+        appeals.settle(lost, bob);
+        appeals.settle(won, bob);
+        assertEq(appeals.voteOf(lost, bob).slashed, 2_900e18, "settled first, the same");
+        assertEq(staking.reservations(address(appeals), bob), 0);
+    }
+
+    /// Another dispute contract slashes all of Bob's stake except Bob's 1,000 MONKEY self-bond. Bob commits to reject
+    /// an appeal, which reserves 100 MONKEY. A slash of the self-bond then takes the rest of Bob's stake and empties
+    /// Bob's reservation. The appeal contract has nothing left to slash from that commitment. Bob stakes again and
+    /// commits to reject a later appeal. That commitment starts a new generation of shares. It keeps its whole
+    /// reservation and pays its whole slash.
+    function test_aCommitmentAfterAnEmptyingCutKeepsItsWholeReservation() public {
+        vm.startPrank(disputeTester);
+        dispute.reserve(bob, 29_000e18);
+        dispute.slash(bob, 29_000e18, disputeTester);
+        vm.stopPrank();
+        uint256 early = _appealHold(_holdFor(alice));
+        _commit(early, bob, BondAppeal.Answer.Reject);
+        _commit(early, voter, BondAppeal.Answer.Uphold);
+        assertEq(staking.reservations(address(appeals), bob), 100e18, "a tenth of the self-bond");
+        vm.prank(disputeTester);
+        dispute.slashBond(bob, MIN_BOND, disputeTester);
+        assertEq(staking.reservations(address(appeals), bob), 0, "the cut emptied the reservation");
+        _stake(bob, 1_000e18);
+        uint256 late = _appealHold(_holdFor(alice));
+        _commit(late, bob, BondAppeal.Answer.Reject);
+        _commit(late, voter, BondAppeal.Answer.Uphold);
+        uint256 reserved = appeals.voteOf(late, bob).reserved;
+        assertEq(reserved, 100e18, "a tenth of the new stake");
+        vm.warp(block.timestamp + PERIOD);
+        for (uint256 i; i < 2; ++i) {
+            uint256 id = i == 0 ? early : late;
+            _reveal(id, bob, BondAppeal.Answer.Reject);
+            _reveal(id, voter, BondAppeal.Answer.Uphold);
+        }
+        vm.warp(block.timestamp + PERIOD);
+        appeals.resolve(early);
+        appeals.resolve(late);
+        appeals.settle(early, bob);
+        assertEq(appeals.voteOf(early, bob).slashed, 0, "the emptied commitment has nothing left");
+        assertEq(staking.reservations(address(appeals), bob), reserved, "the later one's reservation is whole");
+        appeals.settle(late, bob);
+        assertEq(appeals.voteOf(late, bob).slashed, reserved, "and pays its whole slash");
+        assertEq(staking.reservations(address(appeals), bob), 0);
+    }
+
+    /// The minor voter loses an upheld appeal. A slash can fail with no reason, for example when it runs out of gas,
+    /// and such a failure reverts the settlement. The staking contract also rejects a slash once the vault no longer
+    /// lists the appeal contract, with a reason. That slash slashes nothing, and the commitment's reservation is still
+    /// released.
+    function test_aSlashThatFailsWithNoReasonRevertsTheSettlement() public {
+        uint256 id = _appealHold(_holdFor(alice));
+        _commit(id, voter, BondAppeal.Answer.Uphold);
+        _commit(id, minor, BondAppeal.Answer.Reject);
+        vm.warp(block.timestamp + PERIOD);
+        _reveal(id, voter, BondAppeal.Answer.Uphold);
+        _reveal(id, minor, BondAppeal.Answer.Reject);
+        vm.warp(block.timestamp + PERIOD);
+        appeals.resolve(id);
+        vm.mockCallRevert(address(staking), abi.encodeWithSelector(Staking.slash.selector), "");
+        vm.expectRevert(abi.encodeWithSelector(BondAppeal.SlashFailed.selector, id, minor));
+        appeals.settle(id, minor);
+        vm.clearMockedCalls();
+        vm.mockCall(
+            address(vault),
+            abi.encodeWithSelector(vault.isDisputeContract.selector, address(appeals)),
+            abi.encode(false)
+        );
+        vm.expectEmit(address(appeals));
+        emit BondAppeal.Settled(id, minor, 0);
+        appeals.settle(id, minor);
+        vm.clearMockedCalls();
+        assertEq(appeals.voteOf(id, minor).slashed, 0, "a rejected slash slashes nothing");
+        assertEq(staking.reservations(address(appeals), minor), 0, "and the reservation is released");
+        assertEq(appeals.appealDetails(id).pool, 0);
+    }
+
     // ── Helpers ──
+
+    /// @dev Has the test hold store hold 1,000 MONKEY for `member`, and returns the hold's id.
+    function _holdFor(address member) internal returns (uint256 holdId) {
+        vm.prank(address(minter));
+        monkey.mint(holdsTester, 1_000e18);
+        vm.startPrank(holdsTester);
+        monkey.approve(address(testHolds), 1_000e18);
+        holdId = testHolds.hold(member, 1, 1_000e18);
+        vm.stopPrank();
+    }
+
+    /// @dev Alice appeals hold `holdId` of the test hold store. The helper warps one second forward and moves to the next
+    /// Arbitrum block, so the appeal comes in a later second and block than any hold already made.
+    function _appealHold(uint256 holdId) internal returns (uint256 id) {
+        vm.warp(block.timestamp + 1);
+        ARB.setBlockNumber(ARB.arbBlockNumber() + 1);
+        vm.prank(alice);
+        id = appeals.appeal(address(testHolds), holdId, BondAppeal.Grounds.ReleaseBug, PRICE_BOND);
+    }
 
     /// @dev Posts checkpoint 20 under alice's assignment, has the voter uphold a challenge of it, and resolves it, so
     /// the price vote holds half of alice's self-bond as hold 1.
@@ -639,9 +964,12 @@ contract BondAppealTest is LivenessTest {
     }
 
     function _moreDisputes() internal override returns (address[] memory more) {
-        more = new address[](2);
+        more = new address[](5);
         more[0] = vm.computeCreateAddress(voteDeployer, vm.getNonce(voteDeployer));
         more[1] = vm.computeCreateAddress(appealDeployer, vm.getNonce(appealDeployer));
+        more[2] = vm.computeCreateAddress(replacementDeployer, vm.getNonce(replacementDeployer));
+        more[3] = vm.computeCreateAddress(holdsTester, vm.getNonce(holdsTester));
+        more[4] = vm.computeCreateAddress(disputeTester, vm.getNonce(disputeTester));
     }
 
     function _vaultHolds() internal override returns (CheckpointHolds) {

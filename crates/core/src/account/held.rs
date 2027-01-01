@@ -55,11 +55,19 @@ pub(crate) struct Left<K> {
 /// witness gave the account in part is recorded here instead. The builder then gives each recorded entry in the
 /// witness it returns. A clone shares the record, so every map of every account adds to one set.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Probe(Arc<Mutex<BTreeSet<ProbedRead>>>);
+pub(crate) struct Probe(Arc<Mutex<Record>>);
+
+/// What a `Probe` holds: the reads recorded, and how many pauses are open, during which nothing is recorded.
+#[derive(Debug, Default)]
+struct Record {
+    reads: BTreeSet<ProbedRead>,
+    paused: u32,
+}
 
 /// One read that a trial records: the account, the kind of entry and the entry's key. A key of `None` means a read of
-/// every entry of that kind. An account of `None` means a read of a market's resting orders, which needs every
-/// account's orders.
+/// every entry of that kind. An account of `None` with a key is a query of an index built from the accounts, and the
+/// key identifies the query's market (`Engine::require_decided`). An account of `None` with no key is a read of a
+/// market's resting orders, which needs every account's orders.
 pub(crate) type ProbedRead = (Option<AccountId>, EntryKind, Option<u64>);
 
 impl PartialEq for Probe {
@@ -74,12 +82,30 @@ impl Eq for Probe {}
 impl Probe {
     /// Adds one read to the record, in the form `ProbedRead` describes.
     pub(crate) fn record(&self, account: Option<AccountId>, kind: EntryKind, key: Option<u64>) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert((account, kind, key));
+        let mut record = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if record.paused == 0 {
+            record.reads.insert((account, kind, key));
+        }
+    }
+
+    /// Runs `work` with nothing recorded. It is for a trial's rebuild of the level and trail indexes. A trial gives
+    /// every account whole. Recording its rebuild would record every account's levels and positions, most of which the
+    /// unit does not read. A step's own rebuild reads only the levels its witness gives. It also reads their positions,
+    /// which the witness gives beside them. The pause therefore leaves out no read that the step needs.
+    pub(crate) fn paused<R>(&self, work: impl FnOnce() -> R) -> R {
+        let shift = |by: i32| {
+            let mut record = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            record.paused = record.paused.saturating_add_signed(by);
+        };
+        shift(1);
+        let done = work();
+        shift(-1);
+        done
     }
 
     /// Returns every read recorded, in order.
     pub(crate) fn reads(&self) -> Vec<ProbedRead> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().copied().collect()
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).reads.iter().copied().collect()
     }
 }
 
@@ -336,6 +362,13 @@ impl<K: Ord, V> Held<K, V> {
     /// checks bound, and for the witness's own checks.
     pub(crate) fn given(&self) -> btree_map::Iter<'_, K, V> {
         self.map.iter()
+    }
+
+    /// Returns whether the map's entry at `key` is decided, with no read. It is decided when the witness gave the map
+    /// whole, gave the entry, or proved that the account holds none there. A trial's map is whole.
+    pub(crate) fn decided(&self, key: &K) -> bool {
+        self.map.contains_key(key)
+            || self.left.as_ref().is_none_or(|left| left.probe.is_some() || left.absent.contains(key))
     }
 
     /// The entry given at `key`, with no read: for the witness's own checks.

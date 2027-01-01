@@ -70,7 +70,7 @@ fn the_voter_refuses_an_account_the_watcher_sends_from() {
     };
     let (ours, same, other) = (key("vote.key", "42"), key("same.key", "42"), key("other.key", "43"));
     let node = node_config(&dir).display().to_string();
-    let config = |name: &str, prove: &str, challenger: &str, dispute: &str, quotes: &str| {
+    let config = |name: &str, prove: &str, (challenger, responder): (&str, &str), dispute: &str, quotes: &str| {
         let accounts = format!(
             r#"
 [prove]
@@ -84,6 +84,9 @@ contract = "0x00000000000000000000000000000000000000f2"
 
 [availability.challenger]
 key_file = "{challenger}"
+
+[availability.responder]
+key_file = "{responder}"
 
 [dispute]
 contract = "0x00000000000000000000000000000000000000f3"
@@ -107,15 +110,18 @@ key_file = "{quotes}"
         account(&cfg, cfg.vote.as_ref().unwrap()).err().map(|e| format!("{e:#}")).expect("the account refused")
     };
     let (third, fourth, fifth) = (key("third.key", "44"), key("fourth.key", "45"), key("fifth.key", "46"));
-    let prove = refused(config("vote-config-prove", &same, &other, &third, &fourth));
+    let sixth = key("sixth.key", "47");
+    let prove = refused(config("vote-config-prove", &same, (&other, &fifth), &third, &fourth));
     assert!(prove.contains("[vote] names the account [prove] sends from"), "{prove}");
-    let challenger = refused(config("vote-config-challenger", &other, &same, &third, &fourth));
+    let challenger = refused(config("vote-config-challenger", &other, (&same, &fifth), &third, &fourth));
     assert!(challenger.contains("[vote] names the account [availability.challenger] sends from"), "{challenger}");
-    let dispute = refused(config("vote-config-dispute", &other, &third, &same, &fourth));
+    let responder = refused(config("vote-config-responder", &other, (&third, &same), &fourth, &fifth));
+    assert!(responder.contains("[vote] names the account [availability.responder] sends from"), "{responder}");
+    let dispute = refused(config("vote-config-dispute", &other, (&third, &fifth), &same, &fourth));
     assert!(dispute.contains("[vote] names the account [dispute] sends from"), "{dispute}");
-    let quotes = refused(config("vote-config-quotes", &other, &third, &fourth, &same));
+    let quotes = refused(config("vote-config-quotes", &other, (&third, &fifth), &fourth, &same));
     assert!(quotes.contains("[vote] names the account [quotes.challenger] sends from"), "{quotes}");
-    let apart = config("vote-config-apart", &other, &third, &fourth, &fifth);
+    let apart = config("vote-config-apart", &other, (&third, &fifth), &fourth, &sixth);
     assert!(account(&apart, apart.vote.as_ref().unwrap()).is_ok(), "an account of its own");
 }
 

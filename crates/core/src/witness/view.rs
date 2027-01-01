@@ -48,9 +48,15 @@ pub struct Keep {
     pub markouts: BTreeSet<u64>,
     /// The markets given, each with its markout spread; every other market is left out, named by the remaining state.
     pub markets: BTreeSet<MarketId>,
-    /// The accounts given whole; every other account given gives its entries at each market given and those
-    /// `entries` names (`witness::entries`).
+    /// The accounts given whole. The witness gives every other account in `accounts` in part, as `witness::entries`
+    /// describes. Such an account has all four kinds of entry at each market that `decided` contains. It has them also
+    /// at the market of each of its own positions, bets, open times and levels that `entries` contains. Its orders are
+    /// those that `entries` contains, or all of them in the cases that `witness::entries` gives.
     pub whole_accounts: BTreeSet<AccountId>,
+    /// The markets at which every account given in part has its entries decided. An entry is decided when the witness
+    /// gives it or proves it absent. At each of these markets, the unit queries an index built from the accounts
+    /// (`hot_indexes::decided`).
+    pub decided: BTreeSet<MarketId>,
     /// The entries of accounts given in part a unit reads by key: the account, the kind and the key.
     pub entries: BTreeSet<(AccountId, crate::account::EntryKind, u64)>,
     /// Whether every account given gives all its orders, as a read of a market's resting orders needs.
@@ -280,6 +286,7 @@ impl Engine {
             counts_walk,
             input_counters,
             lodging,
+            deposit_receipts_required,
             access_policy,
             eligibility,
             held_deposits,
@@ -412,6 +419,7 @@ impl Engine {
         put("counts_walk", serde_json::to_value(counts_walk));
         put("input_counters", serde_json::to_value(input_counters));
         put("lodging", serde_json::to_value(lodging));
+        put("deposit_receipts_required", serde_json::to_value(deposit_receipts_required));
         put("access_policy", serde_json::to_value(access_policy));
         put("eligibility", serde_json::to_value(Picked { map: eligibility, keep: &keep.accounts }));
         put("held_deposits", serde_json::to_value(Picked { map: held_deposits, keep: &keep.held_deposits }));

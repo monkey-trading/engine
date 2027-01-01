@@ -62,6 +62,7 @@ fn a_short_config_takes_its_deployment_from_the_release() {
     let availability = cfg.availability.as_ref().expect("the deployment's Availability contract is held to");
     assert_eq!((availability.contract, availability.grace), (AVAILABILITY, Duration::from_secs(300)));
     assert!(availability.challenger.is_none(), "the short form bonds no challenge");
+    assert!(availability.responder.is_none(), "the short form answers no challenge");
     let evm = cfg.custody.evm.as_ref().unwrap();
     let names: Vec<&str> = evm.providers.iter().map(|provider| provider.name.as_str()).collect();
     assert_eq!(names, ["a", "b", "c"], "the user's providers replace the release's");
@@ -161,6 +162,32 @@ fn a_second_key_challenges_on_the_deployments_availability_contract() {
 }
 
 #[test]
+fn a_third_key_answers_challenges_on_the_deployments_availability_contract() {
+    let release = Release::new();
+    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
+    let key = release.write("responder.key", SECOND_TEST_KEY);
+    let respond = format!("{PROVIDERS_AND_ALERTS}\n[respond]\nkey_file = \"{}\"\n", key.display());
+    let cfg = release.resolve(&respond).expect("a responder is accepted");
+    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
+    let printed = check(&cfg, false, env).expect("the check passes");
+    let line = format!("availability answers: from {SECOND_TEST_ACCOUNT}");
+    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
+    let availability = cfg.availability.expect("the deployment's Availability contract");
+    let responder = availability.responder.expect("the third account answers");
+    assert_eq!((availability.contract, responder.key_file.as_path()), (AVAILABILITY, &*key));
+
+    let shared = format!("{respond}[challenge]\nkey_file = \"{}\"\n", key.display());
+    let shared = check(&release.resolve(&shared).unwrap(), false, env).unwrap_err();
+    assert!(
+        format!("{shared:#}").contains("[availability.responder] names the account [availability.challenger] sends"),
+        "{shared:#}"
+    );
+
+    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(false)));
+    assert_refused(release.resolve(&respond), "production.toml names no [availability] contract for [respond]");
+}
+
+#[test]
 fn a_configuration_with_no_log_heads_or_custody_chain_is_refused() {
     let release = Release::new();
     release.write("production.toml", &node_config(VAULT, "a.example", ""));
@@ -231,6 +258,7 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
         "operators' ML-DSA-65 key id: read from the vault".to_owned(),
         format!("proving: to FaultProof {FAULT_PROOF} from {TEST_ACCOUNT}, rewards to {TEST_ACCOUNT}"),
         "availability challenges: off".to_owned(),
+        "availability answers: off".to_owned(),
         "replay disputes: off".to_owned(),
         "alerts: Critical through WATCH_CRITICAL_URL, Warning through none".to_owned(),
     ] {
@@ -269,17 +297,31 @@ fn the_check_names_a_full_configs_replay_dispute_account() {
             contract: REPLAY_DISPUTE,
             key_file: key.clone(),
             defend,
+            prover: None,
             stand_in_prover_key_file: None,
         });
         let printed = check(&cfg, false, env).expect("the check passes");
         for line in [
             "proving: off".to_owned(),
             "availability challenges: off".to_owned(),
-            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}"),
+            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}, proving no last step"),
         ] {
             assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
         }
     }
+    // A watcher with the release's prover says that it proves the games' last steps.
+    let prover = crate::config::ProverSection::Local(crate::config::LocalProver {
+        engine_guest: "engine-guest".into(),
+        guests: vec!["guest".into()],
+        work_dir: "prover".into(),
+        at_once: std::num::NonZeroUsize::MIN,
+    });
+    cfg.dispute.as_mut().unwrap().prover = Some(prover);
+    let printed = check(&cfg, false, env).expect("the check passes");
+    let line = format!(
+        "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on this machine"
+    );
+    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
 }
 
 #[test]

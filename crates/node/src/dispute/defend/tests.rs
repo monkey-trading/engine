@@ -71,6 +71,13 @@ struct Game {
     takes_over_late: bool,
     /// Whether a take-over that lands late finds the game timed out against the defence.
     ends_lost: bool,
+    /// Whether a take-over the relayer submits finds the relayer already holding the defence, which the game refuses.
+    another_takes_over: bool,
+    /// How many reads of reserved game 4 still show the given address holding it after the relayer took it over. An
+    /// agreed block before the take-over's receipt shows the game in this way.
+    trailing: (u32, Address),
+    /// How many reads of reserved game 4 fail once the relayer holds it.
+    failing_held_reads: u32,
 }
 
 /// The game every reader reads.
@@ -161,7 +168,18 @@ impl AgreedBlock for Block<'_> {
             checkpointSignerCall::SELECTOR => game.current.1.abi_encode(),
             gameAtCall::SELECTOR => {
                 let at = u64::try_from(gameAtCall::abi_decode(&data)?.game)?;
-                let head = if at == 4 { game.head.clone() } else { game.heads.get(&at).cloned().unwrap_or_default() };
+                let mut head =
+                    if at == 4 { game.head.clone() } else { game.heads.get(&at).cloned().unwrap_or_default() };
+                if at == 4 && head.defender == RELAYER {
+                    if game.failing_held_reads > 0 {
+                        game.failing_held_reads -= 1;
+                        bail!("the reserved game's read failed");
+                    }
+                    if game.trailing.0 > 0 {
+                        game.trailing.0 -= 1;
+                        head.defender = game.trailing.1;
+                    }
+                }
                 (head, GameTail::default()).abi_encode_params()
             }
             reservedDigestCall::SELECTOR => {
@@ -232,6 +250,9 @@ fn defender_reading(
         holder_moves_first: false,
         takes_over_late: false,
         ends_lost: false,
+        another_takes_over: false,
+        trailing: (0, Address::ZERO),
+        failing_held_reads: 0,
     };
     let chain = Arc::new(Chain(Mutex::new(game)));
     let relayer = Relayer::new(&chain, refusing);

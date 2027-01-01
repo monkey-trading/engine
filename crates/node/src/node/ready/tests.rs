@@ -143,9 +143,10 @@ async fn run_member(
     let metrics = Arc::new(Metrics::new());
     let (_layer, alerts) = crate::alerts::channel(crate::alerts::Routes::default(), metrics.clone());
     let mut routing = alerts.spawn(cfg.alerts.episode_quiet, &cfg.alerts.outbox).await.unwrap();
-    // Where the node hands the archive's uploader the manifest of the log it writes.
+    // Where the node hands the archive's uploader and the availability responder the log it writes.
     let (archive, handed) = tokio::sync::watch::channel(None);
-    let delivered = Delivered { archive: Some(archive), ..Default::default() };
+    let (availability, fed) = tokio::sync::watch::channel(None);
+    let delivered = Delivered { archive: Some(archive), availability: Some(availability), ..Default::default() };
     let keys = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
     let (kept, held) = (Arc::default(), crate::dispute::defend::KeyHeld::default());
     let mut chain_read = false;
@@ -167,9 +168,17 @@ async fn run_member(
             Ok(ended) => panic!("the node stopped before its first command: {ended:?}"),
         },
         // The manifest the node hands the archive's uploader is the log it writes, its first command flushed there.
+        // The availability responder answers from the same log, as the poster.
         () = crate::test_support::wait_for("the first command, in the handed manifest", async {
             let flushed = |manifest: &Manifest| manifest.flushed.is_some_and(|flushed| flushed.seq > last);
-            while metrics.commands.get() == 0 || !handed.borrow().as_ref().is_some_and(|m| flushed(&m.borrow())) {
+            let answered = |log: &crate::availability::LogSource| {
+                let poster = log.role == crate::availability::Role::Poster && log.dir == cfg.node.log_dir;
+                poster && flushed(&log.manifest.borrow())
+            };
+            while metrics.commands.get() == 0
+                || !handed.borrow().as_ref().is_some_and(|m| flushed(&m.borrow()))
+                || !fed.borrow().as_ref().is_some_and(answered)
+            {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }) => {}
@@ -298,6 +307,7 @@ async fn a_start_that_is_not_a_members_checks_its_genesis_staking_config_against
         authority: None,
         store: None,
         archive: None,
+        availability: None,
     };
     let (keys, kept, held) = (crate::node::KeyStart::default(), Arc::default(), Default::default());
     let mut chain_read = false;
@@ -330,6 +340,7 @@ async fn write_member_log(cfg: &mut NodeConfig) -> u64 {
     let seq_cfg = crate::sequencer::SequencerConfig {
         genesis: crate::sequencer::genesis_commands(&cfg.genesis),
         clock: clock.clone(),
+        vault_custody: cfg.custody.provider == crate::config::CustodyProvider::Evm,
         ..crate::test_support::sequencer_config(&cfg.node.log_dir, manifest)
     };
     let (stream, withdrawals) = (tokio::sync::broadcast::channel(16).0, tokio::sync::mpsc::unbounded_channel().0);
@@ -389,6 +400,7 @@ async fn write_log(cfg: &NodeConfig) {
     let (manifest, _) = tokio::sync::watch::channel(crate::log::Manifest::default());
     let seq_cfg = crate::sequencer::SequencerConfig {
         genesis: crate::sequencer::genesis_commands(&cfg.genesis),
+        vault_custody: cfg.custody.provider == crate::config::CustodyProvider::Evm,
         ..crate::test_support::sequencer_config(&cfg.node.log_dir, manifest)
     };
     let (stream, withdrawals) = (tokio::sync::broadcast::channel(16).0, tokio::sync::mpsc::unbounded_channel().0);

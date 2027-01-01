@@ -169,6 +169,7 @@ async fn dev_scenario_posts_replays_refuses_truncation_and_pauses_shortfall() {
         vault: domain.vault,
         operator: cfg.operator().unwrap(),
         metrics: metrics.clone(),
+        vault_custody: cfg.custody.provider == CustodyProvider::Evm,
         ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
     };
     let mut seq = Sequencer::recover(seq_cfg, key.clone(), stream, withdrawals).unwrap();

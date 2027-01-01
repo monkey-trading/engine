@@ -1,4 +1,8 @@
-//! Read-only history planning before authenticated log and custody preflight permits writes.
+//! This module plans the history's recovery without writing anything. Writes are allowed only after the
+//! authenticated log check and the custody preflight have passed.
+//!
+//! This module does not activate the authenticated index. `startup` activates it. `HistoryPlan::finish` runs once
+//! writes are allowed. It opens the legacy index for writing, or repairs it.
 
 use std::io::Read;
 use std::path::PathBuf;
@@ -18,32 +22,40 @@ pub(crate) struct HistoryPlan {
     progress: anyhow::Result<Option<CommandEntry>>,
     found: Option<bool>,
     authenticated: Option<crate::history::startup::Plan>,
-    /// Whether this plan checked the index's integrity, so `finish` need not (`for_member`).
+    /// Whether `finish` opens the index without its integrity check. It is set only for a plan that `for_member` built
+    /// and whose read-only read succeeded. That read checked the integrity of an existing file. When no file existed,
+    /// the start creates one and does not check it.
     checked: bool,
-    /// Where an index that holds nothing, or is discarded, starts taking the log (`fresh_from`).
+    /// Where an index that holds nothing, or that is discarded, starts reading the log (`fresh_from`).
     fresh_from: Offset,
 }
 
 impl HistoryPlan {
-    /// Plans history recovery without creating or updating any SQLite files, including WAL/SHM.
+    /// Plans the history's recovery without creating or changing any SQLite file, including the `-wal` and `-shm`
+    /// files.
     /// Error cases:
     /// - the configured retention is invalid
     pub fn open(cfg: &HistorySection) -> anyhow::Result<Self> {
         Self::plan(cfg, false)
     }
 
-    /// `open`, for a member's copy, whose start from its replica must not check the index's
-    /// integrity, linear in its size, between its predecessor's last command and its own first: the
-    /// plan checks it on its read-only connection when the member opens its copy, and nothing
-    /// writes the index from then until its start, which skips the check. A damaged index plans its
-    /// repair, as one `finish` finds damaged.
+    /// Plans recovery in the same way as `open`, for a rotation member's copy of the log.
+    ///
+    /// A member starts from its replica between its predecessor's last command and its own first command. The
+    /// integrity check takes time linear in the index's size, so it must not run then. The plan therefore checks
+    /// the index on its read-only connection when the member opens its copy. Nothing writes the index from then
+    /// until the start, which skips the check. When the member has no index file, the plan finds none to check, and
+    /// the start creates the file without a check. A damaged index plans its repair, in the same way as an index that
+    /// `finish` finds damaged.
     /// Error cases:
     /// - as for `open`
     pub fn for_member(cfg: &HistorySection) -> anyhow::Result<Self> {
         Self::plan(cfg, true)
     }
 
-    /// `open`, checking the index's integrity with `check`.
+    /// Plans recovery in the same way as `open`, and checks the index's integrity when `check` is set.
+    /// Error cases:
+    /// - as for `open`
     fn plan(cfg: &HistorySection, check: bool) -> anyhow::Result<Self> {
         let retention_ms = cfg.retention_ms()?;
         let path = cfg.dir.join(INDEX_FILE);
@@ -53,14 +65,14 @@ impl HistoryPlan {
             }
             let metadata = std::fs::metadata(&path).context("reading history database metadata")?;
             ensure!(metadata.is_file(), "history database is not a regular file");
-            // SQLite may remove an existing WAL while opening a zero-page main database,
-            // even on a read-only connection. Such an image must wait for authorized repair.
+            // SQLite may remove an existing WAL while it opens a main database of zero pages, even on a read-only
+            // connection. Such a database must wait for a repair, once writes are authorized.
             ensure!(metadata.len() > 0, "history database is empty");
             validate_geometry(&path, metadata.len())?;
-            // A read-only no-lock VFS plus EXCLUSIVE mode gives SQLite a private heap WAL
-            // index. It reads committed WAL pages without creating/updating the original SHM,
-            // unlike an ordinary read-only open. Actual writable progress is rechecked below.
-            // SQLite documents this mode at https://sqlite.org/wal.html#noshm.
+            // A read-only VFS without locks, in EXCLUSIVE mode, gives SQLite a private WAL index on the heap. SQLite
+            // then reads committed WAL pages without creating or changing the original `-shm` file, unlike an
+            // ordinary read-only open. The progress that the writer sees is checked again below. SQLite documents
+            // this mode at https://sqlite.org/wal.html#noshm.
             let mut uri = reqwest::Url::from_file_path(std::path::absolute(&path)?)
                 .map_err(|_| anyhow::anyhow!("history path is not absolute"))?;
             let has_wal =
@@ -68,8 +80,8 @@ impl HistoryPlan {
             if has_wal {
                 uri.query_pairs_mut().append_pair("vfs", "unix-none");
             } else {
-                // SQLite may create an empty WAL even for a read-only normal WAL-mode open.
-                // With no existing WAL, immutable mode reads the complete database itself.
+                // SQLite may create an empty WAL even for an ordinary read-only open in WAL mode. With no existing
+                // WAL, immutable mode reads the complete database from the main file alone.
                 uri.query_pairs_mut().append_pair("immutable", "1");
             }
             let conn = Connection::open_with_flags(
@@ -103,9 +115,10 @@ impl HistoryPlan {
         Ok(Self { dir: cfg.dir.clone(), retention_ms, progress, found: None, authenticated: None, checked, fresh_from })
     }
 
-    /// Keeps paired recovery entirely separate from the legacy eager SQL integrity scan.
+    /// Returns a plan for the authenticated index from `plan`. Recovery from a paired cache stays entirely separate
+    /// from the legacy index's eager SQL integrity scan.
     /// Error cases:
-    /// - configured retention is invalid
+    /// - the configured retention is invalid
     pub(crate) fn authenticated(plan: crate::history::startup::Plan) -> anyhow::Result<Self> {
         Ok(Self {
             dir: plan.history.dir.clone(),
@@ -118,9 +131,11 @@ impl HistoryPlan {
         })
     }
 
-    /// Finishes only after Node's independent preflight has authorized all persisted mutations.
+    /// Finishes the plan with the replayed `log`, and returns the log and the history. The node calls this only
+    /// after its own separate preflight has authorized every write to disk.
     /// Error cases:
-    /// - authorized legacy recovery or authenticated generation/catalog activation fails
+    /// - the legacy index's recovery fails
+    /// - activating the authenticated generation or catalog fails
     pub(crate) fn finish_with_log(
         mut self,
         log: crate::sequencer::ReplayedLog,
@@ -132,38 +147,46 @@ impl HistoryPlan {
         }
     }
 
-    /// Matches progress against the same authenticated stream that recovers the engine.
+    /// Compares `entry` with the index's last command.
     pub fn observe(&mut self, entry: &LogEntry) {
         if let (LogEntry::Command(command), Ok(Some(last))) = (entry, &self.progress)
             && command.sequenced.seq == last.sequenced.seq
         {
-            // The same command however its seal is spelt, as the command prefix reads it.
+            // The command counts as the same however its seal is spelt, in the same way as the command prefix
+            // reads it.
             self.found = Some(crate::log::same_command(command, last));
         }
     }
 
-    /// This plan, a new or discarded legacy index taking the log from the command at `seq` rather than the log's
-    /// start: the first a log whose oldest segments left the host re-derives from what it holds
-    /// (`archive::window::fresh_start`). The commands before it are past the index's retention.
+    /// Returns this plan, in which a new or discarded legacy index reads the log from the command at `seq`, not from
+    /// the log's start. `None` means the log's start.
+    ///
+    /// When the log's oldest segments have left the host, `seq` is the first command from which the host's
+    /// remaining segments can derive the index again (`archive::window::fresh_start`). The commands before it are
+    /// past the index's retention.
     pub(crate) fn fresh_from(self, seq: Option<u64>) -> Self {
         Self { fresh_from: Offset::start_of(seq.unwrap_or(0)), ..self }
     }
 
-    /// Whether the index resumes after its last command, at or after `seq`: it holds one, which the log observed
-    /// holds unchanged.
+    /// Returns whether the index resumes at or after `seq`, right after its last command. That requires the index to
+    /// hold a last command, and the observed log to hold that command unchanged.
     pub(crate) fn resumes_from(&self, seq: u64) -> bool {
         self.found == Some(true) && self.last_seq().is_some_and(|last| last.saturating_add(1) >= seq)
     }
 
-    /// The seq of the last command the index took, when it holds one that reads.
+    /// Returns the seq of the last command that the index indexed, when it holds one that can be read.
     pub(crate) fn last_seq(&self) -> Option<u64> {
         self.progress.as_ref().ok().and_then(|last| last.as_ref()).map(|last| last.sequenced.seq)
     }
 
-    /// Notes the entry the log in `dir` holds at the index's last command, when that command is at or before `seq`:
-    /// the checkpoint of the daily snapshot a start took, which observed only the log after it. The one entry is
-    /// read, so an index the log still holds unchanged resumes; one whose command cannot be read, as before the
-    /// first segment on this host (`log::NotLocal`), is discarded with the reason.
+    /// Records the entry that the log in `dir` holds at the index's last command, when that command is at or before
+    /// `seq`. Here `seq` is the checkpoint of the daily snapshot that a start began from, and the start observed
+    /// only the log after it.
+    ///
+    /// The log's entry at that command's seq is compared with the index's last command (`observe`). An index whose last
+    /// command the log still holds unchanged therefore resumes. An index whose last command cannot be read is discarded
+    /// with the reason. That happens, for example, when the command is before the first segment on this host
+    /// (`log::NotLocal`).
     pub(crate) fn observe_before(&mut self, dir: &std::path::Path, seq: u64) {
         let Ok(Some(last)) = &self.progress else { return };
         let at = last.sequenced.seq;
@@ -176,9 +199,11 @@ impl HistoryPlan {
         }
     }
 
-    /// Opens or repairs history only after the caller has authorized persisted mutations.
+    /// Opens or repairs the legacy index. The caller calls this only after it has authorized writes to disk.
     /// Error cases:
-    /// - SQLite open or authorized repair fails
+    /// - the plan is for the authenticated index, which `finish_with_log` activates instead
+    /// - SQLite cannot open the index
+    /// - the repair fails
     pub fn finish(self) -> anyhow::Result<History> {
         ensure!(self.authenticated.is_none(), "paired history requires authorized log-bound activation");
         let section = HistorySection {
@@ -206,9 +231,18 @@ impl HistoryPlan {
     }
 }
 
-/// SQLite's Unix VFS maps a one-byte file to zero bytes; its pager also narrows
-/// the page count to u32. Either zero-page interpretation can unlink recovery
-/// evidence even during a read-only open. Validate the header without SQLite.
+/// Checks the database file's header and size without SQLite, before SQLite opens the file.
+///
+/// SQLite's Unix VFS treats a one-byte file as zero bytes. Its pager also narrows the page count to a `u32`. When
+/// SQLite reads the file as zero pages for either reason, it can unlink recovery evidence, even during a
+/// read-only open.
+/// Error cases:
+/// - the file cannot be opened
+/// - the file's 100-byte header cannot be read
+/// - the header does not start with SQLite's magic string
+/// - the header specifies an invalid page size
+/// - the file is smaller than one page
+/// - the file holds `u32::MAX` pages or more, which SQLite's pager cannot count
 fn validate_geometry(path: &std::path::Path, len: u64) -> anyhow::Result<()> {
     let mut header = [0; 100];
     std::fs::File::open(path)?.read_exact(&mut header).context("reading history database header")?;

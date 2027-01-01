@@ -144,7 +144,7 @@ pub(super) async fn replay_fills(
 }
 
 /// Copies every file of the log in `from` into `to`.
-fn copy_files(from: &Path, to: &Path) {
+pub(super) fn copy_files(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for file in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
         if file.file_type().unwrap().is_file() {

@@ -289,6 +289,7 @@ impl Engine {
         if budget == 0 {
             return Vec::new();
         }
+        self.require_decided(market);
         let from = after.map_or(Bound::Unbounded, Bound::Excluded);
         let mut holders = self.markets[&market].binary_holders.range((from, Bound::Unbounded)).copied();
         if stepping { holders.next().into_iter().collect() } else { holders.take(budget_len(budget)).collect() }

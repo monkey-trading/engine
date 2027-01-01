@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use alloy::primitives::{Address, B256, U256};
 use alloy::sol_types::SolCall;
 
-use super::{DEPLOYMENT, MOVE_TIME, RELAYER, defender, poll};
+use super::{DEPLOYMENT, MOVE_TIME, RELAYER, Reader, defender, poll};
 use crate::dispute::contract::{GameHead, OPEN, stage, timeoutCall};
+use crate::dispute::defend::plays::after::{READS_AFTER_TAKE_OVER, read_after};
 use crate::dispute::defend::plays::computed::{self, Computed};
 use crate::dispute::defend::stall::move_of;
 use crate::dispute::defend::stall::stalled;
@@ -78,6 +79,74 @@ async fn a_take_over_the_holders_move_beat_pages_nothing() {
     assert_eq!(chain.0.lock().unwrap().head.defender, OPENER, "the holder keeps it");
     poll(&mut defender).await;
     assert!(defender.shared.sends.sends.takeovers.lock().unwrap().is_empty(), "nothing taken over");
+    assert_eq!(*defender.shared.sends.sends.takeover_attempts.lock().unwrap(), 1, "no second attempt");
+}
+
+/// A take-over that landed stands when every read after it fails. It pages nothing, and the defence is held from the
+/// take-over's block.
+#[tokio::test(start_paused = true)]
+async fn a_landed_take_over_stands_when_every_read_after_it_fails() {
+    let (mut defender, chain, _key) = defender(0, false);
+    {
+        let mut game = chain.0.lock().unwrap();
+        let due = game.time + MOVE_TIME / 2;
+        game.head = GameHead { defender: OPENER, stage: stage::COMMANDS, due, ..Default::default() };
+        game.failing_held_reads = READS_AFTER_TAKE_OVER;
+    }
+    poll(&mut defender).await;
+    assert_eq!(*defender.shared.sends.sends.takeovers.lock().unwrap(), [4], "taken over");
+    assert_eq!(chain.0.lock().unwrap().failing_held_reads, 0, "every read after it failed");
+    assert!(!defender.watched.failed.contains(&1), "no replay_defence_failed");
+    assert_eq!(defender.watched.open.get(&1), Some(&Some(2)), "held, landed in the block after the read");
+}
+
+/// After a landed take-over, the game is read again while a read fails, and while the agreed block trails the
+/// take-over's receipt. The reads stop once one shows the relayer holding the defence, or after
+/// `READS_AFTER_TAKE_OVER` reads. After a refused take-over, the game is read once.
+#[tokio::test(start_paused = true)]
+async fn the_read_after_a_landed_take_over_waits_for_the_take_over_to_show() {
+    let (_defender, chain, _key) = defender(0, false);
+    {
+        let mut game = chain.0.lock().unwrap();
+        let due = game.time + MOVE_TIME / 2;
+        game.head = GameHead { defender: RELAYER, stage: stage::COMMANDS, due, ..Default::default() };
+        game.trailing = (2, OPENER);
+        game.failing_held_reads = 3;
+    }
+    let reader = Reader::new(&chain, true);
+    let landed = (Some(2), RELAYER);
+    let (number, _, state) = read_after(&reader, (DEPLOYMENT.game, 4), landed).await.unwrap();
+    assert_eq!((number, state.defender), (1, RELAYER), "the take-over shows at the sixth read");
+    let left = {
+        let game = chain.0.lock().unwrap();
+        (game.failing_held_reads, game.trailing.0)
+    };
+    assert_eq!(left, (0, 0), "three failed reads and two trailing ones");
+    chain.0.lock().unwrap().trailing = (READS_AFTER_TAKE_OVER + 5, OPENER);
+    let (_, _, state) = read_after(&reader, (DEPLOYMENT.game, 4), landed).await.unwrap();
+    assert_eq!(state.defender, OPENER, "the last read is returned");
+    assert_eq!(chain.0.lock().unwrap().trailing.0, 5, "after `READS_AFTER_TAKE_OVER` reads");
+    let (_, _, state) = read_after(&reader, (DEPLOYMENT.game, 4), (None, RELAYER)).await.unwrap();
+    assert_eq!(state.defender, OPENER, "a refused take-over's read");
+    assert_eq!(chain.0.lock().unwrap().trailing.0, 4, "is made once");
+}
+
+/// The game refuses a take-over when the relayer already holds the defence, as it does when another process that sends
+/// from the same relayer took the defence first. Such a take-over counts as held from the block that read it, and
+/// pages nothing.
+#[tokio::test]
+async fn a_take_over_refused_because_the_relayer_holds_the_defence_counts_as_held() {
+    let (mut defender, chain, _key) = defender(0, false);
+    {
+        let mut game = chain.0.lock().unwrap();
+        let due = game.time + MOVE_TIME / 2;
+        game.head = GameHead { defender: OPENER, stage: stage::COMMANDS, due, ..Default::default() };
+        game.another_takes_over = true;
+    }
+    poll(&mut defender).await;
+    assert_eq!(*defender.shared.sends.sends.takeover_attempts.lock().unwrap(), 1, "one take-over, refused");
+    assert!(!defender.watched.failed.contains(&1), "no replay_defence_failed");
+    assert_eq!(defender.watched.open.get(&1), Some(&Some(1)), "held, at the block that read it");
 }
 
 /// A take-over the game refuses once the move's time has run out, with the move still unmade, is a failure: the

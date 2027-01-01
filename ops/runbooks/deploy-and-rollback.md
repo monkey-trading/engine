@@ -24,6 +24,7 @@ This runbook has these sections:
 - [Deploy the holds and availability challenges](#deploy-the-holds-and-availability-challenges)
 - [Deploy the price vote](#deploy-the-price-vote)
 - [Deploy the appeal contract](#deploy-the-appeal-contract)
+- [Release the alpha vault's held shares](#release-the-alpha-vaults-held-shares)
 - [Deploy the replay dispute game](#deploy-the-replay-dispute-game)
 - [Name the replay dispute game](#name-the-replay-dispute-game)
 - [Move the registry to the first release](#move-the-registry-to-the-first-release)
@@ -1133,8 +1134,9 @@ Run the commands from `contracts/` in a checkout of the release's commit.
    once the contract is deployed.
 
    This vault names no appeal contract. A held share therefore stays in the fault proof or the
-   input proof until the timelock names a `BondAppeal` with `addDisputeContract`, as the end of this
-   step describes.
+   input proof until the vault lists one.
+   [Release the alpha vault's held shares](#release-the-alpha-vaults-held-shares) says what that
+   takes.
 
    **Changes the live system.** The owner must approve the deployment.
 
@@ -1584,6 +1586,131 @@ contracts are set when it deploys. Only the timelock can add one later, after it
 No trading server or voter process reads the appeal contract. A member appeals, and stakers vote,
 by calling it directly.
 
+## Release the alpha vault's held shares
+
+Use this procedure when the alpha's fault proof or input proof holds a share of a member's slashed
+self-bond, and the owner decides that the member may appeal it. The vault that
+[Deploy the contracts](#deploy-the-contracts) deploys names no appeal contract. Its fault proof and
+input proof therefore keep each such share until the vault lists a `BondAppeal`. Until then, no
+held share is returned or burned.
+
+**Changes the live system.** The owner must approve each deployment and the timelock call.
+
+Run the commands from `contracts/` in a checkout of the release's commit. `<deployer>` is the
+keystore name of an account that holds ETH on Arbitrum.
+
+1. **Check that the vault has a holds contract.** A `CheckpointHolds` contract records which of the
+   vault's checkpoints a challenge holds, and the vault's checkpoint store returns its address from
+   `holds()`. That address is fixed when the vault deploys. `BondAppeal` takes a price vote over the
+   same vault, and a price vote's constructor reverts with `NoHolds` when the store has no holds
+   contract:
+
+   ```shell
+   STORE=$(cast call $VAULT 'checkpointStore()(address)' --rpc-url $RPC)
+   cast call $STORE 'holds()(address)' --rpc-url $RPC
+   ```
+
+   **If the command prints the zero address, no appeal contract can be deployed over this vault.**
+   Its held shares are then never released. Stop here.
+
+2. **Read when each share was held.** A member can appeal a share only within the appeal period,
+   which counts from the hold. Set `FAULT_PROOF` and `INPUT_PROOF` to the vault's fault proof and
+   input proof contracts, which [Deploy the contracts](#deploy-the-contracts) deployed. Then read
+   each hold's time, the `heldAt` field, from both contracts:
+
+   ```shell
+   for c in "$FAULT_PROOF" "$INPUT_PROOF"; do
+     [ -n "$c" ] || { echo "set FAULT_PROOF and INPUT_PROOF first"; break; }
+     n=$(cast call "$c" 'holdCount()(uint256)' --rpc-url $RPC | cut -d' ' -f1)
+     for ((id = 1; id <= n; id++)); do
+       cast call "$c" 'holdOf(uint256)((address,uint64,bool,uint64,uint192))' $id --rpc-url $RPC
+     done
+   done
+   ```
+
+   Each line names the member, the time of the hold in seconds since the Unix epoch, whether the
+   share is released, the signer epoch and the amount. Note the oldest unreleased hold that the
+   member may appeal.
+
+3. **Deploy a bond escrow over the vault.** The arguments are those of
+   [Deploy the bond escrow](#deploy-the-bond-escrow), with this vault's token:
+
+   ```shell
+   USDC=$(cast call $VAULT 'usdc()(address)' --rpc-url $RPC)
+   forge create src/BondEscrow.sol:BondEscrow --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $USDC $VAULT 5000000000 25000000000 25000000000 2000 8 2592000
+   ```
+
+   Set `BOND_ESCROW` to the address that the command prints. The escrow needs no timelock call.
+
+4. **Deploy a price vote over the vault and the escrow.** The arguments are those of
+   [Deploy the price vote](#deploy-the-price-vote):
+
+   ```shell
+   forge create src/PriceVote.sol:PriceVote --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT $BOND_ESCROW "(43200,43200,2000,1000)" "(1,300,500)" \
+     "(30,[5,10,10,10,10,10,10,15])" 5000
+   ```
+
+   Set `PRICE_VOTE` to the address that the command prints. The appeal contract reads the price
+   vote's escrow and terms once, when it deploys.
+
+   **Do not add the price vote to the vault's dispute contracts.** A listed price vote accepts
+   challenges of this vault's logged prices, and this vault's trading server watches for none. A
+   challenge would hold the vault's checkpoints for its vote. An upheld challenge would strike the
+   signer's epoch.
+
+5. **Choose the appeal period, and deploy the appeal contract.** The appeal contract fixes the
+   period when it deploys, from 86,400 seconds (a day) to 2,592,000 seconds (30 days). The period
+   counts from each hold's time. For the noted hold, it must end well after the timelock call of
+   step 6 executes, which is 3 days after the call is scheduled.
+
+   **A hold older than about 27 days when the call is scheduled cannot be appealed through any
+   appeal contract.** Set `PERIOD` to the period in seconds. Use the `[bond_appeal]` value of
+   604,800 seconds, which is 7 days, if the noted hold's period then ends well after the call
+   executes. Otherwise, choose a longer period:
+
+   ```shell
+   forge create src/BondAppeal.sol:BondAppeal --rpc-url $RPC --account <deployer> --broadcast \
+     --constructor-args $VAULT $PRICE_VOTE $PERIOD
+   ```
+
+   Set `BOND_APPEAL` to the address that the command prints, and check it:
+
+   ```shell
+   cast call $BOND_APPEAL 'escrow()(address)' --rpc-url $RPC
+   cast call $BOND_APPEAL 'terms()((uint64,uint64,uint64,uint16,uint16))' --rpc-url $RPC
+   ```
+
+   The commands print `$BOND_ESCROW`, then the terms: `$PERIOD` and the price vote's commit and
+   reveal periods, quorum and slash. At the `[bond_appeal]` period, the last command prints
+   `(604800 [6.048e5], 43200 [4.32e4], 43200 [4.32e4], 2000, 1000)`.
+
+6. **Add the appeal contract to the vault's dispute contracts.** Set `NEW_DISPUTE` to
+   `$BOND_APPEAL`, and follow the end of step 6 of
+   [Deploy the rotation contracts](#deploy-the-rotation-contracts). The call executes after the
+   timelock's delay of 259,200 seconds, which is 3 days.
+
+   **The member cannot appeal until the call has executed.** Until the vault lists the appeal
+   contract, an appeal reverts with `NotDisputeContract`, and the member keeps the bond. The member
+   appeals once the call has executed, within the period.
+
+**How to tell it is resolved:** once the call executes, this command prints `true`:
+
+```shell
+cast call $VAULT 'isDisputeContract(address)(bool)' $BOND_APPEAL --rpc-url $RPC
+```
+
+The member then appeals within the period and posts the escrow's price bond, 25,000 USDC, as
+[A checkpoint was struck](incident-response.md#a-checkpoint-was-struck) describes. MONKEY stakers
+vote as [Appeals](watcher.md#appeals) describes, and anyone resolves the appeal once its vote ends.
+Once the period has passed, anyone can call `burnUnappealed` to burn a share that no one appealed.
+No appeal can then return it.
+
+Stakers can vote on an appeal only while the operator registry follows this vault. After the move
+to the launch vault, the registry follows the launch vault, so every appeal of this vault's shares
+must be resolved before the move.
+
 ## Deploy the replay dispute game
 
 Use this procedure for the launch vault only, in step 3 of
@@ -1708,7 +1835,10 @@ Use this procedure once, when all of these hold:
   release that the vault names. That record is the registry's, once the registry deploys one;
 - the step verifier, the contract that verifies the zero-knowledge proof of a step, is deployed;
 - a prover of the release's guest program runs for the trading server's defences and for the
-  watchers. The trading server and the watcher do not prove a step themselves.
+  watchers. A watcher proves on its own machine with `[dispute.prover]`, as
+  [Replay disputes](watcher.md#replay-disputes) describes. The trading server's enclave image holds
+  no prover. No backend proves on another machine for the trading server. The trading server
+  therefore proves no step.
 
 Until then, leave the game unnamed. A game named before all three hold would take challenges that
 no proof can decide. Each challenge would hold payments against its checkpoint, and every later one,
@@ -1771,12 +1901,20 @@ trading server and the watcher read the game's terms and find no challenge.
    - **Other senders.** The relayer must differ from the checkpoint, log-head, seed relay and
      availability relayers, and from the liveness caller. A configuration that reuses one of them
      does not load, nor does one without `[checkpoints]`, `[log_heads]` and `[availability]`.
+   - **The prover.** `[replay_dispute.prover]` sets the release's prover, which proves the last step
+     of each game the trading server defends. It accepts the same fields as the watcher's
+     `[dispute.prover]`. The enclave image holds no `engine-guest`, so a `local` backend proves
+     nothing there.
+   - **Without a prover.** A game of the trading server's that reaches its proof is then decided by
+     the challenger's proof, or ends inconclusive.
    - **Failures.** The trading server pages `replay_defence_failed` when it cannot open or take
      over the reserved defence. It pages `replay_move_failed` when a move fails: the chain refuses
      it twice in a row, it cannot be computed for a quarter of a move's time, or its time passes.
-   - **Losses.** It pages `replay_defence_lost` once for each game that ends against its defence.
-     A start also pages it for a game that ended while the trading server was down, within a week
-     of its challenge.
+   - **A late proof.** The trading server also pages `replay_move_failed` when its proof of a game's
+     last step cannot finish in time.
+   - **A lost game.** The trading server pages `replay_defence_lost` once for each game that ends
+     against its defence. A start also pages it for a game that ended while the trading server was
+     down, within a week of its challenge.
    - **Payment.** A reserved defence that wins is paid the challenger's forfeited bond, less the
      escrow's inconclusive share, which goes to the vault as house capital. It posted no bond, so
      the game owes it nothing back. The bond escrow credits the payment to the relayer, and anyone
@@ -1809,9 +1947,10 @@ trading server and the watcher read the game's terms and find no challenge.
      whose root and command prefix its copy reaches. It takes one of the three open slots, while at
      least half of the first move's time is left. It publishes the instruction that its defence
      opened with when the challenger asks for it.
+   - **The prover.** With `[dispute.prover]`, the watcher proves the last step of each game it plays,
+     on its own machine. [Replay disputes](watcher.md#replay-disputes) says what the machine needs.
    - **The no-proof cost.** A defence whose game ends with no proof forfeits a fifth of its bond, as
-     the challenger does. While no prover runs, that happens to every game a challenger takes to the
-     proof.
+     the challenger does. A watcher without a prover pays it for every game that no one else proves.
    - **The account.** Each challenge and each defence posts the replay bond from the account, at
      most 200,000 USDC. A request for a game's instruction deposits the availability bond from it
      too, at most 40,000 USDC. Fund it with ether for gas, and with 240,000 USDC for each game that

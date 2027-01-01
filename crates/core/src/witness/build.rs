@@ -14,8 +14,9 @@ use crate::merkle::{
     Relaid, corporate_holding_key, exit_terms_key, globals_key, market_key, markout_spread_key, trail_peaks_key,
 };
 use crate::notes::NOTES_MARKET;
+use crate::protocol::ProtocolVersion;
 use crate::sub_accounts::MAX_SUB_ACCOUNTS;
-use crate::types::{AccountId, Millis};
+use crate::types::{AccountId, MarketId, Millis};
 use crate::witness::classes::{Class, collection_kind};
 use crate::witness::filled::GivenFilled;
 use crate::witness::view::Keep;
@@ -61,7 +62,7 @@ impl<'a> Builder<'a> {
         // A listed key's leaf, which the step needs decided whether or not the unit reads it.
         for listed in lists.iter().flatten() {
             if let Listed::Key { collection, key } = listed {
-                point(&mut keep, collection, key);
+                point(&mut keep, collection, key, engine.protocol_version);
             }
         }
         // The step tells a position from a bet by its market's spec, so the witness gives the market of each position
@@ -77,6 +78,7 @@ impl<'a> Builder<'a> {
         let named = keep.entries.iter().filter(|(_, kind, _)| *kind != crate::account::EntryKind::Order);
         let named: Vec<u32> = named.filter_map(|(_, _, key)| u32::try_from(*key).ok()).collect();
         keep.markets.extend(named);
+        keep.markets.extend(keep.decided.iter().copied());
         // A trailing stop's index entry reads its market's peaks as the step rebuilds the indexes: those of the levels
         // given, each at a market given.
         let mut entries = std::collections::BTreeMap::new();
@@ -207,14 +209,18 @@ impl<'a> Builder<'a> {
     /// Adds to `keep` what a trial read that would end a step whose witness gave the account in part. The trial gave
     /// each account in `whole` whole, and records of any other account are ignored.
     ///
-    /// - A read of one entry gives that entry.
+    /// - A read of one entry gives that entry. For a position, bet, open time or levels, `witness::entries` then gives
+    ///   every kind of the account's entries at its market.
     /// - A read of every entry of a kind gives the whole account.
     /// - A read of an account's pending markouts gives all of them.
     /// - A read of a market's resting orders gives every account's orders.
+    /// - A query of an index built from the accounts decides every account's entries at the query's market
+    ///   (`hot_indexes::decided`).
     fn name_reads(&self, keep: &mut Keep, whole: &BTreeSet<AccountId>, reads: Vec<ProbedRead>) {
         for read in reads {
             match read {
-                (None, ..) => keep.orders_whole = true,
+                (None, _, Some(market)) => keep.decided.extend(MarketId::try_from(market).ok()),
+                (None, _, None) => keep.orders_whole = true,
                 (Some(account), ..) if !whole.contains(&account) => {}
                 (Some(account), EntryKind::Markout, _) => keep.markouts.extend(self.engine.markouts_of(account)),
                 (Some(account), kind, Some(key)) => drop(keep.entries.insert((account, kind, key))),
@@ -292,7 +298,7 @@ pub fn honest_lists(engine: &Engine, now: Millis, reads: &UnitReads) -> (Vec<Lis
                         accounts.insert(account);
                     }
                 } else {
-                    point(&mut keep, read.collection, key);
+                    point(&mut keep, read.collection, key, engine.protocol_version);
                     let walked = matches!(mode, ReadMode::First | ReadMode::Last | ReadMode::Iteration);
                     // A group's read names its group, no leaf, and lists nothing (`Class::CountedGroup`).
                     let names_leaf = crate::witness::reads::leaf_key(read.collection, key).is_some();
@@ -390,8 +396,8 @@ fn queue_reads(engine: &Engine, now: Millis, mode: ReadMode, keep: &mut Keep) {
     }
 }
 
-/// Gives the entry a unit read by `key` of a set it looks entries up in.
-fn point(keep: &mut Keep, collection: &str, key: &str) {
+/// Gives the entry a unit read by `key` of a set it looks entries up in, under the rules of protocol `version`.
+fn point(keep: &mut Keep, collection: &str, key: &str, version: ProtocolVersion) {
     let text = || serde_json::from_str::<String>(key).ok();
     let number = || serde_json::from_str::<u64>(key).ok();
     match collection {
@@ -407,7 +413,16 @@ fn point(keep: &mut Keep, collection: &str, key: &str) {
             }
             Err(_) => keep.corporate_holdings.extend(text()),
         },
-        "deposits" => keep.deposits.extend(text()),
+        // A read by key may change the receipt. A root writes the held and pending deposit leaves at a changed receipt's
+        // reference again (`Engine::deposit_leaf_references`). This applies in `ProtocolVersion::DEPOSIT_RECEIPTS_FROM`
+        // and later. The witness therefore gives the held and pending deposits at each receipt the unit reads by key.
+        "deposits" => {
+            keep.deposits.extend(text());
+            if version.checks_deposit_receipts() {
+                keep.held_deposits.extend(text());
+                keep.pending_deposits.extend(text());
+            }
+        }
         "deposit_transactions" => keep.deposit_transactions.extend(text()),
         "legacy_deposits" => keep.legacy_deposits.extend(text()),
         // A held or pending deposit's leaf depends on whether its receipt is recorded, so the receipt goes with it.

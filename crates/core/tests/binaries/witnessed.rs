@@ -1,5 +1,6 @@
-//! Witnesses of binary units (`engine_core::witness`): an account's bets and CFD positions given or left out by their
-//! market's kind, a forged bet at a strike given refused, and a bets-only account's multi-order proved unit by unit.
+//! These tests check witnesses of binary units (`engine_core::witness`). A bet given with a CFD position left out
+//! proves, and so does a rejected request for levels at a held strike. A settlement whose witness leaves a holder's bet
+//! undecided ends the step. A multi-order from an account holding only bets proves unit by unit.
 
 use super::micro_steps::settling;
 use super::settlement::straddling;
@@ -12,14 +13,12 @@ use common::witness::address;
 use engine_core::command::{Command, Sequenced};
 use engine_core::machine::{CommandInput, Continuation};
 use engine_core::types::Side;
-use engine_core::witness::{Witness, WitnessError};
-use serde_json::{Value, json};
+use engine_core::witness::Witness;
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// A witness that gives an account's bet in a strike and leaves out its CFD position in a market it does not give: the
-/// root reads each position leaf from the map its market's kind holds, so the witness is built and its unit proves. One
-/// that drops the bet at the strike it gives and counts it left out is refused, as a strike's holders and bets are each
-/// a whole strike's among the accounts given.
+/// root reads each position leaf from the map its market's kind holds, so the witness is built and its unit proves.
 #[test]
 fn a_witness_giving_a_bet_and_leaving_out_a_cfd_position_elsewhere_proves() {
     use engine_core::account::EntryKind;
@@ -38,15 +37,39 @@ fn a_witness_giving_a_bet_and_leaving_out_a_cfd_position_elsewhere_proves() {
     let witness = Builder::new(&h.engine).witness(&continuation, lists, &keep, &BTreeSet::new());
     let left = &left_out(&witness)[address(client.account)];
     assert!(left["positions"].as_u64().is_some_and(|left| left > 0), "{left}");
-    witness.clone().step(&input).expect("the unit proves from the witness");
-    let key = address(client.account);
-    let forged = edited(&witness, |header, engine| {
-        let bets = &mut header["given"]["entries"][&key]["bets"];
-        *bets = json!(bets.as_u64().unwrap_or(0) + 1);
-        engine["accounts"][&key]["binaries"].as_object_mut().expect("its bets").remove(&low.to_string());
-    });
-    let undecided = format!("an account given in part with an entry at market {low} neither given nor proven absent");
-    assert_eq!(forged.step(&input).err(), Some(WitnessError::Malformed(undecided)));
+    witness.step(&input).expect("the unit proves from the witness");
+}
+
+/// A request to set levels at a binary strike reads the account's position there, which a strike never holds, and the
+/// engine rejects it. The account's bet at the strike shares that position's leaf, so the witness gives the bet beside
+/// the position it proves absent, while it leaves out the account's position in another market. Every unit proves to
+/// the whole replay's claim.
+#[test]
+fn a_rejected_request_for_levels_at_a_held_strike_proves_to_the_whole_replays_claim() {
+    let (mut h, _, [low, _]) = settling();
+    let client = Client::new(1);
+    h.price(ETH, "3000");
+    let filled = trade(&mut h, &client, ETH, Side::Buy, "1", "3000");
+    assert!(filled.iter().any(|e| matches!(e, Event::Fill(_))), "{filled:?}");
+    let levels = common::levels::trailing(None, Some(100));
+    let refused = common::levels::set(&mut h, &client, low, levels);
+    assert!(h.engine.accounts()[&client.account].levels.is_empty(), "no levels at a strike: {refused:?}");
+    let proved = common::witness::prove_log(&h.log, |_| {});
+    assert!(proved.sparse > 0, "{proved:?}");
+}
+
+/// A settlement finds each holder of a strike in the strike's holders, an index built from the accounts given. A
+/// witness that leaves a holder's bet at the strike undecided ends the step. Every such forgery ends the step, is
+/// rejected, or reaches the honest claim (`Engine::require_decided`).
+#[test]
+fn a_settlement_whose_witness_leaves_a_holders_bet_undecided_ends_the_step() {
+    common::witness::quiet_missing();
+    let (mut h, thursday, [low, above]) = settling();
+    h.advance_to(thursday + 250);
+    h.cmd(Command::Tick);
+    let mut ended = BTreeSet::new();
+    common::witness::prove_log(&h.log, |unit| ended.extend(common::forge::undecided_forgeries(unit)));
+    assert!(ended.contains(&low) || ended.contains(&above), "the markets whose index a unit read undecided: {ended:?}");
 }
 
 /// An account holding only bets places a multi-order: the units that copy it into the order's overlay encode each of
@@ -81,23 +104,4 @@ fn left_out(witness: &Witness) -> Value {
     let len = usize::try_from(u64::from_le_bytes(bytes[..8].try_into().unwrap())).unwrap();
     let header: Value = serde_json::from_slice(&bytes[8..8 + len]).unwrap();
     header["given"]["entries"].clone()
-}
-
-/// `witness` with its header and engine sections, the first two, changed by `edit`.
-fn edited(witness: &Witness, edit: impl FnOnce(&mut Value, &mut Value)) -> Witness {
-    let bytes = witness.encode();
-    let len = |at: usize| usize::try_from(u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())).unwrap();
-    let header_end = 8 + len(0);
-    let engine_end = header_end + 8 + len(header_end);
-    let mut header: Value = serde_json::from_slice(&bytes[8..header_end]).unwrap();
-    let mut engine: Value = serde_json::from_slice(&bytes[header_end + 8..engine_end]).unwrap();
-    edit(&mut header, &mut engine);
-    let mut joined = Vec::new();
-    for json in [&header, &engine] {
-        let text = serde_json::to_vec(json).unwrap();
-        joined.extend(u64::try_from(text.len()).unwrap().to_le_bytes());
-        joined.extend(text);
-    }
-    joined.extend(&bytes[engine_end..]);
-    Witness::decode(&joined).expect("an edited witness still decodes")
 }

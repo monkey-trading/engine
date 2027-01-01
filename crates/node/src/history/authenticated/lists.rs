@@ -1,4 +1,12 @@
-//! Verified dense-list allocation, append, and chronological head removal.
+//! This module creates, extends and shortens the dense lists of the authenticated index.
+//!
+//! Every read goes through an overlay, so each value is proved against the old root or is a write the current
+//! stage made. A list is created with a fresh list generation when `metadata` finds no metadata for it.
+//!
+//! A list's metadata records the list's first rank, `lo`, and the rank after its last, `hi`. New events are appended
+//! at `hi`. Expiry removes events from `lo`, which holds the list's oldest event.
+//!
+//! This module does not store an event's payload. `blobs` stores each event's JSON in payload chunks.
 
 use anyhow::{Context, Result, ensure};
 
@@ -6,9 +14,12 @@ use crate::history::authenticated::model::{ListId, Metadata, Position, Row};
 use crate::history::authenticated::overlay::Overlay;
 use crate::history::authenticated::state::State;
 
-/// Proves metadata membership or absence and validates a present dense interval.
+/// Returns the metadata of `list`, read through `overlay`. Metadata that is present is validated. Returns `None` when
+/// the overlay's read finds no metadata, as `Overlay::read` defines it.
 /// Error cases:
-/// - proof/decoding failure, empty interval, or unallocated generation
+/// - the storage, the proof or the decoding fails
+/// - the list holds no rank
+/// - the list's generation has not been allocated
 pub(super) fn metadata(overlay: &mut Overlay, list: ListId, state: &State) -> Result<Option<Metadata>> {
     let meta: Option<Metadata> = overlay.read(&list.key())?;
     if let Some(meta) = &meta {
@@ -17,9 +28,13 @@ pub(super) fn metadata(overlay: &mut Overlay, list: ListId, state: &State) -> Re
     Ok(meta)
 }
 
-/// Reads a required ordinal; missing interior ranks can never shorten a successful result.
+/// Returns the header at `rank` of `list`, which must be present. A missing rank inside the list is an error, so
+/// it can never make a successful result shorter.
 /// Error cases:
-/// - out-of-range rank, absent/unproved/malformed value, or row identity mismatch
+/// - the rank is outside the list
+/// - the storage fails
+/// - the value is absent, unproved or malformed
+/// - the header is invalid for `list`, as `Row::validate` checks, which includes a header of another list
 pub(super) fn row(overlay: &mut Overlay, list: ListId, meta: &Metadata, rank: u64, state: &State) -> Result<Row> {
     ensure!(meta.lo <= rank && rank < meta.hi, "history rank outside dense interval");
     let row: Row = overlay.read(&meta.position(rank).key())?.context("missing required history rank")?;
@@ -27,9 +42,16 @@ pub(super) fn row(overlay: &mut Overlay, list: ListId, meta: &Metadata, rank: u6
     Ok(row)
 }
 
-/// Appends to a verified list or allocates a fresh generation after proven metadata absence.
+/// Appends `value` to `list` and returns its position. When `metadata` returns `None`, a fresh list generation is
+/// allocated for the list first.
 /// Error cases:
-/// - old-value proof failure, non-increasing cursor/time, occupied new rank, or counter overflow
+/// - `value` is invalid for `list`, as `Row::validate` checks
+/// - reading the list's metadata or its last header fails, as for `metadata` and `row`
+/// - the storage, or a proof of an old value, fails
+/// - the cursor does not increase
+/// - the timestamp decreases
+/// - the new rank is already occupied
+/// - a counter overflows
 pub(super) fn append(overlay: &mut Overlay, list: ListId, value: &Row, state: &mut State) -> Result<Position> {
     value.validate(list, state)?;
     let mut meta = match metadata(overlay, list, state)? {
@@ -52,9 +74,15 @@ pub(super) fn append(overlay: &mut Overlay, list: ListId, value: &Row, state: &m
     Ok(position)
 }
 
-/// Removes exactly the oldest rank referenced by a proved chronological queue item.
+/// Removes the oldest rank of `list`, which a queue item references at `position`. The list's metadata is
+/// deleted once its last rank is removed.
 /// Error cases:
-/// - missing/mismatched metadata, generation, head rank, or event payload
+/// - reading the list's metadata or the header at `position` fails, as for `metadata` and `row`
+/// - the list's metadata is missing
+/// - the generation differs
+/// - `position` is not the list's oldest rank
+/// - the header at that rank is not `expected`
+/// - the storage, or a proof of an old value, fails
 pub(super) fn pop(
     overlay: &mut Overlay,
     list: ListId,

@@ -275,6 +275,7 @@ impl Follower {
             rows_before,
             keys: None,
             gaps: None,
+            availability: None,
         })
     }
 }

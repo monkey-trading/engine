@@ -2019,6 +2019,46 @@ pair of tags.
 Exact receipts, unfinalised principal and finalised scan progress are deterministic state in the
 log. The host's scan cursor therefore cannot move them.
 
+### Deposits only as receipts
+
+Under vault custody, each deposit reaches the engine as a receipt of the vault's deposit. The
+receipt carries the vault's deposit id, payer, beneficiary and amount. Under vault custody, the
+trading server records in the log that the log accepts deposits only as receipts. This section calls
+that the rule.
+
+The trading server records the rule once, right before the activation that takes the log to protocol
+version V125 or a later version. The rest of this section calls V125 the rule's version. The
+[version list](../crates/core/src/protocol/versions.rs) describes it.
+
+On a log that records the rule, the engine rejects every deposit instruction that carries a
+reference of its own. The vault's deposit records hold no such reference. The one exception is the
+genesis's house capital of zero, which a trading server under vault custody sends too. Only the mock
+custody used for development sends other such instructions. The engine also rejects a retry of a
+pending deposit that no receipt backs, so such a deposit is never credited.
+
+On such a log, the engine rejects the activation of the rule's version while the log has a held or
+pending deposit that no receipt backs. On any log, the engine also rejects that activation while a
+held or pending deposit carries the reference of a receipt that does not back it. In the rule's
+version and later, it also rejects a retry of such a pending deposit on any log.
+
+When the engine rejects the activation on a log where votes do not govern, the trading server does
+not start until its operator acts. Where votes govern, the engine rejects the vote's activation, and
+the trading server keeps serving at the earlier version.
+
+A trading server under vault custody does not start on a log at the rule's version or later that
+does not record the rule. A trading server under mock custody does not start on a log that records
+it. Under vault custody, the trading server never retries a pending deposit that no receipt backs,
+on any log.
+
+The rule has these limits:
+
+- Before the record, a log keeps the earlier rules, under which such an instruction is held or left
+  pending. The activation of the rule's version rejects a log that has one, and the trading server
+  never credits one.
+- The rule rests on the record, which only the trading server writes. A replay of the log accepts a
+  log under vault custody that does not record it. Every trading server under vault custody rejects
+  such a log at its start once the log runs the rule's version or later.
+
 ### The scan and its boundary
 
 The scan reads each window of blocks once. A strict majority of the providers must agree on three
@@ -2646,15 +2686,40 @@ left out. The account leaf counts the account's positions and bets. The count le
 and orders. A count stated wrongly therefore does not match the root. The witness also names keys at
 which it proves that the account holds no entry.
 
-For every market that the witness gives, an account given in part has each entry that the market
-can hold given or proven absent. A binary strike holds bets. Any other market holds positions, with
-their opening times and levels. A step's indexes of a market's holders, levels, trailing stops and
-bets come from the accounts given. Each index is therefore complete for that market among those
-accounts, as it is for an account given whole.
+Several of a step's indexes come from the accounts given: a market's holders, a strike's holders,
+and the indexes of levels and trailing stops. Such an index is complete for a market only when every
+account given in part has its entries there given or proven absent.
 
-A bet and a position in one market would share the position's leaf, and the step rejects a witness
-that gives either in a market of the other kind. A walk of a market's holders reads the market, so
-the witness gives it.
+Apart from the two reads below, a query is a read whose result depends on which accounts one of
+these indexes holds at one market. Only a read in a step run from a witness can be a query. Before
+each query, the step checks every account given in part. If the witness may have left out an entry
+of any of them at the query's market, the step ends with no claim.
+
+The two reads that are not queries make no such check. The first processes every account with a
+position, in account order. It reads every market's holders, and also visits each account that has
+positions the witness left out. The account's leaf counts its positions, so the step knows which
+accounts those are.
+
+Every market's holders and the accounts whose positions the witness left out are together every
+account given that has a position. A read of only some markets' holders has no such guarantee, so it
+is a query.
+
+The second read that is not a query is a read of one account's own place in an index at a market. It
+follows a read of that account's entry at the same market. The read of the entry ends the step if
+the witness left the entry out.
+
+At each market where a step queries one of these indexes, the honest witness gives every entry there
+of each account given in part, or proves it absent. Here an entry is a position, a bet, an opening
+time or a set of levels. For each account, the witness does the same at the market of each such
+entry of that account that the step reads.
+
+All four kinds go together because a bet would sit at a position's leaf in the same market, and a
+position's opening time and levels sit beside it. At any other market, the witness leaves these
+entries out. The witness's size then grows with what the step reads, not with every market that it
+gives.
+
+The step rejects a witness that gives a bet or a position in a market of the other kind. A walk of
+a market's holders reads the market, so the witness gives it.
 
 A step that reads an entry that the witness neither gives nor proves absent ends with no claim. So
 does a step that reads all of an account's entries of one kind while some are left out, which
@@ -2663,6 +2728,10 @@ includes matching a fill against the account's pending markouts.
 A step that reads a market's working orders while any account's orders are left out also ends with
 no claim. Orders are keyed by their id and not by their market, so a witness cannot prove which of a
 market's orders an account rests without giving all of them.
+
+A witness also gives all of an account's orders when the step looks up, in that account's orders,
+an id that another account holds. An order's leaf is keyed by its id alone, so the witness cannot
+otherwise prove that the account holds no order with that id.
 
 The witness also gives the leaf of the remaining state, which holds the state that no other leaf
 holds. That leaf names every listed market and holds the size of each set that a step counts or
@@ -2853,7 +2922,7 @@ step reads that account's whole list of pending markouts, so the witness gives a
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, and the operator, vote and binary records in leaves of their own, except the bounds of markets that the step does not read; the witness proves that the root holds the bounds leaf of each market it leaves out |
-| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent; of its positions, bets, orders, opening times and levels, those in every market given and those the step reads, given or proven absent, with the counts the account's leaves hold | accounts and every entry keyed by an account |
+| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. Of an account given in part, the witness gives the orders that the step reads, or all of them. At the market of each of the account's positions, bets, opening times and levels that the step reads, it gives all four kinds. It does the same for every account given in part at each market where the step queries an index built from the accounts given. The account's leaves count the positions, bets and orders left out | accounts and every entry keyed by an account |
 | Keyed by a market | each market the step reads, or every market for a step that reads them all; the remaining-state leaf names the rest | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
@@ -3059,7 +3128,10 @@ come from the custody state. The frontier count comes from the remaining state. 
 both whole.
 
 A pending or held deposit's leaf depends on whether its receipt is recorded. For each such deposit
-that the step changed, the step requires the witness to prove the receipt present or absent.
+that the step changed, the step requires the witness to prove the receipt present or absent. In
+protocol version V125 and later, a root also writes the held and pending deposit leaves at each
+changed receipt's reference again. The step requires the witness to prove each of those deposits
+present or absent.
 
 The step rejects a read of a held deposit, or of a queued withdrawal, whose leaf the witness gives
 as the other kind's entry. A read of a held deposit is also decided by the deposit's record leaf.
@@ -3330,15 +3402,36 @@ A range of 1,000 instructions of 800 bytes took 10 transactions and 16.6 million
 Sepolia. A 1 MiB range took 12 transactions and 20.8 million gas. That was under a dollar a range at
 Arbitrum One's prices of December 2026. The deadline is 2 hours from the challenge at launch.
 
-The trading server answers a challenge of its own checkpoint at once. It publishes from a relayer
-account of its own through its checkpoint endpoint, and never while a call it sent earlier may still
-land. A call sent before a restart can still land late, and leave the publication where its log
-cannot go on. The trading server then fills the publication out to its end, which the contract
-discards, and publishes again.
+The trading server in office answers a challenge of its own checkpoint at once. It publishes from a
+relayer account of its own through its checkpoint endpoint, and never while a call it sent earlier
+may still land. A call sent before a restart can still land late, and leave the publication where
+its log cannot go on. The trading server then fills the publication out to its end, which the
+contract discards, and publishes again.
 
-It raises Warning `availability_challenged` for every open challenge. It raises Critical
+Any copy of the log answers too. A rotation-set member answers from its copy between its turns, and
+so does a standby. The log watcher, `engine watch`, answers from its copy when its config names a
+responder account. An outage of one trading server therefore does not strike a checkpoint while
+another copy answers by the deadline.
+
+A copy answers only once a third of the deadline has passed, 40 minutes at launch. It publishes only
+while the challenge is still open, and it reads the challenge again before each call. So it stops
+once another publisher's range stands, and in the usual case only the trading server in office pays
+for the range.
+
+Each process that answers must publish from a relayer of its own, on a publication of its own. Two
+publishers on two relayers never get in each other's way. Nothing checks that two processes use
+different relayers. Two processes that shared one would move each other's publication, so neither
+might finish in time.
+
+The forfeited bond pays only the publication that stands. A copy whose publication does not stand
+therefore pays its own gas for what it sent. That is about $0.60 for a 1 MiB range at Arbitrum One's
+prices of December 2026, and more for a larger range.
+
+Each responder raises Warning `availability_challenged` for every open challenge. It raises Critical
 `availability_unanswered` once half the deadline has passed, unless its log holds no entry at the
-checkpoint's sequence number or holds it with another points root.
+checkpoint's sequence number or holds it with another points root. Both alerts say whether the
+responder is the trading server in office or a copy. A copy that publishes raises Warning
+`availability_published_from_copy`, since the trading server in office did not answer in time.
 
 **The outcome.**
 
@@ -3722,7 +3815,11 @@ Games of one checkpoint that ask for the same claims compute them once. Games th
 instruction replay to it once. Every later round inside that instruction starts from the state
 stored before it.
 
-At most four replays run at once. The states take at most 2 GiB, compressed. Past that, the state
+The replays that run at once are the server's cores less two, at most four and at least one: two on the
+production guest's four vCPUs. The follower's pass, and the claims a game computes inside an opening
+or an answer, take a place among them too.
+
+The states take at most 2 GiB, compressed. Past that, the state
 stored or read longest ago goes first. Spare states are treated the same as any other state. So the
 states of old checkpoints go before a running game's spares. A replay whose state was removed starts
 from an older state, or from the newest daily snapshot that can be read.
@@ -3743,23 +3840,25 @@ nothing, because the directory also keeps snapshots of a history that the log wa
 and those miss honestly.
 
 The figures below were measured on a log of launch flow on the launch book of 100,000 accounts, with
-checkpoints 100,000 instructions apart. A state took 11 MB, compressed, and between one and three
-seconds to store. One challenge's first round of claims between instructions took 36 seconds. Its
-opening inside an instruction then took 12 seconds more.
+checkpoints 100,000 instructions apart. The host was limited to four cores, as the production guest
+is, so two replays ran at once. A state took 11 MB, compressed, and about two seconds to store.
+One challenge's first round of claims between instructions took 53 seconds. Its opening inside an
+instruction then took 34 seconds more.
 
-Four challenges of one checkpoint at once took 38 seconds for that round. Their openings then took
-from 14 to 21 seconds more. Sixteen challenges at once took 30 seconds for the round, which they
-computed once, and from 18 to 52 seconds more for their openings. Each is far inside the first
-move's 30 minutes.
+Four challenges of one checkpoint at once took 53 seconds for that round, which they computed once.
+Their openings then took from 32 to 51 seconds more. Sixteen challenges at once took 54 seconds for
+the round, and from 93 to 212 seconds more for their openings. Each is far inside the first move's
+30 minutes.
 
-Each measured group was one, four or sixteen games of one checkpoint. Every opening the bench
-measured is inside the same instruction, so the first game's replay to it served the others. Games
-whose openings are inside different instructions each replay separately to their own instruction.
-A move's opening first checks its starting state against the agreed claim. That check builds one
-more state tree. The bench's opening omits the check.
+Each measured group was one, four or sixteen games of one checkpoint, each opening a different
+instruction. A move's opening first checks its starting state against the agreed claim, which builds
+a state tree, and then builds the tree of its copy for its claims. The bench's opening does both.
+With every opening inside one instruction, the openings of sixteen games took from 81 to 199 seconds,
+so the openings do not share their work.
 
-The bench process's resident memory after each group finished was at most 3.3 GiB. The figures come
-from a shared 15-core machine that was running other builds.
+The peak resident memory of the bench process, sampled while each group ran, was 8.0 GiB for one
+game, 12.8 GiB for four and 29.7 GiB for sixteen. An opening's engine is held while it waits for its
+place among the replays, so the memory of many games at once is not bounded by that limit.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
@@ -3860,6 +3959,18 @@ The proof must come from the program of the release that the vault named as curr
 checkpoint was posted. The store records that release with each checkpoint. Neither a later upgrade
 nor the release that the checkpoint's turn names changes which program judges the checkpoint.
 
+A side proves with the prover that its configuration sets. The side builds the program's input from
+its own log and the two posted lists. It runs the program on that input natively, which gives the
+statement the proof makes. Its prover then proves the input with the release's program through SP1,
+and checks that the proof states that statement.
+
+Only once the proof is made does the side open a session, so a slow proof uses none of a session's
+time. The side sends the verifier the proof's transactions, which numbered 69 for each proof
+measured on the test host. The side decides the game once the session verifies.
+
+The proof's input is public, and the verifier checks the proof on chain. A prover can therefore
+delay a proof, or fail to make one, but it cannot make a false proof pass.
+
 The proof's verdict ends the game:
 
 - A malformed instruction loses for the defender, who posted the input commitment.
@@ -3872,9 +3983,11 @@ With no verified proof by the deadlines, the game is inconclusive. An inconclusi
 the checkpoint standing. The guardian's pause and its retirement of the signing key remain the
 backstop wherever no proof can decide.
 
-Concurrent games that reach a proof compete for the defender's prover. A reserved game left with no
-proof is inconclusive, and an inconclusive game never strikes. Contention for the prover therefore
-costs the challengers their inconclusive shares, and cannot strike an honest root.
+Concurrent games that reach a proof compete for a side's prover. The prover makes a few proofs at a
+time, one by default, and the game whose proof window closes first goes first. Games that narrow to
+the same step with the same lists share one proof. A reserved game left with no proof is
+inconclusive, and an inconclusive game never strikes. Contention for the prover therefore costs the
+challengers their inconclusive shares, and cannot strike an honest root.
 
 ### The instruction's publication
 
@@ -3993,7 +4106,7 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   watcher sends no challenge, defence or move. It misses every move due before then, and loses
   those games.
 - A game holds up to two engines while it computes the claims inside its instruction, beside the
-  four replays that may run at once. Games of many checkpoints at once share the server's cores and
+  replays that may run at once. Games of many checkpoints at once share the server's cores and
   memory, so a game's move can still be late.
 - Each move first checks that the copy stands at the claim the game agrees at the round's start, so
   a copy the host changed plays no move.
@@ -4023,8 +4136,15 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
 - A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
   proven. A dispute that narrows to such a step ends inconclusive.
-- Neither the trading server nor the watcher proves a step. While no prover of the release's program
-  runs, a game that reaches its proof ends inconclusive and strikes nothing.
+- A side proves only on its own machine. On the 24-core test host, a proof of one step of an order
+  took about 4 minutes and 23 GiB of memory. A step at the guest's budget takes up to the whole
+  proof window there.
+- The trading server's enclave image holds no prover, so the trading server proves no step. A game
+  that reaches its proof with no side able to prove it ends inconclusive and strikes nothing.
+- A side pages when its proof cannot finish in time, in three cases:
+  - the release records a program that none of its prover's guests has;
+  - the proof still waits for the prover, and less than a quarter of the proof window is left;
+  - the window closes with no session of the proof open.
 
 ## Sub-accounts
 
@@ -4402,6 +4522,11 @@ share what is slashed, by weight.
   commitments stay in the appeal contract.
 - **No appeal.** Once the 7 days pass, anyone can burn the held half.
 
+A vote can end after the appeal period, since a member may appeal on the period's last day. When a
+member appeals, the appeal contract records its own address on the hold. Only that contract can then
+release the hold. The vault may list another appeal contract that the timelock adds as a
+replacement. That contract can neither appeal the hold nor burn it while the first decides it.
+
 An appeal can return the held half and nothing else. The strike stands whatever the vote decides:
 
 - the struck epoch stays struck, and its checkpoints inside their window stay rejected;
@@ -4440,6 +4565,16 @@ Known limits:
   all stake. With no opposing vote, an upholding voter risks no slash. Buying those votes therefore
   costs the member nothing.
 - A hold writes a new record in the slashing contract, which adds about 60,000 gas to a strike.
+- Only the appeal contract that opened a hold's appeal can ever release that hold. If that contract
+  can never resolve the appeal, the held half stays in the slashing contract for good. No other
+  appeal contract can return it or burn it.
+- After a move to a new vault, the operator registry follows the new vault. The appeal contract
+  then accepts no new appeal of the old vault's holds, and the staking contract accepts no new
+  commitment to an appeal on the old vault. A member that has not yet appealed keeps its bond.
+  Once its 7 days pass, anyone can burn a hold that no one appealed.
+- An appeal open at a move to a new vault still resolves, but it counts only the commitments made
+  before the move. Unless they reach the quorum, the appeal ends without quorum, and the member
+  loses its bond.
 
 ### Bug bounty awards
 
@@ -7143,16 +7278,20 @@ Known limits:
 ## The log watcher
 
 `engine watch` runs outside any enclave and holds no key of the operator's. It sends transactions
-only from accounts of its own, which its config names. A `[prove]` section names the key file of an
-account that proves conflicts. An `[availability.challenger]` section names the key file of an
-account that challenges ranges of the log. That account approves a challenge's bond, challenges a
-range, and strikes or closes its own challenge once that challenge can no longer be answered.
+only from accounts of its own. Each of these config sections specifies the key file of one account:
 
-A `[dispute]` section names the key file of an account that challenges checkpoints in the replay
-dispute game and plays the games of those challenges. With the section's `defend` setting true, the
-watcher also defends challenges of checkpoints that its copy reaches, as
-[The replay dispute game](#the-replay-dispute-game) describes. The watcher refuses to start when
-two of its `[prove]`, `[availability.challenger]` and `[dispute]` sections name the same account.
+- `[prove]`, for an account that proves conflicts;
+- `[availability.challenger]`, for an account that challenges ranges of the log. It approves a
+  challenge's bond, challenges a range, and strikes or closes its own challenge once that challenge
+  can no longer be answered;
+- `[availability.responder]`, for an account that publishes challenged ranges from the watcher's
+  copy;
+- `[dispute]`, for an account that challenges checkpoints in the replay dispute game and plays the
+  games of those challenges. With the section's `defend` setting true, the watcher also defends
+  challenges of checkpoints that its copy reaches, as
+  [The replay dispute game](#the-replay-dispute-game) describes.
+
+The watcher does not start when two of these sections specify the same account.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,

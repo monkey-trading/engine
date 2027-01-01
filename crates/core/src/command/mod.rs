@@ -441,6 +441,10 @@ pub enum AdminCommand {
     /// From `V121`, the counters the log starts from (`inputs`), which the node alone sequences; a log records them
     /// once.
     InitInputCounters(InputCountersInit),
+    /// Records that the log accepts deposits only as custody receipts, from this command on. The node alone sequences
+    /// it, under vault custody, right before the activation of `ProtocolVersion::DEPOSIT_RECEIPTS_FROM`. No vote
+    /// carries it, and a log records it once (`deposits::receipts_required`).
+    RequireDepositReceipts,
 }
 
 /// An admin command with the operator's signature, nonce, and expiry, as `engine admin` signs and

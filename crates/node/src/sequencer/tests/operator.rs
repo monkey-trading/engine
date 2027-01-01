@@ -478,6 +478,7 @@ fn start_over_a_rollover(
     seq
 }
 
+mod deposit_receipts;
 mod faults;
 mod governance;
 mod hold;

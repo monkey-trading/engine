@@ -80,6 +80,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
         authority: None,
         store: None,
         archive: None,
+        availability: None,
     };
     let keys = crate::node::KeyStart { mock_launch_digest: Some(DIGEST), ..Default::default() };
     let kept = Arc::default();

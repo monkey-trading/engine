@@ -17,7 +17,7 @@ use crate::watch::prove::account::{Account, Gas, Sent};
 /// How often a sent transaction's receipt is asked for.
 const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
-const MAX_LIMIT: u64 = 32_000_000;
+pub(crate) const MAX_LIMIT: u64 = 32_000_000;
 
 /// The hash of a transaction whose broadcast no provider took, while not every provider rejected it. It is added as
 /// context to a `Failed::Unsent`. A provider that did not answer may have taken the transaction. A caller that must not
@@ -133,18 +133,21 @@ pub(crate) async fn broadcast(chain: &impl AvailabilityChain, sent: &Sent, wait:
     }
 }
 
-/// Checks that each account that one of `cfg`'s senders sends from is apart from the others. The senders are the
-/// proofs (`[prove]`), the availability challenges (`[availability.challenger]`), the replay disputes (`[dispute]`)
-/// and the quote challenges (`[quotes.challenger]`). Two senders at one account would take each other's nonces. The
-/// start reads the key files for this check before it reads anything else.
+/// Checks that each account that one of `cfg`'s senders sends from is apart from the others. Two senders at one
+/// account would take each other's nonces. The senders are the proofs (`[prove]`), the availability challenges
+/// (`[availability.challenger]`), the availability answers (`[availability.responder]`), the replay disputes
+/// (`[dispute]`) and the quote challenges (`[quotes.challenger]`). The start reads the key files for this check
+/// before it reads anything else.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
     let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
+    let responder = cfg.availability.as_ref().and_then(|section| section.responder.as_ref());
     let quotes = cfg.quotes.as_ref().and_then(|section| section.challenger.as_ref());
     let senders = [
         ("[prove]", cfg.prove.as_ref().map(|prove| &prove.key_file)),
         ("[availability.challenger]", challenger.map(|challenger| &challenger.key_file)),
+        ("[availability.responder]", responder.map(|responder| &responder.key_file)),
         ("[dispute]", cfg.dispute.as_ref().map(|dispute| &dispute.key_file)),
         ("[quotes.challenger]", quotes.map(|challenger| &challenger.key_file)),
     ];

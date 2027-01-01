@@ -49,6 +49,8 @@ pub(super) struct Proving {
     pub reads: AtomicUsize,
     /// Whether the vault's verifier rejects every ML-DSA half.
     pub pq_rejects: AtomicBool,
+    /// The ML-DSA key id the vault records for every epoch, when a test sets one.
+    pub pq_key_id: Option<B256>,
     /// The first block at which the vault names the test key for each epoch: before it, no signer.
     pub begun_at: u64,
 }
@@ -66,6 +68,7 @@ impl Proving {
             unreadable: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
             pq_rejects: AtomicBool::new(false),
+            pq_key_id: None,
             begun_at: 0,
         }
     }
@@ -112,7 +115,7 @@ impl WatchChain for Proving {
                 return Ok(signer.abi_encode().into());
             }
             if signerPqAtEpochCall::abi_decode(&data).is_ok() {
-                return Ok(B256::repeat_byte(0x99).abi_encode().into());
+                return Ok(self.pq_key_id.unwrap_or(B256::repeat_byte(0x99)).abi_encode().into());
             }
             if pqVerifierCall::abi_decode(&data).is_ok() {
                 return Ok(Address::repeat_byte(0xd5).abi_encode().into());
@@ -368,6 +371,7 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
         contract: Address::repeat_byte(0xa1),
         grace: std::time::Duration::from_secs(300),
         challenger: Some(crate::watch::availability::ChallengerSection { key_file: key_file.clone() }),
+        responder: None,
     });
     let chain = Proving::new(observed(None), false);
     let opened = tokio::time::timeout(std::time::Duration::from_secs(10), crate::watch::Watcher::open(&cfg, chain));
@@ -382,11 +386,12 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
     cfg.availability.as_mut().unwrap().challenger.as_mut().unwrap().key_file = other.clone();
     crate::watch::availability::apart(&cfg).unwrap();
     // The replay disputes' account is held apart from both.
-    for shared in [key_file, other] {
+    for shared in [key_file.clone(), other.clone()] {
         cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
             contract: Address::repeat_byte(0xd1),
             key_file: shared,
             defend: false,
+            prover: None,
             stand_in_prover_key_file: None,
         });
         let refused = format!("{:#}", crate::watch::availability::apart(&cfg).unwrap_err());
@@ -394,6 +399,18 @@ async fn a_start_refuses_a_challenger_that_shares_the_proofs_account() {
     }
     let own = dir.join("dispute.key");
     std::fs::write(&own, format!("0x{}", "77".repeat(32))).unwrap();
-    cfg.dispute.as_mut().unwrap().key_file = own;
+    cfg.dispute.as_mut().unwrap().key_file = own.clone();
+    crate::watch::availability::apart(&cfg).unwrap();
+    // The availability responder's account is held apart from every other.
+    for shared in [key_file, other, own] {
+        let responder = crate::watch::availability::ResponderSection { key_file: shared };
+        cfg.availability.as_mut().unwrap().responder = Some(responder);
+        let refused = format!("{:#}", crate::watch::availability::apart(&cfg).unwrap_err());
+        assert!(refused.contains("[availability.responder]"), "{refused}");
+    }
+    let answering = dir.join("responder.key");
+    std::fs::write(&answering, format!("0x{}", "88".repeat(32))).unwrap();
+    cfg.availability.as_mut().unwrap().responder =
+        Some(crate::watch::availability::ResponderSection { key_file: answering });
     crate::watch::availability::apart(&cfg).unwrap();
 }

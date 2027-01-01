@@ -417,13 +417,13 @@ an index: load only the rule whose hint matches the current action.
   to the first one absent) with every address-keyed leaf given or proven absent, each account's resting orders, pending markouts and
   open bet holdings complete against its count leaf (kind 44, `merkle/counts.rs`, absent while all zero; the account
   leaf and `ExitVerifier` unchanged), an account given in part having its positions, bets, open times and levels only at the
-  markets given and the keys a unit reads, the rest counted by its account and count leaves or proven absent, its
+  markets `witness/entries.rs` describes, the rest counted by its account and count leaves or proven absent, its
   orders whole or only those read, and its pending markouts only those read by place, its count leaf counting the rest
-  (`account/held.rs`, `witness/entries.rs`, `Engine::markouts_left`; a read of one left out, or a fill's match against
-  the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`; the builder finds them by a
-  trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
-  it records, `account::Probe`, `Builder::prove`; a strike's entries its bets and any other market's its positions, open
-  times and levels, `Engine::holds_bets`), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
+  (`account/held.rs`, `witness/entries.rs`, `hot_indexes/decided/`, `Engine::markouts_left`; a read of one left out, or
+  a fill's match against the account's markouts, ends the step, `Missing::AccountEntry` or `Missing::Orders`;
+  `hot_indexes/decided/` says which queries of an index end it, with `Missing::IndexUndecided`; the builder finds them
+  by a trial step on a witness giving every account whole, which records each such read in place of ending, and gives what
+  it records, `account::Probe`, `Builder::prove`, `Keep::decided`; `Engine::holds_bets` tells whether a market's position leaf holds a bet or a position), the markets a unit reads with their markout-spread leaves, the remaining state naming the rest, a read of one left out ending the step
   (`TrackedMap::left_out`), the notes' market leaf marked at the witness's mark while a unit leaves what house NAV
   reads as it was (`Given::notes_mark`), and no restore state kept, a unit that returns to a restore point standing on
   its own witness of the point (`machine/horizon/mod.rs`) (each market apart
@@ -541,7 +541,8 @@ an index: load only the rule whose hint matches the current action.
   `sp1-sdk` 6.10, its own lockfile, the commands in `lib.rs` and the CLI in `main.rs`): `program <elf>` prints the program hash a release records (the verifying key's hash as SP1's verifiers
   take a program's key, `HashableKey::bytes32`), `execute` runs inputs in SP1's executor and holds each to its `<input>.statement`, failing a run whose public values
   are no statement, `prove` makes a
-  compressed proof and `verify` checks one under the program hash a
+  compressed proof, `parts` cuts a proof into the verifier's parts through `contracts/sp1-vectors`' library, and
+  `verify` checks one under the program hash a
   release records, `--release` and `--statement` checking its statement. `prove` proves on SP1's CPU prover, or with
   `--gpu` on SP1's CUDA prover, and the host's `lib.rs` documents its checks. The host turns on `sp1-sdk`'s `cuda`
   feature, which adds SP1's client for its GPU prover. The client builds without CUDA. `guest/image/Dockerfile` builds
@@ -1136,15 +1137,15 @@ an index: load only the rule whose hint matches the current action.
   `/v1/accounts/{address}/preview`, an order's price, requirements after it and refusal read on the API's engine
   copy (`api/preview.rs`), the
   signed quote ladder's steps at the account's own band bounds, each step's verdict its own size's and the close's
-  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`: open
-  challenges of the node's own checkpoints read through the custody quorum, each range's points walked from the log
-  (`range.rs`), bounded and published from `availability.relayer` through the checkpoint endpoint in calls that fit a
-  transaction, resuming from the relayer's track on chain and never over a call that may still land (`pieces.rs`,
-  `chain.rs`), a start's read reaching back a page a poll to the first challenge past its deadline, Warning
-  `availability_challenged` for every open challenge and Critical `availability_unanswered` past half the deadline for
-  one its log holds or cannot read, a command request in its own words (nothing is struck) and none for one whose
-  prefixes its log's entry does not join (`alerts.rs`, `tests/commands.rs`); `published.rs` reads a range back from its publish calls, keeps it with its posting
-  and checks a log against kept ranges, `engine replay --published`), the price vote watch (`price_challenges.rs`,
+  carrying its own (`api/stream/quotes/ladder.rs`), the availability responder (`availability/`, `[availability]`). One responder runs for
+  the process's life (`availability::spawn`, `node/run.rs`). It answers from the log that a writer sends through the
+  process's `Feed`. The serving run sends its log, which the responder answers from as the poster (`node/start.rs`). A
+  following member or a standby sends its copy, which the responder answers from as a copy
+  (`Follower::answer_availability`, `standby/mod.rs`, `copy.rs`, `tests/copies.rs`). The responder reads the open
+  challenges through the custody quorum (`book.rs`). It publishes each range from `availability.relayer` through the
+  checkpoint endpoint (`range.rs`, `pieces.rs`, `chain.rs`). Its alerts are in `alerts.rs`. A replay dispute game's
+  command requests are in `command.rs` (`tests/commands.rs`). `published.rs` reads a range back from its publish calls,
+  keeps it with its posting and checks a log against kept ranges (`engine replay --published`)), the price vote watch (`price_challenges.rs`,
   `[price_vote]`: `PriceVote`'s challenges read through the custody quorum, a start's read reaching back over every
   challenge a page a poll, Warning `price_challenged` for every open one, resolved once it ends or a reorganisation undoes it,
   or when read ended without being held, as after a restart; an end it saw read again until the final block shows it,
@@ -1491,8 +1492,10 @@ an index: load only the rule whose hint matches the current action.
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
   challenging nothing more until its copy moves unless the copy holds the answered range, every challenge read again
-  until two hours past its deadline, a start refused on a challenger account that is `[prove]`'s or `[dispute]`'s
-  (`watch/availability/`); with `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
+  until two hours past its deadline, a start refused on a challenger account that another of its senders uses
+  (`watch/availability/`). With `[availability.responder]` it answers challenges from its copy as a copy. The
+  watcher's responder, which reuses the node's `Responder`, runs in a task of its own and sends from an account of its
+  own (`watch/availability/respond.rs`). With `[dispute]` (`watch/dispute/`, from #1698) it challenges, once a read back of every
   challenge shows none of its own for the posting (seq, signer epoch and posting time), each posting it judges
   `watch_root_mismatch` inside its window from a key of its own (held apart from `[prove]`'s and
   `[availability.challenger]`'s, `apart`) with the root and prefix its copy reaches there, once the copy stands at the
@@ -1508,12 +1511,12 @@ an index: load only the rule whose hint matches the current action.
   and `watch_replay_game_lost`, once, for
   a game that ended against it, its challenge ended or not (`dispute/alerts.rs`), every transaction a provider took
   counted against the poll's nonce (`call_counted`), the logs it checks against the game's hashes read from
-  every provider that answers (`WatchReader::logs`), proving with a stand-in prover where one is named, which a
-  `production` build refuses. With `[quotes]`, it checks every venue quote in the log against its own record of the
-  venue and against the venue's published history. The module docs of `watch/quotes/` give the rules. With
-  `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its dev scenario is
-  `scripts/dev-watch-quotes.sh`. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on the launch book is
-  in `sequencer/recovery_scale/watch_bench.rs`.
+  every provider that answers (`WatchReader::logs`), proving with the release's prover (`[dispute.prover]`,
+  `config/prover.rs`) or, in development, a stand-in prover. With `[quotes]`, it checks every venue quote in the log
+  against its own record of the venue and against the venue's published history. The module docs of
+  `watch/quotes/` give the rules. With `[quotes.challenger]`, it also challenges a false quote on `PriceVote`. Its
+  dev scenario is `scripts/dev-watch-quotes.sh`. Its runbook is `ops/runbooks/watcher.md`, and its replay pace on
+  the launch book is in `sequencer/recovery_scale/watch_bench.rs`.
   With `[prove.client.listen]`, the watcher also accepts a client's v2 answer or frame on `POST /v1/evidence` over
   HTTPS (`watch/submit/`). The poll loop checks each submission with `Prover::submitted`, and `ops/runbooks/watcher.md`
   gives the route's limits.
@@ -1568,10 +1571,7 @@ an index: load only the rule whose hint matches the current action.
   it landed in (`play_after`, `Sends::send` returning the landing block)), every challenge read again at each poll
   until final or past its first move (`cursor.rs`), each settling pass ending, while a game plays, every game of the
   challenge the side is no party to whose move is past due and resuming those whose publication ended (`Side::keep`),
-  so an abandoned game holds nothing, the proof through `ReplayProofs` with a stand-in prover in
-  development (#2272 runs the release's prover outside the enclave, which makes a proof real and names the game; until
-  then a game that reaches its proof ends inconclusive), in the game's oldest live session of its statement, found by halving the statement's list, its
-  statement kept by game while everything it binds stands (`prove.rs`, `binding`, `sessionCountOf`, `sessionAt`), and
+  so an abandoned game holds nothing, the proof of the last step (`prove/`), and
   the contracts' ABI with the step statement
   (`contract.rs`, `ReplayDisputeState.Game` read as two structs, more fields than a tuple takes); the trading server's
   defence of its own checkpoints (`defend.rs`, `[replay_dispute]`, which requires `[availability]` to publish its
@@ -1610,6 +1610,11 @@ an index: load only the rule whose hint matches the current action.
   the chunk before it only where the last chunk cannot hold the seal's ending). The interval cap's limits with no fix here: a withheld boundary,
   a restart's first reconciliation, unvalidated collateral or a crash between a boundary command and its checkpoint
   passes the cap (#2192), and a retirement's first new checkpoint covers the whole retirement (#2057).
+  The `prove/` module proves a replay game's last step, and its module documentation holds the proof's rules.
+  `claims.rs` and `play::Side::step` build the step's guest input and statement. `prove/release.rs` holds the release's
+  prover, `prove/queue.rs` its queue, `prove/local.rs` its local backend and `config/prover.rs` its configuration.
+  `prove/parts.rs` reads a proof's parts, and `prove/session.rs` feeds them to `Sp1StepVerifier`. A development build
+  may use a stand-in prover instead.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
   `sequencer/legacy/tests/activated.rs` checks custody recovery, approval funding prefixes and restart;
   `api/benchmark_tests/retention.rs` checks failed publisher refreshes across restart/calendar changes;
@@ -2678,8 +2683,11 @@ an index: load only the rule whose hint matches the current action.
   node's log and `engine replay --published`'s check holds the log to it; a watcher's copy that nothing else served
   the range takes it from chain, then the node's later entries without the checkpoint entry it withheld at the range's
   end, its roots the vault's; `engine replay` over the log without the range's whole segments replays from the
-  watcher's files and from chain to the whole log's state, naming the gap; and a checkpoint forged with the node's
-  key, challenged at the doubled bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
+  watcher's files and from chain to the whole log's state, naming the gap. The node then stops answering right after
+  the watcher challenges its newest checkpoint. A member's copy of its log, opened as a follower, publishes the range
+  through the responder a member's node spawns, from a relayer of its own, once a third of the deadline has passed. The
+  hold ends and nothing is struck (`availability/copy.rs`). Last, a checkpoint forged with the node's key, challenged
+  at four times the bond, goes unanswered and the watcher strikes it at the deadline, returning its bond;
   `dev-price-vote.sh`, the price vote scenario on Anvil: the vault names a `PriceVote` over the bond escrow, with
   one-minute commit and reveal periods the scenario warps past, the registry follows it and three stakers, staking
   MONKEY 50:30:20, each run the voter `engine vote` runs, over the custody quorum, its own key, the dev node's log as
@@ -2706,7 +2714,10 @@ an index: load only the rule whose hint matches the current action.
   (`replay_dispute/cap.rs`), the node's relayer cannot pay through three caps of commands, the main chain of full
   links posts across a restart and no fallback link does, a second outage outlasts the stamp tolerance of a
   checkpoint covering fewer than the cap, which the store refuses while the fallback chain posts and a withdrawal pays
-  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it;
+  after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it; then the
+  side's session code feeds the deployed `Sp1StepVerifier` the committed fixture proof (`prove/session/scenario.rs`);
+  `dev-replay-proof.sh` runs the proved scenario (`replay_dispute/proved.rs`), in which the watcher's proof of the
+  release's guest strikes a false root;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from
   `V89`: a High and a Low award pass on `ParameterVote` and apply seven warped days on, a second vote for the High
   award passes and is refused when it applies, while the operator's
@@ -3236,7 +3247,9 @@ Run from the repo root:
 - New protocol version's reference log:
   `cargo run -p engine-core --example reference_log -- crates/core/tests/reference/v<N>.jsonl`, then
   the node's from it: `cargo run -p engine-node --example reference_log --
-  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`
+  crates/core/tests/reference/v<N>.jsonl crates/node/tests/reference/v<N>.jsonl`. A version that changes the rules
+  of a log that records `RequireDepositReceipts` also writes a vault log, `v<N>-vault.jsonl`, with `--vault`, as
+  step 3 of `crates/core/README.md` says.
 - Supply chain: `cargo deny check` (CI runs it; install `cargo-deny` to run it locally)
 - Run a local node: `cargo run -p engine-node -- run --config config/dev.toml` (or set
   `CONFIG_PATH`); the API is served over TLS on `https://127.0.0.1:8080` with a self-signed
@@ -3730,8 +3743,9 @@ Run from the repo root:
   across a promotion refused)
 - Availability dev scenario: `./scripts/dev-availability.sh` (the same requirements; a dev node posting checkpoints
   to a vault that names its holds and the `Availability` contract, the watcher's challenges and read-back, the node's
-  responder publishing a range, a watcher's copy and a replay taking that range where the log lacks it, and a forged
-  checkpoint struck at the deadline; CI runs it in the daily rotation job)
+  responder publishing a range, a watcher's copy and a replay taking that range where the log lacks it, a member's
+  copy publishing a range once the node stops answering, and a forged checkpoint struck at the deadline; CI runs it
+  in the daily rotation job)
 - Price vote dev scenario: `./scripts/dev-price-vote.sh` (the same requirements; a dev node posting checkpoints to a
   vault that names its holds and a `PriceVote`, three stakers' voters against loopback Coinbase stand-ins, and a
   rejected, an inconclusive and an upheld challenge with their payouts and slash, then the node's log replayed; under a
@@ -3740,8 +3754,11 @@ Run from the repo root:
   members uphold the member's appeal of the held half. It needs what the price vote scenario needs, and CI runs it in
   the daily rotation job.
 - Replay dispute dev scenario: `./scripts/dev-replay-dispute.sh` (the same requirements; a dev node, its defender and
-  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover; CI runs
-  it in the daily rotation job)
+  responder, the watcher's dispute part and stand-in liars playing the game on Anvil with the stand-in prover, then the
+  side's session code feeding the deployed verifier the fixture proof; CI runs it in the daily rotation job)
+- Replay dispute with a real proof: `./scripts/dev-replay-proof.sh` strikes a false root with the watcher's proof of
+  the release's guest on a local chain. It needs a machine that can prove, such as the SEV-SNP test host, with what
+  `scripts/dev-guest.sh` needs, Anvil, Forge, installed Soldeer dependencies and GNU time; CI never runs it.
 - Daily rotation dev scenario: `./scripts/dev-daily-rotation.sh` (the same requirements; the
   operator-share harness's in-process nodes on a test clock, against a custody Anvil finalising two
   blocks behind its head and the seed relay fixture's stand-in Ethereum; three members following the
@@ -3982,10 +3999,10 @@ skills: section 14 of [development-checklist](rules/development-checklist.md) fo
 - [skills/rust-implementation/SKILL.md](skills/rust-implementation/SKILL.md) — all Rust conventions (edition, safety, errors, input-handling doctrine, determinism, numeric types and money, iterators, async, process-global state, config, serde, logging, deps, workspace, file structure, file LOC cap + module splits, rustdoc, Cargo profiles) + vendored `rust-skills` deep-dive; load when writing, editing, or reviewing Rust.
 - [skills/smart-contract-solidity-implementation/SKILL.md](skills/smart-contract-solidity-implementation/SKILL.md) — EVM contract design, implementation, and audit over vendored `ethskills` + `evm-audit-skills`, plus the custody vault's trust model; load for Solidity work. Routes explicit named requests for Pashov Solidity Auditor, X-Ray, Fizz, Fizz Sync, and Fizz Convert through shared policy; these require run approval and may use many agents at high cost.
 - [skills/ask-agent/SKILL.md](skills/ask-agent/SKILL.md) — invoke a fresh or resumed Claude or Codex headless session at xhigh effort, with stable model defaults and explicit session IDs; load when a task dispatches an independent CLI agent.
-- [skills/agent-code-review/SKILL.md](skills/agent-code-review/SKILL.md) — reviews a branch or a GitHub PR against `development-checklist`, graded by its severity guide. The review runs with the current agent, or with Claude and Codex reviewers for each `low`, `medium` or `high` level. It writes local Markdown under the gitignored `agents/.processes/reviews/` and prints a fixed report. The skill also says that any skill fixes an accepted finding by class. The agent that fixes a finding names the invariant, fixes every site, tests the class and re-reads the fix for mirror-image defects. The agent that owns the PR branch records the invariant and the sites in the branch's gitignored fix notes under the main checkout's `agents/.processes/fixes/`, which every later review round checks. When a subagent fixes a finding, it returns the invariant and the sites to the agent that owns the PR branch. The skill also holds the review loop. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. A clean round ends the loop, with the PR marked ready on that round's commit or on a later one that needs no round. A round from 3 on also ends the loop when it accepts Mediums. It must accept no Critical or High. Each of that round's Mediums other than a writing Medium is filed as its own `bug` issue for a small follow-up PR. Filing needs no per-issue yes. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. The review loop says on which commit the PR is then marked ready. A later change is re-checked against the reviewed patch with `agents/skills/agent-code-review/scripts/review-delta.sh`. A mechanical rebase needs no re-check. A protocol-version renumber that the script matches needs no round, but only when main's changes between the two bases leave what the PR does unchanged. A renumber ships with a rebase onto a main that may just have gained a version. The full-diff round applies when that rebase alters what the PR does. Any other change gets one round on the residual and the change itself. That change gets a full-diff round instead when the residual or the change alters behaviour beyond resolving a conflict. Critical and High have no round cap, except in a PR that changes comments and no code. Such a PR gets three full rounds. After them, a comment that a round flags as High has its claim deleted, not rewritten, and the PR description lists each deletion. Its loop ends on a round that finds nothing to fix but such deletions, or no Critical or High. A later round notes a filed Medium's issue instead of raising it again, while its scenario and impact hold. A round log in the fix notes carries the count across sessions. Load the skill for a local code review, before fixing an accepted finding, to decide whether a PR's loop has ended, or to re-check a change made after it ended. A GitHub PR review that drafts comments goes through `agent-review-pr`.
+- [skills/agent-code-review/SKILL.md](skills/agent-code-review/SKILL.md) — reviews a branch or a GitHub PR against `development-checklist`, graded by its severity guide. The review runs with the current agent, or with Claude and Codex reviewers for each `low`, `medium` or `high` level. It writes local Markdown under the gitignored `agents/.processes/reviews/` and prints a fixed report. The skill also says that any skill fixes an accepted finding by class. The agent that fixes a finding names the invariant, fixes every site, tests the class and re-reads the fix for mirror-image defects. The agent that owns the PR branch records the invariant and the sites in the branch's gitignored fix notes under the main checkout's `agents/.processes/fixes/`, which every later review round checks. When a subagent fixes a finding, it returns the invariant and the sites to the agent that owns the PR branch. The skill also holds the review loop. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. A clean round ends the loop, with the PR marked ready on that round's commit or on a later one that needs no round. A round from 3 on also ends the loop when it accepts Mediums. It must accept no Critical or High. Each of that round's Mediums other than a writing Medium is filed as its own `bug` issue for a small follow-up PR. Filing needs no per-issue yes. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. The review loop says on which commit the PR is then marked ready. A later change is re-checked against the reviewed patch with `agents/skills/agent-code-review/scripts/review-delta.sh`. A mechanical rebase needs no re-check. A protocol-version renumber that the script matches needs no round, but only when main's changes between the two bases leave what the PR does unchanged. A renumber ships with a rebase onto a main that may just have gained a version. The full-diff round applies when that rebase alters what the PR does. Any other change gets one round on the residual and the change itself. That change gets a full-diff round instead when the residual or the change alters behaviour beyond resolving a conflict. Critical and High have no round cap, except in a PR that changes comments and no code. Such a PR gets three full rounds. After them, a comment that a round flags as High has its claim deleted, not rewritten, and the PR description lists each deletion. Its loop ends on a round that accepts no Critical finding and no High other than such deletions. That round's other Mediums that are not writing Mediums are filed as `bug` issues. A later round notes a filed Medium's issue instead of raising it again, while its scenario and impact hold. A round log in the fix notes carries the count across sessions. Load the skill for a local code review, before fixing an accepted finding, to decide whether a PR's loop has ended, or to re-check a change made after it ended. A GitHub PR review that drafts comments goes through `agent-review-pr`.
 - [skills/agent-plan-feature/SKILL.md](skills/agent-plan-feature/SKILL.md) — turn a spec into vertical features that each ship as one PR and run end to end on a dev node; a feature is Ready only when every behaviour decision it needs is recorded (spec or decision issue); one GitHub issue per feature with sourced acceptance criteria, a dev scenario and promotion needs, milestones in delivery order; re-plans an existing project issue by issue; the user revises and approves the plan before any issue write; load for "plan the build" / "break this spec into issues" / "organise the milestones" / "re-plan the project".
 - [skills/agent-build-feature/SKILL.md](skills/agent-build-feature/SKILL.md) — build one Ready feature end to end on one branch for one PR (parallel subagents merge into it, no stacked PRs), self-review with multi-agent `agent-code-review` at `medium` or higher until its review loop ends, record the dev scenario and run it on the branch rebased onto `main` before the PR is marked ready, open via `agent-create-pr` ending `Closes #<feature>` so the merge closes the issue; checks readiness first (`ready-to-build`, or the same checks with the user for an issue the plan did not write); deploys and issue writes only on the user's approval, except the review loop's `bug` issues; load for "build #12" / "implement this feature".
-- [skills/agent-create-pr/SKILL.md](skills/agent-create-pr/SKILL.md) — opens a PR. It checks the issue for blockers, and asks before opening over an open blocker. Every PR opens as a draft. A PR is marked ready only after the ready prerequisites, which include feature completeness and a multi-agent `agent-code-review` loop at `medium` or higher. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. The loop ends on a round that accepts no Critical, High or Medium finding. It also ends on a round from 3 on that accepts Mediums. That round must accept no Critical or High. Its Mediums other than writing Mediums are filed as `bug` issues. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. After a round that ends the loop, the PR is marked ready on that round's commit, or on a later one that its delta re-check lets stand without a round. When the round accepted a writing Medium, the review loop instead says on which commit the PR is marked ready. A feature never spans several PRs. The PR title is `[scopes] Title`, and the body is an end-state squashed-commit body. The body ends with `Closes #12` for every feature PR, or `Part of #12` for a supporting PR that does not finish its issue. On the owner's go-ahead in chat, the skill posts `merge-approved` on the approved head. It then queues the PR pinned to that head, and cleans up the branch once the queue merges it. Issues are read-only, except for the review loop's `bug` issues. Load the skill for "create a PR" or "open a PR", before a PR title or body edit, or on the owner's go-ahead to merge.
+- [skills/agent-create-pr/SKILL.md](skills/agent-create-pr/SKILL.md) — opens a PR. It checks the issue for blockers, and asks before opening over an open blocker. Every PR opens as a draft. A PR is marked ready only after the ready prerequisites, which include feature completeness and a multi-agent `agent-code-review` loop at `medium` or higher. A writing Medium is a Medium that breaks plain-writing or readme-writing. It is fixed in the PR at any round, even from round 3, and is never filed as an issue. In a rewrite of existing comments, the one exception is a constant whose reason no record holds. It goes to an issue under rule 6 of `code-comments`. The loop ends on a round that accepts no Critical, High or Medium finding. It also ends on a round from 3 on that accepts Mediums. That round must accept no Critical or High. Its Mediums other than writing Mediums are filed as `bug` issues. A round can also end the loop when every Medium it accepts is a writing Medium. It must accept no Critical or High. The loop then ends once the fixes for those Mediums are re-checked. A PR that rewrites existing comments and changes no code can end its loop in one more way. After its third full round, a round that accepts no Critical finding and no High other than Highs whose claims are deleted also ends the loop. That round's deletions and writing Mediums are fixed in the PR and re-checked. Its other Mediums are filed as `bug` issues. After a round that ends the loop, the PR is marked ready on that round's commit, or on a later one that its delta re-check lets stand without a round. When the round accepted a deletion or a writing Medium, the review loop instead says on which commit the PR is marked ready. A feature never spans several PRs. The PR title is `[scopes] Title`, and the body is an end-state squashed-commit body. The body ends with `Closes #12` for every feature PR, or `Part of #12` for a supporting PR that does not finish its issue. On the owner's go-ahead in chat, the skill posts `merge-approved` on the approved head. It then queues the PR pinned to that head, and cleans up the branch once the queue merges it. Issues are read-only, except for the review loop's `bug` issues. Load the skill for "create a PR" or "open a PR", before a PR title or body edit, or on the owner's go-ahead to merge.
 - [skills/agent-review-pr/SKILL.md](skills/agent-review-pr/SKILL.md) — review or re-review a GitHub PR via `agent-code-review` (multi-agent on request) and post its in-scope findings — Low confidence rechecked or dropped, points already in the discussion skipped or added as replies — as a PENDING review only after a yes to "Push the draft comments?"; a re-review runs the same flow and also rechecks your earlier threads; never submits; load for "review PR" / "draft review" / "review the PR but don't submit" / "re-check my review".
 - [skills/agent-address-pr-comments/SKILL.md](skills/agent-address-pr-comments/SKILL.md) — answer a PR's open threads and actionable comments: verify, agree the triage with the user, fix what is true and in scope, update the PR description, and post the approved replies as one `COMMENT` review; never approves, requests changes, or resolves; load for "address the PR comments" / "address review feedback" / "reply to the review".
 - [skills/agent-create-worktree/SKILL.md](skills/agent-create-worktree/SKILL.md) — create a worktree under the sibling `<repo>-worktrees/`, named after the branch, clearing a new branch's leftover fix notes; detached at the head SHA to review a PR; load for "create a worktree" / "spin up a working tree".

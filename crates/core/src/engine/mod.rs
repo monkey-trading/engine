@@ -270,6 +270,10 @@ pub struct Engine {
     /// (`merkle::lodging`). It is `None` once every part has moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) lodging: Option<crate::merkle::LodgingCursor>,
+    /// Whether the log records `RequireDepositReceipts`, which the node sends under vault custody. Such a log accepts
+    /// deposits only as custody receipts (`deposits::receipts_required`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) deposit_receipts_required: bool,
 
     /// The screening source and freshness bound, recorded once from `V24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -44,6 +44,10 @@ impl Engine {
         self.ensure_hot_indexes();
         if !task.begun {
             task.begun = true;
+            // Before `V118` the snapshot is the market's holders index, which must hold every holder given.
+            if self.protocol_version < ProtocolVersion::V118 {
+                self.require_decided(task.market);
+            }
             let holders = self.hot_indexes.as_ref().expect("built above").holders.get(&task.market);
             // From `V116` the market's leaf counts its holders, so a step counts them without reading their accounts.
             let accounts = match self.markets.get(&task.market) {

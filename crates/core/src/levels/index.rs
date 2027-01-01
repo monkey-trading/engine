@@ -162,12 +162,27 @@ impl Engine {
         let held: Vec<(AccountId, MarketId)> = self
             .accounts
             .iter()
-            // A step's witness gives each account's levels in the markets it gives (`account::Held`).
+            // A step's witness gives an account's levels at the markets that `witness::entries` describes, among
+            // them each market whose level index the unit queries (`account::Held`, `hot_indexes::decided`).
             .flat_map(|(account, acct)| acct.levels.given().map(|(market, _)| (*account, *market)))
             .collect();
-        held.into_iter().for_each(|(account, market)| self.key_levels(account, market));
-        if self.protocol_version >= ProtocolVersion::V96 {
-            self.index_all_trails();
+        // In a witness builder's trial, every account is given whole. Recording the trial's rebuild would make the
+        // witness that the builder returns give every account's levels and positions. The trial's rebuild therefore
+        // runs inside `Probe::paused`, which records none of the rebuild's reads. The unit's own reads after the
+        // rebuild are still recorded. In a step on the witness that the builder returns, the rebuild keys only the
+        // levels that witness gives. It reads each one's position in the same market, which the witness gives beside
+        // its levels (`witness::entries`). That witness therefore gives or proves absent every entry that its rebuild
+        // reads.
+        let probe = self.hot_indexes.as_ref().and_then(|indexes| indexes.probe.clone());
+        let rebuild = |engine: &mut Self| {
+            held.into_iter().for_each(|(account, market)| engine.key_levels(account, market));
+            if engine.protocol_version >= ProtocolVersion::V96 {
+                engine.index_all_trails();
+            }
+        };
+        match probe {
+            Some(probe) => probe.paused(|| rebuild(self)),
+            None => rebuild(self),
         }
     }
 

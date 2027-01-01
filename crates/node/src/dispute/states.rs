@@ -18,10 +18,10 @@
 //! one command replay to it once too. The first stores the state before it, and the others start from that state.
 //!
 //! Games replay on blocking threads, and a game waits for the replay another game runs to the same claims or command.
-//! The store is therefore shared behind locks, not owned by one task. At most `REPLAYS_AT_ONCE` replays run at once,
-//! each holding an engine. Many games at once therefore take a bounded share of the server's cores and memory. A game
-//! also holds up to two engines while it computes the claims inside its command, the one its replay returns and a copy
-//! of it, which the security model states.
+//! The store is therefore shared behind locks, not owned by one task. At most `replays_at_once` replays run at once,
+//! each holding an engine. The follower's pass and the claims a game computes inside an opening or an answer take a
+//! place among them too. A game also holds up to two engines while it computes an opening's claims, the one its replay
+//! returns and a copy of it, which the security model states.
 //!
 //! The states come from the host's files: the log and the daily snapshots. Each round's check that the copy stands at
 //! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
@@ -51,11 +51,18 @@ const CLAIM_SETS: usize = 256;
 /// The most commands whose replay is ordered: 256, far more than the 16 games that play at once narrow to. The lowest
 /// goes first.
 const ORDERED_COMMANDS: usize = 256;
-/// The most replays between commands and to a command that run at once. It is four, one for each game of a challenge.
-/// Each replay holds an engine and a core. The follower's replay and the claims a game computes inside its command do
-/// not count toward this limit. On a server with few cores, the replays and the sequencer can therefore compete for
-/// cores.
-pub(crate) const REPLAYS_AT_ONCE: usize = 4;
+/// The most replays that run at once on a server with many cores: four.
+const MOST_REPLAYS: usize = 4;
+/// The cores a server keeps for its sequencer, its stats worker and its root worker: two.
+const CORES_KEPT: usize = 2;
+
+/// Returns how many replays may run at once on a server with `cores` cores: the cores less `CORES_KEPT`, and at most
+/// `MOST_REPLAYS`, but at least one. Each replay holds an engine and a core. The follower's pass, and the claims a game
+/// computes inside an opening and an answer, count too. A place is never held while a command's lock is taken.
+pub(crate) fn replays_at_once(cores: usize) -> usize {
+    cores.saturating_sub(CORES_KEPT).clamp(1, MOST_REPLAYS)
+}
+
 /// How often a follower passes over its log. A pass reads the log's last segment again. A few seconds behind the log is
 /// far less than a checkpoint interval.
 pub(crate) const FOLLOW_EVERY: Duration = Duration::from_secs(5);
@@ -101,8 +108,10 @@ pub(crate) struct States {
     claimed: Mutex<ClaimSets>,
     /// The commands games replay to, each with the lock the first game to ask holds while it replays.
     commands: Mutex<BTreeMap<u64, Ordered>>,
-    /// The replays running, which a replay waits on while `REPLAYS_AT_ONCE` run.
+    /// The replays running, which a replay waits on while `limit` run.
     replaying: Mutex<usize>,
+    /// The most replays that run at once, from the server's cores.
+    limit: usize,
     freed: Condvar,
     /// The positions of the bases a replay found false. A daily snapshot standing at one starts no replay.
     refused: Mutex<BTreeSet<u64>>,
@@ -158,15 +167,22 @@ impl States {
             claimed: Mutex::default(),
             commands: Mutex::default(),
             replaying: Mutex::default(),
+            limit: replays_at_once(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)),
             freed: Condvar::new(),
             refused: Mutex::default(),
         }
     }
 
-    /// Waits until fewer than `REPLAYS_AT_ONCE` replays run, then returns this one's place among them.
+    /// Returns the most replays that run at once.
+    #[cfg(test)]
+    pub(crate) fn replay_limit(&self) -> usize {
+        self.limit
+    }
+
+    /// Waits until fewer than the limit of replays run, then returns this one's place among them.
     pub(crate) fn replaying(&self) -> Replaying<'_> {
         let mut running = self.replaying.lock().unwrap_or_else(PoisonError::into_inner);
-        while *running >= REPLAYS_AT_ONCE {
+        while *running >= self.limit {
             running = self.freed.wait(running).unwrap_or_else(PoisonError::into_inner);
         }
         *running += 1;

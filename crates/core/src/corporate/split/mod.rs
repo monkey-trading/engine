@@ -260,6 +260,7 @@ impl Engine {
     /// Every account that holds `market` or rests an order in it, in account order.
     fn split_accounts(&mut self, market: MarketId) -> Vec<AccountId> {
         self.ensure_hot_indexes();
+        self.require_decided(market);
         let holders = self.hot_indexes.as_ref().expect("built above").holders.get(&market).into_iter().flatten();
         let resting = self.markets.get(&market).into_iter().flat_map(|state| state.resting.values());
         let accounts: BTreeSet<AccountId> = holders.chain(resting).copied().collect();

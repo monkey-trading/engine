@@ -125,6 +125,10 @@ pub struct ListenSection {
     /// How many body bytes one client address may send in a minute.
     #[serde(default = "default_address_bytes")]
     pub bytes_per_minute: u64,
+    /// How many connections one client address may open in a minute. The route closes a connection beyond that one
+    /// before its handshake.
+    #[serde(default = "default_connections")]
+    pub connections_per_minute: u32,
     /// How many body bytes all clients together may send in a minute, counted for bodies that parse as a record.
     #[serde(default = "default_total_bytes")]
     pub total_bytes_per_minute: u64,
@@ -150,6 +154,11 @@ pub struct ListenSection {
 /// Returns the default of `requests_per_minute`.
 const fn default_requests() -> u32 {
     10
+}
+
+/// Returns the default of `connections_per_minute`.
+const fn default_connections() -> u32 {
+    30
 }
 
 /// Returns the default of `bytes_per_minute`.
@@ -315,17 +324,7 @@ impl WatchConfig {
             ensure!(!prove.min_balance.is_zero(), "prove.min_balance must be non-zero");
             if let Some(listen) = prove.client.as_ref().and_then(|client| client.listen.as_ref()) {
                 listen.validate()?;
-                // The route may append at most what the poll reads: 16 lines a poll, at the poll interval.
-                let polls = (60.0 / self.poll_interval.as_secs_f64().max(0.001)).floor();
-                ensure!(
-                    f64::from(listen.stored_per_minute) <= polls * crate::watch::client::MAX_LINES as f64,
-                    "prove.client.listen.stored_per_minute is more than a poll reads: {} lines every {:?}",
-                    crate::watch::client::MAX_LINES,
-                    self.poll_interval
-                );
-                if !allow_mock && let Some(proxy) = &listen.proxy_protocol {
-                    proxy.refuse_unsafe_in("prove.client.listen.proxy_protocol")?;
-                }
+                listen.validate_for(allow_mock, self.poll_interval)?;
             }
         }
         Ok(())
@@ -333,6 +332,26 @@ impl WatchConfig {
 }
 
 impl ListenSection {
+    /// Checks the settings against the run that uses them. The route may append at most what the poll reads, which is
+    /// 16 lines a poll at the poll interval. A run without `--allow-mock` trusts no proxy range that holds loopback or
+    /// is wider than a proxy's.
+    /// Error cases:
+    /// - `stored_per_minute` is more than the poll reads in a minute
+    /// - the run is not a mock run, and a proxy range holds loopback or is wider than a proxy's
+    pub(super) fn validate_for(&self, allow_mock: bool, poll_interval: Duration) -> anyhow::Result<()> {
+        let polls = (60.0 / poll_interval.as_secs_f64().max(0.001)).floor();
+        ensure!(
+            f64::from(self.stored_per_minute) <= polls * crate::watch::client::MAX_LINES as f64,
+            "prove.client.listen.stored_per_minute is more than a poll reads: {} lines every {:?}",
+            crate::watch::client::MAX_LINES,
+            poll_interval
+        );
+        if !allow_mock && let Some(proxy) = &self.proxy_protocol {
+            proxy.refuse_unsafe_in("prove.client.listen.proxy_protocol")?;
+        }
+        Ok(())
+    }
+
     /// Checks the limits are usable, the proxies are named and the origins are origins.
     /// Error cases:
     /// - a limit is zero, the body limit is over `lines::MAX_LINE`, or a byte limit is under the body limit
@@ -342,6 +361,7 @@ impl ListenSection {
     pub(super) fn validate(&self) -> anyhow::Result<()> {
         ensure!(self.requests_per_minute > 0, "prove.client.listen.requests_per_minute must be non-zero");
         ensure!(self.bytes_per_minute > 0, "prove.client.listen.bytes_per_minute must be non-zero");
+        ensure!(self.connections_per_minute > 0, "prove.client.listen.connections_per_minute must be non-zero");
         ensure!(self.total_bytes_per_minute > 0, "prove.client.listen.total_bytes_per_minute must be non-zero");
         let one_answer = (crate::watch::submit::SIGNER_READS + crate::watch::submit::PQ_READS) as u32;
         ensure!(

@@ -90,10 +90,10 @@ zeroize.workspace = true
 zstd.workspace = true
 
 # `statvfs` reads each data volume's free space, `clock_settime` sets the guest's wall clock from
-# trusted time, and `termios` hides a passphrase `engine admin` asks for; the `sched` feature the workspace sets is
-# Linux's.
+# trusted time, `termios` hides a passphrase `engine admin` asks for, and `killpg` stops a replay dispute prover's
+# process group; the `sched` feature the workspace sets is Linux's.
 [target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["fs", "term", "time"] }
+nix = { workspace = true, features = ["fs", "signal", "term", "time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sev.workspace = true

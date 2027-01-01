@@ -6,8 +6,10 @@
 //!
 //! - each listed address closed over its family, which is the owner, from its sub-account leaf, and the owner's
 //!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
-//! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads,
-//!   and its positions, bets, open times and levels at each market given. The witness states how many entries it
+//! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads.
+//!   At the market of each of its own positions, bets, open times or levels that the unit reads, it has all four
+//!   kinds. Every account given in part has all four at each market where the unit queries an index built from the
+//!   accounts (`hot_indexes::decided`). The witness states how many positions, bets, orders and pending markouts it
 //!   leaves out, and the account's leaves count them.
 //! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
 //!   (`markets`). The remaining state names every other market.
@@ -40,6 +42,8 @@
 //!
 //! - a market, or a market's bounds;
 //! - an account's entry, or a market's resting orders while any account's orders are left out;
+//! - an index built from the accounts, queried at a market where an account given in part may hold an entry that the
+//!   witness left out (`Engine::require_decided`);
 //! - a trailing-stop peak;
 //! - a pending markout;
 //! - an account that a command's fills touched;
@@ -328,6 +332,8 @@ impl Witness {
     /// - in protocol version `V119` and later, exit terms that the witness does not give or that the part does not
     ///   hold (`terms`)
     /// - a changed pending or held deposit whose receipt the witness does not prove present or absent
+    /// - in `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later, a changed receipt at whose reference the witness does
+    ///   not prove the held or the pending deposit present or absent
     /// - in protocol versions up to `V118`, a unit that changes custody state or the finalised frontier, or that starts
     ///   the custody indexes
     /// - a part of the touched accounts' trees that does not hash to the root the continuation commits for its set
@@ -411,10 +417,11 @@ impl Witness {
         let changes = engine
             .witness_changes(|account| checked.closure.contains(&account), terms.as_ref(), notes_mark)
             .map_err(state::unwritten)?;
-        // A changed pending or held deposit's leaf depends on whether its receipt is recorded, so the witness must
-        // prove the receipt present or absent.
-        for receipt in changes.receipts {
-            state::decided(&self.part, &checked.leaves, receipt)?;
+        // A changed pending or held deposit's leaf depends on whether its receipt is recorded. In
+        // `ProtocolVersion::DEPOSIT_RECEIPTS_FROM` and later, the root also writes again the leaf of a held or pending
+        // deposit at a changed receipt's reference. The witness must prove each of those leaves present or absent.
+        for key in changes.to_decide {
+            state::decided(&self.part, &checked.leaves, key)?;
         }
         let mut part = self.part;
         let mut written = Vec::with_capacity(changes.writes.len());

@@ -54,12 +54,15 @@ marked ready, may not.
   mode at level `medium` or higher on the final diff, so Claude and Codex reviewers cross-validated
   each other. Fix every accepted Critical, High, and Medium finding by class and run it again.
   [The review loop](../agent-code-review/SKILL.md#the-review-loop) says on which commit the PR is
-  marked ready, and when the rounds end. They end in one of three ways:
+  marked ready, and when the rounds end. They end in one of four ways:
   - A round accepts no Critical, High or Medium finding.
   - A round accepts no Critical or High, and every Medium it accepts is a writing Medium. The loop ends
     once those Mediums are fixed and re-checked.
   - A round from 3 on accepts Mediums but no Critical or High. Its writing Mediums are fixed and
     re-checked, and its other Mediums are filed as `bug` issues.
+  - The PR rewrites existing comments, changes no code, and has had three full rounds. A later round accepts no
+    Critical finding and no High other than Highs whose claims are deleted. Its deletions and writing Mediums are
+    fixed and re-checked, and its other Mediums are filed as `bug` issues.
 
   Low and Nit findings, and Mediums filed as issues, remain unfixed after the last round. A change after it is
   re-checked by its delta, as the review loop says: a mechanical rebase onto `main`, or a

@@ -11,6 +11,7 @@ mod client;
 pub use client::*;
 pub mod close_spread;
 pub mod emissions;
+pub mod forge;
 pub mod genesis;
 pub mod guaranteed;
 pub mod house_loss;

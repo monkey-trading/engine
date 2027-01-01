@@ -28,12 +28,16 @@ served, from another account of its own. That account's transactions approve a c
 challenge the range, and strike or close the watcher's own challenge once that challenge can no
 longer be answered.
 
+With `[availability.responder]`, the watcher also answers challenges from its copy, from another
+account of its own. It publishes a challenged range that its copy holds once a third of the deadline
+has passed with the range still unpublished.
+
 A MONKEY staker can run `engine vote` beside the watcher, from the same config's `[vote]` section. It
 votes the staker's stake in price challenges, judging each challenged quote from the watcher's copy
 and the venue's published history.
 
 With `[dispute]`, the watcher also challenges a checkpoint whose root its replay does not reach, on
-the replay dispute game. It does so from a third account of its own, and plays the game from its
+the replay dispute game. It does so from another account of its own, and plays the game from its
 copy of the log.
 
 - [What it checks](#what-it-checks)
@@ -612,7 +616,8 @@ A 503 has one of these causes:
 
 - the chain cannot be read, or has no finalized block, or the watcher has not read it yet;
 - the signer epoch has not begun at the watcher's last read, or at its last finalized block;
-- the minute's chain calls or stored records are spent, or the queue of checks is full;
+- the minute's chain calls or stored records are spent, or the queue of checks is full, which holds what
+  the poll answers in 30 seconds, at most 256 submissions;
 - the watcher did not answer within 30 seconds;
 - the client's file is full, is locked by another process, or cannot be written.
 
@@ -627,6 +632,7 @@ These settings of `[prove.client.listen]` bound what the route accepts. Each has
 | --- | --- | --- |
 | `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
 | `bytes_per_minute` | 262144 | Body bytes from one client address. |
+| `connections_per_minute` | 30 | Connections from one client address. The route closes a connection beyond it before its handshake. |
 | `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
 | `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
 | `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |
@@ -642,32 +648,36 @@ Each address may have three records in a minute that do not verify. A record tha
 checked counts too. An address gets one more allowance every 20 seconds, and `Retry-After` says
 when.
 
-The route holds each address to 8 connections and all clients to 256. A connection takes one request
+The route holds each address to 8 open connections and all clients to 256. A connection takes one request
 and lasts at most a minute. The Warning `watch_submit_connections_full` means all 256 were open.
 
 The watcher reads the vault's signing key for a signer epoch once, and stores it. After that it
 checks an answer's ECDSA signature with no read, so a forged signature costs no read. A frame that
 no chain point signs has no ML-DSA signature, so it costs no read after that.
 
-The vault's verifier checks an ML-DSA signature, which costs up to three calls of the chain. The
-watcher remembers the verdict for ten minutes, whether it accepted the signature or rejected it. A
-poll that reads the stored line within ten minutes does not ask again. A poll that reads it later
-asks again, outside the budget of chain calls.
+The watcher reads the operator's attested ML-DSA key once, at its start. When a signature is made under
+that key, and the vault records the key for the epoch, the watcher checks the signature itself. That
+costs one call of the chain for each epoch, and no more.
+
+For any other signature, the vault's verifier checks it, which costs up to three calls of the chain.
+The watcher remembers the verdict for ten minutes, whether it accepted or rejected
+the signature. A poll that reads the stored line within ten minutes does not ask again. A poll that
+reads it later asks again, outside the budget of chain calls.
 
 Some ways remain to use up what all clients share. Each makes genuine submissions wait with 503 or
 429 until the limit refills, and each raises the Warning `watch_submit_saturated`:
 
 - An attacker who holds one genuine answer can pair its ECDSA signature with forged ML-DSA
-  signatures, which uses the chain calls up. An address that does so is limited to three records a
-  minute.
-- Anyone can send answers that the trading server signed, and the public frames of its stream. Each
-  distinct answer costs up to three calls of the chain and a stored record. Each distinct frame costs
-  a stored record.
+  signatures that are not made under the operator's key. An address that does so is limited to three
+  records a minute.
+- Anyone can send the public frames of the operator's stream. Each distinct frame costs a stored
+  record.
 - Many addresses can each send a few records, which uses up the bytes, the stored records or the
   queue of checks.
 
-Checking ML-DSA signatures locally would remove the cost in calls of the chain, and needs the
-epoch's public key. It would leave the limit on stored records.
+Records that clients submit take at most a quarter of the 4,096 places in which the watcher holds
+evidence in memory. When a client sends a frame that the stream also carries, the stream's copy
+replaces it, so that the frame keeps the stream's place.
 
 To learn each client's real address, put the route behind a pass-through proxy and list the proxy:
 
@@ -783,9 +793,40 @@ key_file = "/etc/engine-watch/challenger.key"   # the account's private key in h
 
 Fund the account with ether for gas and USDC for the capped bond, $40,000 at launch, since the bond
 doubles after each lost challenge for 30 days. Keep the key file readable by the watcher alone. The
-watcher never logs it. The account must not be the one that `[prove]` or `[dispute]` sends from,
-because two senders at one account take each other's nonces. The watcher refuses to start on such a
-config. Nor may it be the staker's account that `engine vote` sends from, which the voter refuses.
+watcher never logs it.
+
+The account must not be the one that `[prove]`, `[availability.responder]` or `[dispute]` sends
+from, because two senders at one account take each other's nonces. The watcher refuses to start on
+such a config. Nor may it be the staker's account that `engine vote` sends from, which the voter
+refuses.
+
+### Answering challenges
+
+With `[availability.responder]`, the watcher answers availability challenges from its copy of the
+log, as a rotation-set member and a standby do. The trading server in office answers at once. The
+watcher waits until a third of the deadline has passed, 40 minutes at launch, so in the usual case
+it sends nothing.
+
+The watcher publishes only a range that its copy holds. It publishes from the responder account,
+and only while the range is still unpublished. It reads the challenge again before each call. It
+stops once another publisher's range stands.
+
+It raises Warning `availability_published_from_copy` when it publishes. It raises Critical
+`availability_unanswered` when the range is still unpublished past half the deadline.
+
+```toml
+[availability.responder]
+key_file = "/etc/engine-watch/responder.key"   # the account's private key in hex
+```
+
+Fund the account with ether for gas, about 0.05 ether. A range of 1 MiB takes about 21 million gas.
+A lost challenge's bond pays only the publication that stands, so the watcher pays its own gas for a
+publication that another publisher finishes first.
+
+The account must differ from every other account that the watcher or the voter sends from. The
+watcher and the voter each fail to start when it does not. The responder account must also differ
+from the `availability.relayer` of every trading server and standby. Neither the watcher nor the
+trading server checks that requirement.
 
 ## Price challenges
 
@@ -857,8 +898,8 @@ then polls the vote every `poll_interval`, 30 seconds by default.
 - **The staker's own account.** Its weight is its own stake, with its pending unstake and
   self-bond, at the block before the challenge opened. Stake it delegates still counts, and only
   this account can cast it. The account must differ from the accounts that `[prove]`,
-  `[availability.challenger]`, `[quotes.challenger]` and `[dispute]` send from. The voter rejects a
-  config that shares one.
+  `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and `[dispute]` send
+  from. The voter rejects a config that shares one.
 
   To compare the accounts, the voter reads those sections' key files, so the voter's user must be
   able to read them.
@@ -1383,18 +1424,61 @@ deposit that the watcher has just read as the most it pays. When a lost challeng
 before the call lands, the game rejects the call and takes no USDC. The watcher reads the bond again
 and sends the call again at a later poll.
 
-A production build holds no prover, so the watcher does not prove a game's last step. Anyone may
-prove it within the proof window, 6 hours at launch. With no proof, the game ends inconclusive and
-the checkpoint stands. The challenger then forfeits a fifth of its bond, and so does an open defence
-of that game. While no prover runs, every open defence that a challenger takes to the proof
-therefore costs a fifth of the watcher's bond, 5,000 USDC at launch.
+The game ends with a proof of its last step, which anyone may make within the proof window, 6 hours
+at launch. With no proof, the game ends inconclusive and the checkpoint stands. The challenger then
+forfeits a fifth of its bond, and so does an open defence of that game. A watcher that proves its
+own games therefore does not depend on anyone else to make the proof.
+
+With `[dispute.prover]`, the watcher proves the last step of each game it plays. It proves on its
+own machine, with the releases' guest programs and the `engine-guest` tool that runs them.
+[The guest's README](../../guest/README.md) says how to build both.
+
+Once the proof is made, the watcher opens a verification session. It then sends the verifier one of
+the proof's transactions at each poll. Each proof measured on the SEV-SNP test host took 69
+transactions, of at most about 22 million gas each. Once the session verifies, the watcher decides
+the game.
 
 ```toml
 [dispute]
 contract = "0x…"                               # the deployment's ReplayDispute game
 key_file = "/etc/engine-watch/dispute.key"     # the account's private key in hex
 defend = false                                 # true also defends checkpoints that the copy reaches
+
+[dispute.prover]
+backend = "local"                              # proves on this machine
+engine_guest = "/opt/engine-guest/engine-guest" # the host tool, from scripts/build-guest-host.sh
+guests = ["/opt/engine-guest/guest.elf"]        # each release's guest program, from scripts/build-guest.sh
+work_dir = "/var/lib/engine-watch/prover"      # the prover's own directory
+at_once = 1                                    # proofs that run at once; 1 when left out
 ```
+
+- **The guests.** A checkpoint is judged by the guest program of the release that was current when
+  the checkpoint was posted. Build each guest from its release's commit. The watcher proves a game
+  with the guest whose program hash the release records. When no guest matches, it pages
+  `watch_replay_move_failed` and proves nothing.
+- **A new release.** When the vault moves to a new release, add the new release's guest to `guests`
+  and restart the watcher. Keep the earlier guest while any game over that release's checkpoints
+  can still play.
+- **The machine.** SP1's prover reads its worker settings from the watcher's environment, in
+  variables that start with `SP1_WORKER_`. On the SEV-SNP test host, which has 24 cores, each of
+  them was 1, as in `scripts/dev-guest.sh`. There, a proof of one step of an order took about 4
+  minutes and peaked at 23 GiB of memory. A step at the guest's budget of 250 million cycles takes up
+  to the whole 6-hour window there.
+- **The work directory.** Each proof keeps its input, its proof, its parts and the tool's logs in a
+  directory of its own there, named by the statement's hash. After a restart, the watcher reads back
+  a proof that it has already made. Remove a proof's directory once its game has ended.
+- **Several games.** Games that reach their proof together wait for the prover, and the game whose
+  proof window closes first is proved first. Proofs of small steps take minutes each, so many fit
+  in one window. A proof at the guest's budget fills the window by itself. Raise `at_once` only when
+  the machine has memory and cores for each proof at once.
+- **Failures.** A proof that fails is made again a minute later. A failure that lasts for a quarter
+  of a move's time pages `watch_replay_move_failed`. The watcher also pages it when the proof cannot
+  finish in time, in two cases:
+  - the proof still waits for the prover, and less than a quarter of the proof window is left;
+  - the window closes with no session of the proof open.
+
+  A transaction that the verifier rejects pages it too, once it has failed for a quarter of a
+  move's time.
 
 Fund the account with ether for gas, and with 240,000 USDC for each game that it may play at once.
 That covers the replay bond, at most 200,000 USDC, and the availability bond that a request for the
@@ -1403,8 +1487,9 @@ game's instruction deposits, at most 40,000 USDC.
 Keep the key file readable by the watcher alone. The watcher never logs it. Two senders at one
 account take each other's nonces, so use an account of its own:
 
-- The account must differ from the `[prove]` and `[availability.challenger]` accounts. The watcher
-  refuses to start when two of its sections name one account.
+- The account must differ from the `[prove]`, `[availability.challenger]` and
+  `[availability.responder]` accounts. The watcher refuses to start when two of its sections name
+  one account.
 - The account must also differ from the staker's account that `engine vote` sends from. The voter
   refuses to start when its account is one that the watcher sends from.
 
@@ -1415,6 +1500,14 @@ credits out. Anyone pays a credit out with `claim(<account>)` on the contract th
 
 [Alerts](alerts.md#log-watcher) lists each alert with its level. The log of the watcher carries the
 fields named below.
+
+With `[availability.responder]`, the watcher also raises the availability alerts that a trading
+server raises: `availability_challenged`, `availability_published_from_copy` and Critical
+`availability_unanswered`. The first and the last name `answers_as = "copy"`. The second names
+the challenge, the checkpoint's sequence number and the responder account as `relayer`.
+
+Follow [Availability challenges](feed-and-custody-failures.md#availability-challenges). For the
+watcher, a failed publication most often means that the responder account is out of ether.
 
 ### `watch_root_mismatch`
 
@@ -1501,11 +1594,12 @@ challenge's outcome.
 
 ### `watch_replay_move_failed`
 
-Critical. A move of the watcher's in a replay dispute game failed, in one of three ways:
+Critical. A move of the watcher's in a replay dispute game failed, in one of four ways:
 
 - the chain refused it at two reads in a row;
 - the watcher could not compute it for a quarter of a move's time, 7.5 minutes at launch;
-- its time passed before the watcher made it.
+- its time passed before the watcher made it;
+- the watcher's proof of the game's last step cannot finish in time.
 
 The `challenge` and `game` fields name the game, and the message names the move and the reason. A
 side that misses its move loses its game and its bond. The same steps find why a game paged
@@ -1522,7 +1616,13 @@ side that misses its move loses its game and its bond. The same steps find why a
    round's start. Rebuild the copy from the archive, as step 1 of
    [`watch_root_mismatch`](#watch_root_mismatch) describes. A failed read of the other side's
    claims or list needs an endpoint that serves the game's logs, so check the custody providers.
-4. Restart the watcher once the cause is fixed. It reads its games back from the game, and plays
+4. A proof that cannot finish names the reason and the proof's statement hash. When the release
+   records a guest program that no guest has, build that release's guest from its commit, as
+   [the guest's README](../../guest/README.md) says, and add it to `[dispute.prover] guests`.
+5. For any other reason, read the tool's logs, `prove.log` and `parts.log`, in the directory under
+   `work_dir` that the statement hash names. A proof that runs out of memory needs a machine with
+   more. Anyone may prove the step within the proof window.
+6. Restart the watcher once the cause is fixed. It reads its games back from the game, and plays
    on from where each stands.
 
 **How to tell it is resolved.** The watcher logs `replay dispute move sent` for the game, or the
@@ -2301,7 +2401,7 @@ This watcher is the first of the paid watchers' parts. It does not:
 - check the input counters without `input_proof` in its config;
 - check the venue quotes without `[quotes]` in its config, or those logged before it started;
 - challenge a false quote without `[quotes.challenger]` in its config;
-- prove a replay dispute's last step, which another prover must prove within the proof window;
+- prove a replay dispute's last step on a machine other than its own;
 - prove a version 2 answer or frame at a `seq` where it holds no other signed record of that epoch;
 - hold a version 1 answer or frame as evidence, since it names no history;
 - check a head older than the latest that `LogHeads` holds;

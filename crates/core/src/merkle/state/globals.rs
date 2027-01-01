@@ -146,6 +146,10 @@ pub(super) struct Globals<'a> {
     /// The progress of the activation of `V123` while it moves parts into leaves of their own.
     #[serde(skip_serializing_if = "Option::is_none")]
     lodging: &'a Option<LodgingCursor>,
+    /// Whether the log records `RequireDepositReceipts`. It is omitted until the log records it, so earlier roots
+    /// stand.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deposit_receipts_required: bool,
 }
 
 /// The shape of the remaining-state leaf, for the bounds test.
@@ -235,6 +239,7 @@ impl Engine {
             counts_walk,
             input_counters,
             lodging,
+            deposit_receipts_required,
             close_spread_ceilings,
             pending_ceiling: _,
             session_keys: _,
@@ -325,6 +330,7 @@ impl Engine {
             snapshot_split,
             input_counters,
             lodging,
+            deposit_receipts_required: *deposit_receipts_required,
         }
     }
 }

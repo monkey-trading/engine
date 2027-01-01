@@ -147,6 +147,8 @@ pub struct Sequencer {
     governance: Option<engine_core::governance::GovernanceConfig>,
     fault_proof: Option<engine_core::operator_faults::FaultProofConfig>,
     sub_account_factory: Option<engine_core::sub_accounts::SubAccountFactory>,
+    /// Whether custody is the vault's, as the config says (`SequencerConfig::vault_custody`).
+    vault_custody: bool,
     governance_record: Option<watch::Receiver<crate::custody::GovernanceRecord>>,
     /// What holds a checkpoint near the allowed lag `InputProof` names (`checkpoints::inputs`).
     inputs: InputHold,

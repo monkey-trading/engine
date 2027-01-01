@@ -158,9 +158,38 @@ async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metric
     if let Some(quotes) = watcher.quotes.watch.as_mut() {
         quotes.count_in(metrics.watch_quotes.clone());
     }
+    let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
+    // The responder runs as a task of its own, so neither it nor the loop holds the other's work. It ends with the
+    // watcher.
+    match responder {
+        Some(responder) => {
+            let mut answering = tokio::spawn(responder.run());
+            let outcome = tokio::select! {
+                outcome = watch_loop(&mut watcher, feed.as_ref()) => outcome,
+                joined = &mut answering => match joined {
+                    Ok(outcome) => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
+                    Err(e) => Err(anyhow::anyhow!("the availability responder failed: {e}")),
+                },
+            };
+            answering.abort();
+            outcome
+        }
+        None => watch_loop(&mut watcher, None).await,
+    }
+}
+
+/// Polls the watcher forever, handing `feed` the copy after each poll's availability part.
+/// Error cases:
+/// - a poll's step fails, as `Watcher::step` does
+/// - the quote check's poll fails, as `Watcher::quotes` does
+/// - the disputes' task has stopped (`Watcher::dispute`)
+async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>, feed: Option<&availability::Feed>) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
         watcher.availability().await;
+        if let Some(feed) = feed {
+            availability::respond::hand(feed, watcher.following.follower());
+        }
         watcher.quotes().await?;
         watcher.dispute()?;
     }
@@ -259,8 +288,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
-    /// - `[availability]`'s directory or its challenger's key file cannot be read, or two of `[prove]`,
-    ///   `[availability.challenger]` and `[dispute]` share an account (`availability::apart`)
+    /// - `[availability]`'s directory or a key file of its own cannot be read, or two of `[prove]`,
+    ///   `[availability.challenger]`, `[availability.responder]` and `[dispute]` share an account
+    ///   (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
@@ -379,7 +409,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let frame_rx = cfg.prove.as_ref().map(|_| following.frames());
         let client = cfg.prove.as_ref().and_then(|prove| prove.client.as_ref());
         let route = match client.and_then(|client| client.listen.as_ref().map(|listen| (client, listen))) {
-            Some((client, listen)) => Some(submit::Route::bind(listen, client.answers.clone()).await?),
+            Some((client, listen)) => {
+                Some(submit::Route::bind(listen, client.answers.clone(), cfg.poll_interval).await?)
+            }
             None => None,
         };
         let client = client.map(|client| client::ClientFile::open(client.answers.clone(), dir));
@@ -407,7 +439,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             heads: evidence::Heads::open(&dir.join("evidence"))?,
             head_rx,
             answers: evidence::Answers::open(&dir.join("evidence"))?,
-            frames: evidence::Frames::default(),
+            frames: evidence::Frames::shared(),
             frame_rx,
             client,
             route,
@@ -492,7 +524,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             anyhow::ensure!(!route.ended(), "the evidence route stopped, so clients can hand the watcher nothing");
             route.check_certificate(std::time::SystemTime::now());
             if let Some(prover) = self.prover.as_mut() {
-                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers).await;
+                let attested = self.following.attested_key();
+                route.serve((prover, &self.chain, self.latest.as_ref()), &self.answers, attested).await;
             }
         }
         // What could not be written is written at every poll, whatever the stream and the chain do.

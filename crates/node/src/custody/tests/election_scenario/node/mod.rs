@@ -466,6 +466,42 @@ impl Node {
         rx.await.unwrap()
     }
 
+    /// Waits until the staking mirror has completed every block up to block number `block`. Panics if the mirror has
+    /// not done so within `LOADED_WAIT`. The panic message contains `what`. Also panics at once if the custody
+    /// watcher's task or the sequencer's task ends.
+    ///
+    /// The node's checkpoint worker can send a transaction after the scenario mines `block`. Anvil mines that
+    /// transaction in a later block, whose timestamp is after the node's clock. The custody watcher then reports the
+    /// later block to the engine as the staking frontier. The staking frontier is the latest block that the mirror has
+    /// read. In protocol version `V121` and later, the engine rejects a frontier whose block timestamp is after the
+    /// timestamp of the command that reports it. The node's clock moves only when the scenario moves it. Without a
+    /// move, the engine would reject every frontier that the watcher reports from then on.
+    ///
+    /// While this method waits, it therefore reads the timestamp of the chain's latest block. When that timestamp is
+    /// after the node's clock, the method moves the clock to it and prints the move. The clock can end later than it
+    /// started, by as much as the chain's time advanced during the wait.
+    pub(super) async fn wait_for_mirror(&mut self, chain: &Chain, what: &str, block: u64) {
+        crate::test_support::wait_for(what, async {
+            loop {
+                assert!(!self.custody.is_finished() && !self.sequencer.is_finished(), "a node task ended");
+                let completed = crate::custody::tests::election_scenario::completed_through;
+                if self.query(move |engine| completed(engine) >= Some(block)).await {
+                    return;
+                }
+                let latest = (chain.latest_timestamp().await * 1000) as Millis;
+                let clock = self.clock.now_ms();
+                if latest > clock {
+                    println!(
+                        "NOTE: the mirror waits for block {block}; the node's clock moves from {clock} to {latest} ms"
+                    );
+                    self.advance_to(latest).await;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await;
+    }
+
     /// Polls the engine until `done` holds, failing if the custody watcher or the sequencer ends.
     pub(super) async fn wait(&self, what: &str, done: impl Fn(&Engine) -> bool + Clone + Send + 'static) {
         crate::test_support::wait_for(what, async {

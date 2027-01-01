@@ -163,7 +163,6 @@ pub(super) fn sparse_engine(
     if let Some(market) = trailed {
         return Err(WitnessError::Undecided(trail_peaks_key(market)));
     }
-    crate::witness::entries::check_decided(&engine)?;
     fill_sets(&mut engine, given)?;
     // The witness may leave out parts that have leaves of their own. Any read of a part left out ends the step.
     engine.lodged_held = engine.leave_out_lodged(&given.lodged_left).map_err(WitnessError::Malformed)?;

@@ -115,30 +115,50 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [prove.client.listen.proxy_protocol]
 # trusted = ["10.0.0.0/24"]
 
-# The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
-# account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.
+# The deployment's `Availability` contract, whose published ranges the copy is held to. With `[challenger]`, the watcher
+# bonds its challenges from an account of its own. With `[responder]`, it publishes challenged ranges from its copy from
+# another account of its own. The section is optional, and absent here, where the dev deployment has none.
 # [availability]
 # contract = "0x..."
 # How long the copy may lack a posted checkpoint's commands, from the posting and from the poll that first found the
 # copy short, before the watcher challenges.
 # grace = "5m"
 # [availability.challenger]
-# A file holding the challenger's private key in hex, funded with ether for gas and USDC for the capped bond. The
-# account must differ from the accounts of `[prove]`, `[dispute]` and `[quotes.challenger]`, which the watcher checks.
-# It must also differ from `[vote]`'s, which the voter checks.
+# A file holding the challenger's private key in hex. Fund the challenger's account with ether for gas and USDC for the
+# capped bond. The account must differ from every other account the watcher sends from, and the watcher does not start
+# when it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-challenger.key"
+# [availability.responder]
+# A file holding the responder's private key in hex. Fund the responder's account with ether for gas. The watcher
+# waits until a third of a challenge's deadline has passed. It then publishes the range from its copy while the range is
+# still unpublished. It pays the gas of what it publishes unless its publication is the one that stands. The account
+# must differ from every other account the watcher sends from, and the watcher does not start when it does not. It must
+# also differ from `[vote]`'s account, and the voter does not start when it does not. It must also differ from every
+# trading server's and standby's `availability.relayer`, which nothing checks.
+# key_file = "data/watch-responder.key"
 
 # The deployment's `ReplayDispute` game, in which the watcher challenges each checkpoint whose root its replay does not
 # reach and, with `defend`, defends each challenge of one it reaches: optional, and absent here, where the dev deployment
 # has none.
 # [dispute]
 # contract = "0x..."
-# A file holding the account's private key in hex, funded with ether for gas and USDC for the replay bonds. The
-# account must differ from the accounts of `[prove]`, `[availability.challenger]` and `[quotes.challenger]`, which the
-# watcher checks. It must also differ from `[vote]`'s, which the voter checks.
+# A file holding the disputes' private key in hex. Fund that key's account with ether for gas and USDC for the replay
+# bonds. The account must differ from every other account the watcher sends from, and the watcher does not start when
+# it does not. It must also differ from `[vote]`'s account, and the voter does not start when it does not.
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
+# The release's prover, which proves the last step of each game the watcher plays. The section is optional. The local
+# backend proves on this machine with `engine-guest`, which `scripts/build-guest-host.sh` builds. It holds a guest
+# program, which `scripts/build-guest.sh` builds, for each release whose checkpoints the watcher may dispute. A game is
+# proved with the guest whose program hash the game's release records. A proof takes tens of GiB of memory.
+# [dispute.prover]
+# backend = "local"
+# engine_guest = "target/guest-host/release/engine-guest"
+# guests = ["target/guest-out/engine-guest"]
+# work_dir = "data/watch-prover"
+# How many proofs run at once. The default is 1.
+# at_once = 1
 # The price voter, `engine vote --config config/watch.toml --allow-mock`: a process of its own beside `engine watch`.
 # Both check this section as they load the file, so neither starts on a `[vote]` the voter would refuse, but only the
 # voter acts on it. It votes a MONKEY staker's stake in the `PriceVote` contract's challenges, judging each
@@ -148,9 +168,10 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [vote]
 # The deployment's `PriceVote` contract.
 # contract = "0x0000000000000000000000000000000000000000"
-# A file that holds the staker's own private key in hex. The account's stake votes, and the account is funded with
-# ether for gas. The account must be apart from `[prove]`'s, `[availability.challenger]`'s, `[quotes.challenger]`'s and
-# `[dispute]`'s accounts. The voter rejects an account that any of them uses.
+# A file holding the staker's own private key in hex. The key's account is the staker's account, whose stake votes.
+# Fund that account with ether for gas. The account must differ from the accounts of `[prove]`,
+# `[availability.challenger]`, `[availability.responder]`, `[quotes.challenger]` and `[dispute]`. The voter does
+# not start when it does not.
 # key_file = "data/vote.key"
 # The release's node config, as the release wrote it: its `[feeds.venues]` connections name each venue's product for
 # each market and contract. Only its `[feeds]` section is read.
