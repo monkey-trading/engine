@@ -1,6 +1,6 @@
 """Computes when the index of each futures-priced launch market rolls onto its next contract.
 
-The engine's index adds each roll's gap to the older contract, so the index has no roll jump
+The engine's index is the median of the front contract's quotes plus the sum of every roll's gap, so it has no roll jump
 (`config/production-genesis.toml`). The public front-month series that this study reads do have one. It is the
 calendar spread between the two contracts. A closure across a roll is therefore not a gap that the engine would
 see. The rules below are the ones in the genesis header. `tests/test_rolls.py` checks that every roll time that the
