@@ -1,23 +1,32 @@
-//! The `engine-guest` tool's commands, which run the replay dispute's SP1 guest (`guest/program`).
+//! This library holds the commands of the `engine-guest` tool, which runs the replay dispute's SP1 guest
+//! (`guest/program`).
 //!
-//! - `program <elf>` prints the program hash a release records for the guest: its verifying key's hash as SP1's
-//!   verifiers take a program's key (`HashableKey::bytes32`).
-//! - `execute <elf> <input>...` runs the guest on each step's input without proving, one JSON line each with its
-//!   cycles and statement, and holds the statement to the one a side computed natively, `<input>.statement` beside
-//!   the input, where there is one.
-//! - `prove <elf> <input> <proof> --program <hash>` proves a step, compressed, verifies the proof and saves it, with
-//!   the statement's bytes beside it at `<proof>.statement`. `--program` is the program hash that the release record,
-//!   the `ReleasePrograms` contract, stores for the input's release. Before any prover starts, `prove` rejects a guest
-//!   whose program hash differs. With `--release`, it also rejects, before any prover starts, an input whose binding
-//!   specifies a release other than the given one. It proves on SP1's CPU prover, or with `--gpu` on SP1's CUDA prover.
-//!   SP1's CPU prover reads its worker settings from the environment (`SP1_WORKER_*`).
+//! The tool checks that a guest is the one a release records, runs it on a step's input, and proves and verifies the
+//! step. It also cuts a proof into the parts that the on-chain verifier's transactions carry. `main.rs` parses the
+//! command line and calls these functions.
+//!
+//! - `program <elf>` prints the program hash that a release records for the guest. The hash is the verifying key's
+//!   hash in the form that SP1's verifiers take a program's key (`HashableKey::bytes32`).
+//! - `execute <elf> <input>...` runs the guest on each step's input without proving. It prints one JSON line for each
+//!   input, with the cycles and the statement. Where `<input>.statement` exists beside the input, `execute` also
+//!   compares the statement with it. That file holds the statement that a side computed natively.
+//! - `prove <elf> <input> <proof> --program <hash>` proves a step, compressed, verifies the proof, and saves it. It
+//!   also saves the statement's bytes beside the proof at `<proof>.statement`. The `--program` hash is the one that
+//!   the release record (the `ReleasePrograms` contract) stores for the input's release.
+//!   - `prove` rejects a guest whose program hash differs from `--program`. It does so before any prover starts.
+//!   - With `--release`, `prove` also rejects an input whose binding specifies another release. It does so before any
+//!     prover starts.
+//!   - `prove` uses SP1's CPU prover, or with `--gpu` SP1's CUDA prover. The CPU prover reads its worker settings
+//!     from the environment (`SP1_WORKER_*`).
 //! - `verify <elf> <proof> --program <hash>` verifies a proof under the guest whose program hash the release records,
-//!   refusing an ELF whose hash is another's, and prints the statement; `--release` holds the statement to the
-//!   checkpoint's release and `--statement` to a statement computed natively.
-//! - `parts <proof> <out>` cuts a compressed proof into the parts `Sp1StepVerifier`'s transactions carry. It writes
-//!   them into the directory `out` in the layout of the verifier's fixture proof
-//!   (`contracts/test/fixtures/sp1/proof/`): one file a part, and `meta.json` with the statement, the number of GKR
-//!   parts and each query group's positions. A replay dispute side's verification session reads that directory.
+//!   and prints the statement. It rejects an ELF with another hash. With `--release`, it also requires the statement
+//!   to name the checkpoint's release. With `--statement`, it also requires the statement to equal one that was
+//!   computed natively.
+//! - `parts <proof> <out>` cuts a compressed proof into the parts that `Sp1StepVerifier`'s transactions carry. It
+//!   writes them into the directory `out`, in the layout of the verifier's fixture proof
+//!   (`contracts/test/fixtures/sp1/proof/`). Each part is one file. A `meta.json` file holds the statement, the number
+//!   of GKR parts and each query group's positions. A replay dispute side's verification session reads that
+//!   directory.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -28,24 +37,27 @@ use engine_core::guest::{GuestInput, Statement};
 use sp1_sdk::blocking::{LightProver, ProveRequest, Prover, ProverClient};
 use sp1_sdk::{Elf, HashableKey, ProvingKey, SP1ProofWithPublicValues, SP1Stdin, SP1VerifyingKey};
 
-/// The program hash a release records: the verifying key's hash as SP1's verifiers take a program's key.
+/// Returns the program hash that a release records for a guest. The hash is the verifying key's hash, in the form that
+/// SP1's verifiers take a program's key.
 pub fn program_hash(vk: &SP1VerifyingKey) -> B256 {
-    // SP1 prints the hash as 32 bytes of hex after `0x`.
+    // `bytes32` returns the hash as `0x` followed by 64 hexadecimal digits, which is 32 bytes.
     vk.bytes32().parse().expect("a verifying key's hash is 32 bytes of hex")
 }
 
-/// The guest's verifying key, which SP1's light prover derives from the ELF without proving.
+/// Returns the guest's verifying key. SP1's light prover derives it from the ELF without proving.
 /// Error cases:
-/// - the ELF is not a program SP1 sets up
+/// - SP1 cannot set the ELF up as a program
 pub fn verifying_key(elf: &Elf) -> anyhow::Result<SP1VerifyingKey> {
     let pk = LightProver::new().setup(elf.clone()).context("setting the guest up")?;
     Ok(pk.verifying_key().clone())
 }
 
-/// Runs the guest on each input, printing one JSON line each, and fails once all have run if any was refused or
-/// stated other than its native statement.
+/// Runs the guest on each input and prints one JSON line for each. A line has the cycles and the statement, or the
+/// reason the guest rejected the input. Every input runs before the function reports a failure.
 /// Error cases:
-/// - an input or its native statement cannot be read, or one does not run to a statement that matches
+/// - an input or its native statement cannot be read, and the function returns at once without running later inputs
+/// - the guest rejects an input, or the run's public values are not a statement, reported after all inputs have run
+/// - a statement differs from the input's native statement, which `<input>.statement` holds, reported in the same way
 pub fn execute(elf: &Elf, inputs: &[PathBuf]) -> anyhow::Result<()> {
     let prover = LightProver::new();
     let mut failed = Vec::new();
@@ -81,9 +93,10 @@ pub fn execute(elf: &Elf, inputs: &[PathBuf]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// What a run's public values `public` state, as its JSON line's `statement`, and why the run fails, if it does: public
-/// values that are no statement, whatever the input's native statement, or a statement other than `expected`, the
-/// native one.
+/// Returns the JSON for the `statement` field of a run's output line, and the reason the run fails, if it does.
+/// The run fails in two cases. The first case is that the public values `public` are not a statement, whether or not
+/// a native statement exists. The second case is that they are a statement but differ from `expected`, the native
+/// statement's bytes.
 fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
     match Statement::decode(public) {
         Ok(statement) => {
@@ -97,15 +110,17 @@ fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
     }
 }
 
-/// Makes a compressed proof of the step that `input` holds, verifies the proof and saves it to `out`. Writes the
-/// statement's bytes to `<out>.statement`, and prints one JSON line. `program` is the program hash that the release
-/// record stores for the input's release. When `release` is given, it is the release that the disputed checkpoint
-/// binds. Both are checked before any prover starts, so a wrong guest or a wrong input costs no proving time. With
-/// `gpu`, SP1's CUDA prover proves, on an NVIDIA GPU. Otherwise SP1's CPU prover proves.
+/// Makes a compressed proof of the step that `input` holds, verifies the proof, and saves it to `out`. Writes the
+/// statement's bytes to `<out>.statement`, and prints one JSON line.
+///
+/// The `program` argument is the program hash that the release record stores for the input's release. The `release`
+/// argument, when given, is the release that the disputed checkpoint binds. The function checks both before any
+/// prover starts, so a wrong guest or a wrong input costs no proving time. With `gpu`, SP1's CUDA prover proves, on an
+/// NVIDIA GPU. Otherwise SP1's CPU prover proves.
 /// Error cases:
 /// - the guest's program hash is not `program`, so a proof under that guest would be of another release's guest
 /// - the input cannot be read, does not decode, or specifies a release other than `release`
-/// - the prover does not start, the guest refuses the input, or the proof does not verify or save
+/// - the guest does not set up, the guest rejects the input, or the proof does not verify or save
 pub fn prove(
     elf: Elf,
     input: &Path,
@@ -126,9 +141,10 @@ pub fn prove(
     }
 }
 
-/// Proves the step whose input is `bytes`, read from `input`, on `prover`, as `prove` describes.
+/// Proves the step whose input is `bytes` on `prover`, in the way that `prove` describes. The path `input` is only
+/// printed in the output line. The function does not read it.
 /// Error cases:
-/// - the guest does not set up, refuses the input, or the proof does not verify or save
+/// - the guest does not set up, the guest rejects the input, or the proof does not verify or save
 fn prove_on<P: Prover>(prover: P, elf: Elf, input: &Path, bytes: Vec<u8>, out: &Path) -> anyhow::Result<()> {
     let began = Instant::now();
     let pk = prover.setup(elf).map_err(|e| anyhow::anyhow!("setting the guest up: {e}"))?;
@@ -155,8 +171,8 @@ fn prove_on<P: Prover>(prover: P, elf: Elf, input: &Path, bytes: Vec<u8>, out: &
 }
 
 /// Checks that the binding of the step input `bytes` specifies `release`, the release that the disputed checkpoint
-/// binds. The guest copies the binding's release into its statement unchanged, so the proof's statement names the
-/// same release.
+/// binds. The guest copies the binding's release into its statement unchanged. The proof's statement therefore names
+/// the same release.
 /// Error cases:
 /// - the bytes do not decode as a step's input
 /// - the input's binding specifies another release
@@ -166,11 +182,14 @@ fn input_held_to_release(bytes: &[u8], release: B256) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Cuts the compressed proof at `proof` into the parts the on-chain verifier's transactions carry and writes them into
-/// the directory `out`, printing one JSON line. The parts go into a directory beside `out` first, which replaces `out`
-/// only once every file is written, so a reader finds `out` whole or absent.
+/// Cuts the compressed proof at `proof` into the parts that the on-chain verifier's transactions carry, writes them
+/// into the directory `out`, and prints one JSON line.
+///
+/// The function writes the files into a staging directory first. That directory is `out` with the extension
+/// `partial`, and the function clears it if it already exists. The staging directory replaces `out` only after every
+/// file is written, so a reader finds `out` whole or absent.
 /// Error cases:
-/// - the proof cannot be read or is not a compressed proof, or a part's count does not fit its width
+/// - the proof cannot be read, is not a compressed proof, or has a count that does not fit its width
 /// - a file cannot be written, or `out` cannot be replaced
 pub fn parts(proof: &Path, out: &Path) -> anyhow::Result<()> {
     let saved = std::fs::read(proof).with_context(|| format!("reading {}", proof.display()))?;
@@ -206,12 +225,13 @@ pub fn parts(proof: &Path, out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Verifies the proof at `proof` under the guest `elf`, which must be the program `program` names, and prints its
-/// statement.
+/// Verifies the proof at `proof` under the guest `elf`, and prints the proof's statement. The ELF must have the program
+/// hash `program`.
 /// Error cases:
-/// - the ELF's program hash is not `program`: the proof would be of another release's guest
-/// - the proof does not load or verify, or its statement names another release than `release` or differs from the
-///   native one at `native`
+/// - the ELF's program hash is not `program`, so the proof would be of another release's guest
+/// - the proof does not load or verify
+/// - the native statement file `native` is given and cannot be read
+/// - the statement does not decode, names a release other than `release`, or differs from the native statement
 pub fn verify(
     elf: &Elf,
     proof: &Path,
@@ -233,18 +253,21 @@ pub fn verify(
     Ok(())
 }
 
-/// Holds a guest whose program hash is `hash` to the program `program` a release records.
+/// Checks that the program hash `hash` of a guest equals `program`, the hash that a release records.
 /// Error cases:
-/// - another hash: a proof under the guest would be of another release's code
+/// - the hashes differ, so a proof under the guest would be of another release's code
 fn held_to_program(hash: B256, program: B256) -> anyhow::Result<()> {
     ensure!(hash == program, "the guest's program hash is {hash}, not {program}, the one the release records");
     Ok(())
 }
 
-/// The statement a verified proof's public values `bytes` make, held to the checkpoint's `release` and to the
-/// statement computed natively, `native`, where given.
+/// Returns the statement that the public values `bytes` of a verified proof encode. When `release` is given, the
+/// statement must name it. When `native` is given, `bytes` must equal it. `native` is the statement that a side
+/// computed natively.
 /// Error cases:
-/// - the bytes are no statement, name another release than `release`, or are not `native`
+/// - the bytes do not decode as a statement
+/// - the statement names a release other than `release`
+/// - the bytes differ from `native`
 fn held_to_checkpoint(bytes: &[u8], release: Option<B256>, native: Option<&[u8]>) -> anyhow::Result<Statement> {
     let statement = Statement::decode(bytes)?;
     if let Some(release) = release {
@@ -257,25 +280,26 @@ fn held_to_checkpoint(bytes: &[u8], release: Option<B256>, native: Option<&[u8]>
     Ok(statement)
 }
 
-/// The ELF at `path`.
+/// Returns the ELF that the file at `path` holds.
 /// Error cases:
-/// - it cannot be read
+/// - the file cannot be read
 pub fn read_elf(path: &Path) -> anyhow::Result<Elf> {
     Ok(std::fs::read(path).with_context(|| format!("reading {}", path.display()))?.into())
 }
 
-/// The guest's stdin: the step's input as one vector.
+/// Returns the guest's standard input, which is the file `input` written as one vector.
 /// Error cases:
-/// - the input cannot be read
+/// - the file cannot be read
 fn stdin(input: &Path) -> anyhow::Result<SP1Stdin> {
     let mut stdin = SP1Stdin::new();
     stdin.write_vec(std::fs::read(input).with_context(|| format!("reading {}", input.display()))?);
     Ok(stdin)
 }
 
-/// The statement a side computed natively for `input`, at `<input>.statement`, if there is one.
+/// Returns the bytes of the statement that a side computed natively for `input`, which are in `<input>.statement`.
+/// Returns `None` when that path does not exist.
 /// Error cases:
-/// - it exists but cannot be read
+/// - the file exists but cannot be read
 fn native_statement(input: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     let path = PathBuf::from(format!("{}.statement", input.display()));
     if !path.exists() {
@@ -284,7 +308,7 @@ fn native_statement(input: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     Ok(Some(std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?))
 }
 
-/// A statement as JSON.
+/// Returns the fields of `statement` as a JSON object, in a string.
 fn describe(statement: &Statement) -> String {
     let b = statement.binding;
     serde_json::json!({
