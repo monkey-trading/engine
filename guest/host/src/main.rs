@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use engine_core::eip712::B256;
-use engine_guest_host::{execute, program_hash, prove, read_elf, verify, verifying_key};
+use engine_guest_host::{execute, parts, program_hash, prove, read_elf, verify, verifying_key};
 
 #[derive(Parser)]
 #[command(name = "engine-guest", about = "Runs the replay dispute's SP1 guest")]
@@ -38,6 +38,8 @@ enum Run {
         #[arg(long)]
         gpu: bool,
     },
+    /// Cuts a compressed proof into the parts the on-chain verifier's transactions carry, written into a directory.
+    Parts { proof: PathBuf, out: PathBuf },
     /// Verifies a proof under the guest a release records.
     Verify {
         elf: PathBuf,
@@ -65,6 +67,7 @@ fn main() -> anyhow::Result<()> {
         Run::Prove { elf, input, proof, program, release, gpu } => {
             prove(read_elf(&elf)?, &input, &proof, program, release, gpu)?
         }
+        Run::Parts { proof, out } => parts(&proof, &out)?,
         Run::Verify { elf, proof, program, release, statement } => {
             verify(&read_elf(&elf)?, &proof, program, release, statement.as_deref())?
         }

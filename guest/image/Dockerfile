@@ -101,6 +101,9 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY guest/host ./guest/host
+# The host tool takes the SP1 verifier's differential tool as a path dependency. Its library cuts a proof into the parts
+# that the verifier's transactions carry.
+COPY contracts/sp1-vectors ./contracts/sp1-vectors
 RUN retry cargo fetch --locked --manifest-path guest/host/Cargo.toml \
  && for crate in sp1-core-executor-runner sp1-core-executor-runner-binary; do \
       retry cargo fetch --locked --manifest-path "$(echo "$CARGO_HOME"/registry/src/*/"$crate"-[0-9]*/Cargo.toml)" \

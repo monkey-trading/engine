@@ -4,7 +4,7 @@ use alloy::primitives::{Address, B256, U256};
 use alloy::sol_types::{SolCall, SolValue};
 use anyhow::bail;
 
-use super::{Next, next};
+use super::{Next, Step, Verified, next};
 use crate::dispute::chain::Reads;
 use crate::dispute::contract::{ProofSession, sessionAtCall, sessionCountOfCall, sessionOfCall, verifiedCall};
 
@@ -80,7 +80,12 @@ impl Reads for Sessions {
 }
 
 async fn next_at(sessions: &Sessions, opens: bool) -> Next {
-    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), opens).await.unwrap().0
+    next_keeping(sessions, opens, 0).await
+}
+
+/// Returns the next move when a session that the side feeds must have more than `min_left` seconds left.
+async fn next_keeping(sessions: &Sessions, opens: bool, min_left: u64) -> Next {
+    next(sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), (opens, min_left), Verified::Open).await.unwrap().0
 }
 
 fn verify(session: u64) -> Next {
@@ -125,14 +130,19 @@ async fn a_session_past_its_time_is_passed_over() {
     assert_eq!(next_at(&sessions, true).await, Next::Decide(U256::from(2)), "the first session's time has passed");
 }
 
-/// A verification or decision is due when its own session ends, which an older session's does before a newer's.
+/// A verification or decision is due when its own session ends, which an older session's does before a newer's. A side
+/// may require a session to have more than `min_left` seconds left, which is enough for a whole feed. When the oldest
+/// session has less, the side feeds a newer session that has enough. That feed is due when the newer session ends.
 #[tokio::test]
 async fn a_moves_deadline_is_its_sessions_end() {
-    let next = |sessions: Sessions| async move {
-        next(&sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), true).await.unwrap()
+    let next = |sessions: Sessions, min_left: u64| async move {
+        next(&sessions, (PROOFS, SESSION_TIME), (GAME, STATEMENT), (true, min_left), Verified::Open).await.unwrap()
     };
-    assert_eq!(next(Sessions::of(1_000, &[900, 950], &[])).await, (verify(1), 900 + SESSION_TIME));
-    assert_eq!(next(Sessions::of(1_000, &[950], &[1])).await, (Next::Decide(U256::from(1)), 950 + SESSION_TIME));
+    assert_eq!(next(Sessions::of(1_000, &[900, 950], &[]), 0).await, (verify(1), 900 + SESSION_TIME));
+    assert_eq!(next(Sessions::of(1_000, &[950], &[1]), 0).await, (Next::Decide(U256::from(1)), 950 + SESSION_TIME));
+    let keeping = next(Sessions::of(4_400, &[900, 2_900], &[]), SESSION_TIME / 4).await;
+    assert_eq!(keeping, (verify(2), 2_900 + SESSION_TIME));
+    assert_eq!(next(Sessions::of(1_000, &[], &[]), 0).await, (Next::Open, 0), "no session, no time");
 }
 
 #[tokio::test]
@@ -143,14 +153,45 @@ async fn past_the_proof_window_a_session_opened_inside_it_still_proves_and_none_
     assert_eq!(next_at(&Sessions::of(1_000, &[], &[]), true).await, Next::Open);
 }
 
+/// A side that must keep time for a whole feed feeds the oldest session with that much time left, not an older one
+/// about to expire. With none, it opens its own while the window is open, and past the window it feeds the oldest live
+/// session. The oldest live session still decides once it has verified, however little time it has left.
+#[tokio::test]
+async fn a_feed_goes_to_the_oldest_session_with_time_for_it_or_to_a_new_one() {
+    let keep = SESSION_TIME / 4;
+    // At 4,400 the session opened at 900 has 100 s left, and the one opened at 2,900 has 2,100 s.
+    let sessions = Sessions::of(4_400, &[900, 2_900], &[]);
+    assert_eq!(next_keeping(&sessions, true, keep).await, verify(2), "the session with time for a feed");
+    assert_eq!(next_keeping(&Sessions::of(4_400, &[900, 2_900], &[1]), true, keep).await, Next::Decide(U256::from(1)));
+    let late = Sessions::of(4_400, &[900, 1_000], &[]);
+    assert_eq!(next_keeping(&late, true, keep).await, Next::Open, "only sessions about to expire, so a new one");
+    assert_eq!(next_keeping(&late, false, keep).await, verify(1), "past the window, the oldest live one");
+}
+
+/// Each side rejects a configuration that sets both the release's prover and the stand-in, and builds the local
+/// backend from the release's prover alone.
+#[test]
+fn a_side_proves_with_the_releases_prover_or_the_stand_in_never_both() {
+    let section: crate::config::ProverSection = toml::from_str(
+        "backend = 'local'\nengine_guest = '/opt/engine-guest'\nguests = ['/opt/guest.elf']\nwork_dir = '/w'\n",
+    )
+    .unwrap();
+    let key = std::path::Path::new("/nonexistent/prover.key");
+    let both = super::Prover::configured(Some(key), Some(&section)).unwrap_err();
+    assert!(both.to_string().contains("not both"), "{both:#}");
+    let local = super::Prover::configured(None, Some(&section)).unwrap().expect("the release's prover");
+    assert!(matches!(local.kind, super::Kind::Release(_)));
+    assert!(super::Prover::configured(None, None).unwrap().is_none());
+}
+
 /// A session opens by the end of the proof window, which the lists' deadline or the opening of proving sets, and not by
-/// any other time.
+/// any other time. The side reads the window's end from the game's state (`proof_window`) and passes it to `prove`.
 #[tokio::test]
 async fn a_session_opens_by_the_proof_windows_end() {
     use crate::dispute::chain::{Due, Sends, WHENEVER};
     use crate::dispute::claims::LogClaims;
     use crate::dispute::contract::{ChallengeState, GameHead, GameState, stage};
-    use crate::dispute::play::{Deployment, Played, Side};
+    use crate::dispute::play::{Deployment, Played, Side, Window, proof_window};
 
     /// Sends that record the contract and the deadline of each.
     struct Recorded(std::sync::Mutex<Vec<(Address, Due)>>);
@@ -194,10 +235,12 @@ async fn a_session_opens_by_the_proof_windows_end() {
     let lists =
         GameState { head: GameHead { stage: stage::LISTS, due: 20_000, ..Default::default() }, ..Default::default() };
     for (state, ends) in [(proving, 13_600), (lists, 23_600)] {
-        prover.kept(GAME, super::binding(&state, &challenge), async { Ok(vec![1]) }).await.unwrap();
+        let step = async { Ok(Step { input: vec![1], statement: vec![1] }) };
+        prover.kept((GAME, super::binding(&state, &challenge)), (ends + SESSION_TIME, 1_000), step).await.unwrap();
+        let window = Window { opens: true, closes_at: proof_window(&deployment, &state) };
         let sends = Recorded(Default::default());
         let played = prover
-            .prove(&side, (&Sessions::of(1_000, &[], &[]), &sends), GAME, (&state, &challenge), true)
+            .prove(&side, (&Sessions::of(1_000, &[], &[]), &sends), GAME, (&state, &challenge), window)
             .await
             .unwrap();
         assert_eq!(played, Played::Moved("open session", 5));
@@ -221,13 +264,19 @@ fn a_statement_is_computed_again_when_its_step_changes_with_the_lists_alone_unch
     assert_ne!(super::binding(&state(3), &challenge), super::binding(&state(3), &released), "another release");
 }
 
-/// The prover keeps a game's statement only while what it binds stands: the same binding reads the kept statement, and
-/// another computes the statement again.
+/// The prover keeps a game's step only while what it binds stands: the same binding reads the kept step, and another
+/// computes the step again. A step is dropped once its game can no longer use it.
 #[tokio::test]
-async fn a_kept_statement_is_read_again_only_for_the_binding_it_was_computed_for() {
+async fn a_kept_step_is_read_again_only_for_the_binding_it_was_computed_for_and_while_its_game_needs_it() {
     let prover = super::Prover::stand_in(k256::ecdsa::SigningKey::from_slice(&[0x5b; 32]).unwrap());
     let (first, second) = (B256::repeat_byte(1), B256::repeat_byte(2));
-    assert_eq!(prover.kept(GAME, first, async { Ok(vec![1]) }).await.unwrap(), vec![1]);
-    assert_eq!(prover.kept(GAME, first, async { Ok(vec![9]) }).await.unwrap(), vec![1], "kept for its binding");
-    assert_eq!(prover.kept(GAME, second, async { Ok(vec![2]) }).await.unwrap(), vec![2], "computed again");
+    let step = |byte: u8| async move { Ok(Step { input: vec![byte], statement: vec![byte] }) };
+    let kept =
+        async |bound, now, byte| prover.kept((GAME, bound), (1_000, now), step(byte)).await.unwrap().input.clone();
+    assert_eq!(kept(first, 100, 1).await, vec![1]);
+    assert_eq!(kept(first, 1_000, 9).await, vec![1], "kept for its binding while its game needs it");
+    assert_eq!(kept(second, 1_000, 2).await, vec![2], "computed again");
+    let other = prover.kept((GAME + 1, first), (5_000, 1_001), step(3)).await.unwrap();
+    assert_eq!(other.input, vec![3]);
+    assert!(!prover.steps.lock().unwrap().contains_key(&GAME), "dropped once its game cannot use it");
 }

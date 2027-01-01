@@ -348,7 +348,12 @@ pub(super) fn check(
         Some(dispute) => {
             let account = Account::load(&dispute.key_file, cfg.custody.chain_id).context("[dispute] key_file")?;
             let defending = if dispute.defend { "defending" } else { "not defending" };
-            format!("on {} from {}, {defending}", dispute.contract, account.address)
+            let proving = match (&dispute.prover, &dispute.stand_in_prover_key_file) {
+                (Some(crate::config::ProverSection::Local(_)), _) => "proving last steps on this machine",
+                (None, Some(_)) => "proving last steps with the stand-in prover",
+                (None, None) => "proving no last step",
+            };
+            format!("on {} from {}, {defending}, {proving}", dispute.contract, account.address)
         }
         None => "off".to_owned(),
     };

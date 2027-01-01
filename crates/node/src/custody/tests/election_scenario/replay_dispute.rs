@@ -18,11 +18,13 @@
 //!    list, two verification sessions open, the first decides, and the checkpoint is struck with its signer, the
 //!    watcher's bond returned and the liar's paid to it.
 //!
-//! `cap` holds the node's checkpoints to a small interval cap through posting outages.
+//! `cap` holds the node's checkpoints to a small interval cap through posting outages, and `proved` strikes a false
+//! root with a real proof of the release's guest on a machine that can prove.
 
 mod cap;
 mod liar;
 mod players;
+mod proved;
 mod take_over;
 
 use std::sync::Arc;
@@ -412,7 +414,7 @@ async fn two_sessions(
     let side = Side { deployment, claims: &claims, prover: None, publishes: false };
     let block = reader.latest().await.expect("an agreed block");
     let sends = players::endpoint(chain, chain.accounts[6]);
-    let statement = side.statement(&block, &sends, game, &state, &challenge).await.expect("the statement");
+    let statement = side.step(&block, &sends, game, &state, &challenge).await.expect("the step").statement;
     // The proofs contract lists the sessions of each statement of a game apart.
     let hash = alloy::primitives::keccak256(&statement);
     let sessions =

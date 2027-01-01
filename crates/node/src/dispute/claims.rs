@@ -4,7 +4,8 @@
 //! - between commands, the state root and the command prefix after a number of them;
 //! - inside the disputed command, the state root and the continuation's hash after a number of its micro-steps
 //!   (`Engine::claim_at`);
-//! - for the last micro-step, the list an honest side posts and what a proof of the step makes public.
+//! - for the last micro-step, the list an honest side posts and the guest's input, from which the release's guest
+//!   proves the step (`engine_core::guest`).
 //!
 //! The prefix is extended over each command with the events the replay computes, not those the copy holds, so a log
 //! whose events are false meets claims of the events the commands produce.
@@ -16,11 +17,13 @@ use anyhow::{Context, bail, ensure};
 use engine_core::Engine;
 use engine_core::eip712::B256;
 use engine_core::event::Event;
+use engine_core::guest::{Binding, GuestInput};
 use engine_core::machine::{Claim, CommandInput, Continuation, InputCommitment};
 use engine_core::witness::{Builder, Keep, Listed, WitnessError, honest_lists};
 
 use tracing::warn;
 
+use crate::dispute::play::read_list;
 use crate::dispute::states::States;
 use crate::log::{self, CommandEntry, LogEntry, Stop};
 use crate::micro_steps::input_of;
@@ -506,6 +509,37 @@ impl Disputed {
         Ok(Unit { step, continuation, list, keep })
     }
 
+    /// Returns the guest's input for the first step of a game, under `binding` and with the two lists as posted. The
+    /// game's INIT, the command's first continuation, sets `stamp` as its timestamp, which is not the command's. The
+    /// guest finds that the bytes the input commitment commits to are no command at that seq and timestamp. It then
+    /// states the command malformed. Before it does, the guest checks only the state before the command against the
+    /// claim's root. The witness therefore gives that state alone, from `whole`, an engine standing at the command's
+    /// start.
+    /// Error cases:
+    /// - `stamp` is past the range of the engine's timestamps
+    pub(crate) fn malformed_input(
+        &self,
+        whole: &mut Engine,
+        (binding, stamp): (Binding, u64),
+        posted: [Vec<u8>; 2],
+    ) -> anyhow::Result<Vec<u8>> {
+        let sequenced = self.input.sequenced();
+        let stamp = engine_core::types::Millis::try_from(stamp).context("a timestamp past the engine's range")?;
+        let init = Continuation::init(sequenced.seq, stamp, self.input.commitment(), self.chunked);
+        // A witness is built over the tree the root commits.
+        whole.state_root();
+        let witness =
+            Builder::new(whole).witness(&init, [Vec::new(), Vec::new()], &Keep::default(), &Default::default());
+        Ok(self.guest_input(binding, posted, witness.encode()))
+    }
+
+    /// Returns the guest's input encoding. The input holds `binding`, the lists as posted, the command's canonical
+    /// bytes and its seal's, and the encoded `witness`.
+    fn guest_input(&self, binding: Binding, lists: [Vec<u8>; 2], witness: Vec<u8>) -> Vec<u8> {
+        let seal = self.input.seal().map(<[u8]>::to_vec);
+        GuestInput { binding, lists, command: self.input.bytes().to_vec(), seal, witness }.encode()
+    }
+
     /// The continuation after `step` units from INIT on `engine`, the state before the command, which it leaves there.
     /// Error cases:
     /// - a unit is refused
@@ -543,21 +577,23 @@ impl Unit {
         Ok(witness.lists()[0].clone())
     }
 
-    /// What a proof of the step makes public from the witness of the two lists posted, `lists`, the defender's then the
-    /// challenger's: the claims before and after it, each list's weight, and HALT's digest when it halts, from `whole`,
-    /// the engine `Disputed::unit` left at the step.
+    /// Returns the guest's input for the step under `binding`, with the two lists as posted in `posted`, the defender's
+    /// first. The input is built from `whole`, the engine that `Disputed::unit` left at the step. Its witness is the
+    /// one the posted lists give, which `witness::Builder::prove` widens until the step accepts it. The guest then runs
+    /// the step from the witness with the lists that the posted bytes contain.
     /// Error cases:
     /// - the step refuses the witness of the posted lists, or they leave out an account whose count the unit changes
-    pub(crate) fn outcome(
+    pub(crate) fn input(
         &self,
-        whole: &mut Engine,
+        whole: &Engine,
         disputed: &Disputed,
-        lists: [Vec<Listed>; 2],
-    ) -> anyhow::Result<(Claim, Claim, [u64; 2], Option<B256>)> {
-        let pre = Claim { root: B256::from(whole.state_root()), continuation: self.continuation.hash() };
+        binding: Binding,
+        posted: [Vec<u8>; 2],
+    ) -> anyhow::Result<Vec<u8>> {
+        let lists = posted.each_ref().map(|bytes| read_list(bytes));
         let proved = Builder::new(whole).prove(&self.continuation, &disputed.input, lists.clone(), self.keep.clone());
-        let (witness, outcome) = match proved {
-            Ok(proved) => proved,
+        let witness = match proved {
+            Ok((witness, _)) => witness,
             Err(e) => bail!("the unit at step {} from the posted lists' witness: {e}", self.step),
         };
         ensure!(
@@ -565,7 +601,7 @@ impl Unit {
             "the posted lists leave out an account the unit at step {} changes",
             self.step
         );
-        Ok((pre, outcome.claim, outcome.weights, outcome.continuation.halted()))
+        Ok(disputed.guest_input(binding, posted, witness.encode()))
     }
 }
 

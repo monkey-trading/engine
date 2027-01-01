@@ -57,6 +57,7 @@ The host tool, `engine-guest`, prints the program hash and runs the guest:
 | `engine-guest execute <elf> <input>...` | Runs the guest on each input without proving, and prints its cycles and statement. |
 | `engine-guest prove <elf> <input> <proof> --program <hash>` | Proves the unit with a compressed proof, verifies it and saves it with its statement. |
 | `engine-guest verify <elf> <proof> --program <hash>` | Verifies a proof under the guest that a release records. |
+| `engine-guest parts <proof> <out>` | Cuts a compressed proof into the parts that the on-chain verifier's transactions carry, and writes them into the directory `out`. |
 
 The program hash is SP1's hash of the guest's verifying key, in the form that SP1's verifiers take a
 program's key. `execute` checks that each input's statement matches the one saved beside it as
@@ -71,6 +72,12 @@ rejects an input that specifies a release other than the checkpoint's.
 
 `prove` proves on SP1's CPU prover, or with `--gpu` on SP1's GPU prover. It writes the statement's
 bytes beside the proof, as `<proof>.statement`.
+
+`parts` writes the directory in the layout of the verifier's fixture proof, in
+`contracts/test/fixtures/sp1/proof/`. Each part is a file, and `meta.json` holds the statement, the
+number of GKR parts and each query group's positions. The cut is the one that `contracts/sp1-vectors`
+makes of the fixture, and the tool's tests hold it to the committed fixture byte for byte. A side of
+a replay dispute proves with `prove`, then feeds the parts that `parts` writes to the verifier.
 
 The trading server's `engine guest-inputs` command writes the inputs from a published log:
 

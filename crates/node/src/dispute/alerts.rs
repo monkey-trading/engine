@@ -1,10 +1,14 @@
-//! A side's alerts on its own games. Critical `replay_move_failed` on the trading server and `watch_replay_move_failed`
-//! on the watcher: one of its moves came due unmade, the chain refused it at two reads in a row, or computing it has
-//! failed for a quarter of a move's time (`failed`), while there is still time to act. A single refusal can
-//! come from a read that does not yet show the side's last move, as when that move's transaction landed after its
-//! receipt was last waited for; the next read shows the move, and nothing pages. Critical `replay_defence_lost` and
-//! `watch_replay_game_lost`, once a game: the game ended against the side, whether or not its challenge has ended too,
-//! as when another caller times out a move it missed between two polls.
+//! A side's alerts on its own games.
+//!
+//! Critical `replay_move_failed` on the trading server, and `watch_replay_move_failed` on the watcher, pages while
+//! there is still time to act in three cases. One of the side's moves came due unmade. The chain refused a move at two
+//! reads in a row. Computing a move has failed for a quarter of a move's time (`failed`). The same alert pages when the
+//! side's proof of the last step cannot finish within the game's proof window and session time (`Played::Unproved`). A
+//! single refusal can come from a read that does not yet show the side's last move, as when that move's transaction
+//! landed after its receipt was last waited for. The next read then shows the move, and nothing pages.
+//!
+//! Critical `replay_defence_lost` and `watch_replay_game_lost` page once a game when the game ended against the side,
+//! whether or not its challenge has ended too, as when another caller times out a move it missed between two polls.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +64,7 @@ impl MoveAlerts {
             Played::Refused(_, _) if self.refused.insert(key) => return Alert::Quiet,
             Played::Refused(what, why) => format!("the chain refused its {what}: {why}"),
             Played::Missed(what) => format!("its {what} came due unmade"),
+            Played::Unproved(why) => format!("its proof of the last step cannot finish in time: {why}"),
             Played::Lost => return if self.lost.insert(key) { Alert::Lost } else { Alert::Quiet },
         };
         if self.failing.insert(key) { Alert::Raise(why) } else { Alert::Quiet }
@@ -144,6 +149,15 @@ mod tests {
         assert_eq!(alerts.record(3, &Played::Lost), Alert::Lost);
         assert_eq!(alerts.record(3, &Played::Lost), Alert::Quiet, "reported once");
         assert!(!alerts.raised(3), "no move alert to end");
+    }
+
+    #[test]
+    fn a_proof_that_cannot_finish_pages_at_once_and_the_next_move_ends_it() {
+        let mut alerts = MoveAlerts::default();
+        let late = Played::Unproved("the window closes in 60 s".to_owned());
+        assert!(matches!(alerts.record(5, &late), Alert::Raise(why) if why.contains("cannot finish in time")));
+        assert_eq!(alerts.record(5, &late), Alert::Quiet, "raised once");
+        assert_eq!(alerts.record(5, &Played::Moved("open session", 9)), Alert::Resolve);
     }
 
     #[test]

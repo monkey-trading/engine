@@ -148,6 +148,17 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # key_file = "data/watch-dispute.key"
 # Whether to defend a challenge of a checkpoint whose root the copy reaches.
 # defend = false
+# The release's prover, which proves the last step of each game the watcher plays. The section is optional. The local
+# backend proves on this machine with `engine-guest`, which `scripts/build-guest-host.sh` builds. It holds a guest
+# program, which `scripts/build-guest.sh` builds, for each release whose checkpoints the watcher may dispute. A game is
+# proved with the guest whose program hash the game's release records. A proof takes tens of GiB of memory.
+# [dispute.prover]
+# backend = "local"
+# engine_guest = "target/guest-host/release/engine-guest"
+# guests = ["target/guest-out/engine-guest"]
+# work_dir = "data/watch-prover"
+# How many proofs run at once. The default is 1.
+# at_once = 1
 # The price voter, `engine vote --config config/watch.toml --allow-mock`: a process of its own beside `engine watch`.
 # Both check this section as they load the file, so neither starts on a `[vote]` the voter would refuse, but only the
 # voter acts on it. It votes a MONKEY staker's stake in the `PriceVote` contract's challenges, judging each

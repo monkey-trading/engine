@@ -9,9 +9,9 @@
 //! at or past the block its last move in it landed in (`play_after`), so it never makes a move twice from a read that
 //! does not show the first.
 
-use alloy::primitives::{Address, B256, Bytes, U256, keccak256};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use anyhow::{Context, bail, ensure};
-use engine_core::machine::Claim;
+use engine_core::guest::Binding;
 use engine_core::witness::Listed;
 use tracing::{debug, info, warn};
 
@@ -19,11 +19,10 @@ use crate::checkpoints::store::checkpointAtCall;
 use crate::dispute::chain::{Reads, Sends, WHENEVER, posted_claims, posted_list};
 use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{
-    ChallengeState, GameClaim, GameState, OPEN, Opening, SLOTS, Statement, answerCall, challengeOfCall, closeCall,
-    gameAtCall, horizonLevelsCall, listCall, openCall, outcome, pointsCall, postCall, resumeCall, settleCall, stage,
-    timeoutCall,
+    ChallengeState, GameClaim, GameState, OPEN, Opening, SLOTS, answerCall, challengeOfCall, closeCall, gameAtCall,
+    horizonLevelsCall, listCall, openCall, outcome, pointsCall, postCall, resumeCall, settleCall, stage, timeoutCall,
 };
-use crate::dispute::prove::Prover;
+use crate::dispute::prove::{Prover, Step};
 
 /// The deployment a game is of: the chain, the vault and the game's contracts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +53,9 @@ pub(crate) enum Played {
     /// challenger loses its whole bond when a defence wins, and the inconclusive share when its game ends with both
     /// claims false and no defence wins.
     Lost,
+    /// This side's proof of the last step cannot finish within the game's proof window and session time, for the
+    /// reason given. Unless the other side proves the step, the game ends inconclusive.
+    Unproved(String),
     /// The game or its challenge has ended.
     Over,
 }
@@ -161,8 +163,8 @@ impl Side<'_> {
                     (Proving::Timeout, _) => {
                         self.attempt((sends, WHENEVER), "timeout", timeoutCall { game: U256::from(game) }).await?
                     }
-                    (Proving::Prove { opens }, Some(prover)) if defender || challenger => {
-                        prover.prove(self, (reads, sends), game, (&state, &challenge), opens).await?
+                    (Proving::Prove(window), Some(prover)) if defender || challenger => {
+                        prover.prove(self, (reads, sends), game, (&state, &challenge), window).await?
                     }
                     _ => Played::Waiting,
                 };
@@ -361,61 +363,47 @@ impl Side<'_> {
             .await
     }
 
-    /// The statement a proof of `state`'s last step makes, from the lists the sides posted. A step from the game's INIT
-    /// whose stamp is not the command's makes the malformed statement, as the guest's does.
+    /// Returns the guest's input for `state`'s last step and the statement that a proof of it makes, from the lists the
+    /// sides posted. The statement is the guest's own output, run natively on the input, so a proof of the input states
+    /// it. The first step from a game's INIT, the command's first continuation, makes the malformed statement when INIT
+    /// names another timestamp than the command's.
     /// Error cases:
     /// - a list cannot be read, or as `honest_list`
-    pub(crate) async fn statement(
+    /// - the guest rejects the input, as for posted lists whose witness the step rejects
+    pub(crate) async fn step(
         &self,
         reads: &impl Reads,
         sends: &impl Sends,
         game: u64,
         state: &GameState,
         challenge: &ChallengeState,
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> anyhow::Result<Step> {
         let posted = async |listed: bool, side: Address, hash: B256| -> anyhow::Result<Bytes> {
             if !listed {
                 return Ok(Bytes::new());
             }
             posted_list(sends, self.deployment.game, (game, side), reads.number(), hash).await
         };
-        let first = posted(state.defenderListed, state.defender, state.tail.defenderList).await?;
-        let second = posted(state.challengerListed, challenge.challenger, state.tail.challengerList).await?;
-        let lists = [keccak256(&first), keccak256(&second)];
+        let first = posted(state.defenderListed, state.defender, state.tail.defenderList).await?.to_vec();
+        let second = posted(state.challengerListed, challenge.challenger, state.tail.challengerList).await?.to_vec();
         let (seq, step, stamp) = (state.commandSeq, state.lo, state.stamp);
-        let agreed = Claim { root: state.tail.agreed.root, continuation: state.tail.agreed.second };
-        let (input, pre, post, weights, halt, malformed) = self
-            .claims
+        let Deployment { chain_id, vault, game: contract, .. } = self.deployment;
+        let binding = Binding { chain_id, vault, game: contract, release: challenge.release, step };
+        self.claims
             .blocking(move |log| {
-                let decode = |bytes: &Bytes| read_list(bytes);
                 let (mut lead, _, disputed) = log.before(seq)?;
-                let input = disputed.input.commitment();
-                if step == 0 && u64::try_from(disputed.entry.sequenced.ts).ok() != Some(stamp) {
-                    let zero = Claim { root: B256::ZERO, continuation: B256::ZERO };
-                    return Ok((input, agreed, zero, [0, 0], None, true));
-                }
                 let mut whole = LogClaims::copy(&lead)?;
-                let unit = disputed.unit(&mut lead, &mut whole, step)?;
-                let (pre, post, weights, halt) =
-                    unit.outcome(&mut whole, &disputed, [decode(&first), decode(&second)])?;
-                Ok((input, pre, post, weights, halt, false))
+                let input = if step == 0 && u64::try_from(disputed.entry.sequenced.ts).ok() != Some(stamp) {
+                    disputed.malformed_input(&mut whole, (binding, stamp), [first, second])?
+                } else {
+                    let unit = disputed.unit(&mut lead, &mut whole, step)?;
+                    unit.input(&whole, &disputed, binding, [first, second])?
+                };
+                // The guest's own run states what a proof of the input states.
+                let statement = engine_core::guest::run(&input).context("the guest rejects the step's input")?.encode();
+                Ok(Step { input, statement })
             })
-            .await?;
-        let statement = Statement {
-            chain_id: self.deployment.chain_id,
-            vault: self.deployment.vault,
-            game: self.deployment.game,
-            release: challenge.release,
-            step,
-            input,
-            pre,
-            post,
-            lists,
-            weights,
-            halt,
-            malformed,
-        };
-        Ok(statement.encode())
+            .await
     }
 
     /// This side's claims at the round's `points`, between commands or inside the disputed command, after checking that
@@ -484,7 +472,7 @@ mod moves;
 mod rules;
 
 use rules::stands_at;
-pub(crate) use rules::{Proving, answer_claims, names_input, proof_window, proving, read_list, top_points};
+pub(crate) use rules::{Proving, Window, answer_claims, names_input, proof_window, proving, read_list, top_points};
 
 #[cfg(test)]
 mod tests;

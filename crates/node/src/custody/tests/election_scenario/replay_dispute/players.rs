@@ -106,7 +106,7 @@ pub(super) fn responder(
 }
 
 /// The watcher's dispute part, as `engine watch` runs it with `[dispute]`: its own key, funded and bonding, and the
-/// stand-in prover.
+/// stand-in prover or the release's.
 pub(super) struct Watcher {
     pub disputes: Disputes,
     pub reader: WatchReader,
@@ -114,8 +114,20 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
-    /// Starts the watcher's dispute part over `custody`, its files in a scratch directory.
+    /// Starts the watcher's dispute part over `custody`, its files in a scratch directory, proving with the stand-in
+    /// prover.
     pub(super) async fn start(chain: &Chain, custody: &CustodySection, dispute: Deployed) -> Self {
+        Self::start_proving(chain, custody, dispute, None).await
+    }
+
+    /// Starts the watcher's dispute part in the same way as `start`, proving with the release's prover `prover` where
+    /// it is set.
+    pub(super) async fn start_proving(
+        chain: &Chain,
+        custody: &CustodySection,
+        dispute: Deployed,
+        prover: Option<crate::config::ProverSection>,
+    ) -> Self {
         let dir = crate::test_support::scratch_dir("replay-dispute-watcher");
         std::fs::create_dir_all(&dir).unwrap();
         let key = SigningKey::from_slice(&[0x5c; 32]).expect("the watcher's key");
@@ -129,7 +141,8 @@ impl Watcher {
             contract: dispute.game,
             key_file,
             defend: false,
-            stand_in_prover_key_file: Some(prover_file),
+            stand_in_prover_key_file: prover.is_none().then_some(prover_file),
+            prover,
         };
         let disputes = Disputes::open(&section, 31_337, dir.join("copy")).expect("the watcher's disputes open");
         let log_heads = chain.availability.expect("the availability contracts").log_heads;

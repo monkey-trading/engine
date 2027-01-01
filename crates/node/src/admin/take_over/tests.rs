@@ -61,6 +61,7 @@ fn game() -> ReplayDisputeSection {
         contract: Address::with_last_byte(0x0a),
         relayer: Address::with_last_byte(0x0b),
         poll_interval: Duration::from_secs(5),
+        prover: None,
         stand_in_prover_key_file: None,
     }
 }

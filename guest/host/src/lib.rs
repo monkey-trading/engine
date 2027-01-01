@@ -14,6 +14,10 @@
 //! - `verify <elf> <proof> --program <hash>` verifies a proof under the guest whose program hash the release records,
 //!   refusing an ELF whose hash is another's, and prints the statement; `--release` holds the statement to the
 //!   checkpoint's release and `--statement` to a statement computed natively.
+//! - `parts <proof> <out>` cuts a compressed proof into the parts `Sp1StepVerifier`'s transactions carry. It writes
+//!   them into the directory `out` in the layout of the verifier's fixture proof
+//!   (`contracts/test/fixtures/sp1/proof/`): one file a part, and `meta.json` with the statement, the number of GKR
+//!   parts and each query group's positions. A replay dispute side's verification session reads that directory.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -162,6 +166,46 @@ fn input_held_to_release(bytes: &[u8], release: B256) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Cuts the compressed proof at `proof` into the parts the on-chain verifier's transactions carry and writes them into
+/// the directory `out`, printing one JSON line. The parts go into a directory beside `out` first, which replaces `out`
+/// only once every file is written, so a reader finds `out` whole or absent.
+/// Error cases:
+/// - the proof cannot be read or is not a compressed proof, or a part's count does not fit its width
+/// - a file cannot be written, or `out` cannot be replaced
+pub fn parts(proof: &Path, out: &Path) -> anyhow::Result<()> {
+    let saved = std::fs::read(proof).with_context(|| format!("reading {}", proof.display()))?;
+    let (statement, parts) = sp1_verifier_vectors::cut_saved(&saved)?;
+    let meta = serde_json::json!({
+        "statement": format!("0x{}", hex::encode(&statement)),
+        "gkrParts": parts.gkr.len(),
+        "queryPositions": parts.queries.iter().map(|(positions, _)| positions).collect::<Vec<_>>(),
+    });
+    let mut files: Vec<(String, Vec<u8>)> =
+        parts.named().into_iter().map(|(name, bytes)| (format!("{name}.bin"), bytes)).collect();
+    files.push(("meta.json".into(), (serde_json::to_string_pretty(&meta)? + "\n").into_bytes()));
+    let staged = out.with_extension("partial");
+    if staged.exists() {
+        std::fs::remove_dir_all(&staged).with_context(|| format!("clearing {}", staged.display()))?;
+    }
+    std::fs::create_dir_all(&staged).with_context(|| format!("creating {}", staged.display()))?;
+    for (name, bytes) in &files {
+        let path = staged.join(name);
+        std::fs::write(&path, bytes).with_context(|| format!("writing {}", path.display()))?;
+    }
+    if out.exists() {
+        std::fs::remove_dir_all(out).with_context(|| format!("clearing {}", out.display()))?;
+    }
+    std::fs::rename(&staged, out).with_context(|| format!("moving {} to {}", staged.display(), out.display()))?;
+    println!(
+        "{{\"proof\":{},\"transcript_parts\":{},\"query_groups\":{},\"bytes\":{}}}",
+        serde_json::to_string(&proof.display().to_string())?,
+        parts.gkr.len() + 4,
+        parts.queries.len(),
+        files.iter().map(|(_, bytes)| bytes.len()).sum::<usize>(),
+    );
+    Ok(())
+}
+
 /// Verifies the proof at `proof` under the guest `elf`, which must be the program `program` names, and prints its
 /// statement.
 /// Error cases:
@@ -281,6 +325,34 @@ mod tests {
         let unlike = held_to_checkpoint(&bytes, Some(release), Some(&[0; 18 * 32])).unwrap_err();
         assert!(unlike.to_string().contains("computed natively"), "{unlike}");
         assert!(held_to_checkpoint(b"no statement", None, None).is_err());
+    }
+
+    /// The fixture proof cuts into the parts the verifier's tests replay, byte for byte, and a `meta.json` whose
+    /// statement, GKR parts and query positions are the committed fixture's.
+    #[test]
+    fn the_fixture_proof_cuts_into_the_verifiers_committed_parts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let committed = root.join("contracts/test/fixtures/sp1/proof");
+        let out = std::env::temp_dir().join(format!("engine-guest-parts-{}", std::process::id()));
+        parts(&root.join("contracts/sp1-vectors/fixtures/compressed/proof.bin"), &out).expect("the fixture cuts");
+        let meta = |dir: &Path| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(dir.join("meta.json")).expect("a meta file")).expect("JSON")
+        };
+        let (cut, fixture) = (meta(&out), meta(&committed));
+        for key in ["statement", "gkrParts", "queryPositions"] {
+            assert_eq!(cut[key], fixture[key], "{key}");
+        }
+        let mut written = 0;
+        for entry in std::fs::read_dir(&out).expect("the parts' directory") {
+            let name = entry.expect("an entry").file_name();
+            if name != "meta.json" {
+                let bytes = std::fs::read(out.join(&name)).expect("a part");
+                assert_eq!(bytes, std::fs::read(committed.join(&name)).expect("the committed part"), "{name:?}");
+                written += 1;
+            }
+        }
+        assert_eq!(written, 7 + 62, "seven transcript parts and 62 query groups");
+        std::fs::remove_dir_all(&out).expect("the parts removed");
     }
 
     #[test]
