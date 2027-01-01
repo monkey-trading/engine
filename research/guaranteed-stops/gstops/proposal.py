@@ -1,4 +1,10 @@
-"""The proposal in genesis format, and `report.md`, from the earlier stages' results."""
+"""Builds the proposal in genesis format from the results of the earlier stages.
+
+The proposal is the text of `results/proposal.toml`. It holds the `[genesis.params.guaranteed_stops]` table and one
+`[[genesis.guaranteed_stops]]` table for each launch market. `HEADER` is the comment block that opens the file.
+The module only builds the text. `stages.stage_proposal` writes it. The module does not write `results/report.md`,
+which `report.py` writes.
+"""
 
 import math
 
@@ -31,6 +37,7 @@ HEADER = """# PROPOSAL for the owner (#636). Nothing here is decided, and nothin
 
 
 def round_up(x: float, step: float) -> float:
+    """Returns `x` rounded up to a multiple of `step`, ignoring an excess of 1e-9 steps."""
     return math.ceil(x / step - 1e-9) * step
 
 
@@ -43,6 +50,13 @@ def three_figures(x: float) -> int:
 
 
 def proposal_toml() -> str:
+    """Returns the text of the proposal, read from the result files of the earlier stages.
+
+    A market's premium is rounded up to a tenth of a basis point. Its caps are the cap ratios times the
+    market's own house cap, and the total cap is the total ratio times the genesis's total house cap. Each cap
+    floor is rounded down to three significant figures. The multiples of the minimum distance at stress levels
+    1 and 2 are 1 when the stress stage has no value for the market's asset class.
+    """
     g = genesis()
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
     slope = {r["symbol"]: r for r in io.read_rows("slope.csv")}

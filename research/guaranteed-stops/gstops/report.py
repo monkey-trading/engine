@@ -1,20 +1,23 @@
-"""`results/report.md`: the stages' tables in one file."""
+"""Writes `results/report.md`, which collects the tables of the stages' results in one Markdown file."""
 
 from gstops import io
 from gstops.common import RESULTS, launch_markets
 
 
 def table(header: list[str], rows: list[list]) -> str:
+    """Returns a Markdown table with the column names `header` and the rows `rows`."""
     out = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
     return "\n".join(out)
 
 
 def f(x, digits=1) -> str:
+    """Returns `x` with `digits` decimal places, or an empty string for an empty value, `None` or NaN."""
     return "" if x in ("", None) or x != x else f"{x:.{digits}f}"
 
 
 def gap_section() -> str:
+    """Returns the sections on closure gaps, the long-history tail ratio and intraday jumps."""
     gaps = io.read_rows("gaps.csv")
     rows = []
     for m in launch_markets():
@@ -38,6 +41,7 @@ def gap_section() -> str:
 
 
 def premium_section() -> str:
+    """Returns the section on the premium and minimum distance, with its three sensitivity tables."""
     rows = [[r["symbol"], f(r["kappa"], 2), f(r["closing_spread_bps"]), f(r.get("min_distance_bps"), 0), f(r.get("premium_bps")), f(r.get("average_bps")), f(r.get("gap_timed_bps")),
              f(r.get("earnings_timed_bps")), f(r.get("max_distance_bps"), 0), f(r.get("overcharge_at_next"), 2), f(r.get("worst_undercharge"), 2)] for r in io.read_rows("premium.csv")]
     selection = io.read_rows("premium_selection.csv")
@@ -75,6 +79,7 @@ def premium_section() -> str:
 
 
 def slope_section() -> str:
+    """Returns the section on the sloped premium and the maximum distance."""
     from gstops import slope
 
     rows = []
@@ -88,11 +93,13 @@ def slope_section() -> str:
 
 
 def stress_section() -> str:
+    """Returns the section on the widening of the minimum distance at stress levels."""
     rows = [[r["asset_class"], r["level"], r["markets"], f(r["median_multiple"], 2), f(r["max_multiple"], 2), f(r["proposed_multiple"], 1)] for r in io.read_rows("stress_widening.csv")]
     return "## Stress widening\n\n" + table(["Class", "Level", "Markets", "Median multiple", "Max", "Proposed"], rows)
 
 
 def caps_section() -> str:
+    """Returns the sections on the caps per market, the worst joint weeks and the worst week at the caps."""
     rows = [[r["symbol"], f"{r['mix_share'] * 100:.2f}%", f(r["worst_gap_down_bps"], 0), f(r["worst_gap_up_bps"], 0), f(r["min_distance_bps"], 0),
              f(r["worst_shortfall_bps"], 0), f(r["cap_over_house_cap"], 3)] for r in io.read_rows("caps_market.csv")]
     nav = [[f"{r['nav'] / 1e6:.1f}M", r["book_share"], r["history"], r["side"], f"{r['gs_notional'] / 1e6:.1f}M", f"{r['unconstrained_notional'] / 1e6:.1f}M",
@@ -107,6 +114,7 @@ def caps_section() -> str:
 
 
 def events_section() -> str:
+    """Returns the sections on earnings gaps, the checked share's largest gaps and its row without them."""
     window = [[r["symbol"], r["releases"], f(r["mean_abs_gap_bps"], 0), r["window_releases"], f(r["window_mean_abs_gap_bps"], 0), f(r["window_over_history"], 2)]
               for r in io.read_rows("earnings_window.csv")]
     largest = [[r["symbol"], r["date"], f(r["hourly_gap_bps"], 0), f(r["daily_gap_bps"], 0)] for r in io.read_rows("largest_gaps.csv")]
@@ -118,4 +126,5 @@ def events_section() -> str:
 
 
 def write() -> None:
+    """Writes `results/report.md` from the sections, in the order of their functions in this module."""
     (RESULTS / "report.md").write_text("# Guaranteed stops: results\n\n" + "\n\n".join(s() for s in (gap_section, premium_section, slope_section, stress_section, caps_section, events_section)) + "\n")

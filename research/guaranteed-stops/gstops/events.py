@@ -1,9 +1,16 @@
-"""How far a share's row rests on its few largest gaps in the hourly window.
+"""Measures how far a share's proposed row depends on its few largest gaps in the hourly window.
 
-`earnings_window` sets each share's earnings gaps in the window against its whole daily history.
-`gap_sensitivity` re-prices one market with its largest closure gaps in the window removed, with
-every other market's results as committed, to show which of the window's events set its minimum distance.
-Only the market's own hourly path changes: the pooled gap-timed curves, built from the daily history, keep the events.
+`earnings_window` compares each share's earnings gaps inside the window with its earnings gaps over the whole
+daily history.
+
+`gap_sensitivity` prices one market again with its largest closure gaps in the window removed. Every other
+market's results stay as committed. The comparison shows which events in the window set the market's minimum
+distance.
+
+Only the market's own hourly path changes. The pooled gap-timed curves come from the daily history, so they
+keep the events.
+
+This module does not write the result files. `stages.stage_events` does.
 """
 
 import copy
@@ -15,17 +22,24 @@ from gstops.gaps import WINDOW
 from gstops.inputs import share_tracks
 from gstops.tracks import Track, day_of
 
-LARGEST = 3
+LARGEST = 3  # The number of largest closure gaps that `largest_gaps` returns.
 
 
 def closure_gaps(track: Track) -> dict[int, float]:
-    """Each closure's gap (log), by the reopening step, a futures' daily break left out."""
+    """Returns each closure's log gap, keyed by the closure's reopening step.
+
+    A futures market's daily break is not a closure here, so it is left out.
+    """
     return {int(k): float(track.open[k] - track.close[track.reopen[k]]) for k in np.flatnonzero(track.reopen >= 0) if track.kind[k] != "break"}
 
 
 def earnings_window(share_days: list[Track]) -> list[dict]:
-    """Per share: its earnings releases and their mean absolute gap over the daily history and inside the window.
-    The grid's first session has no session before it, so it has no gap."""
+    """Returns one row for each share that has an earnings release both in the daily history and inside the window.
+
+    A row holds the number of releases, and their mean absolute gap in bps, over the daily history and inside
+    the window. It also holds the ratio of the window's mean to the history's mean. The first session of the
+    grid has no session before it, so it has no gap and is not counted.
+    """
     rows = []
     for t in share_days:
         gaps = [(day_of(t.stamp[k]), abs(t.open[k] - t.close[t.reopen[k]]) * 1e4) for k in np.flatnonzero(t.earnings & (t.reopen >= 0))]
@@ -38,7 +52,11 @@ def earnings_window(share_days: list[Track]) -> list[dict]:
 
 
 def largest_gaps(track: Track, daily: Track | None = None) -> list[dict]:
-    """The window's largest closure gaps by absolute size, each with the daily history's gap on the same session."""
+    """Returns the `LARGEST` closure gaps in the window by absolute size, from the hourly `track`.
+
+    Each row also holds the gap of the same session in the daily track `daily`, which is NaN when `daily` is
+    `None` or has no gap on that date.
+    """
     in_window = {k: g for k, g in closure_gaps(track).items() if WINDOW[0] <= day_of(track.stamp[k]) <= WINDOW[1]}
     daily_gap = {}
     if daily is not None:
@@ -51,12 +69,19 @@ def largest_gaps(track: Track, daily: Track | None = None) -> list[dict]:
 
 
 def market_tracks(symbol: str) -> tuple[Track, Track]:
-    """The market's hourly track and its daily track."""
+    """Returns the hourly track and the daily track of a share, in that order.
+
+    The function raises `StopIteration` for a symbol that is not one of the study's shares.
+    """
     return next(t for t in tracks.hourly_tracks() if t.symbol == symbol), next(t for t in share_tracks() if t.symbol == symbol)
 
 
 def repriced(symbol: str, track: Track, deltas: dict[int, float], index_rows: list[dict], tail: list[dict], sigma: dict) -> dict:
-    """The market's proposed row with `deltas` added to the gaps at those reopening steps."""
+    """Returns the market's proposed row after `deltas` are added to the gaps at the given reopening steps.
+
+    The function prices `symbol` again from its changed hourly track. It keeps every other row of
+    `index_rows`, including the pooled rows.
+    """
     t = copy.deepcopy(track)
     tracks.shift_gaps(t, deltas)
     new = [r for side in ("long", "short") for r in stops.rows(symbol, "hourly", "all", side, stops.aggregate(t, "all", side))]
@@ -66,7 +91,7 @@ def repriced(symbol: str, track: Track, deltas: dict[int, float], index_rows: li
 
 
 def gap_sensitivity(symbol: str, hourly: Track, events: list[dict]) -> list[dict]:
-    """The market's row as committed, without each of `events` and without all of them."""
+    """Returns the market's row from the committed results, then its row without each of `events`, then without all of them."""
     index_rows, tail = io.read_rows("stops.csv"), io.read_rows("tail_ratio.csv")
     sigma = {r["symbol"]: r["sigma_gap_bps"] / 1e4 for r in io.read_rows("gap_sigma.csv")}
     gaps = closure_gaps(hourly)
