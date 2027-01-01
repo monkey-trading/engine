@@ -1467,21 +1467,22 @@ too slowly.
 2. Ask the operator's archive for the range:
 
    ```shell
-   curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
+   curl -sSf $OPERATOR/v1/archive/manifest.jsonl \
+     | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
    ```
 
-   The archive lists completed segments only, so a range near the operator's newest command may not
-   be listed yet.
+   The command prints one line for each listed segment that ends at or after `$FROM`. A read that
+   fails prints curl's error. The archive lists completed segments only. No output from a read that
+   succeeds therefore means that no completed segment holds the range yet.
 3. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
    the watcher is failing to follow the operator's stream. Look for `watch_follow_failed`.
-4. If the copy is slow, check the load on the watcher's host, including its CPU and its disk. A
-   watcher whose replay falls behind, as after a restart, receives commands slowly however fast the
-   operator serves them. While the host stays loaded, the watcher may be the slow side. A challenge
-   from a slow watcher costs the operator the gas to publish the range, and costs the challenger its
-   bond.
-5. If the operator does not serve the range, tell the owner. Tell the owner too when the copy stays
-   slow while the watcher's host is not loaded. A checkpoint over commands that nobody can read
-   cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
+4. If the copy is slow, tell the owner, with the alert's lines from step 1. The operator's stream,
+   the watcher's network and the watcher's host can each make the copy slow. A watcher whose replay
+   falls behind, as after a restart, receives commands slowly however fast the operator serves
+   them. **A challenge from a slow watcher costs the operator the gas to publish the range, and
+   costs the challenger its bond.**
+5. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
+   can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
    The operator must then publish it on chain, or the checkpoint is struck.
 
 The copy must hold a checkpoint's commands before a set time, which comes before the checkpoint's
