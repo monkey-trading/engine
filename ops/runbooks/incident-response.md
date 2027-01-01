@@ -665,13 +665,20 @@ nothing and pauses nothing.
    - `<candidate>` is the Foundry keystore that holds the member's candidate account.
    - `<grounds>` is `1` for a vendor's error or `2` for a release's bug.
 
-   The appeal reverts with `AppealTooSoon` in the hold's own second, and with `AppealClosed` after
-   7 days. Stakers then vote, as [Appeals](watcher.md#appeals) describes. Once the vote has ended
-   and the appeal is resolved as upheld, read the appeal's id and claim the bond back. Anyone may
-   send the claim, and the bond always goes to the member:
+   The appeal reverts in these cases:
+
+   - `AppealTooSoon`, in the hold's own second;
+   - `AppealClosed`, once 7 days have passed;
+   - `VaultNotFollowed`, after a move to a new vault, once the operator registry follows the new
+     vault.
+
+   Once the appeal is accepted, stakers vote, as [Appeals](watcher.md#appeals) describes. Once the
+   vote has ended and the appeal is resolved as upheld, read the appeal's id and claim the bond back.
+   Anyone may send the claim, and the bond always goes to the member:
 
    ```shell
-   APPEAL=$(cast call $BOND_APPEAL 'appealOf(address,uint256)(uint256)' <dispute contract> <hold> --rpc-url $RPC)
+   APPEAL=$(cast call $BOND_APPEAL 'appealOf(address,uint256)(uint256)' <dispute contract> <hold> \
+     --rpc-url $RPC | cut -d' ' -f1)
    cast send $BOND_APPEAL 'claimBond(uint256)' "$APPEAL" --account <candidate> --rpc-url $RPC
    ```
 

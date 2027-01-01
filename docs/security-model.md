@@ -4482,6 +4482,11 @@ share what is slashed, by weight.
   commitments stay in the appeal contract.
 - **No appeal.** Once the 7 days pass, anyone can burn the held half.
 
+A vote can end after the appeal period, since a member may appeal on the period's last day. When a
+member appeals, the appeal contract records its own address on the hold. Only that contract can then
+release the hold. The vault may list another appeal contract that the timelock adds as a
+replacement. That contract can neither appeal the hold nor burn it while the first decides it.
+
 An appeal can return the held half and nothing else. The strike stands whatever the vote decides:
 
 - the struck epoch stays struck, and its checkpoints inside their window stay rejected;
@@ -4520,6 +4525,16 @@ Known limits:
   all stake. With no opposing vote, an upholding voter risks no slash. Buying those votes therefore
   costs the member nothing.
 - A hold writes a new record in the slashing contract, which adds about 60,000 gas to a strike.
+- Only the appeal contract that opened a hold's appeal can ever release that hold. If that contract
+  can never resolve the appeal, the held half stays in the slashing contract for good. No other
+  appeal contract can return it or burn it.
+- After a move to a new vault, the operator registry follows the new vault. The appeal contract
+  then accepts no new appeal of the old vault's holds, and the staking contract accepts no new
+  commitment to an appeal on the old vault. A member that has not yet appealed keeps its bond.
+  Once its 7 days pass, anyone can burn a hold that no one appealed.
+- An appeal open at a move to a new vault still resolves, but it counts only the commitments made
+  before the move. Unless they reach the quorum, the appeal ends without quorum, and the member
+  loses its bond.
 
 ### Bug bounty awards
 

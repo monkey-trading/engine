@@ -21,8 +21,11 @@ import {Vault} from "./Vault.sol";
 /// @dev The take-over extension is deployed first, then this contract, then `ReplayDispute`. This contract rejects a
 /// take-over extension deployed with other terms than its own, and the game rejects an extension deployed with other
 /// terms than the game's. The functions marked `delegated` and the fallback revert `NotDelegated` when called on the
-/// extension's own address. Its public getters and `holdOf` read the extension's own
-/// storage, which holds no challenge, game or hold. `releaseHold` reverts there, because no hold exists.
+/// extension's own address. Its public getters read the extension's own storage, which holds no challenge, game or
+/// hold. The hold functions that `BondHolds` defines find no hold there:
+/// - `holdOf` returns an empty hold;
+/// - `appealedBy` returns the zero address;
+/// - `appealHold` and `releaseHold` revert.
 contract ReplayDisputeExtension is ReplayDisputeState, BondHolds {
     using SafeERC20 for IERC20;
 
