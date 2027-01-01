@@ -1,23 +1,15 @@
-"""Downloads the public price history of every launch market, with official series that cross-check it.
+"""Pull public price history for every launch market, plus official series to cross-check them.
 
-The model prices its paths from public series that stand in for the launch venues' prices
-(`catalogue.SERIES`). This module pulls those series, and `derive/markets.py` turns them into the
-model's datasets. It pulls these series:
-- Hourly bars over `HOURLY_START` to `END`, which is the window that the model bootstraps from. Binance
-  spot klines supply crypto, and Yahoo Finance chart bars supply every other market. Yahoo serves
-  hourly bars for the last 730 days only, so a later run needs a later window. The derived dataset
-  keeps the window it was built from.
-- Daily bars from `DAILY_START`, for the long-history statistics.
-- FRED daily series, for the cross-checks and the benchmark rates in `catalogue`.
-- Hyperliquid daily candles over `MIX_START` to `MIX_END`, for the markets that `catalogue.HYPERLIQUID`
-  maps. These candles set the model's market mix.
-- Binance hourly BTC bars over the papertrade window, for the response of the flow to price.
+- Hourly bars over `HOURLY_START`..`END` (the model's bootstrap window): Binance spot klines for
+  crypto, Yahoo Finance chart bars for everything else. Yahoo serves hourly bars for the last 730
+  days only, so a later re-run needs a later window; the derived dataset keeps this one.
+- Daily bars from `DAILY_START` for the long-history statistics.
+- FRED daily series for the cross-checks and benchmark rates in `catalogue`.
+- Hyperliquid daily candles over `MIX_START`..`MIX_END` for the markets `catalogue.HYPERLIQUID`
+  maps, which set the model's market mix.
+- Binance hourly BTC over the papertrade window, for the flow's response to price.
 
-Each response is stored gzipped under `<out>/<source>/`. A Binance file joins the pages of one
-request into a single list, and every other file holds the response body unchanged. A run skips each
-file that already exists, and it writes `<out>/manifest.json` at its end.
-
-This module does not clean or combine the series. `derive/markets.py` does that.
+Each response is stored as fetched, gzipped, under `<out>/<source>/`.
 """
 
 import gzip
@@ -29,8 +21,8 @@ from pathlib import Path
 
 from catalogue import FRED_BENCHMARKS, FRED_CHECKS, HYPERLIQUID, SERIES
 
-HOURLY_START = datetime(2024, 10, 28, tzinfo=UTC)  # A Monday, inside Yahoo's 730-day limit on hourly bars.
-END = datetime(2026, 10, 17, tzinfo=UTC)  # The end of the hourly window, which is a Saturday.
+HOURLY_START = datetime(2024, 10, 28, tzinfo=UTC)  # a Monday, inside Yahoo's 730-day hourly limit
+END = datetime(2026, 10, 17, tzinfo=UTC)  # the Saturday after the last whole week
 DAILY_START = datetime(2016, 1, 1, tzinfo=UTC)
 MIX_START = datetime(2026, 9, 20, tzinfo=UTC)
 MIX_END = datetime(2026, 10, 20, tzinfo=UTC)
