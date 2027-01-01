@@ -115,9 +115,9 @@ pub enum DepositUpdate {
     },
     /// A live receipt whose transaction-local deposit is canonical again in another block, with the
     /// same beneficiary and amount. One step reverses it and records the replacement. Before `V26` the
-    /// orphan's cash is removed and the replacement's added, so cash and the principal lock net out. From `V26`
-    /// the replacement is screened again and cash moves only where whether the receipt is credited changes,
-    /// a credited orphan keeping its credit for an unchanged authenticated payer.
+    /// two changes carry opposite principal amounts, so they net out. From `V26` the replacement is screened
+    /// again and cash moves only where whether the receipt is credited changes, a credited orphan keeping its
+    /// credit for an unchanged authenticated payer.
     Replace {
         receipt: DepositReceipt,
         observed_at_seq: u64,

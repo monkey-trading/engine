@@ -49,7 +49,8 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x33a0c63755b842bb1a0e4d22b0
 /// `claimWindow`, accounts register what its root proves them owed: their equity at its marks, their unpaid
 /// approvals and queued requests, and, ranked behind those, their unpaid
 /// distributions. Then what the vault holds beyond the refunds it owes and the held principal it keeps
-/// pays client claims first, then distribution claims, each at most in full, and the timelock may release the rest. Deposits
+/// pays client claims first, then distribution claims, each at most in full and pro rata if it falls short, and the
+/// timelock may release the rest. Deposits
 /// the root does not hold, or holds pending, are refunded to their payers. Neither pause nor the
 /// signer epoch applies to the exit.
 /// @notice Each signer epoch's signer is a pair: the enclave's address and the PQ key id of its ML-DSA-65
@@ -1119,8 +1120,8 @@ contract Vault is ReentrancyGuardTransient {
     /// @dev Assigns the next deposit id to `amount` from `payer`, none for a booked surplus, records
     /// both, and the running totals through it, and counts it in `depositInputs` as a deposit to
     /// trader account `account`, or to the house when `account` is zero. `amount` is what the vault received,
-    /// not what the caller asked for, and the cast to `uint96` is unchecked: a deposit asks for at most
-    /// `MAX_DEPOSIT` and the collateral token delivers what it is asked, so it fits.
+    /// not what the caller asked for, and the cast to `uint96` is unchecked: a deposit asks for, and a
+    /// booked surplus is capped at, `MAX_DEPOSIT`, and the collateral token delivers what it is asked, so it fits.
     function _record(uint256 amount, address payer, address account) private returns (uint256 id) {
         id = depositCount++;
         depositInputs.record(id, account, payer, amount);
