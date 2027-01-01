@@ -317,9 +317,11 @@ impl Engine {
     /// their holders' leaves, one holder a unit after those walks (`start_snapshot_split`). An activation that crosses
     /// `V123` starts moving the largest parts of the remaining state into leaves of their own (`activate_lodging`).
     /// They move one a unit after the other walks. An activation from protocol version `V22` or earlier moves them all
-    /// in this unit. When `stepping`, a root taken between the migration's units hashed the changes made so far under
-    /// the version before, which may encode them otherwise. The tree is therefore discarded, and the next root hashes
-    /// every leaf.
+    /// in this unit. An activation that crosses `ProtocolVersion::NOTICE_LEAVES` moves the markets' pending listing
+    /// notices into leaves of their own, one market in each unit (`activate_notice_lodging`). An activation from `V22`
+    /// or earlier moves the notices in this unit too, with the other parts. When `stepping`, a root taken between the
+    /// migration's units hashed the changes made so far under the version before, which may encode them otherwise. The
+    /// tree is therefore discarded, and the next root hashes every leaf.
     fn activation_tail(&mut self, migration: &Migration, stepping: bool) {
         let counts_office = migration.crosses(ProtocolVersion::V50);
         let inherits_office = migration.crosses(ProtocolVersion::V83);
@@ -362,6 +364,10 @@ impl Engine {
         // activation from protocol version `V22` or earlier moves them all in this unit.
         if migration.crosses(ProtocolVersion::V123) {
             self.activate_lodging(migration.from);
+        }
+        // The markets' pending listing notices then move into leaves of their own, one market in each unit.
+        if migration.crosses(ProtocolVersion::NOTICE_LEAVES) {
+            self.activate_notice_lodging(migration.from);
         }
     }
 }

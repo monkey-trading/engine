@@ -1040,7 +1040,7 @@ their own leaves:
 - the waiting elections, the rotation sets, the turn assignments and the rejected turns;
 - each penalised member's fault record, and each account's time in office;
 - the frozen binary models and launch terms;
-- each market's pending listing notice, launch bands and proposed listing;
+- each market's launch bands and proposed listing;
 - each pending governance change;
 - each of an account's reversed deposits;
 - the binary option terms and the offset grid of the protocol parameters;
@@ -1049,10 +1049,12 @@ their own leaves:
 - the restrictions that apply, and the market baselines stored while a restriction applies;
 - each underlying's option volatility surfaces, binary settlement windows and binary volatility
   level;
-- each benchmark's dated rates.
+- each benchmark's dated rates;
+- each market's pending listing notice.
 
-In protocol versions up to `V122`, the parts from the binary option terms on are kept in the
-remaining-state leaf.
+In protocol versions up to `V122`, the parts from the binary option terms to the dated rates are
+kept in the remaining-state leaf. In protocol versions up to `V126`, each market's pending listing
+notice is kept in the leaf of its launch bands and proposed listing.
 
 The engine's bounds test walks the shape of every leaf's state and every instruction. It fails on a
 collection or string with no stated limit. It prints the worst-case size of the remaining-state
@@ -1062,21 +1064,25 @@ Each holder that a corporate action captures has a leaf of its own. The action's
 instruction, the number of holders captured and the reason that a failed split failed.
 
 A dispute step reads the remaining-state leaf, the leaves of the markets it reads and the bounds
-leaves of the markets whose bounds it reads. A market's bounds leaf holds its pending listing
-notice, launch bands and proposed listing. Every step also reads the records that every witness
-gives whole. These are the operators' records, from the waiting elections to the time in office,
-the frozen binary models and launch terms, each pending governance change and the exit terms.
+leaves of the markets whose bounds it reads. A market's bounds leaf holds its launch bands and
+proposed listing. Every step also reads the records that every witness gives whole. These are the
+operators' records, from the waiting elections to the time in office, the frozen binary models and
+launch terms, each pending governance change and the exit terms.
 
 With every cap reached at once, the remaining-state leaf takes at most about 241 KB. One market's
 leaves take at most about 412 KB besides its trail peaks, which have a leaf of their own. Its
-bounds leaf takes at most about 666 KB. A step that reads all 256 markets other than binary strikes
-and all their bounds reads about 276 MB of these leaves. The markets of up to 2,000 binary strikes
+bounds leaf takes at most about 345 KB. A step that reads all 256 markets other than binary strikes
+and all their bounds reads about 194 MB of these leaves. The markets of up to 2,000 binary strikes
 and the records that every witness gives whole come on top of that.
 
 A step that reads a part with a leaf of its own also reads that part's leaf. The largest such leaf
-is one underlying's option surfaces, at most about 2.2 MB. While the activation of `V123` moves the
-parts into their leaves, the remaining-state leaf still holds each part not yet moved, up to about
-8 MB. None of these sizes has yet been measured against the dispute's step budget.
+is one underlying's option surfaces, at most about 2.2 MB. A pending listing notice's leaf takes at
+most about 322 KB. None of these sizes has yet been measured against the dispute's step budget.
+
+While the activation of `V123` moves the parts into their leaves, the remaining-state leaf still
+holds each part not yet moved, up to about 8 MB. The activation of `V127` moves the notices into
+their leaves, one market in each dispute step. Until a market's notice moves, the market's bounds
+leaf holds it.
 
 ### Checks against the vault
 
@@ -2784,15 +2790,24 @@ The witness also gives the leaf of the remaining state, which holds the state th
 holds. That leaf names every listed market and holds the size of each set that a step counts or
 tests for emptiness.
 
-The largest parts of the remaining state have leaves of their own. The witness gives each of those
-parts only to a step that reads it, and proves each part it gives against its leaf. An honest side
-gives each witness the parts that the unit read when the side ran the command on its full state. A
-step that reads a part that the witness leaves out ends with no claim.
+The largest parts of the remaining state, and each market's pending listing notice, have leaves of
+their own. The witness gives each of those parts only to a step that reads it, and proves each part
+it gives against its leaf. An honest side gives each witness the parts that the unit read when the
+side ran the command on its full state. A step that reads a part that the witness leaves out ends
+with no claim.
 
 The remaining-state leaf lists each underlying and each benchmark that holds such a part. A step
 that goes through the underlyings or the benchmarks therefore finds every one, whether or not the
-witness gives its part. The step writes each part that the witness gives into that part's leaf
-again, so no change to a part escapes the state root.
+witness gives its part.
+
+A market's bounds leaf holds `null` in place of its pending listing notice, so the leaf shows
+whether the market has one. A step that goes through the notices therefore finds every one while
+the witness gives every market's bounds. While the witness leaves out any market's bounds, such a
+step ends with no claim.
+
+The step writes each part that the witness gives into that part's leaf again, so no change to a
+part escapes the state root. A listing notice is the exception. The step writes a notice's leaf
+when it records a change to the market's bounds, and every change to a notice records one.
 
 The witness gives the markets that the step reads, each with the history that sets its markout
 spread. It also gives the market of each position and bet that it gives, since a step tells a
@@ -2863,6 +2878,10 @@ The witness gives every one of these records but the market bounds that the step
 market's bounds are its pending listing notice, its launch bands and its proposed listing. The
 remaining-state leaf holds how many of these records there are, and they all count towards that one
 number.
+
+A market's pending listing notice has a leaf of its own, apart from the market's bounds leaf.
+A witness that gives a market's bounds gives the notice only to a step that reads the notice. A
+witness that leaves out a market's bounds leaves out the market's notice too.
 
 The witness names each market whose bounds it leaves out, and its part of the state tree must hold
 the leaf of that market's bounds. A witness that leaves out any other record therefore does not
@@ -2971,7 +2990,7 @@ step reads that account's whole list of pending markouts, so the witness gives a
 | Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, and the operator, vote and binary records in leaves of their own, except the bounds of markets that the step does not read; the witness proves that the root holds the bounds leaf of each market it leaves out |
 | Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent. Of an account given in part, the witness gives the orders that the step reads, or all of them. At the market of each of the account's positions, bets, opening times and levels that the step reads, it gives all four kinds. It does the same for every account given in part at each market where the step queries an index built from the accounts given. The account's leaves count the positions, bets and orders left out | accounts and every entry keyed by an account |
 | Keyed by a market | each market the step reads, or every market for a step that reads them all; the remaining-state leaf names the rest | markets, markout spreads |
-| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
+| Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later, each market's pending listing notice in `V127` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
 | Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders, pending and held deposits, the custody indexes' receipts, missing runs and recorded principals |
 | Contiguous queue | the entries read at the queue's ends or by position | pending markouts, queued note redemptions, awards, the withdrawal queue's tickets |

@@ -170,7 +170,9 @@ impl Engine {
         }
         updates.extend(self.request_budgets_update());
         updates.extend(self.notes_market_update(None));
-        // Every root writes each part with a leaf of its own, in the same way as it writes the remaining state.
+        // Every root writes each part with a leaf of its own, in the same way as it writes the remaining state. A
+        // listing notice's leaf is the exception. The root writes it together with its market's bounds leaf
+        // (`relaid_updates`).
         let (lodged, held) = self.lodged_updates(&self.lodged_held);
         updates.extend(lodged);
         self.lodged_held = held;

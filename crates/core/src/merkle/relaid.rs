@@ -11,7 +11,9 @@
 //! - kind 53, a stint in office after the open epoch's end (`uint64` place in their order);
 //! - kind 54, a frozen binary model (`uint32` model);
 //! - kind 57, an underlying's binary launch terms (`uint32` market) with their place in the order first named;
-//! - kind 55, a market's pending listing notice, launch bands and proposed listing (`uint32` market);
+//! - kind 55, a market's pending listing notice, launch bands and proposed listing (`uint32` market). In protocol
+//!   version `ProtocolVersion::NOTICE_LEAVES` and later, the notice has a leaf of its own. The market's bounds leaf
+//!   then holds `null` in the notice's place;
 //! - kind 49, a pending governance change (`uint64` proposal) with its place in the order the changes apply from;
 //! - kind 56, an account's reversed deposit (`address` account, `uint64` place in their order), the account's
 //!   reversed-deposit leaf then holding their count (`merkle::reversed`).
@@ -23,17 +25,19 @@
 //! remaining-state leaf the last moved, so every unit's root commits them all.
 
 use std::collections::BTreeSet;
+use std::ops::Bound::{Excluded, Unbounded};
 
 use alloy_primitives::B256;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::binary::BinaryUnderlying;
 use crate::engine::Engine;
 use crate::governance::PendingChange;
 use crate::listing_bounds::{LaunchBands, ListingNotice};
+use crate::lodged::Lodged;
 use crate::market::MarketSpec;
 use crate::merkle::tree::LeafUpdate;
-use crate::merkle::{json_hash, keccak};
+use crate::merkle::{Lodging, json_hash, keccak};
 use crate::protocol::ProtocolVersion;
 use crate::staking::TimeInOffice;
 use crate::tracked::{Missing, missing};
@@ -114,11 +118,32 @@ struct LaunchLeaf<'a> {
 #[cfg_attr(feature = "bounds", derive(schemars::JsonSchema))]
 struct MarketBoundsLeaf<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    notice: Option<&'a ListingNotice>,
+    #[cfg_attr(feature = "bounds", schemars(with = "Option<ListingNotice>"))]
+    notice: Option<NoticeField<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     launch_bands: Option<&'a LaunchBands>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proposed_listing: Option<&'a MarketSpec>,
+}
+
+/// A market's pending listing notice, as its bounds leaf encodes it. Once the notice has a leaf of its own, the bounds
+/// leaf holds JSON `null` in its place. A notice has a leaf of its own in protocol version
+/// `ProtocolVersion::NOTICE_LEAVES` and later. The bounds leaf then still shows that a notice is pending, and encoding
+/// the bounds leaf does not read the notice.
+struct NoticeField<'a> {
+    /// The notice.
+    notice: &'a Lodged<ListingNotice>,
+    /// Whether the notice has a leaf of its own at this state. When it does, the bounds leaf encodes JSON `null`.
+    lodged: bool,
+}
+
+impl Serialize for NoticeField<'_> {
+    /// Encodes the notice, or JSON `null` once the notice has a leaf of its own.
+    /// Error cases:
+    /// - the serializer returns an error for the notice
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.lodged { serializer.serialize_unit() } else { self.notice.serialize(serializer) }
+    }
 }
 
 impl Relaid {
@@ -181,6 +206,25 @@ impl Engine {
         markups.chain(bands).chain(listings).copied().collect()
     }
 
+    /// Returns the least market after `after` with a pending listing notice, launch bands or a proposed listing, or
+    /// `None` after the last.
+    ///
+    /// A micro-step's witness may leave out a market's bounds and prove that the state tree holds them
+    /// (`OperatorBounds::left_out`). Such a market counts too, so a step finds the same market as the whole engine.
+    /// Finding the market records no read of its bounds. A caller that acts on the market reads its bounds, and a step
+    /// whose witness left them out ends at that read.
+    pub(crate) fn next_bounded_market(&self, after: Option<MarketId>) -> Option<MarketId> {
+        let bounds = &self.operator_bounds;
+        let range = (after.map_or(Unbounded, Excluded), Unbounded);
+        let first = [
+            (*bounds.markups).range(range).next().map(|(market, _)| *market),
+            (*bounds.launch_bands).range(range).next().map(|(market, _)| *market),
+            (*bounds.proposed_listings).range(range).next().map(|(market, _)| *market),
+            bounds.left_out().range(range).next().copied(),
+        ];
+        first.into_iter().flatten().min()
+    }
+
     /// The binary launch terms of each underlying, in the order first named.
     pub(crate) fn launch_terms(&self) -> &[BinaryUnderlying] {
         self.binaries.launch.as_ref().map_or(&[], |launch| &launch.underlyings)
@@ -224,12 +268,39 @@ impl Engine {
     }
 
     /// The leaf writes of `entries`, each its value's hash while it is in a leaf of its own, `None` once it is not.
+    ///
+    /// A root writes a market's bounds leaf together with the leaf of the market's pending listing notice
+    /// (`Lodging::ListingNotice`), once the notice has a leaf of its own. A notice has such a leaf in protocol version
+    /// `ProtocolVersion::NOTICE_LEAVES` and later. Every change to a notice records the market's bounds leaf as
+    /// changed. The notice's leaf is therefore written whenever the notice may have changed. A notice that a
+    /// micro-step's witness left out is not written, and stays as the tree holds it.
     pub(super) fn relaid_updates(&self, entries: &BTreeSet<Relaid>) -> Vec<LeafUpdate> {
         if self.protocol_version < ProtocolVersion::V114 {
             return Vec::new();
         }
         let hash = |entry: Relaid| self.is_relaid(entry).then(|| self.relaid_hash(entry)).flatten();
-        entries.iter().map(|&entry| LeafUpdate::hashed(entry.key(), hash(entry))).collect()
+        let mut updates = Vec::with_capacity(entries.len());
+        for &entry in entries {
+            updates.push(LeafUpdate::hashed(entry.key(), hash(entry)));
+            if let Relaid::MarketBounds(market) = entry {
+                updates.extend(self.notice_update(market));
+            }
+        }
+        updates
+    }
+
+    /// Returns the write of `market`'s pending listing notice's own leaf. A market with no notice has its notice's leaf
+    /// removed. Returns `None` while the notice has no leaf of its own. Also returns `None` when a micro-step's witness
+    /// left the notice out.
+    fn notice_update(&self, market: MarketId) -> Option<LeafUpdate> {
+        let part = Lodging::ListingNotice(market);
+        if !self.is_lodged(&part) {
+            return None;
+        }
+        match (*self.operator_bounds.markups).get(&market) {
+            Some(notice) => notice.given().map(|notice| LeafUpdate::hashed(part.key(), Some(json_hash(notice)))),
+            None => Some(LeafUpdate::hashed(part.key(), None)),
+        }
     }
 
     /// Every entry in a leaf of its own, for a tree built afresh.
@@ -269,8 +340,9 @@ impl Engine {
             }
             Relaid::MarketBounds(market) => {
                 let bounds = &self.operator_bounds;
+                let lodged = self.is_lodged(&Lodging::ListingNotice(market));
                 let leaf = MarketBoundsLeaf {
-                    notice: (*bounds.markups).get(&market),
+                    notice: (*bounds.markups).get(&market).map(|notice| NoticeField { notice, lodged }),
                     launch_bands: (*bounds.launch_bands).get(&market),
                     proposed_listing: (*bounds.proposed_listings).get(&market),
                 };

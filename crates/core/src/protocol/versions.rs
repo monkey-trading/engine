@@ -770,4 +770,10 @@ pub enum ProtocolVersion {
     /// never-credited account's setup request spends the setup budget that such accounts share. The engine never
     /// rejects a request logged in full for an empty bucket.
     V126,
+    /// Each market's pending listing notice has a leaf of its own (`merkle::Lodging::ListingNotice`), and the market's
+    /// bounds leaf holds `null` in its place. A micro-step's witness gives a notice only to a step that reads it. The
+    /// activation visits each market that has a pending listing notice, launch bands or a proposed listing, one market
+    /// in each unit. It moves the market's notice when the market has one. Nothing that a command does or emits
+    /// changes.
+    V127,
 }

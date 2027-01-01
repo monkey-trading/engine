@@ -322,6 +322,12 @@ impl Witness {
         &self.given.lodged_left
     }
 
+    /// Returns the markets whose bounds the witness leaves out. The witness also leaves out each such market's pending
+    /// listing notice.
+    pub fn bounds_left(&self) -> &BTreeSet<MarketId> {
+        &self.given.bounds_left
+    }
+
     /// Runs one unit of the command `input` holds from the witness's claim, on the state it gives, and gives the claim
     /// after it with each side's weight. From `V120` a unit that returns to a restore point (`machine::horizon`) runs on
     /// the state at that point, which its witness gives against the root the continuation holds for it.

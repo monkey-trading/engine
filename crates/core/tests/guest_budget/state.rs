@@ -59,6 +59,12 @@ pub struct State {
 /// The state, at a time every market is open (`Mon 00:15` in New York, inside each calendar's first window) with every
 /// market quoted by the most sources and the pending notices in place.
 pub fn build() -> State {
+    build_with(true)
+}
+
+/// Returns the state that `build` returns, but for the notices. Every market has a pending listing notice when
+/// `notices` is true, and none has one otherwise.
+pub fn build_with(notices: bool) -> State {
     let listed = scaled(MAX_LISTED_MARKETS);
     let underlyings = scaled(engine_core::binary::MAX_UNDERLYINGS).max(2);
     let mut h = Harness::v8(ClientAuth::Eip712 { chain_id: CHAIN_ID, vault: VAULT });
@@ -145,10 +151,11 @@ pub fn build() -> State {
     );
     quote_all(&mut h, &markets);
 
-    // A notice on every market raising each margin band by one step and naming its sources at their caps, from seven
-    // days on.
+    // Unless the state is to hold no notice, each market gets one. The notice raises each margin band by one step and
+    // lists the market's sources at their caps. It applies seven days from now.
     let due = h.ts + NOTICE_MS;
-    for id in &markets {
+    let announced: &[MarketId] = if notices { &markets } else { &[] };
+    for id in announced {
         let spec = &h.engine.markets()[id].spec;
         let notice = ListingNotice {
             margin_tiers: Some(

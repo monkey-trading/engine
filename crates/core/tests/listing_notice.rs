@@ -122,7 +122,7 @@ fn a_relisting_spends_only_the_noticed_values_it_applies() {
     h.advance_to(due);
     h.operator_admin(AdminCommand::UpsertMarket(MarketSpec { spread_tiers: doubled(), ..spec.clone() }));
     let left = notice(None, Some(margin.clone()), Some(markup), due);
-    assert_eq!(h.engine.operator_bounds().markups[&BTC], left);
+    assert_eq!(*h.engine.operator_bounds().markups[&BTC], left);
     let mut rest = MarketSpec { spread_tiers: doubled(), margin_tiers: margin, ..spec };
     rest.financing.markup_bps = markup;
     h.operator_admin(AdminCommand::UpsertMarket(rest));
@@ -136,7 +136,7 @@ fn a_markup_notice_replaces_a_pending_listing_notice() {
     h.operator_admin(announce);
     let markup = h.engine.markets()[&BTC].spec.financing.markup_bps + 25;
     h.operator_admin(AdminCommand::AnnounceMarkup { market: BTC, markup_bps: markup, effective_at: due });
-    assert_eq!(h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
+    assert_eq!(*h.engine.operator_bounds().markups[&BTC], ListingNotice::markup(markup, due));
     h.advance_to(due);
     let events = h.operate(AdminCommand::UpsertMarket(with_spreads(&h, BTC, doubled())));
     assert_eq!(refused(&events), "market 1's spread band change needs a notice of at least seven days");

@@ -2,6 +2,7 @@
 
 use crate::engine::Engine;
 use crate::listing_bounds::ListingNotice;
+use crate::lodged::Lodged;
 use crate::market::{MarketSpec, Tier};
 use crate::merkle::Relaid;
 use crate::protocol::ProtocolVersion;
@@ -116,11 +117,11 @@ impl Engine {
     /// weekend margin a knock-out market keeps its own: an operator's notice for an underlying moves its knock-out
     /// markets' terms with it (`Engine::knock_out_family`).
     pub(crate) fn copy_notice_to_knock_outs(&mut self, market: MarketId) {
-        let Some(notice) = self.operator_bounds.markups.get(&market).cloned() else { return };
+        let Some(notice) = self.operator_bounds.markups.get(&market).map(|notice| (**notice).clone()) else { return };
         for id in self.knock_outs_of(market) {
             let copy = ListingNotice { margin_tiers: None, weekend_margin_bps: None, ..notice.clone() };
             if !copy.names_nothing() {
-                self.operator_bounds.markups.insert(id, copy);
+                self.operator_bounds.markups.insert(id, Lodged::new(copy));
                 self.record_relaid(Relaid::MarketBounds(id));
             }
         }

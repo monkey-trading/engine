@@ -89,6 +89,8 @@ mod lodged;
 mod marks;
 #[path = "binaries/micro_steps.rs"]
 mod micro_steps;
+#[path = "binaries/notices.rs"]
+mod notices;
 #[path = "binaries/ranges.rs"]
 mod ranges;
 #[path = "binaries/settlement.rs"]

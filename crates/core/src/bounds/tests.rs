@@ -46,19 +46,17 @@ fn the_remaining_state_and_a_market_take_bounded_bytes() {
         let bytes = walk.leaves.get(path).or_else(|| walk.fields.get(path)).expect("a part the walk sizes");
         println!("  {path}: one leaf at most {bytes} bytes");
     }
-    // Every witness gives each market's bounds leaf whole (`merkle::relaid`). The leaf's field names take 47 bytes.
-    let bounds = 47 + MARKET_BOUNDS.iter().map(|path| walk.leaves[*path]).sum::<u64>();
+    // A witness that gives a market's bounds gives the market's bounds leaf whole (`merkle::relaid`). The leaf's field
+    // names take 47 bytes. The market's pending listing notice has a leaf of its own, and the bounds leaf holds JSON
+    // `null` in its place, which takes 4 bytes.
+    let bounds = 47 + 4 + MARKET_BOUNDS.iter().map(|path| walk.leaves[*path]).sum::<u64>();
     println!("one market's bounds leaf: at most {bounds} bytes");
     assert!(walk.gaps.is_empty(), "{}", lines(&walk.gaps));
     assert!(globals <= MAX_GLOBALS_BYTES, "the remaining-state leaf takes up to {globals} bytes");
 }
 
-/// The paths of the three parts of a market's bounds leaf.
-const MARKET_BOUNDS: [&str; 3] = [
-    "engine/operator_bounds/markups",
-    "engine/operator_bounds/launch_bands",
-    "engine/operator_bounds/proposed_listings",
-];
+/// The paths of the two parts of a market's bounds leaf that are not its pending listing notice.
+const MARKET_BOUNDS: [&str; 2] = ["engine/operator_bounds/launch_bands", "engine/operator_bounds/proposed_listings"];
 
 /// The most bytes that the remaining-state leaf may take with every cap reached, which is 256 KiB. Every micro-step's
 /// witness gives this leaf. At the guest's 106 cycles a byte for the fixed part of a step, 256 KiB costs about 28
@@ -67,8 +65,8 @@ const MARKET_BOUNDS: [&str; 3] = [
 const MAX_GLOBALS_BYTES: u64 = 256 * 1024;
 
 /// The paths of the parts with leaves of their own (`merkle::Lodging`). Each of the first seven paths is one leaf. Each
-/// of the last four is one leaf for each underlying or benchmark.
-const LODGED: [&str; 11] = [
+/// of the last five is one leaf for each underlying, benchmark or market.
+const LODGED: [&str; 12] = [
     "engine/params/binaries",
     "engine/params/portfolio_grid",
     "engine/operator_bounds/notice",
@@ -80,6 +78,7 @@ const LODGED: [&str; 11] = [
     "engine/binaries/windows",
     "engine/binaries/levels",
     "engine/benchmark_history",
+    "engine/operator_bounds/markups",
 ];
 
 #[test]

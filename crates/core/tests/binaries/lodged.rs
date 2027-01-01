@@ -153,9 +153,16 @@ fn every_kind_of_part_binds_its_value_to_its_leaf() {
         if unit.input.sequenced().seq != last || !kinds.is_empty() {
             return;
         }
-        // A witness that gives every part, each then changed in turn.
-        let every = unit.engine.lodged_now().into_iter().filter(|(_, held)| *held).map(|(part, _)| part);
-        let keep = Keep { lodged: every.collect(), ..unit.keep.clone() };
+        // The witness gives every part, and the test then changes each part in turn. The witness gives each listing
+        // notice with its market's bounds, because a witness that leaves out a market's bounds leaves out its notice
+        // too.
+        let every: BTreeSet<Lodging> =
+            unit.engine.lodged_now().into_iter().filter(|(_, held)| *held).map(|(part, _)| part).collect();
+        let mut keep = Keep { lodged: every.clone(), ..unit.keep.clone() };
+        keep.bounds.extend(every.iter().filter_map(|part| match part {
+            Lodging::ListingNotice(market) => Some(*market),
+            _ => None,
+        }));
         let (witness, _) = widened(unit, &keep).expect("a witness that gives every part proves the unit");
         assert!(witness.lodged_left().is_empty(), "the witness gives every part");
         for part in &keep.lodged {
@@ -167,7 +174,7 @@ fn every_kind_of_part_binds_its_value_to_its_leaf() {
             kinds.insert(format!("{part:?}").split('(').next().expect("a name").to_owned());
         }
     });
-    assert_eq!(kinds.len(), 11, "a part of every kind was changed: {kinds:?}");
+    assert_eq!(kinds.len(), 12, "a part of every kind was changed: {kinds:?}");
 }
 
 #[test]
@@ -274,12 +281,15 @@ fn widened(unit: &Unit<'_>, keep: &Keep) -> Result<(Witness, Outcome), WitnessEr
     Builder::new(unit.engine).prove(unit.continuation, unit.input, lists, keep.clone())
 }
 
-/// Leaves a parameter notice pending, adopts a ceiling that binds a listing, and records a benchmark's dated rate.
+/// Leaves a parameter notice and a listing notice pending, adopts a ceiling that binds a listing, and records a
+/// benchmark's dated rate.
 fn hold_every_part(h: &mut Harness) {
     let closeout = h.engine.params().expect("parameters").closeout_level_bps;
     let notice =
         ParamsNotice { closeout_level_bps: Some(closeout), effective_at: h.ts + NOTICE_MS, ..Default::default() };
     h.operator_admin(AdminCommand::AnnounceParams(notice));
+    let markup = h.engine.markets()[&ETH].spec.financing.markup_bps + 1;
+    h.operator_admin(AdminCommand::AnnounceMarkup { market: ETH, markup_bps: markup, effective_at: h.ts + NOTICE_MS });
     let source =
         |name: &str| ListedSource { name: name.into(), product: "SOL-USD".into(), contracts: Default::default() };
     let sources = vec![source("venue0"), source("venue1")];
@@ -338,5 +348,9 @@ fn forgery(part: &Lodging) -> Box<dyn FnOnce(&mut Value)> {
             *level = (level.as_i64().expect("a level") + 1).into();
         }),
         Lodging::History(name) => first_out(format!("/benchmark_history/{name}")),
+        Lodging::ListingNotice(market) => Box::new(move |engine| {
+            let at = &mut engine["operator_bounds"]["markups"][market.to_string()]["effective_at"];
+            *at = (at.as_i64().expect("a time") + 1).into();
+        }),
     }
 }
