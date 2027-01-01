@@ -259,6 +259,7 @@ impl Side<'_> {
                     log.forget_command(seq);
                     return Err(e);
                 }
+                let _replaying = log.replaying();
                 let mut copy = LogClaims::copy(&engine)?;
                 let halt = disputed.halt(&mut engine)?;
                 let claims: Vec<GameClaim> =
@@ -461,8 +462,12 @@ impl Side<'_> {
             .blocking(move |log| {
                 let (mut engine, _, disputed) = log.before(seq)?;
                 let steps: Vec<u64> = std::iter::once(lo).chain(points).collect();
-                let mut claims: Vec<GameClaim> =
-                    disputed.claims(&mut engine, &steps)?.into_iter().map(GameClaim::from).collect();
+                // The place is given up before `forget_command` below takes the command's lock, which a replay to the
+                // command holds while it waits for a place.
+                let mut claims: Vec<GameClaim> = {
+                    let _replaying = log.replaying();
+                    disputed.claims(&mut engine, &steps)?.into_iter().map(GameClaim::from).collect()
+                };
                 let start = claims.remove(0);
                 // Inside the command the game's INIT may name another stamp, so the agreed root is what is checked.
                 if start.root != agreed.root {

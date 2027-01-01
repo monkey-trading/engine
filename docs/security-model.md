@@ -3802,7 +3802,11 @@ Games of one checkpoint that ask for the same claims compute them once. Games th
 instruction replay to it once. Every later round inside that instruction starts from the state
 stored before it.
 
-At most four replays run at once. The states take at most 2 GiB, compressed. Past that, the state
+The replays that run at once are the server's cores less two, at most four and at least one: two on the
+production guest's four vCPUs. The follower's pass, and the claims a game computes inside an opening
+or an answer, take a place among them too.
+
+The states take at most 2 GiB, compressed. Past that, the state
 stored or read longest ago goes first. Spare states are treated the same as any other state. So the
 states of old checkpoints go before a running game's spares. A replay whose state was removed starts
 from an older state, or from the newest daily snapshot that can be read.
@@ -3823,23 +3827,25 @@ nothing, because the directory also keeps snapshots of a history that the log wa
 and those miss honestly.
 
 The figures below were measured on a log of launch flow on the launch book of 100,000 accounts, with
-checkpoints 100,000 instructions apart. A state took 11 MB, compressed, and between one and three
-seconds to store. One challenge's first round of claims between instructions took 36 seconds. Its
-opening inside an instruction then took 12 seconds more.
+checkpoints 100,000 instructions apart. The host was limited to four cores, as the production guest
+is, so two replays ran at once. A state took 11 MB, compressed, and about two seconds to store.
+One challenge's first round of claims between instructions took 53 seconds. Its opening inside an
+instruction then took 34 seconds more.
 
-Four challenges of one checkpoint at once took 38 seconds for that round. Their openings then took
-from 14 to 21 seconds more. Sixteen challenges at once took 30 seconds for the round, which they
-computed once, and from 18 to 52 seconds more for their openings. Each is far inside the first
-move's 30 minutes.
+Four challenges of one checkpoint at once took 53 seconds for that round, which they computed once.
+Their openings then took from 32 to 51 seconds more. Sixteen challenges at once took 54 seconds for
+the round, and from 93 to 212 seconds more for their openings. Each is far inside the first move's
+30 minutes.
 
-Each measured group was one, four or sixteen games of one checkpoint. Every opening the bench
-measured is inside the same instruction, so the first game's replay to it served the others. Games
-whose openings are inside different instructions each replay separately to their own instruction.
-A move's opening first checks its starting state against the agreed claim. That check builds one
-more state tree. The bench's opening omits the check.
+Each measured group was one, four or sixteen games of one checkpoint, each opening a different
+instruction. A move's opening first checks its starting state against the agreed claim, which builds
+a state tree, and then builds the tree of its copy for its claims. The bench's opening does both.
+With every opening inside one instruction, the openings of sixteen games took from 81 to 199 seconds,
+so the openings do not share their work.
 
-The bench process's resident memory after each group finished was at most 3.3 GiB. The figures come
-from a shared 15-core machine that was running other builds.
+The peak resident memory of the bench process, sampled while each group ran, was 8.0 GiB for one
+game, 12.8 GiB for four and 29.7 GiB for sixteen. An opening's engine is held while it waits for its
+place among the replays, so the memory of many games at once is not bounded by that limit.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
@@ -4073,7 +4079,7 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   watcher sends no challenge, defence or move. It misses every move due before then, and loses
   those games.
 - A game holds up to two engines while it computes the claims inside its instruction, beside the
-  four replays that may run at once. Games of many checkpoints at once share the server's cores and
+  replays that may run at once. Games of many checkpoints at once share the server's cores and
   memory, so a game's move can still be late.
 - Each move first checks that the copy stands at the claim the game agrees at the round's start, so
   a copy the host changed plays no move.

@@ -1,9 +1,11 @@
 //! Times the replay dispute's moves against launch flow, for the security model's figures. A log of launch flow on the
 //! launch book is followed as a side follows its log (`dispute::states::Follower`), storing a state at each checkpoint.
 //! Then 16, 4 and 1 games of the newest checkpoint at once, each on a thread of its own, compute the first round's
-//! claims between commands. Each then computes an opening's claims inside the checkpoint's last command, from the
-//! newest state the round stored before it. Each game's time to the round's claims, and then to the opening's, is
-//! printed, with the states' sizes, the time one state takes to encode and the process's resident memory. Each set of
+//! claims between commands. Each then opens a command as a move does: it checks the engine before the command against
+//! its root, copies it, and computes the opening's claims on the copy, from the newest state the round stored before
+//! it. The games open different commands, or with `DISPUTE_BENCH_SAME_INSTRUCTION` the checkpoint's last. Each game's
+//! time to the round's claims, and then to the opening's, is printed, with the states' sizes, the time one state takes
+//! to encode and the peak resident memory, sampled every 100 ms while the games run. Each set of
 //! games starts with a store that holds the parent checkpoint's state alone, as a trading server's holds it when a
 //! challenge arrives.
 //!
@@ -70,6 +72,7 @@ fn dispute_moves_at_launch_flow() {
     let parent_engine = stored.engine().expect("the parent's state decodes");
     drop(followed);
     let positions = round(parent, child);
+    let same = std::env::var_os("DISPUTE_BENCH_SAME_INSTRUCTION").is_some();
     for games in [16, 4, 1] {
         // A store holding the parent's state alone, as a trading server's holds it once a challenge arrives: no claims
         // and no state before the command stored by another set.
@@ -78,29 +81,50 @@ fn dispute_moves_at_launch_flow() {
         states.store(parent, &parent_engine, (stored.prefix, stored.logged), 0).expect("the parent's state encodes");
         let encoded = encoding.elapsed();
         let log = log.clone().with_states(states);
+        // The resident memory is sampled while the games run, so the peak is reported and not what remains after.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let sampler = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                let mut peak = rss_mib();
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    peak = peak.max(rss_mib());
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                peak
+            })
+        };
         let threads: Vec<_> = (0..games)
-            .map(|_| {
+            .map(|game| {
                 let (log, positions) = (log.clone(), positions.clone());
+                // By default each game opens a different instruction. `DISPUTE_BENCH_SAME_INSTRUCTION` sets them all
+                // to the checkpoint's last, as challenges of one instruction ask.
+                let seq = if same { child - 1 } else { child - 1 - game as u64 };
                 std::thread::spawn(move || {
                     let started = Instant::now();
                     log.command_claims(&positions).expect("the first round's claims");
                     let between = started.elapsed();
+                    // An opening as a move runs it (`dispute::play`): the state before the command, checked against the
+                    // agreed claim, then a copy, the command's HALT and the claims on the copy.
                     let opened = Instant::now();
-                    let (mut engine, _, disputed) = log.before(child - 1).expect("the engine before the last command");
+                    let (mut engine, _, disputed) = log.before(seq).expect("the engine before the command");
+                    let _ = engine.state_root();
+                    let _place = log.replaying();
                     let mut copy = LogClaims::copy(&engine).expect("a copy of the engine");
-                    disputed.halt(&mut copy).expect("the command's HALT");
-                    disputed.claims(&mut engine, &top_points(1 << 32)).expect("the command's claims");
+                    disputed.halt(&mut engine).expect("the command's HALT");
+                    disputed.claims(&mut copy, &top_points(1 << 32)).expect("the command's claims");
                     (between, opened.elapsed())
                 })
             })
             .collect();
         let (between, opening): (Vec<_>, Vec<_>) = threads.into_iter().map(|thread| thread.join().unwrap()).unzip();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let peak = sampler.join().unwrap();
         println!(
-            "BENCH games={games} keep_s={:.2} between_s=[{}] opening_s=[{}] rss_mib={}",
+            "BENCH games={games} same_instruction={same} keep_s={:.2} between_s=[{}] opening_s=[{}] peak_rss_mib={peak}",
             encoded.as_secs_f64(),
             times(between),
             times(opening),
-            rss_mib()
         );
     }
 }
