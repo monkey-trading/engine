@@ -1503,40 +1503,43 @@ read shows that the vault no longer holds the checkpoint.
 1. Find the file of the segment that the operator's manifest lists for the `seq`:
 
    ```shell
-   FILE=$(curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson seq $SEQ 'select(.first_seq <= $seq and .last_seq >= $seq) | .file')
+   FILE=$(curl -sSf $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson seq $SEQ 'select(.first_seq <= $seq and .last_seq >= $seq) | .file')
    echo $FILE
    ```
 
-   It prints one file name. No output means that the manifest lists no segment holding the `seq`.
+   It prints one file name. A read that fails prints curl's error. No output from a read that
+   succeeds means that the manifest lists no segment holding the `seq`.
 
 2. Fetch the checkpoint entry at the `seq` from that segment:
 
    ```shell
-   curl -sfL $OPERATOR/v1/archive/$FILE | zstd -dcf | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   curl -sSfL $OPERATOR/v1/archive/$FILE | zstd -dcf | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
    ```
 
    It prints the entry's `v3` fields as one JSON line. A segment that has left the server's host
    redirects to the bucket's compressed range for the segment's first sequence number, and `zstd -dcf`
    decompresses it. A segment can start in an earlier range than the one that holds the `seq`, so that
    range may not hold the entry. It passes a segment the server serves itself through unchanged.
-   If this prints nothing, go on to step 3 before concluding anything.
+   A failed read prints curl's error. If this prints nothing, go on to step 3 first.
 
 3. Read the bucket's range object that holds the `seq`:
 
    ```shell
    export ARCHIVE=https://<archive.public_url's host>/log/<custody.chain_id>/<custody.vault, lower case>
    RANGE=$(printf '%020d' $(( SEQ / 10000 * 10000 )))
-   curl -sf $ARCHIVE/$RANGE.jsonl.zst | zstd -dc | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   curl -sSf $ARCHIVE/$RANGE.jsonl.zst | zstd -dc | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
    ```
 
-   It prints the entry's `v3` fields as one JSON line. A failed request, or no output, from both
-   this step and step 2 means that the operator does not serve the entry.
+   It prints the entry's `v3` fields as one JSON line. A read that fails prints curl's error. When
+   both this step's read and step 2's read succeed and print nothing, the operator does not serve
+   the entry. A read that failed is no evidence, so repeat it, after checking `$OPERATOR`,
+   `$ARCHIVE` and the link to the server.
 
 4. Read the store's record for the `seq`, as step 2 of `watch_checkpoint_mismatch` does. Compare
    its seal link, points root, epoch and assignment with the entry's `v3` fields. Treat a difference
    as `watch_root_mismatch` does.
-5. If neither step 2 nor step 3 printed the entry, the operator withheld it. Tell the owner, with
-   the alert's message.
+5. If both reads in steps 2 and 3 succeeded and neither printed the entry, the operator withheld
+   it. Tell the owner, with the alert's message. If a read failed, fix it and repeat it first.
 
 ### `watch_head_mismatch`
 
