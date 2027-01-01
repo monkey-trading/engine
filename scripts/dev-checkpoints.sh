@@ -5,7 +5,8 @@
 #   - The node posts checkpoints, and a strict replay of its log verifies them.
 #   - A replay rejects a log in which a checkpoint signature was edited.
 #   - The checkpoint poster rejects startup on a log that was truncated.
-#   - Withdrawals pause while a direct transfer stays unbooked or a collateral shortfall persists.
+#   - USDC sent to the vault outside a deposit raises a warning and is held, and withdrawals keep running.
+#   - A collateral shortfall pauses withdrawals.
 #
 # Besides that test, the script runs two more. One checks that two scenario transactions sent together share a block.
 # The other checks that the cost of capturing the production gate's accounting work stays bounded as accounts and

@@ -19,7 +19,7 @@
 #     stop 25% below is set.
 #   - A 4.5% fast move takes BTC to stress level 2. A stop inside 15 times BTC's 100 bp minimum distance is then
 #     rejected, and the rejection names 1,500 bp. A stop 16% below is set. A stop that was set before the level rose
-#     is now inside that distance, and it still fills at its level.
+#     is inside that distance after the rise, and it still fills at its level.
 #   - A guaranteed stop in ETH-USD has a premium that rises with its distance. The fixture raises the premium by
 #     0.1 bp for each bp beyond the minimum distance. The premium is about 45 bp at 5% away, and about 7 bp near the
 #     minimum.

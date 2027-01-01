@@ -11,10 +11,10 @@
 #        logged events, digest and roots.
 #      - `engine replay --micro-steps --witness` proves every unit after the activation from its witness.
 #      - A restart and a whole replay reach the same root.
-#   2. The second leg runs on Anvil. A node whose config sets the operator's ML-DSA-65 key is held at `V118`. It takes
-#      the house's deposits and a trader's deposits, restarts onto the latest version, and takes a trade. The
-#      version's activation builds the indexes over the deposits. The node's API then serves an exit proof, whose exit
-#      terms come from the committed indexes. The leg checks that this proof verifies against the vault's
+#   2. The second leg runs on Anvil. A node whose config sets the operator's ML-DSA-65 key runs on `V118`. It takes the
+#      house's deposits and a trader's deposits, and then restarts onto the latest version. That version's activation
+#      builds the indexes over the deposits. The node then takes a trade. The node's API serves an exit proof, whose
+#      exit terms come from the committed indexes. The leg checks that this proof verifies against the vault's
 #      `previewClaim`, as a wallet checks it, and that it is the proof that the public log gives.
 #
 # Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. It uses no external server or real funds.

@@ -16,9 +16,9 @@
 #   - The next close finishes the High award and pays the Low award. Each researcher claims the award from the vault
 #     with a distribution proof against a posted root.
 #   - `/v1/awards` lists the queue and what each award has been paid.
-#   - The log replays to its roots. `engine replay --micro-steps` also runs every command again unit by unit, with
-#     each approval searching the awards and each close paying them one award a unit, and reaches the same events,
-#     digest and roots.
+#   - The log replays to its roots.
+#   - `engine replay --micro-steps` runs every command again unit by unit. Each approval searches the awards, and each
+#     close pays them one award in each unit. The replay reaches the same events, digest and roots.
 #
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. It uses no external RPC or keys.
 set -euo pipefail

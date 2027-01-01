@@ -19,7 +19,7 @@
 # At each boundary the scenario checks these outcomes:
 #   - The turn's pair is the log's operator. The pair is the admin key and the ML-DSA-65 key that the set named. An
 #     admin command that the pair signs applies, and the previous turn's key is rejected.
-#   - The handover completes while the vault's finalized view still names the incumbent's release.
+#   - The handover completes while the vault's finalized view still lists the incumbent's release.
 #   - Only the tail's bytes move, and no whole-log replay runs in the switch. The scenario prints the switch's window,
 #     which is the wall time from the incumbent's last command to the member's `TurnTaken`, and holds it to a budget.
 #   - The member's first command is `TurnTaken`, and the time in office follows it.
@@ -39,7 +39,7 @@
 #     enclave address.
 #   - The last member's log replays to its roots.
 #   - Governance turns rotation off. Once the last turn ends, governance installs that turn's own candidate under
-#     another release, and the finalized schedule then names no turn.
+#     another release, and the finalized schedule then lists no turn.
 #   - The scenario runs no ACME. The test `tls::acme::tests::sealed` checks that a member's next turn reuses its
 #     certificate.
 #

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Certificate Transparency watcher against a mock dev node and a loopback stand-in log.
 #
-# The stand-in log holds three entries: a certificate for the node's attested TLS key, a certificate for an
+# The stand-in log holds three entries. They are a certificate for the node's attested TLS key, a certificate for an
 # unrelated domain, and a certificate for the dev domain with a foreign key. A webhook stand-in records the pages
 # that the watcher sends. The scenario checks these outcomes:
 #   1. Exactly one `unattested_certificate` page arrives, for the foreign key.
