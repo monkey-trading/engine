@@ -15,8 +15,8 @@ use crate::sequencer::replay::Replay;
 pub(super) struct Noted {
     /// The signer of the last command's seal, if it carried one.
     last_sealer: Option<AccountId>,
-    /// A superseded key's checkpoint the vault never accepted, which no command a later key sealed has
-    /// followed yet: its seq and signer.
+    /// A superseded key's checkpoint after the vault's that the vault never accepted, which no command a later key
+    /// sealed has followed yet: its seq and signer.
     superseded: Option<(u64, AccountId)>,
 }
 
@@ -28,8 +28,11 @@ impl Replay {
     /// whether it is that.
     ///
     /// A superseded key's copy of the checkpoint the vault took from another key at the same seq and root is passed
-    /// over the same way (`replaced`). A promoted key that signed the checkpoint again leaves the outgoing key's copy in
-    /// its log. Unlike a checkpoint the vault never accepted, such a copy may end the log.
+    /// over the same way (`replaced`). A promoted key that signed the checkpoint again leaves the outgoing key's copy
+    /// in its log. Unlike a checkpoint the vault never accepted after its own, such a copy may end the log. So may a
+    /// checkpoint the vault never accepted at or before the seq of the vault's checkpoint. The recovery holds the log
+    /// to that checkpoint's root, so the earlier one stands on no chain the vault took. It may be one the vault refused
+    /// for good, or one past the cap that the rebuilt links pass over.
     /// Error cases:
     /// - it differs from the checkpoint the vault accepted at its seq, or no history covers its signer
     pub(super) fn superseded_checkpoint(
@@ -48,7 +51,9 @@ impl Replay {
             None if self.superseded(signer) => {
                 self.origin.checkpoint(cp, domain, false)?;
                 self.checkpoints += 1;
-                self.unheld.superseded.get_or_insert((cp.seq, signer));
+                if self.recovery_origin.is_none_or(|origin| !origin.has_checkpoint || cp.seq > origin.seq) {
+                    self.unheld.superseded.get_or_insert((cp.seq, signer));
+                }
                 Ok(true)
             }
             None => anyhow::bail!("checkpoint signer differs from trusted recovery authority"),
@@ -147,18 +152,9 @@ impl Replay {
         self.unheld.last_sealer = sealer;
     }
 
-    /// Takes a link `signer` signed at the last command's seq, which the replay authenticated, as the log going on past
-    /// a superseded key's checkpoint that the vault never accepted. The link vouches for the commands through it, as a
-    /// later key's command after that checkpoint would. A takeover's cut to a link keeps no later key's commands.
-    pub(super) fn continued_by_link(&mut self, signer: AccountId) {
-        if self.unheld.superseded.is_some_and(|(_, by)| by != signer) {
-            self.unheld.superseded = None;
-        }
-    }
-
-    /// Refuses a recovery whose log ends in a superseded key's checkpoint the vault never accepted
-    /// with no command a later key sealed after it: a promotion's copy continues past such a checkpoint
-    /// under the promoted key, while a log a rotation left behind ends there.
+    /// Refuses a recovery whose log ends in a superseded key's checkpoint after the vault's that the vault never
+    /// accepted, with no command a later key sealed after it. A promotion's copy continues past such a checkpoint under
+    /// the promoted key, while a log a rotation left behind ends there.
     /// Error cases:
     /// - such a checkpoint, as above
     pub(in crate::sequencer) fn ensure_superseded_continued(&self) -> anyhow::Result<()> {

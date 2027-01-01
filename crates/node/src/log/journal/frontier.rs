@@ -11,8 +11,10 @@
 //! - at the command one of this enclave's `pq` seals names, whose signature nobody without its key can make.
 //!
 //! A checkpoint the log holds is an entry, or a rebuilt link where it stands as the checkpoint at its seq
-//! (`log::LinkPlace`): right after the command at its own seq, with no command between them and no checkpoint entry at
-//! another seq or root. From there it chains each command's link as a replay does and takes each line's bytes
+//! (`log::LinkPlace`). Such a link follows the command at its own seq, with no command and no checkpoint entry at
+//! another seq or root between them.
+//!
+//! From the place it starts at, the walk chains each command's link as a replay does and takes each line's bytes
 //! (`lines`), and checks each MAC at its own offset over the link before it and the lines it binds, and each end the
 //! sealed keys name, at its offset with the link after it and the lines through it: a promoted member's copy, which it
 //! verified before it wrote anything there. It starts at the earliest such place in the segments it reads, so it checks
@@ -199,12 +201,12 @@ pub(crate) struct ReadEnd<'a> {
 ///   key the log.
 ///
 /// Where a takeover cut the log to a rebuilt link, that checkpoint is the link. The link stands right after the command
-/// at its own seq, with no command between them and no checkpoint entry at another seq or root (`log::LinkPlace`). The
-/// seal link chains every command since the last checkpoint,
-/// whose root binds the state before it. A seal of `own`'s binds the commands before it but no line since the MAC
-/// before it, so a read that ends on one does not stand. Every MAC in a run of `own`'s writes the read held must have
-/// verified, so each binds the lines before it to the one before that. The read must also reach every end the sealed
-/// keys name: a copy this enclave verified holds it, whatever the host cut after the start checked it.
+/// at its own seq, with no command and no checkpoint entry at another seq or root between them (`log::LinkPlace`). The
+/// seal link chains every command since the last checkpoint, whose root binds the state before it. A seal of `own`'s
+/// binds the commands before it but no line since the MAC before it, so a read that ends on one does not stand. Every
+/// MAC in a run of `own`'s writes the read held must have verified, so each binds the lines before it to the one before
+/// that. The read must also reach every end the sealed keys name: a copy this enclave verified holds it, whatever the
+/// host cut after the start checked it.
 /// Error cases:
 /// - the read ended anywhere else, short of such an end, or held a MAC in `own`'s runs that does not verify
 ///   (`EndUnauthenticated`)
@@ -377,8 +379,9 @@ fn start_at(lines: &[Line], index: usize, own: &Own<'_>, anchors: &Anchors) -> O
             let link = checkpoint_link(checkpoint).ok()?;
             Some(Start { line: Some(index), link, own: by_own })
         }
-        // A link restarts no seal chain. The seal link after it is its command's, which the link signs, or the link of
-        // the checkpoint entry at its seq and root nearest before it, which restarted the chain.
+        // A link restarts no seal chain. The seal link after it is its command's, which the link signs. Where a
+        // checkpoint entry at its seq and root stands between them, the seal link is that entry's, where the chain
+        // restarted.
         LogEntry::Link(link)
             if anchored_at(lines, index, anchors)
                 && let Some(v3) = &link.work.checkpoint.v3 =>
@@ -418,9 +421,11 @@ fn anchored_at(lines: &[Line], index: usize, anchors: &Anchors) -> bool {
     }
 }
 
-/// Returns where the link `checkpoint` at `lines[index]` stands as the checkpoint at its seq, the rule
-/// `log::LinkPlace` reads line by line. It is `Some` with the checkpoint entry at the link's seq and root nearest
-/// before the link, if any, and `None` where the link does not stand there.
+/// Returns whether the link `checkpoint` at `lines[index]` stands as the checkpoint at its seq, by the rule that
+/// `log::LinkPlace` reads line by line.
+/// - `None`: the link does not stand there.
+/// - `Some(None)`: it stands there, with no checkpoint entry between it and its command.
+/// - `Some(Some(entry))`: it stands there, and `entry` is the checkpoint entry at its seq and root nearest before it.
 fn link_place<'a>(lines: &'a [Line], index: usize, checkpoint: &Checkpoint) -> Option<Option<&'a Checkpoint>> {
     let mut nearest = None;
     for line in lines[..index].iter().rev() {

@@ -1,11 +1,11 @@
-//! A copy cut back to one of its checkpoints: a takeover's, to the checkpoint it resumes from, which may be a rebuilt
-//! link the copy holds after later commands, and a replica's, to the last checkpoint before a tail no accepted signer
-//! sealed; and a promotion's, to its predecessor's last `pq` seal (`cut_to_seal`). Each cut runs behind a
-//! `takeover.json` marker, from which everything that reads or extends a copy first finishes a cut a crash
+//! A copy cut back to one of its checkpoints. A takeover cuts its copy to the checkpoint it resumes from, which may be
+//! a rebuilt link the copy holds after later commands. A replica cuts its copy to the last checkpoint before a tail no
+//! accepted signer sealed. A promotion cuts its copy to its predecessor's last `pq` seal (`cut_to_seal`). Each cut runs
+//! behind a `takeover.json` marker, from which everything that reads or extends a copy first finishes a cut a crash
 //! interrupted (`finish`): an open of the copy (`open_copy_replayed`), a whole-log take
-//! (`handover::successor::take_with`), the archive restore before one (`handover::sync_predecessor_log`)
-//! and a takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end
-//! state before it removes any file.
+//! (`handover::successor::take_with`), the archive restore before one (`handover::sync_predecessor_log`) and a
+//! takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end state before it
+//! removes any file.
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,12 @@ use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
     let links = crate::log::truncate::link_lines(dir, to.seq, &to.root)?.unwrap_or_default();
+    tracing::info!(
+        seq = to.seq,
+        root = %to.root,
+        links = links.len(),
+        "cutting the copy back to the vault's checkpoint and the rebuilt links it keeps"
+    );
     let marker = Marker { seq: to.seq, root: to.root.clone(), signer: to.signer, links };
     // Published whole, or not at all: a marker a crash cut short would block every open.
     let staged = dir.join("takeover.json.staging");

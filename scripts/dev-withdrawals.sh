@@ -9,8 +9,8 @@
 # A further leg stops a node between an interval's last command and its checkpoint entry, on a store
 # with a cap of two hundred commands. Its restart rebuilds the missing link, logs it and posts it. A
 # withdrawal approved before the stop then pays. Another leg lets the vault take a rebuilt link and
-# not the checkpoint over it before the node fails. A new enclave's key then starts from the link: its
-# start cuts the log back to the link's command, its checkpoint over the link posts, the withdrawal
+# not the checkpoint over it before the node fails. A new enclave's key then starts from the link. Its
+# start cuts the log back to the link's command, and its checkpoint over the link posts. The withdrawal
 # pays under the new key, and the log replays across the change of key.
 # Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds.
 set -euo pipefail

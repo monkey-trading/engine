@@ -81,8 +81,8 @@ fn digest(encoded: &[u8], pq_key_id: B256) -> [u8; 32] {
 }
 
 /// Reads the log line by line to find where a rebuilt link stands as the checkpoint at its seq. A link stands there
-/// when it follows the command at its own seq, with nothing between them but entries that are no command and checkpoint
-/// entries at the link's seq and root. A takeover's cut to a link puts it there, after the entries that every copy of
+/// when it follows the command at its own seq. Only entries that are no command, and checkpoint entries at the link's
+/// seq and root, may lie between them. A takeover's cut to a link puts it there, after the entries that every copy of
 /// the outgoing log holds at the seq (`standby::cut_marked`). Those entries may include a checkpoint entry at that seq
 /// and root that another key signed and the vault replaced with the link. A link after a checkpoint entry at another
 /// seq or root does not stand there, since that entry stands for other state. Nor does a link the gate logged after

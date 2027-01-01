@@ -1,7 +1,7 @@
 //! The rollback that a cut back to a checkpoint makes. It is kept beside the copy from before the cut until the log
-//! records it. A start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`). So every market
-//! still reopens through its rollback window after a crash anywhere between the cut and that record. It does so too
-//! after a standby's cut before the start under the new key.
+//! records it. A start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`). So every
+//! market still reopens through its rollback window after a crash anywhere between the cut and that record. It does so
+//! too after a standby's cut before the start under the new key.
 //!
 //! The record is host storage, so it is honoured only where the copy holds its anchor. That is a checkpoint at its
 //! root, as an entry or a rebuilt link. Where the copy holds none at that seq, as after a promotion's cut, it is a seal
