@@ -102,6 +102,7 @@ pub struct Metrics {
     pub archive: ArchiveMetrics,
     pub snapshot_archive: SnapshotArchiveMetrics,
     pub queue_depth: Gauge,
+    pub prover_instances: Gauge,
     pub access_pending_deposits: Gauge,
     pub withdrawals_paused: Gauge,
     pub log_sync_held: Gauge,
@@ -150,6 +151,7 @@ impl Metrics {
             archive: ArchiveMetrics::default(),
             snapshot_archive: SnapshotArchiveMetrics::default(),
             queue_depth: Gauge::default(),
+            prover_instances: Gauge::default(),
             access_pending_deposits: Gauge::default(),
             withdrawals_paused: Gauge::default(),
             log_sync_held: Gauge::default(),
@@ -204,6 +206,11 @@ impl Metrics {
             metrics.batch_seconds.clone(),
         );
         r.register("sequencer_queue_depth", "Requests waiting for the sequencer", metrics.queue_depth.clone());
+        r.register(
+            "prover_instances",
+            "Cloud prover instances that the replay dispute's prover started and has not deleted",
+            metrics.prover_instances.clone(),
+        );
         metrics.state_root.register(r);
         metrics.latency.register(r);
         metrics.archive.register(r);
@@ -339,6 +346,7 @@ impl Metrics {
             "sub_account_rejected",
             "transfer_rejected",
             "notes_rejected",
+            "request_refused",
         ];
         let rejections = typed
             .iter()
@@ -349,6 +357,7 @@ impl Metrics {
                 ("admin_rejected", "other"),
                 ("corporate_action_failed", "other"),
                 ("mirrored_input_refused", "other"),
+                ("request_refused", "none"),
             ]);
         rejections.for_each(|(event, reason)| {
             let _ = metrics.rejections.get_or_create(&RejectionLabels { event, reason });
@@ -444,6 +453,9 @@ impl Metrics {
             }
             Event::NotesRejected { reason, .. } => {
                 rejection("notes_rejected", reject_kind(reason));
+            }
+            Event::RequestRefused { reason, .. } => {
+                rejection("request_refused", reason.as_ref().map_or("none", reject_kind));
             }
             _ => {}
         }

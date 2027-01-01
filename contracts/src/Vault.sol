@@ -18,7 +18,7 @@ import {PqVerifier} from "./PqVerifier.sol";
 // The keccak-256 of the exit verifier's blueprint: the byte 0xfe, which keeps it from running, then `ExitVerifier`'s
 // creation code. The vault creates its exit verifier from the blueprint's code, so this hash fixes the verifier's
 // code. `test/ExitVerifierBlueprint.t.sol` holds it to the build.
-bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x33a0c63755b842bb1a0e4d22b0fbed601bf835815a865fbe7d9035a8ee635057;
+bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x2bb1aada6ebef79f84c82370e987414b2273d9009346a709733394f9bb95d610;
 
 /// @title Vault
 /// @notice Holds the engine's USDC collateral. The chain handles custody only: the engine credits
@@ -48,8 +48,9 @@ bytes32 constant EXIT_VERIFIER_BLUEPRINT_CODEHASH = 0x33a0c63755b842bb1a0e4d22b0
 /// distribution claims, and freezes the latest settled checkpoint as the exit's, which no challenge holds. For
 /// `claimWindow`, accounts register what its root proves them owed: their equity at its marks, their unpaid
 /// approvals and queued requests, and, ranked behind those, their unpaid
-/// distributions. Then each class is paid the same fraction of what the vault holds beyond the
-/// refunds it owes and the held principal it keeps, and the timelock may release the rest. Deposits
+/// distributions. Then what the vault holds beyond the refunds it owes and the held principal it keeps
+/// pays client claims first, then distribution claims, each at most in full and pro rata if it falls short, and the
+/// timelock may release the rest. Deposits
 /// the root does not hold, or holds pending, are refunded to their payers. Neither pause nor the
 /// signer epoch applies to the exit.
 /// @notice Each signer epoch's signer is a pair: the enclave's address and the PQ key id of its ML-DSA-65
@@ -836,9 +837,10 @@ contract Vault is ReentrancyGuardTransient {
     /// already paid, once `siblings` prove that distribution against the root of checkpoint
     /// `checkpointSeq` (see `claimRoot`), counting against the cap while that checkpoint is young
     /// (`CheckpointStore.spend`). Anyone may relay a claim; the USDC always goes to `account`. It names, in this
-    /// order, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`, `NothingToClaim`,
-    /// `WithdrawalsPaused`, `ChallengeWindowOpen`, `CheckpointHeld` and `YoungCheckpointCapReached`: every refusal
-    /// that the checkpoint's ageing and its challenges' resolution do not end before those that they do.
+    /// order, `ExitActive`, `UnknownCheckpoint`, `InvalidSignerEpoch`, `NoSigner`, `InvalidEntitlementProof`,
+    /// `NothingToClaim`, `WithdrawalsPaused`, `ChallengeWindowOpen`, `CheckpointHeld`, `StrikePaused` and
+    /// `YoungCheckpointCapReached`: every refusal that the checkpoint's ageing and its challenges' resolution do not
+    /// end before those that they do.
     /// @return amount The USDC base units paid.
     function claimDistribution(address account, uint256 entitled, uint64 checkpointSeq, bytes32[] calldata siblings)
         external
@@ -1117,8 +1119,9 @@ contract Vault is ReentrancyGuardTransient {
 
     /// @dev Assigns the next deposit id to `amount` from `payer`, none for a booked surplus, records
     /// both, and the running totals through it, and counts it in `depositInputs` as a deposit to
-    /// trader account `account`, or to the house when `account` is zero. `amount` is at most
-    /// `MAX_DEPOSIT`, so it fits a `uint96`.
+    /// trader account `account`, or to the house when `account` is zero. `amount` is what the vault received,
+    /// not what the caller asked for, and the cast to `uint96` is unchecked: a deposit asks for, and a
+    /// booked surplus is capped at, `MAX_DEPOSIT`, and the collateral token delivers what it is asked, so it fits.
     function _record(uint256 amount, address payer, address account) private returns (uint256 id) {
         id = depositCount++;
         depositInputs.record(id, account, payer, amount);

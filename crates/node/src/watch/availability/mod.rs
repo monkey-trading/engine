@@ -6,15 +6,20 @@
 //! differs from it is refused, and one the copy already holds pages Critical `watch_published_mismatch`. A range whose
 //! posting the vault no longer holds, as after a strike, binds nothing and is dropped.
 //!
-//! With `[availability.challenger]`, it also challenges, one challenge at a time: a checkpoint posted inside its
-//! challenge window, whose commands the copy lacks and no published range holds, once `[availability] grace` has passed
-//! since both its posting and the poll that first found the copy short, is challenged at the first range the copy
-//! lacks, counted as the sequencer places the points after the parent the vault records. A range the copy holds is
-//! never challenged. The challenger account approves the bond in force and opens the challenge, at the nonce the custody
-//! providers vote, and the challenge counts as opened only once a voted read shows it open. After one of its challenges
-//! is answered, the watcher challenges nothing more until its copy moves, unless its copy holds the answered range. It
-//! strikes its own challenge once the deadline passes unanswered, and closes it once another dispute strikes the
-//! checkpoint.
+//! With `[availability.challenger]`, it also challenges, one challenge at a time. A checkpoint posted inside its
+//! challenge window can have commands that the copy lacks and that no published range holds. The watcher's judgment
+//! finds those commands missing in two cases (`check`). Either the copy has stopped short of them, or it receives them
+//! too slowly to hold them in time.
+//!
+//! The watcher then waits `[availability] grace`, from both the posting and the poll that first found the copy short.
+//! The wait ends no later than `CHALLENGE_MARGIN` and two poll intervals before the window closes. The checkpoint is
+//! then challenged at the first range the copy lacks, counted as the sequencer places the points after the parent the
+//! vault records. A range the copy holds is never challenged.
+//!
+//! The challenger account approves the bond in force, and opens the challenge at the nonce the custody providers vote.
+//! The challenge counts as opened only once a voted read shows it open. After one of its challenges is answered, the
+//! watcher challenges nothing more until its copy moves, unless its copy holds the answered range. It strikes its own
+//! challenge once the deadline passes unanswered, and closes it once another dispute strikes the checkpoint.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -74,6 +79,11 @@ const ANSWERED: u8 = 3;
 const READS_PER_POLL: u64 = 64;
 /// How long a challenge's transaction is waited for.
 const LAND_WAIT: Duration = Duration::from_secs(60);
+/// The time the watcher keeps in hand before a checkpoint's challenge window closes, for its own challenge to land. It
+/// is three minutes. An approval of the bond can go first, and the watcher waits up to `LAND_WAIT` for each
+/// transaction. The third minute leaves room for slow chain reads and gas estimates, and for a retry at a later poll
+/// after a send that fails.
+pub(crate) const CHALLENGE_MARGIN: Duration = Duration::from_secs(180);
 /// How long a posting must stay settled before the watcher stops reading it, past any reorganisation: two hours.
 const SETTLED_FOR: u64 = 7_200;
 
@@ -84,7 +94,8 @@ const SETTLED_FOR: u64 = 7_200;
 pub struct AvailabilityWatch {
     pub contract: Address,
     /// How long the copy may lack a posted checkpoint's commands, from its posting and from the poll that first found
-    /// the copy short, before a challenge; shorter than the vault's challenge window.
+    /// the copy short, before a challenge; shorter than the vault's challenge window. The wait ends no later than
+    /// `CHALLENGE_MARGIN` and two poll intervals before the window closes.
     #[serde(with = "humantime_serde", default = "default_grace")]
     pub grace: Duration,
     pub challenger: Option<ChallengerSection>,
@@ -107,8 +118,9 @@ pub(crate) fn default_grace() -> Duration {
 }
 
 /// A checkpoint the vault holds, as the watcher judges it: its seq and root, and whether the watcher's check finds its
-/// commands missing, the copy's tip having stopped short of it for `log_grace`. When it was posted is read from the
-/// store.
+/// commands missing (`check::Verdict::Missing`). Either the copy's tip has stopped short of the checkpoint for
+/// `log_grace`, or the copy receives the checkpoint's commands too slowly to hold them in time for a challenge. The
+/// time of the posting is read from the store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Posting {
     pub seq: u64,
@@ -199,6 +211,10 @@ pub(crate) struct Watch {
     lower_due: BTreeSet<B256>,
     /// When a poll first found the copy short of a posting inside its window, while it still is.
     short_since: Option<u64>,
+    /// The watcher's poll interval. It is zero until `paced` sets it. A poll reads the chain time at its start. The
+    /// poll acts on that time about a poll interval later. The next poll acts a poll interval later again. The grace
+    /// therefore ends two poll intervals earlier than `CHALLENGE_MARGIN` alone asks.
+    poll: Duration,
     /// Whether the last poll read the posting of every kept range the vault has not settled, so each range it keeps
     /// stood at its block (`standing`).
     standing: bool,
@@ -251,6 +267,7 @@ impl Watch {
             lower_due: BTreeSet::new(),
             polls: 0,
             short_since: None,
+            poll: Duration::ZERO,
             standing: false,
         })
     }
@@ -304,6 +321,12 @@ impl Watch {
 }
 
 impl Watch {
+    /// Returns this watch with the watcher's poll interval `poll`, which the challenger keeps in hand twice before the
+    /// window closes.
+    pub(in crate::watch) fn paced(self, poll: Duration) -> Self {
+        Self { poll, ..self }
+    }
+
     /// Whether a challenge the last read showed open or published names `subject`.
     fn is_challenged(&self, subject: &B256) -> bool {
         self.challenged.values().any(|held| held == subject)

@@ -298,6 +298,11 @@ async fn route(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Respo
     let length = req.headers().get(CONTENT_LENGTH).and_then(|value| value.to_str().ok()).and_then(|v| v.parse().ok());
     let Some(length) = length else { return reply(&Answer::refused(411, "send the body's Content-Length")) };
     if let Err(answer) = shared.intake.admit(client, length) {
+        // A client that is still writing its body when the connection closes sees the write fail and never reads the
+        // answer, so a body the route refuses for its length is read and dropped, up to a limit, before the answer.
+        if answer.status == 413 {
+            discard(req.into_body()).await;
+        }
         return reply(&answer);
     }
     // The unit that `admit` took goes back when the request ends before its record is found not to verify, as when its
@@ -312,6 +317,16 @@ async fn route(shared: &Shared, client: IpAddr, req: Request<Incoming>) -> Respo
     let (answer, invalid) = shared.intake.judge(&body).await;
     reservation.refunds = !invalid;
     reply(&answer)
+}
+
+/// The most of a refused body that the route reads and drops before it answers, so that a client that writes all of it
+/// gets the answer. A client that sends more than this may see the connection close before the answer.
+const DISCARD_LIMIT: usize = 1024 * 1024;
+
+/// Reads and drops `body`, up to `DISCARD_LIMIT` bytes and `READ_TIMEOUT`, and ignores a body that fails or ends early.
+async fn discard(body: Incoming) {
+    let mut body = Limited::new(body, DISCARD_LIMIT);
+    let _ = timeout(READ_TIMEOUT, async { while let Some(Ok(_)) = body.frame().await {} }).await;
 }
 
 /// Holds the unit that `admit` took from a client address's allowance of records that do not verify. The unit goes

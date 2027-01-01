@@ -24,6 +24,7 @@ use anyhow::{Context, ensure};
 use clap::Args;
 use engine_core::eip712::B256;
 use engine_core::types::AccountId;
+use prometheus_client::metrics::gauge::Gauge;
 use tokio::signal::ctrl_c;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep;
@@ -128,7 +129,10 @@ pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
     // Ends an episode a previous run's `watch_stopped` left open in the outbox.
     info!(alert_resolved = "watch_stopped", "the watcher started");
     let outcome = tokio::select! {
-        result = crate::metrics::alongside(listener, metrics.clone(), watch(&cfg, metrics)) => result,
+        result = {
+            let instances = metrics.prover_instances.clone();
+            crate::metrics::alongside(listener, metrics.clone(), watch(&cfg, metrics, instances))
+        } => result,
         stopped = routing.stopped() => Err(stopped),
         () = shutdown_signal() => Ok(()),
     };
@@ -152,9 +156,13 @@ pub(crate) async fn shutdown_signal() {
 /// Opens the copy and watches the vault forever.
 /// Error cases:
 /// - the custody section does not build a reader, the copy cannot be opened, or the progress cannot be written
-async fn watch(cfg: &WatchConfig, metrics: std::sync::Arc<crate::metrics::Metrics>) -> anyhow::Result<()> {
+async fn watch(
+    cfg: &WatchConfig,
+    metrics: std::sync::Arc<crate::metrics::Metrics>,
+    instances: Gauge,
+) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
-    let mut watcher = Watcher::open(cfg, chain).await?;
+    let mut watcher = Watcher::open(cfg, chain, instances).await?;
     if let Some(quotes) = watcher.quotes.watch.as_mut() {
         quotes.count_in(metrics.watch_quotes.clone());
     }
@@ -244,6 +252,9 @@ pub(crate) struct Watcher<'a, C> {
     stored: BTreeMap<(u64, B256), crate::checkpoints::store::StoredCheckpoint>,
     /// The finalized block of the poll each record in `stored` was read at, none for a poll with no finalized block.
     stored_final: BTreeMap<(u64, B256), u64>,
+    /// The vault's challenge window in seconds, read once from its checkpoint store. It is `None` until a read
+    /// succeeds, and until then no posting has a time by which the copy must hold its seq (`judge::reach_by`).
+    window: Option<u64>,
     /// The postings whose stored record a poll reads again, first asked first. A poll reads a posting that waits here
     /// only at its turn (`reads::rereads`). The postings that wait here are of four kinds:
     ///
@@ -285,7 +296,8 @@ type GivenCopy = std::convert::Infallible;
 
 impl<'a, C: WatchChain> Watcher<'a, C> {
     /// Reads the vault until the providers agree, opens the copy for the signers it records, and picks up the
-    /// progress a previous run kept, the proofs' and the open input faults' included.
+    /// progress a previous run kept, the proofs' and the open input faults' included. The cloud prover's instances
+    /// count in `instances`.
     /// Error cases:
     /// - the data directory or the progress file cannot be read or written, or the copy cannot be opened
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
@@ -295,8 +307,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     ///   account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
-    pub(super) async fn open(cfg: &'a WatchConfig, chain: C) -> anyhow::Result<Self> {
-        Self::open_from(cfg, chain, None).await
+    pub(super) async fn open(cfg: &'a WatchConfig, chain: C, instances: Gauge) -> anyhow::Result<Self> {
+        Self::open_from(cfg, chain, None, instances).await
     }
 
     /// `open`, over `copy`, a copy of the log already open rather than one fetched from an operator's archive.
@@ -308,13 +320,18 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         chain: C,
         copy: crate::standby::Follower,
     ) -> anyhow::Result<Self> {
-        Self::open_from(cfg, chain, Some(copy)).await
+        Self::open_from(cfg, chain, Some(copy), Default::default()).await
     }
 
     /// `open`, over `copy` when a test gives one, else over the copy `Following::open` opens and follows.
     /// Error cases:
     /// - as `open`'s
-    async fn open_from(cfg: &'a WatchConfig, chain: C, copy: Option<GivenCopy>) -> anyhow::Result<Self> {
+    async fn open_from(
+        cfg: &'a WatchConfig,
+        chain: C,
+        copy: Option<GivenCopy>,
+        instances: Gauge,
+    ) -> anyhow::Result<Self> {
         availability::apart(cfg)?;
         let dir = &cfg.data_dir;
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -328,9 +345,9 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let range = evm.max_block_range;
         let mut scan = Scan::after(settled);
         let mut unreadable = None;
-        let (observed, signers, key_id, refused, lag) = loop {
+        let ((observed, read_at), signers, key_id, refused, lag) = loop {
             let read = async {
-                let (observed, signers) = read_start(&chain, &mut scan, range).await?;
+                let ((observed, read_at), signers) = read_start(&chain, &mut scan, range).await?;
                 let key_id = following::operator_key_id(&chain, &cfg.follow, vault.0.into(), &observed).await?;
                 let refused = match &cfg.prove {
                     Some(_) => prove::deployment_keys(&chain, observed.at, vault.0.into(), &signers).await?,
@@ -340,7 +357,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
                     Some(contract) => Some(inputs::check(&chain, observed.at, vault.0.into(), contract).await?),
                     None => None,
                 };
-                anyhow::Ok((observed, signers, key_id, refused, lag))
+                anyhow::Ok(((observed, read_at), signers, key_id, refused, lag))
             };
             match read.await {
                 Ok(read) => break read,
@@ -397,7 +414,10 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         };
         let ranges = crate::availability::published::Ranges::default();
         let availability = match &cfg.availability {
-            Some(section) => Some(availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?),
+            Some(section) => {
+                let watch = availability::Watch::open(section, dir, cfg.custody.chain_id, ranges.clone())?;
+                Some(watch.paced(cfg.poll_interval))
+            }
             None => None,
         };
         let quotes = cfg.quotes.as_ref().map(|section| quotes::Watch::open(cfg, section)).transpose()?;
@@ -420,7 +440,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = match &cfg.dispute {
             Some(section) => {
-                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy)?;
+                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy, instances)?;
                 // The disputes read through a reader of their own, so their reads wait on none of the main loop's. Its
                 // quorum has a name of its own, so its alerts' episodes are its own.
                 let reader = WatchReader::connect_as(&cfg.custody, cfg.log_heads, "watch_dispute")
@@ -459,6 +479,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             head_unread: None,
             stored: BTreeMap::new(),
             stored_final: BTreeMap::new(),
+            window: None,
             reread: VecDeque::new(),
             prover,
             inputs,
@@ -470,7 +491,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
         watcher.judge_inputs(&observed).await?;
-        watcher.judge(&observed)?;
+        watcher.judge_at(&observed, (read_at, Instant::now()))?;
         watcher.prove(&observed).await?;
         watcher.prove_inputs(&observed).await?;
         Ok(watcher)
@@ -570,15 +591,17 @@ fn note_readable(since: &mut Option<Instant>) {
 }
 
 /// The chain at the start: the vault's signer and every signer of its epochs, and every checkpoint the vault has
-/// posted since the progress kept, which `scan` holds.
+/// posted since the progress kept, which `scan` holds. The agreed block comes with the instant on the watcher's
+/// monotonic clock at which its read returned, before the walk over the vault's history.
 /// Error cases:
 /// - the providers have no quorum on a read
 async fn read_start(
     chain: &impl WatchChain,
     scan: &mut Scan,
     range: u64,
-) -> anyhow::Result<(Observed, BTreeSet<AccountId>)> {
+) -> anyhow::Result<((Observed, Instant), BTreeSet<AccountId>)> {
     let observed = chain.observe().await?;
+    let read_at = Instant::now();
     loop {
         scan.read(chain, observed.at, range).await?;
         if scan.pass_done() {
@@ -587,14 +610,16 @@ async fn read_start(
     }
     let mut signers = chain.signers(observed.at, observed.epoch).await?;
     signers.insert(observed.signer);
-    Ok((observed, signers))
+    Ok(((observed, read_at), signers))
 }
 
-/// Reads the latest agreed block and walks the vault's events up to it.
+/// Reads the latest agreed block and walks the vault's events up to it. Returns the block with the instant on the
+/// watcher's monotonic clock at which its read returned, before the walk.
 /// Error cases:
 /// - the providers have no quorum, or a window cannot be read
-async fn read_chain(chain: &impl WatchChain, scan: &mut Scan, range: u64) -> anyhow::Result<Observed> {
+async fn read_chain(chain: &impl WatchChain, scan: &mut Scan, range: u64) -> anyhow::Result<(Observed, Instant)> {
     let observed = chain.observe().await?;
+    let read_at = Instant::now();
     scan.read(chain, observed.at, range).await?;
-    Ok(observed)
+    Ok((observed, read_at))
 }

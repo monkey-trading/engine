@@ -197,6 +197,53 @@ Known limits:
   account screening keeps the authorisation rules it recorded. In a log from before eligibility
   declarations, a balance credited to a contract account can be recovered only through the exit.
 
+### Logged refusals
+
+In [protocol version](../crates/core/src/protocol/versions.rs) `V126` and later, the trading server
+logs each refusal of a signed request that changes no state. It logs such a refusal as a short
+record. The record contains the account, the signing key's address, the nonce, the expiry, the kind
+of request and the digest that the signature covers. The digest is the EIP-712 hash that the
+signature covers, under the domain of the trading server's chain and vault.
+
+The engine finds the record's reason from its own state at the record's timestamp. It reads the
+nonce, the account's credit and declaration, and the request buckets and setup budget that it stores
+in its state. A replay therefore checks each such refusal, and a replay dispute settles a refusal
+that the engine's rules do not give.
+
+A request whose refusal changes state reaches the log in full, and its refusal uses its nonce. Such
+requests include an expired request on its next nonce and a request signed by a revoked or expired
+session key. A request that found no screening slot is one too. It carries a failed screening, which
+the engine rejects.
+
+Known limits:
+
+- The trading server rejects some requests with nothing logged, and a replay cannot show those
+  refusals. They are these:
+  - a body that the route cannot accept, rejected before its signature is recovered;
+  - a request whose signature recovers to no key that may sign it;
+  - a request on a nonce that the signing key has already used, which the log's own nonces prove;
+  - a request over the rate limit on its client's address;
+  - a never-credited wallet's request over its client's share of the fresh-account budgets, which
+    [Account screening](#account-screening) describes;
+  - a declaration from a never-credited wallet whose deposit is pending, over its client's rate for
+    such declarations;
+  - a copy of a request that is still being screened;
+  - a request past the refusal allowance. The allowance is 1 record a second for each credited
+    account, 1 a second for all accounts that have never been credited, and 10 a second in all.
+- The trading server decides the rate refusals by request buckets of its own, which count each
+  request as it arrives. A request over them is logged as a short record. The engine logs the record
+  with no reason when its own bucket still contains a token.
+- A record logged with no reason shows that the trading server rejected the request for a reason
+  that the engine does not give. The record changes nothing in the state but the refusal allowance.
+- The host asserts some reasons that the engine cannot check. These are a screening source's
+  failure and the lack of a screening slot, which the request carries as its screening evidence. A
+  replay accepts such a refusal, so a host can use these reasons to reject a request it wants to
+  censor.
+- A record reveals that the key signed a request of its kind for the account at that nonce. Its
+  digest also lets anyone test a guess at the request's other fields, by hashing the guess. A
+  request with few possible values, such as a declaration or a cancel, is therefore revealed in
+  full.
+
 ## Account screening
 
 Before an account's first deposit is credited, or its first order is accepted, the account must sign
@@ -3507,9 +3554,21 @@ vault's finalized one, and for a vault anchor where a gap ends the log.
 The replay rejects a log that lacks a checkpoint the vault holds, unless a gap's edge proves it. The
 vault anchor is the one exception.
 
-The watcher challenges a range that neither the operator's stream nor the archive has served. It
-challenges only a checkpoint that its missing-log check finds its copy has stopped short of. It
-waits a grace after the checkpoint is posted, and after the poll that first found its copy short.
+The watcher challenges a range that neither the operator's stream nor the archive has served in
+time. It challenges only a checkpoint that its missing-log check finds its copy lacks. The check
+finds a copy that has stopped short of the checkpoint. It also finds a copy that receives the
+checkpoint's instructions too slowly to hold them before a set time.
+
+Before it challenges, the watcher waits a grace, 5 minutes at launch. The grace counts from the
+checkpoint's posting, and from the poll that first found its copy short. The grace ends no later
+than 3 minutes and two poll intervals before the challenge window closes.
+
+The set time comes before the challenge window closes by that grace, two poll intervals and 3
+minutes. At launch, with 5-second polls, that is 8 minutes and 10 seconds. Once the set time has
+passed, a copy that has not reached the checkpoint is found short at once, however fast it moves.
+
+Without this check, an operator could stream its log one instruction at a time. The copy would then
+move at every poll, but never reach the checkpoint.
 
 The watcher counts the range as the trading server places the points, from the parent the vault
 records. It never challenges a range its copy holds.
@@ -3818,6 +3877,8 @@ stored before it.
 The replays that run at once are the server's cores less two, at most four and at least one: two on the
 production guest's four vCPUs. The follower's pass, and the claims a game computes inside an opening
 or an answer, take a place among them too.
+An opening also takes a place among the openings that hold an engine, the same number, before it
+loads its engine. A game waiting for a place holds no engine.
 
 The states take at most 2 GiB, compressed. Past that, the state
 stored or read longest ago goes first. Spare states are treated the same as any other state. So the
@@ -3856,9 +3917,17 @@ a state tree, and then builds the tree of its copy for its claims. The bench's o
 With every opening inside one instruction, the openings of sixteen games took from 81 to 199 seconds,
 so the openings do not share their work.
 
-The peak resident memory of the bench process, sampled while each group ran, was 8.0 GiB for one
-game, 12.8 GiB for four and 29.7 GiB for sixteen. An opening's engine is held while it waits for its
-place among the replays, so the memory of many games at once is not bounded by that limit.
+An opening takes a place among the openings before it loads its engine, and as many openings
+as replays can hold one at once. So the memory of an opening is held by at most two openings on the
+production guest, whatever the number of open games. Each running opening held about 2.9 GiB: its
+engine, the copy and the state trees of the check and of the copy. The bench asserts that no more
+openings held an engine than the replays' limit.
+
+The bench measured the peak resident memory of its process, sampled while a group ran, with the host
+limited to four cores. One game peaked at 6.2 GiB and two at 9.1 GiB. Sixteen games peaked at
+16.8 GiB, where the same bench before the bound measured 29.7 GiB. The growth past two games is not
+engines: with `MALLOC_ARENA_MAX=2` sixteen games peaked at 11.2 GiB. Each blocking thread that ran
+an opening keeps the memory it freed in an arena of its own.
 
 The challenger must win every game to strike the checkpoint, and the first defence to win ends the
 challenge. The cap bounds the proofs that an honest challenger of a false root must make to four,
@@ -4136,11 +4205,17 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   promoted key's first checkpoint over the vault's latest passes the cap, and the store refuses it.
 - A step that the witness rejects, as listed in [Replay disputes](#replay-disputes), cannot be
   proven. A dispute that narrows to such a step ends inconclusive.
-- A side proves only on its own machine. On the 24-core test host, a proof of one step of an order
-  took about 4 minutes and 23 GiB of memory. A step at the guest's budget takes up to the whole
-  proof window there.
-- The trading server's enclave image holds no prover, so the trading server proves no step. A game
-  that reaches its proof with no side able to prove it ends inconclusive and strikes nothing.
+- A side proves on its own machine or on a cloud instance that it starts for the proof. On the
+  24-core test host, a proof of one step of an order took about 4 minutes and 23 GiB of memory. A
+  step at the guest's budget takes up to the whole proof window there.
+- The trading server's enclave image holds no prover, so the trading server proves on a cloud
+  instance. The cloud provider holds the step's input and the proof, both of which are public. The
+  provider can delay a proof or reject an instance, but it cannot make a false proof pass.
+- A running cloud instance that the side cannot delete keeps costing money until the cloud deletes
+  it, at the prover's `max_run`. An instance that host maintenance stopped keeps its disk, and its
+  cost, until a side's sweep deletes it.
+- A game that reaches its proof with no side able to prove it ends inconclusive and strikes
+  nothing.
 - A side pages when its proof cannot finish in time, in three cases:
   - the release records a program that none of its prover's guests has;
   - the proof still waits for the prover, and less than a quarter of the proof window is left;
@@ -7349,7 +7424,7 @@ checkpoint gone.
 
 The watcher raises Critical `watch_root_mismatch` and `watch_head_mismatch` where the roots or heads
 differ. It raises Warning `watch_log_missing` where a posting names commands that the copy cannot
-get.
+get, or receives too slowly to hold in time for a challenge.
 
 A posted head that it does not hold, and whose ML-DSA half does not verify under the ML-DSA-65 key
 of the vault's signing key, raises Critical `watch_head_forged` instead. Such a head was signed by
@@ -7503,8 +7578,14 @@ Known limits:
 - An alert needs a watcher that is running, a copy that has the log, and providers that tell the
   truth. A majority of the configured providers that lie about the chain makes the watcher miss a
   fault. So does a copy fed only by an operator that withholds its log.
-- A copy that cannot get the commands raises only the Warning `watch_log_missing`, after
-  `log_grace`.
+- The watcher raises only the Warning `watch_log_missing` for a copy that cannot get a posting's
+  commands, or receives them too slowly. The Warning comes once the copy has waited `log_grace`, a
+  setting in the watcher's configuration that is 2 minutes by default. The Warning comes at once
+  when the copy is still short of the commands at the [set time](#holds-and-availability-challenges)
+  by which the copy must hold them.
+- A watcher that is catching up slowly, as after a restart, can find an honest checkpoint short and
+  challenge it. The operator then pays the gas to publish the range, and the challenger loses its
+  bond.
 - Inside a gap that the copy took from chain, a checkpoint whose entry the gap lacks has an
   unauthenticated seal link, points root, epoch and assignment. The copy can take that entry only
   while its last instruction is at the checkpoint's sequence number. Once the copy has passed it, the

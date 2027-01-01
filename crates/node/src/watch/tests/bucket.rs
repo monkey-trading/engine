@@ -56,7 +56,7 @@ async fn the_log_is_read_from_the_bucket_through_the_newest_posted_checkpoint_it
     assert_eq!(checks.judge(beyond, &mut follower, now), Verdict::Waiting);
     assert_eq!(
         checks.judge(beyond, &mut follower, now + Duration::from_secs(60)),
-        Verdict::Missing { from: through + 1, to: false_post.0 },
+        Verdict::Missing { from: through + 1, to: false_post.0, slow: false },
         "a checkpoint over commands no source serves names the missing range"
     );
 }

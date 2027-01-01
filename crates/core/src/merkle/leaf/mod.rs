@@ -102,6 +102,8 @@ const SESSION_KEY: u8 = 16;
 const CORPORATE_ACTION: u8 = 21;
 const CORPORATE_REFERENCE: u8 = 22;
 const EMISSION_LEDGER: u8 = 23;
+const REQUEST_BUCKETS: u8 = 75;
+const REQUEST_BUDGETS: u8 = 76;
 const ELIGIBILITY: u8 = 0x20;
 pub(super) const HELD_DEPOSIT: u8 = 0x21;
 pub(super) const PENDING_DEPOSIT: u8 = 0x22;
@@ -257,6 +259,17 @@ pub(crate) fn order_key(order_id: OrderId) -> B256 {
 /// The key of `account`'s request nonce leaf.
 pub(crate) fn request_nonce_key(account: AccountId) -> B256 {
     keccak(&[&[REQUEST_NONCE], &account.0])
+}
+
+/// Returns the key of `account`'s request buckets' leaf, in protocol version `V126` and later (`request_limits`).
+pub(crate) fn request_bucket_key(account: AccountId) -> B256 {
+    keccak(&[&[REQUEST_BUCKETS], &account.0])
+}
+
+/// Returns the key of the leaf of the request budgets that every account shares, in protocol version `V126` and
+/// later (`request_limits`).
+pub fn request_budgets_key() -> B256 {
+    keccak(&[&[REQUEST_BUDGETS]])
 }
 
 /// The key of a credited custody reference's leaf.

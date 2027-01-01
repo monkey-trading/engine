@@ -50,6 +50,7 @@ use crate::options::Surfaces;
 use crate::params::ProtocolParams;
 use crate::pre_open::RollbackRecord;
 use crate::protocol::ProtocolVersion;
+use crate::request_limits::{RequestBuckets, RequestBudgets};
 use crate::session_keys::AccountSessionKeys;
 use crate::staking::{Staking, UsdcUnits};
 pub use crate::stress::{MoveBucket, StressState};
@@ -96,6 +97,14 @@ pub struct Engine {
     /// is at 0.
     #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
     pub(crate) request_nonces: TrackedMap<AccountId, u64>,
+    /// Each credited account's request buckets, in protocol version `V126` and later (`request_limits`). An account
+    /// missing here has every bucket full.
+    #[serde(default, skip_serializing_if = "TrackedMap::is_empty")]
+    pub(crate) request_buckets: TrackedMap<AccountId, RequestBuckets>,
+    /// The budgets that every account shares, in protocol version `V126` and later (`request_limits`). It is `None`
+    /// until a budget is spent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) request_budgets: Option<RequestBudgets>,
     /// Who signs admin commands from `V8`; recorded once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) operator: Option<Operator>,

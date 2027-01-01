@@ -206,6 +206,27 @@ async fn a_live_session_is_fed_and_a_verified_one_decides() {
     assert_eq!((feeding.dues(), verified.dues()), (vec![ends], vec![ends]), "by the session's end");
 }
 
+/// Once the side has started feeding a session, it keeps feeding it while the session is live, though less than a
+/// quarter of the session's time is left. A side that has not started feeding it opens a new session instead.
+#[tokio::test]
+async fn a_session_the_side_started_feeding_is_fed_past_a_quarter_of_its_time() {
+    let queue = Arc::new(Queue::new(Arc::new(Instant { fails: None, holds: false }), 1));
+    let step = Arc::new(Step { input: vec![1], statement: vec![0x11; 576] });
+    let proving = Proving { queue: &queue, deployment: DEPLOYMENT, game: GAME, step: &step };
+    let open = window(NOW + 20_000);
+    let fresh = Chain::new(Some(NOW - 60), false);
+    assert_eq!(proving.next_move((&fresh, &fresh), RELEASE, open).await.unwrap(), Played::Waiting, "the proof starts");
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(proving.next_move((&fresh, &fresh), RELEASE, open).await.unwrap(), Played::Moved("advance", 3));
+    let late = Chain::new(Some(NOW - DEPLOYMENT.session_time + 100), false);
+    let kept = proving.next_move((&late, &late), RELEASE, open).await.unwrap();
+    assert_eq!(kept, Played::Moved("advance", 3), "the session it feeds, with 100 s left");
+    let other = play(&late, Instant { fails: None, holds: false }, open, true).await.unwrap();
+    assert_eq!(other, Played::Moved("open session", 3), "a side that never fed it opens a new session");
+}
+
 /// A release that records another program than the prover's guest makes no proof verifiable: it is reported at once.
 #[tokio::test]
 async fn a_release_recording_another_program_is_reported() {
@@ -214,27 +235,33 @@ async fn a_release_recording_another_program_is_reported() {
     assert!(matches!(played, Played::Unproved(why) if why.contains("records the guest program")));
 }
 
-/// A proof still waiting for the prover with less than a quarter of the window left, or a window closed with no live
-/// session, is reported. A proof being made is not, however little of the window is left. A failed proof is an error.
+/// Plays the proof's next move on `chain` in the proof window `asked`. Another statement's proof, which never
+/// finishes, takes the queue's one place first, so the proof still waits for the prover.
+async fn play_waiting(chain: &Chain, asked: Window) -> anyhow::Result<Played> {
+    let queue = Arc::new(Queue::new(Arc::new(Instant { fails: None, holds: true }), 1));
+    let other = Arc::new(Step { input: vec![2], statement: vec![0x22; 576] });
+    let busy = Proving { queue: &queue, deployment: DEPLOYMENT, game: GAME + 1, step: &other };
+    assert_eq!(busy.next_move((chain, chain), RELEASE, window(NOW + 20_000)).await?, Played::Waiting);
+    let step = Arc::new(Step { input: vec![1], statement: vec![0x11; 576] });
+    let proving = Proving { queue: &queue, deployment: DEPLOYMENT, game: GAME, step: &step };
+    proving.next_move((chain, chain), RELEASE, asked).await
+}
+
+/// A proof still waiting for the prover with less than a quarter of the window left is reported, and one with exactly
+/// a quarter left is not. A window closed with no live session is reported too. A proof being made is not reported,
+/// however little of the window is left. A failed proof is an error.
 #[tokio::test]
 async fn a_proof_that_cannot_finish_in_time_is_reported() {
     let chain = Chain::new(None, false);
     let late = window(NOW + DEPLOYMENT.proof_window / 4 - 1);
-    // Another statement's proof takes the queue's one place, so this proof still waits for the prover.
-    let queue = Arc::new(Queue::new(Arc::new(Instant { fails: None, holds: true }), 1));
-    let other = Arc::new(Step { input: vec![2], statement: vec![0x22; 576] });
-    let busy = Proving { queue: &queue, deployment: DEPLOYMENT, game: GAME + 1, step: &other };
-    assert_eq!(busy.next_move((&chain, &chain), RELEASE, window(NOW + 20_000)).await.unwrap(), Played::Waiting);
-    let step = Arc::new(Step { input: vec![1], statement: vec![0x11; 576] });
-    let proving = Proving { queue: &queue, deployment: DEPLOYMENT, game: GAME, step: &step };
-    let played = proving.next_move((&chain, &chain), RELEASE, late).await.unwrap();
-    assert!(matches!(played, Played::Unproved(why) if why.contains("window closes in")), "a quarter left");
+    let played = play_waiting(&chain, late).await.unwrap();
+    assert!(matches!(played, Played::Unproved(why) if why.contains("window closes in")), "less than a quarter left");
+    let quarter = window(NOW + DEPLOYMENT.proof_window / 4);
+    assert_eq!(play_waiting(&chain, quarter).await.unwrap(), Played::Waiting, "exactly a quarter left");
     let held = play(&chain, Instant { fails: None, holds: true }, late, true).await.unwrap();
     assert_eq!(held, Played::Waiting, "a proof being made waits, as one within the budget can take most of the window");
     let first = play(&chain, Instant { fails: None, holds: true }, late, false).await.unwrap();
     assert_eq!(first, Played::Waiting, "a proof that the first ask starts is being made, so it waits");
-    let early = window(NOW + DEPLOYMENT.proof_window / 4);
-    assert_eq!(play(&chain, Instant { fails: None, holds: false }, early, false).await.unwrap(), Played::Waiting);
     let closed = play(&chain, Instant { fails: None, holds: false }, window(NOW), false).await.unwrap();
     assert!(matches!(closed, Played::Unproved(why) if why.contains("closed")), "no session and none may open");
     let failed = play(&chain, Instant { fails: Some("out of memory"), holds: false }, window(NOW + 20_000), true).await;

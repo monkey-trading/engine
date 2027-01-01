@@ -1,5 +1,6 @@
 //! A wallet sets up before its first deposit: it declares, then manages its session keys, while
-//! everything else it or its keys sign stays refused until a deposit credits it.
+//! everything else it or its keys sign stays rejected, each refusal logged as a compact record, until a deposit
+//! credits it.
 
 use engine_core::session_keys::{MAX_SESSION_KEY_EXPIRY_MS, MAX_SESSION_KEYS_PER_ACCOUNT, SessionKey};
 
@@ -21,50 +22,52 @@ async fn a_fresh_wallet_declares_then_registers_and_stays_out_of_trading_until_c
     let (account, session_id) = (address(&wallet), address(&session));
     let (entries, queries) = (settled_entries(&node).await, screened(&node));
 
-    // Before it declares, nothing it signs reaches the source or the log, or uses its nonce.
+    // Before it declares, nothing it signs reaches the source or uses its nonce: each refusal is a compact record.
     let (status, body) = node.post("/v1/orders", order(&wallet, 0)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(NEVER_CREDITED)));
     let (status, body) = node.post("/v1/session-keys", registration(&wallet, &session, 0, NOW + HOUR_MS)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(MUST_DECLARE)));
     let (status, body) = delete(&node, "/v1/session-keys", revocation(&wallet, &session, 0)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(MUST_DECLARE)));
-    assert_eq!(settled_entries(&node).await, entries);
+    assert_eq!(settled_entries(&node).await, entries + 3);
     assert_eq!(screened(&node), queries);
     assert_eq!(next_nonce(&node, account).await, 0);
 
-    // The declaration records with no deposit, and is the one request screened.
+    // The declaration records with no deposit, and is the one request the source answers.
     let (status, events) = node.post("/v1/eligibility", declaration(&wallet, 0)).await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_attested")), "{events}");
     assert_eq!(screened(&node), queries + 1);
-    // A second declaration is refused before the log, at its next nonce or at the spent one.
-    let (status, body) = node.post("/v1/eligibility", declaration(&wallet, 1)).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("account has already declared")));
+    // A second declaration at its next nonce reaches the log, and the engine rejects it, using the nonce. A copy at the
+    // used nonce is rejected with nothing logged, since the log's nonces prove it.
+    let (status, events) = node.post("/v1/eligibility", declaration(&wallet, 1)).await;
+    assert_eq!((status, &events[0]["reason"]["reason"]), (StatusCode::OK, &json!("already_attested")), "{events}");
     assert_eq!(node.post("/v1/eligibility", declaration(&wallet, 0)).await.0, StatusCode::CONFLICT);
-    assert_eq!(settled_entries(&node).await, entries + 1);
-    assert_eq!(screened(&node), queries + 1);
+    assert_eq!(settled_entries(&node).await, entries + 5);
+    assert_eq!(screened(&node), queries + 1, "the second declaration uses the decision the first kept");
 
     // The registration then applies; the key's sequence is its own and has not moved.
-    let (status, events) = node.post("/v1/session-keys", registration(&wallet, &session, 1, NOW + HOUR_MS)).await;
+    let (status, events) = node.post("/v1/session-keys", registration(&wallet, &session, 2, NOW + HOUR_MS)).await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("session_key_registered")), "{events}");
     assert_eq!(screened(&node), queries + 1, "the registration relies on the declaration's screening");
-    let (nonces, logged) = ((2, 0), entries + 2);
+    let (nonces, logged) = ((3, 0), entries + 16);
     assert_eq!((next_nonce(&node, account).await, next_nonce(&node, session_id).await), nonces);
 
-    // Everything else stays refused, whichever key signs it, and uses neither sequence.
+    // Everything else stays rejected, whichever key signs it, uses neither sequence, and is logged as a compact
+    // refusal.
     let cancel = |signer: &SigningKey, nonce| {
         let hash = eip712::cancel_hash(&eip712::domain(31_337, VAULT), account, 1, nonce, NOW + 60_000);
         let auth = RequestAuth { nonce, expires_at: NOW + 60_000, signature: eip712::sign(signer, &hash), pq: None };
         json!({ "account": account, "order_id": 1, "auth": auth })
     };
-    for (signer, nonce) in [(&wallet, 2), (&session, 0)] {
+    for (signer, nonce) in [(&wallet, 3), (&session, 0)] {
         let requests = [
-            ("/v1/orders", if nonce == 2 { order(&wallet, 2) } else { session_order(&wallet, &session, 0) }),
+            ("/v1/orders", if nonce == 3 { order(&wallet, 3) } else { session_order(&wallet, &session, 0) }),
             ("/v1/orders/cancel", cancel(signer, nonce)),
             ("/v1/orders/cancel-all", cancel_all(&wallet, signer, nonce)),
             ("/v1/positions/close-all", close_all(&wallet, signer, nonce, &[1], 100000)),
             (
                 "/v1/withdrawals",
-                if nonce == 2 { withdrawal(&wallet, 2) } else { session_withdrawal(&wallet, &session, 0) },
+                if nonce == 3 { withdrawal(&wallet, 3) } else { session_withdrawal(&wallet, &session, 0) },
             ),
         ];
         for (path, request) in requests {
@@ -78,18 +81,18 @@ async fn a_fresh_wallet_declares_then_registers_and_stays_out_of_trading_until_c
 
     // A session key cannot stand in for the account on its declaration or its keys.
     let stranger = key(8);
-    let mut forged = registration(&wallet, &stranger, 2, NOW + HOUR_MS);
-    forged["auth"] = key_management_auth(&session, registration_hash(&wallet, &stranger, 2, NOW + 60_000), 2);
+    let mut forged = registration(&wallet, &stranger, 3, NOW + HOUR_MS);
+    forged["auth"] = key_management_auth(&session, registration_hash(&wallet, &stranger, 3, NOW + 60_000), 3);
     let (status, body) = node.post("/v1/session-keys", forged).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
-    let mut forged = revocation(&wallet, &stranger, 2);
-    forged["auth"] = key_management_auth(&session, revocation_hash(&wallet, &stranger, 2, NOW + 60_000), 2);
+    let mut forged = revocation(&wallet, &stranger, 3);
+    forged["auth"] = key_management_auth(&session, revocation_hash(&wallet, &stranger, 3, NOW + 60_000), 3);
     let (status, body) = delete(&node, "/v1/session-keys", forged).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::UNAUTHORIZED, Some("invalid signature")));
     assert_eq!(settled_entries(&node).await, logged);
 
     // The wallet revokes the key it registered, and a revoked key is refused like a live one.
-    let (status, events) = delete(&node, "/v1/session-keys", revocation(&wallet, &session, 2)).await;
+    let (status, events) = delete(&node, "/v1/session-keys", revocation(&wallet, &session, 3)).await;
     assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("session_key_revoked")), "{events}");
     let (status, body) = node.post("/v1/orders", session_order(&wallet, &session, 0)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(NEVER_CREDITED)));
@@ -102,7 +105,7 @@ async fn a_fresh_wallet_declares_then_registers_and_stays_out_of_trading_until_c
         Some(SessionKey { expires_at: NOW + HOUR_MS, revoked: true }),
         "the replay holds the revoked registration"
     );
-    assert_eq!((replayed.next_request_nonce(account), replayed.next_request_nonce(session_id)), (3, 0));
+    assert_eq!((replayed.next_request_nonce(account), replayed.next_request_nonce(session_id)), (4, 0));
     assert!(!replayed.accounts().contains_key(&account));
 }
 
@@ -117,12 +120,12 @@ async fn a_refused_declaration_leaves_the_key_routes_closed_until_one_is_recorde
     assert_eq!(next_nonce(&node, account).await, 1, "the refusal used its nonce");
     let entries = settled_entries(&node).await;
 
-    // The spent nonce does not stand in for a recorded declaration, on either route.
+    // The spent nonce does not stand in for a recorded declaration, on either route: each refusal is a compact record.
     let (status, body) = node.post("/v1/session-keys", registration(&wallet, &session, 1, NOW + HOUR_MS)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(MUST_DECLARE)));
     let (status, body) = delete(&node, "/v1/session-keys", revocation(&wallet, &session, 1)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some(MUST_DECLARE)));
-    assert_eq!(settled_entries(&node).await, entries);
+    assert_eq!(settled_entries(&node).await, entries + 2);
     assert_eq!(next_nonce(&node, account).await, 1);
 
     // An allowed declaration opens them, once the refusal kept for the wallet has run out.

@@ -16,7 +16,7 @@ use crate::log::CommandEntry;
 pub(crate) const COMMAND_CHUNK: usize = 65_536;
 
 /// A command's identity in the cumulative command prefix and the length of the canonical bytes it hashes,
-/// which the prefix points count (`checkpoints::points`).
+/// which the prefix points count (`log::points`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Identity {
     pub digest: [u8; 32],

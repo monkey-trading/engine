@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, U256};
 use anyhow::Context;
+use prometheus_client::metrics::gauge::Gauge;
 use serde::Deserialize;
 use tracing::{debug, error, info, warn};
 
@@ -39,7 +40,7 @@ use crate::dispute::claims::LogClaims;
 use crate::dispute::contract::{OPEN, SLOTS, challengeOfCall, gameAtCall};
 use crate::dispute::cursor::Cursor;
 use crate::dispute::play::{Deployment, Played, Side};
-use crate::dispute::prove::Prover;
+use crate::dispute::prove::{Prover, ProverEnv};
 use crate::dispute::states::{Follower, States, Stopper};
 use crate::watch::availability::Account;
 pub(crate) use chain::{Pinned, Signed};
@@ -161,18 +162,25 @@ impl Games {
 }
 
 impl Disputes {
+    /// Proves with `prover` in place of the prover the config sets.
+    #[cfg(test)]
+    pub(crate) fn prove_with(&mut self, prover: Prover) {
+        self.prover = Some(prover);
+    }
+
     /// The watcher's disputes under `section`, on chain `chain_id`.
     /// Error cases:
     /// - the key file cannot be read or holds no key, or the stand-in prover's cannot
     /// - a production build is given the stand-in prover, or both provers are set
-    pub(crate) fn open(section: &DisputeWatch, chain_id: u64, copy: PathBuf) -> anyhow::Result<Self> {
+    pub(crate) fn open(section: &DisputeWatch, chain_id: u64, copy: PathBuf, instances: Gauge) -> anyhow::Result<Self> {
         let account = Arc::new(Account::load(&section.key_file, chain_id).context("dispute.key_file")?);
         anyhow::ensure!(
             cfg!(not(feature = "production")) || section.stand_in_prover_key_file.is_none(),
             "dispute.stand_in_prover_key_file is for development: a production build proves with the release's \
              prover, [dispute.prover]"
         );
-        let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref())
+        let env = ProverEnv { secrets: None, instances };
+        let prover = Prover::configured(section.stand_in_prover_key_file.as_deref(), section.prover.as_ref(), env)
             .context("dispute's prover")?;
         Ok(Self {
             account,

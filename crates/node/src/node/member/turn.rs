@@ -155,7 +155,9 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             if let (Some(following), Some((replica, ..))) = (following, &follower) {
                 following.observe(replica.replica().engine());
             }
-            match self.keep_standby(standby, &mut follower, followed.as_ref().map(|(operator, _)| operator)).await {
+            match Box::pin(self.keep_standby(standby, &mut follower, followed.as_ref().map(|(operator, _)| operator)))
+                .await
+            {
                 Ok(Kept::Start(start)) => return Ok(Turn::Replica(start)),
                 Ok(Kept::Wait) => {
                     tokio::time::sleep(RETRY_PAUSE).await;
@@ -177,7 +179,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 Err(e) => self.episodes.blocked(Step::ReadTurn, e),
             }
             if let Ok(holding) = &holding {
-                self.warm_for(holding.taking().is_some(), holding.own_next(), follower.as_ref()).await;
+                Box::pin(self.warm_for(holding.taking().is_some(), holding.own_next(), follower.as_ref())).await;
             }
             let upkeep = match &holding {
                 Ok(holding @ Holding::Follow(..)) => {
@@ -196,7 +198,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                             info!(turn = turn.turn, "no copy of the log to take the tail onto");
                             return Ok(Turn::Hold);
                         }
-                        match self.open(None).await {
+                        match Box::pin(self.open(None)).await {
                             Ok(opened) => follower = Some(opened),
                             Err(e) if e.downcast_ref::<Stopping>().is_some() => return Ok(Turn::Stop),
                             // Only a copy that does not replay is left to the start's whole-log take.
@@ -218,7 +220,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     }
                     // A copy just opened, or whose last stint failed, follows the incumbent again.
                     if followed.is_none() {
-                        match self.incumbent(&turn).await {
+                        match Box::pin(self.incumbent(&turn)).await {
                             Ok(operator) => followed = Some((operator, Some(turn.turn))),
                             Err(e) => debug!(turn = turn.turn, "no incumbent to follow while taking the turn: {e:#}"),
                         }
@@ -228,7 +230,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     if just_opened
                         && let (Some((replica, ..)), Some((operator, _))) = (follower.as_mut(), followed.as_ref())
                     {
-                        catch_up(self.cfg, replica, operator).await;
+                        Box::pin(catch_up(self.cfg, replica, operator)).await;
                     }
                     let (replica, ..) = follower.as_mut().expect("opened above");
                     // A config the copy's start would refuse is refused before the keys move, not after.
@@ -236,7 +238,8 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     info!(turn = turn.turn, "this member's turn has come: reading what its start needs, then the tail");
                     let operator = followed.as_ref().map(|(operator, _)| operator);
                     let span = info_span!("take", turn = turn.turn);
-                    match self.take(&turn, replica, operator, standby.as_ref()).instrument(span.clone()).await {
+                    match Box::pin(self.take(&turn, replica, operator, standby.as_ref()).instrument(span.clone())).await
+                    {
                         Ok((Taken { store, after, entries, bytes }, ready)) if self.cfg.snapshots.is_none() => {
                             info!(after, entries, bytes, generation = store.generation(), "the copy took the tail");
                             let (follower, stats, history, marks) =
@@ -265,10 +268,13 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                                 // copy follows through the pause alone, so the take is retried as soon as before.
                                 Some(((replica, ..), (operator, _))) if behind(&e) => {
                                     let pause = tokio::time::sleep(RETRY_PAUSE);
-                                    replica.follow_during(self.cfg, operator, RETRY_PAUSE, pause).await.1.err()
+                                    Box::pin(replica.follow_during(self.cfg, operator, RETRY_PAUSE, pause))
+                                        .await
+                                        .1
+                                        .err()
                                 }
                                 Some(((replica, ..), (operator, _))) => {
-                                    let stint = replica.stint(self.cfg, operator, STINT).await.err();
+                                    let stint = Box::pin(replica.stint(self.cfg, operator, STINT)).await.err();
                                     tokio::time::sleep(RETRY_PAUSE).await;
                                     stint
                                 }
@@ -306,7 +312,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                             let kept = follower.as_mut().filter(|_| !damaged(&e)).zip(followed.as_ref());
                             match kept {
                                 Some(((replica, ..), (operator, _))) => {
-                                    if let Err(e) = replica.stint(self.cfg, operator, STINT).await {
+                                    if let Err(e) = Box::pin(replica.stint(self.cfg, operator, STINT)).await {
                                         warn!("following before retrying this member's turn failed: {e:#}");
                                         if damaged(&e) {
                                             follower = None;
@@ -335,7 +341,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             // The operator in effect changes at each turn's boundary.
             let number = turn.as_ref().map(|turn| turn.turn);
             if followed.as_ref().is_none_or(|(_, resolved_at)| *resolved_at != number) {
-                match self.resolve_following(turn.as_ref()).await {
+                match Box::pin(self.resolve_following(turn.as_ref())).await {
                     Ok(resolved) => {
                         info!(operator = %resolved.origin, enclave = %resolved.enclave, turn = ?number, "following the operator in effect");
                         self.episodes.cleared(Step::ResolveOperator);
@@ -350,11 +356,11 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
             }
             let (operator, _) = followed.as_ref().expect("resolved above");
             if let Some(reached) = upkeep {
-                self.standby_upkeep(standby, operator, reached).await;
+                Box::pin(self.standby_upkeep(standby, operator, reached)).await;
             }
             let (replica, ..) = match follower.as_mut() {
                 Some(opened) => opened,
-                None => match self.open(Some(operator)).await {
+                None => match Box::pin(self.open(Some(operator))).await {
                     Ok(opened) => {
                         self.episodes.cleared(Step::OpenCopy);
                         follower.insert(opened)
@@ -369,7 +375,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                     }
                 },
             };
-            self.pin_posted(replica).await;
+            Box::pin(self.pin_posted(replica)).await;
             let boundary = turn.as_ref().map(|turn| turn.boundary);
             // A member whose own turn is next follows only up to its boundary, then reads the turn.
             let budget = self.before_own_turn(own_next, STINT).await;
@@ -377,7 +383,7 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
                 tokio::time::sleep(budget).await;
                 continue;
             }
-            match replica.stint(self.cfg, operator, budget).await {
+            match Box::pin(replica.stint(self.cfg, operator, budget)).await {
                 Ok(_) => {
                     retry = RETRY_PAUSE;
                     self.episodes.followed(replica.confirmed());
@@ -516,3 +522,6 @@ use tries::{SourcesFailed, Tries, catch_up, damaged, page_refusal, refused, retr
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod size;

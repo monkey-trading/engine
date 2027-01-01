@@ -7,8 +7,9 @@ use super::*;
 
 /// The program every test asks for.
 const PROGRAM: B256 = B256::repeat_byte(0x9a);
-/// A first byte of a statement whose proof fails, and one whose proof's task panics.
-const FAILS: u8 = 0xf0;
+/// A first byte of a statement whose first proof fails and whose later proofs succeed, and one whose proof's task
+/// panics.
+const FAILS_FIRST: u8 = 0xf0;
 const PANICS: u8 = 0xf1;
 
 /// A backend whose proofs each wait until the test lets them finish. It records the order the proofs started in, each
@@ -34,7 +35,11 @@ impl Backend for Fake {
     fn prove(&self, step: Arc<Step>, program: B256, limit: Limit) -> BoxFuture<'static, anyhow::Result<Proof>> {
         assert_eq!(program, PROGRAM, "the program asked for");
         let first = step.statement[0];
-        self.0.started.lock().unwrap().push((first, limit));
+        let attempt = {
+            let mut started = self.0.started.lock().unwrap();
+            started.push((first, limit));
+            started.iter().filter(|(started, _)| *started == first).count()
+        };
         let proving = self.0.proving.fetch_add(1, Ordering::SeqCst) + 1;
         self.0.most_at_once.fetch_max(proving, Ordering::SeqCst);
         let held = Arc::clone(&self.0);
@@ -42,7 +47,7 @@ impl Backend for Fake {
             held.finish.notified().await;
             held.proving.fetch_sub(1, Ordering::SeqCst);
             match first {
-                FAILS => anyhow::bail!("the prover ran out of memory"),
+                FAILS_FIRST if attempt == 1 => anyhow::bail!("the prover ran out of memory"),
                 PANICS => panic!("the prover's task panicked"),
                 _ => Ok(Proof { statement: step.statement.clone(), transcript: Vec::new(), queries: Vec::new() }),
             }
@@ -143,6 +148,28 @@ async fn a_shared_proof_is_ordered_by_its_earliest_open_window_and_limited_by_it
     assert_eq!(started(&later), [4, 6, 5], "statement 5 runs by its open window, after 6");
 }
 
+/// A proof that ends hands the prover to the waiting proof whose earliest open window closes first, read at the time
+/// it ends. A window that closed since the latest ask orders nothing, and a proof whose windows have all closed goes
+/// after every proof with a window still open. The clock is paused, so the chain's time reads exactly.
+#[tokio::test(start_paused = true)]
+async fn a_proof_that_ends_starts_the_proof_whose_open_window_closes_first() {
+    let (held, queue) = queue(1);
+    ask_at(&queue, 1, 2_000, 100);
+    settle().await;
+    // Statement 5 is shared by a game whose window closes at 600 and one whose window closes at 1,000.
+    ask_at(&queue, 5, 600, 100);
+    ask_at(&queue, 5, 1_000, 100);
+    ask_at(&queue, 6, 800, 100);
+    // Statement 7's one window closes at 300.
+    ask_at(&queue, 7, 300, 100);
+    // The proof running ends at about 700 by the chain's time, with no ask since 100.
+    tokio::time::advance(Duration::from_secs(600)).await;
+    finish_running(&held).await;
+    finish_running(&held).await;
+    finish_running(&held).await;
+    assert_eq!(started(&held), [1, 6, 5, 7], "by the windows open at 700, then the proof with none open");
+}
+
 /// A game that asks for a proof already being made, with a later window, moves the proof's limit to that window, so
 /// the proof is not cut short at the earlier one.
 #[tokio::test(start_paused = true)]
@@ -181,22 +208,28 @@ async fn up_to_at_once_proofs_run_together() {
 }
 
 /// A failed proof is made again once `RETRY` has passed, and reads as failed at every ask, while the retry waits and
-/// while it runs, until an attempt succeeds. A proof whose task panics reads as failed too, rather than waiting for
-/// ever.
+/// while it runs. Once an attempt succeeds, the proof reads as ready with that attempt's proof, and no further attempt
+/// starts. A proof whose task panics reads as failed too, rather than waiting for ever.
 #[tokio::test(start_paused = true)]
 async fn a_failed_proof_reads_as_failed_across_its_retries_until_one_succeeds() {
     let (held, queue) = queue(1);
-    ask(&queue, FAILS, 900);
+    ask(&queue, FAILS_FIRST, 900);
     finish_running(&held).await;
-    assert!(matches!(ask(&queue, FAILS, 900), Status::Failed(error) if error.contains("out of memory")));
+    assert!(matches!(ask(&queue, FAILS_FIRST, 900), Status::Failed(error) if error.contains("out of memory")));
     tokio::time::advance(RETRY - Duration::from_secs(1)).await;
-    assert!(matches!(ask(&queue, FAILS, 900), Status::Failed(_)), "within its wait");
+    assert!(matches!(ask(&queue, FAILS_FIRST, 900), Status::Failed(_)), "within its wait");
     tokio::time::advance(Duration::from_secs(1)).await;
-    assert!(matches!(ask(&queue, FAILS, 900), Status::Failed(_)), "made again, still failed until it succeeds");
+    assert!(matches!(ask(&queue, FAILS_FIRST, 900), Status::Failed(_)), "made again, still failed until it succeeds");
     settle().await;
-    assert_eq!(started(&held), [FAILS, FAILS]);
-    assert!(matches!(ask(&queue, FAILS, 900), Status::Failed(_)), "while the retry runs");
+    assert_eq!(started(&held), [FAILS_FIRST, FAILS_FIRST]);
+    assert!(matches!(ask(&queue, FAILS_FIRST, 900), Status::Failed(_)), "while the retry runs");
     finish_running(&held).await;
+    let ready = ask(&queue, FAILS_FIRST, 900);
+    assert!(matches!(ready, Status::Ready(proof) if proof.statement[0] == FAILS_FIRST), "the retry succeeded");
+    tokio::time::advance(RETRY).await;
+    assert!(matches!(ask(&queue, FAILS_FIRST, 900), Status::Ready(_)), "still ready once a retry would be due");
+    settle().await;
+    assert_eq!(started(&held), [FAILS_FIRST, FAILS_FIRST], "no third attempt");
     ask(&queue, PANICS, 900);
     finish_running(&held).await;
     assert!(matches!(ask(&queue, PANICS, 900), Status::Failed(error) if error.contains("without a result")));

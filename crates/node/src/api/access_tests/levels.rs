@@ -229,7 +229,9 @@ async fn levels_requests_are_refused_for_a_stale_nonce_a_forged_or_altered_signa
         node.post("/v1/positions/levels", levels_body(&stranger, &stranger, 0, NOW + 60_000, BTC, named)).await;
     assert_eq!((status, body["error"].as_str()), (StatusCode::FORBIDDEN, Some("account has never been credited")));
 
-    assert_eq!(node.commands(), entries, "none of them reached the log");
+    // The stale nonce and the stranger's request are logged as compact refusals; the others never reach the log.
+    assert_eq!(node.commands(), entries + 2);
+    assert_eq!(logged(&node, |cmd| matches!(cmd, Command::RefusedRequest(_))), 2);
     assert_eq!(node.source.lock().unwrap().requests.len(), screened, "none of them was screened");
 }
 

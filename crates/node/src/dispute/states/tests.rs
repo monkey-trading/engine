@@ -231,6 +231,49 @@ fn past_the_replays_at_once_a_replay_waits() {
     next.join().unwrap();
 }
 
+/// While the limit of openings hold an engine, the next waits before it loads one, and goes on once one ends. An
+/// opening's place is independent of a replay's: an opening that waits holds none of the replays' places.
+#[test]
+fn past_the_openings_at_once_an_opening_waits() {
+    let states = Arc::new(States::new(usize::MAX));
+    let holding: Vec<_> = (0..states.replay_limit()).map(|_| states.opening()).collect();
+    let _replaying: Vec<_> = (0..states.replay_limit()).map(|_| states.replaying()).collect();
+    let (started, waited) = std::sync::mpsc::channel();
+    let next = std::thread::spawn({
+        let states = states.clone();
+        move || {
+            let _opening = states.opening();
+            started.send(()).unwrap();
+        }
+    });
+    assert!(waited.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "the next waits");
+    drop(holding);
+    waited.recv_timeout(std::time::Duration::from_secs(10)).expect("it goes on once one ends");
+    next.join().unwrap();
+}
+
+/// A log with stored states holds an opening's place while its command lives, so the engines games hold while they wait
+/// for a replay are no more than the limit.
+#[test]
+fn a_command_holds_its_openings_place_until_it_drops() {
+    let states = Arc::new(States::new(usize::MAX));
+    let claims = LogClaims::new(&reference()).with_states(states.clone());
+    let (_, commands) = checkpoints();
+    let opened: Vec<_> = (0..states.replay_limit()).map(|_| claims.before(commands - 1).unwrap()).collect();
+    let (started, waited) = std::sync::mpsc::channel();
+    let next = std::thread::spawn({
+        let claims = claims.clone();
+        move || {
+            drop(claims.before(commands - 1).unwrap());
+            started.send(()).unwrap();
+        }
+    });
+    assert!(waited.recv_timeout(std::time::Duration::from_millis(500)).is_err(), "the next opening waits");
+    drop(opened);
+    waited.recv_timeout(std::time::Duration::from_secs(60)).expect("it goes on once one drops");
+    next.join().unwrap();
+}
+
 /// The replays at once leave two cores to the server, at least one replay runs, and no more than four.
 #[test]
 fn the_replays_at_once_follow_the_cores() {

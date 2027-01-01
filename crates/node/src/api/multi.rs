@@ -8,6 +8,7 @@ use engine_core::Engine;
 use engine_core::command::{Command, MAX_MULTI_LEGS, MIN_MULTI_LEGS, MultiOrderRequest};
 use engine_core::eip712::multi_order_hash;
 use engine_core::event::Event;
+use engine_core::request_limits::RequestKind;
 use engine_core::types::{AccountId, MarketId};
 use tracing::field::display;
 use tracing::{Span, debug};
@@ -39,7 +40,7 @@ pub(super) async fn multi_order(
     }
     let auth = req.auth.take();
     let admitted = s
-        .admit_screened(req.account, auth, true, |domain, auth| {
+        .admit_screened(req.account, auth, (RequestKind::MultiOrder, true), |domain, auth| {
             multi_order_hash(domain, &req, auth.nonce, auth.expires_at)
         })
         .await?;
@@ -52,7 +53,7 @@ pub(super) async fn multi_order(
     } else {
         SlotFor::Kind(SlotKind::Opening)
     };
-    let evidence = api_screen(&s, peer, admitted.standing, hash, kind).await?;
+    let evidence = api_screen(&s, peer, admitted.standing, admitted.logged, hash, kind).await?;
     Ok(Json(s.submit_as_trader(Command::AccessMultiOrder { request: req, evidence }).await?))
 }
 

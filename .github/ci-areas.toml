@@ -252,6 +252,7 @@ source = false
 paths = [
   "agents/*", "AGENTS.md", "CLAUDE.md", "research/*", "scripts/seed-relay-fixtures.sh", "scripts/snp-local-chain.sh",
   "scripts/snp-bench-guest.sh", "scripts/guest-budget.sh", "scripts/dev-replay-proof.sh",
+  "scripts/dev-cloud-prover.sh",
 ]
 areas = []
 
@@ -675,7 +676,7 @@ areas = [
 ]
 
 [[rules]]
-paths = ["crates/node/src/api/actions.rs", "crates/node/src/api/reads.rs"]
+paths = ["crates/node/src/api/actions.rs", "crates/node/src/api/actions/*", "crates/node/src/api/reads.rs"]
 areas = [
   "@api", "daily_rotation", "production_secrets", "short_turns", "snapshot_restart", "vault_deposits", "watch",
   "recovery_scale",

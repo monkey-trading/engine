@@ -1,8 +1,9 @@
 //! This module builds the watcher's whole config from its short form, which a release's watcher image starts from.
-//! The short form holds what only the person who runs the watcher can give. That is the RPC providers, the alert routes
-//! and the key files of any accounts that prove, challenge or answer challenges. `engine watch --release <dir>` reads the short form and
-//! the release's node configurations in `<dir>`. It builds the whole `WatchConfig` from them, and then checks it in the
-//! same way as a config written in full.
+//! The short form holds what only the person who runs the watcher can give. That is the RPC providers, the alert
+//! routes, the key files of any accounts that prove, challenge, answer challenges or play replay disputes, and the
+//! prover that proves the disputes' last steps. `engine watch --release <dir>` reads the short form and the release's node
+//! configurations in `<dir>`. It builds the whole `WatchConfig` from them, and then checks it in the same way as a
+//! config written in full.
 //!
 //! A deployment is the set of the release's configurations that specify one chain and one vault. Each of those
 //! configurations is an operator that may hold the keys. The watcher follows each operator's API origin, which is
@@ -12,6 +13,7 @@
 //! - its `[custody]` section, with the user's providers in place of the configuration's own;
 //! - its `[log_heads]` contract, its `[checkpoints] input_proof` and its `[availability]` contract;
 //! - its `FaultProof` contract, which a watcher that proves submits to;
+//! - its `[replay_dispute]` contract, the `ReplayDispute` game that a disputing watcher plays;
 //! - its `[archive]` public origin, the archive's bucket.
 //!
 //! A release does not contain the operators' ML-DSA-65 key. The watcher therefore reads that key's id from the vault
@@ -30,13 +32,15 @@ use serde::Deserialize;
 
 use crate::alerts::{Routes, Severity};
 use crate::config::{
-    AcmeSection, ArchiveSection, AvailabilitySection, CheckpointSection, CustodySection, LogHeadsSection,
-    LoggingSection, MetricsSection, OutboxSection, RpcProviderSection, WebhookRoute, ether,
+    AcmeSection, ArchiveSection, AvailabilitySection, CheckpointSection, CloudCredentials, CustodySection,
+    LogHeadsSection, LoggingSection, MetricsSection, OutboxSection, ProverSection, ReplayDisputeSection,
+    RpcProviderSection, WebhookRoute, ether,
 };
 use crate::watch::availability::{AvailabilityWatch, ChallengerSection, ResponderSection, default_grace};
 use crate::watch::config::{
     FollowSection, ProveSection, WatchAlerts, WatchConfig, default_log_grace, default_poll_interval,
 };
+use crate::watch::dispute::DisputeWatch;
 use crate::watch::prove::account::Account;
 
 /// The marks for a value that a release configuration has yet to set. `scripts/release-files.py` rejects a tag whose
@@ -74,6 +78,10 @@ pub(super) struct ShortConfig {
     /// challenged range that the operator has not published. It sends from an account of its own.
     #[serde(default)]
     respond: Option<ResponderSection>,
+    /// When present, the watcher plays the replay dispute game from an account that no other section uses. It proves
+    /// the games' last steps with the prover that the section sets.
+    #[serde(default)]
+    dispute: Option<ShortDispute>,
     /// Where the watcher keeps its copy of the log and its progress. The alert outbox is its `alerts` directory.
     /// The default is `data`.
     #[serde(default = "default_data_dir")]
@@ -115,6 +123,21 @@ struct ShortProve {
     min_balance: U256,
 }
 
+/// The account a watcher that disputes plays from, and the prover that proves its games' last steps.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShortDispute {
+    /// The file that holds the account's secp256k1 private key in hex. The account is apart from every other account
+    /// that the watcher sends from, and funded with USDC for the bonds and ETH for gas.
+    key_file: PathBuf,
+    /// Whether the watcher also defends a challenge of a checkpoint that its copy reaches. The default is not to.
+    #[serde(default)]
+    defend: bool,
+    /// The release's prover, in the same form as `[dispute.prover]` in a full config. A watcher run from the watcher
+    /// image proves on a cloud instance, since the image holds no prover.
+    prover: ProverSection,
+}
+
 /// What the watcher reads of one of a release's node configurations. Serde leaves the other sections unread. Each
 /// section the watcher takes a value from is read as the node's own type, which rejects an unknown key. A key that the
 /// node renames therefore fails the read, and never reads as absent.
@@ -125,6 +148,7 @@ struct ReleaseConfig {
     log_heads: Option<LogHeadsSection>,
     checkpoints: Option<CheckpointSection>,
     availability: Option<AvailabilitySection>,
+    replay_dispute: Option<ReplayDisputeSection>,
     archive: Option<ArchiveSection>,
 }
 
@@ -176,6 +200,7 @@ fn default_min_balance() -> U256 {
 /// - the identified configuration sets no `[custody.evm]` section or `[log_heads]` contract
 /// - `[prove]` is given for a deployment that sets no `FaultProof` contract, or its key file holds no key
 /// - `[challenge]` is given for a deployment that sets no `Availability` contract
+/// - `[dispute]` is given for a deployment that sets no `ReplayDispute` contract
 /// - the whole config fails `WatchConfig::validate`
 pub(super) fn resolve(path: &Path, release: &Path, allow_mock: bool) -> anyhow::Result<WatchConfig> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
@@ -271,9 +296,22 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
         (None, None, Some(_)) => anyhow::bail!("{file} names no [availability] contract for [respond] to answer on"),
         (None, None, None) => None,
     };
-    // TODO(#2356): turn on the on-demand cloud prover here when the short config gives cloud credentials. The replay
-    // dispute game (`dispute`) can then be turned on too, since the cloud prover makes the game's proofs. The watcher
-    // config's `[dispute]` section needs a key file for an account apart from the proving and challenging ones.
+    let dispute = short
+        .dispute
+        .map(|dispute| {
+            let replay = config
+                .replay_dispute
+                .as_ref()
+                .with_context(|| format!("{file} names no [replay_dispute] contract for [dispute] to play"))?;
+            Ok::<_, anyhow::Error>(DisputeWatch {
+                contract: replay.contract,
+                key_file: dispute.key_file,
+                defend: dispute.defend,
+                prover: Some(dispute.prover),
+                stand_in_prover_key_file: None,
+            })
+        })
+        .transpose()?;
     // TODO(#2371): turn the watcher's heartbeat on here by default.
     Ok(WatchConfig {
         data_dir: short.data_dir.clone(),
@@ -304,7 +342,7 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
         },
         prove,
         availability,
-        dispute: None,
+        dispute,
         vote: None,
         // The short form checks no venue quote. A watcher that checks quotes writes its config in full.
         quotes: None,
@@ -326,6 +364,7 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
 /// - a key file of `[prove]`, `[availability.challenger]`, `[availability.responder]`, `[dispute]` or
 ///   `[quotes.challenger]` holds no key, or two hold one account's key (`availability::apart`)
+/// - a file that the dispute's prover reads at its start is missing or unusable (`check_prover`)
 pub(super) fn check(
     cfg: &WatchConfig,
     allow_mock: bool,
@@ -333,6 +372,9 @@ pub(super) fn check(
 ) -> anyhow::Result<String> {
     let routes = Routes::from_routes(&cfg.alerts.critical, &cfg.alerts.warning, env)?;
     crate::watch::availability::apart(cfg)?;
+    if let Some(prover) = cfg.dispute.as_ref().and_then(|dispute| dispute.prover.as_ref()) {
+        check_prover(prover)?;
+    }
     ensure!(
         allow_mock || routes.has(Severity::Critical),
         "no alerts.critical webhook: nobody would be paged for a false checkpoint"
@@ -351,7 +393,8 @@ pub(super) fn check(
             let account = Account::load(&dispute.key_file, cfg.custody.chain_id).context("[dispute] key_file")?;
             let defending = if dispute.defend { "defending" } else { "not defending" };
             let proving = match (&dispute.prover, &dispute.stand_in_prover_key_file) {
-                (Some(crate::config::ProverSection::Local(_)), _) => "proving last steps on this machine",
+                (Some(ProverSection::Local(_)), _) => "proving last steps on this machine",
+                (Some(ProverSection::Cloud(_)), _) => "proving last steps on cloud instances",
                 (None, Some(_)) => "proving last steps with the stand-in prover",
                 (None, None) => "proving no last step",
             };
@@ -409,4 +452,26 @@ pub(super) fn check(
         format!("data: {}", cfg.data_dir.display()),
     ]
     .join("\n"))
+}
+
+/// Checks the files that a dispute's prover reads at its start, which the watcher image holds none of: a cloud prover's
+/// key file, which must hold a key the backend can use, and a local prover's `engine-guest` and guest programs. No
+/// message quotes the key.
+/// Error cases:
+/// - a cloud prover's key file cannot be read or holds no usable key
+/// - a local prover's `engine_guest` or a guest is not a file
+fn check_prover(prover: &ProverSection) -> anyhow::Result<()> {
+    match prover {
+        ProverSection::Cloud(cloud) => {
+            if let CloudCredentials::File(path) = &cloud.credentials {
+                crate::dispute::prove::cloud::check_key_file(path).context("dispute.prover.credentials")?;
+            }
+        }
+        ProverSection::Local(local) => {
+            for path in std::iter::once(&local.engine_guest).chain(&local.guests) {
+                ensure!(path.is_file(), "the dispute's local prover reads {}, which is no file", path.display());
+            }
+        }
+    }
+    Ok(())
 }

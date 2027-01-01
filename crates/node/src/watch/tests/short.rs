@@ -12,6 +12,8 @@ use crate::watch::WatchConfig;
 use crate::watch::quotes::QuotesSection;
 use crate::watch::short::{check, resolve};
 
+mod dispute;
+
 /// Mints each test's own scratch directory, since the tests run side by side.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 /// The vault of the deployment the tests watch.
@@ -283,45 +285,6 @@ fn the_check_names_what_the_watcher_watches_and_where_it_pages() {
     let refused = check(&unrouted, false, |_| None).unwrap_err();
     assert!(format!("{refused:#}").contains("no alerts.critical webhook"), "refused as {refused:#}");
     check(&unrouted, true, |_| None).expect("a mock run needs no Critical route");
-}
-
-#[test]
-fn the_check_names_a_full_configs_replay_dispute_account() {
-    let release = Release::new();
-    release.write("production.toml", &node_config(VAULT, "a.example", &contracts(true)));
-    let key = release.write("disputer.key", SECOND_TEST_KEY);
-    let mut cfg = release.resolve(PROVIDERS_AND_ALERTS).unwrap();
-    let env = |var: &str| (var == "WATCH_CRITICAL_URL").then(|| "https://hooks.example/critical".to_owned());
-    for (defend, said) in [(true, "defending"), (false, "not defending")] {
-        cfg.dispute = Some(crate::watch::dispute::DisputeWatch {
-            contract: REPLAY_DISPUTE,
-            key_file: key.clone(),
-            defend,
-            prover: None,
-            stand_in_prover_key_file: None,
-        });
-        let printed = check(&cfg, false, env).expect("the check passes");
-        for line in [
-            "proving: off".to_owned(),
-            "availability challenges: off".to_owned(),
-            format!("replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, {said}, proving no last step"),
-        ] {
-            assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
-        }
-    }
-    // A watcher with the release's prover says that it proves the games' last steps.
-    let prover = crate::config::ProverSection::Local(crate::config::LocalProver {
-        engine_guest: "engine-guest".into(),
-        guests: vec!["guest".into()],
-        work_dir: "prover".into(),
-        at_once: std::num::NonZeroUsize::MIN,
-    });
-    cfg.dispute.as_mut().unwrap().prover = Some(prover);
-    let printed = check(&cfg, false, env).expect("the check passes");
-    let line = format!(
-        "replay disputes: on {REPLAY_DISPUTE} from {SECOND_TEST_ACCOUNT}, not defending, proving last steps on this machine"
-    );
-    assert!(printed.lines().any(|printed| printed == line), "no line {line:?} in\n{printed}");
 }
 
 #[test]

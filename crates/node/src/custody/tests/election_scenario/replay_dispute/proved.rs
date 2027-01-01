@@ -13,7 +13,10 @@
 //!
 //! It prints the proof's time and, when the script wraps `engine-guest` in GNU time, its peak memory, and the gas the
 //! verifier's transactions took. The script sets `REPLAY_PROOF_ENGINE_GUEST`, `REPLAY_PROOF_GUEST` and
-//! `REPLAY_PROOF_WORK`.
+//! `REPLAY_PROOF_WORK`. With `REPLAY_PROOF_CLOUD_IMAGE`, which `scripts/dev-cloud-prover.sh` sets to a prover image of
+//! that guest, the watcher proves on the cloud backend over a loopback stand-in for the cloud's APIs (`cloud`).
+
+mod cloud;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -75,6 +78,10 @@ async fn dev_scenario_a_false_root_is_struck_with_a_proof_of_the_releases_guest(
     let programs = crate::dispute::prove::local::Local::new(&local(work.join("first"))).programs().await.unwrap();
     let program = programs[0];
     println!("==> the release's guest {} has program hash {program}", guest.display());
+    let cloud = match std::env::var("REPLAY_PROOF_CLOUD_IMAGE") {
+        Ok(image) => Some(cloud::Cloudy::start(&work.join("cloud"), program, image).await),
+        Err(_) => None,
+    };
 
     let signing = Arc::new(EnclaveKey::generate());
     let deployer = SigningKey::from_slice(&[0x42; 32]).expect("the dev operator key");
@@ -117,6 +124,9 @@ async fn dev_scenario_a_false_root_is_struck_with_a_proof_of_the_releases_guest(
     println!("==> 2. the watcher challenges it, a liar defends it, and the game narrows to one micro-step");
     let prover = ProverSection::Local(local(work.join("first")));
     let mut watcher = super::players::Watcher::start_proving(&chain, &custody, dispute, Some(prover)).await;
+    if let Some(cloud) = &cloud {
+        watcher.disputes.prove_with(cloud.prover());
+    }
     let differs = [(seq, false_root)];
     watcher.step(&chain, &differs, &node.dir).await;
     let id = u64::try_from(chain.view(dispute.game, challengeCountCall {}).await).unwrap();
@@ -159,9 +169,17 @@ async fn dev_scenario_a_false_root_is_struck_with_a_proof_of_the_releases_guest(
     .await
     .expect("the game decided within its wait");
     let decided = began.elapsed();
-    let first = work.join("first").join(hex::encode(keccak256(&step.statement)));
+    let first = match &cloud {
+        None => work.join("first"),
+        Some(_) => work.join("cloud").join("first"),
+    };
+    let first = first.join(hex::encode(keccak256(&step.statement)));
+    let log = match &cloud {
+        None => first.join("prove.log"),
+        Some(cloud) => cloud.log(&step.statement),
+    };
     let (count, most, total) = verifier_gas(&chain, deployment.proofs, from_block).await;
-    println!("    decided {} s after proving began; {}", decided.as_secs(), proved(&first.join("prove.log")));
+    println!("    decided {} s after proving began; {}", decided.as_secs(), proved(&log));
     println!("    {count} transactions to the verifier, the most {most} gas, {total} in all");
     let outcome = game_state(&chain, dispute, game).await.outcome;
     assert_eq!(outcome, crate::dispute::contract::outcome::CHALLENGER_WON, "the challenger's proof won");
@@ -175,13 +193,26 @@ async fn dev_scenario_a_false_root_is_struck_with_a_proof_of_the_releases_guest(
     assert_eq!(chain.view(chain.vault, checkpointSignerCall {}).await, Address::ZERO, "the signer retired");
 
     println!("==> 4. the same input proved again states the same statement");
-    assert_eq!(std::fs::read(first.join("input")).expect("the first proof's input"), step.input, "the same input");
-    let again = crate::dispute::prove::local::Local::new(&local(work.join("again")));
+    let input = match &cloud {
+        None => std::fs::read(first.join("input")).ok(),
+        Some(cloud) => cloud.input(&step.statement),
+    };
+    assert_eq!(input.expect("the first proof's input"), step.input, "the same input");
     let limit = tokio::sync::watch::channel(tokio::time::Instant::now() + PROOF_WAIT).1;
-    let proof = again.prove(Arc::new(step), program, limit).await.expect("the second proof");
+    let proof = match &cloud {
+        None => {
+            crate::dispute::prove::local::Local::new(&local(work.join("again"))).prove(Arc::new(step), program, limit)
+        }
+        Some(cloud) => cloud.backend("again").prove(Arc::new(step), program, limit),
+    };
+    let proof = proof.await.expect("the second proof");
     let statement = std::fs::read(first.join("parts/meta.json")).expect("the first proof's parts");
     let statement: serde_json::Value = serde_json::from_slice(&statement).unwrap();
     assert_eq!(format!("0x{}", hex::encode(&proof.statement)), statement["statement"], "the same statement");
+    if let Some(cloud) = &cloud {
+        cloud.check_clean();
+        println!("PASS: each proof fell back from the GPU type to the CPU type, and no instance is left running");
+    }
     println!("PASS: the false root at seq {seq} was struck by a proof of the release's guest, proved twice alike");
 }
 

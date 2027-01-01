@@ -1,70 +1,75 @@
-//! What a never-credited account's free requests spend: one token from its client's share and one
-//! from the budget all clients share, with nothing spent by a request refused before the log.
+//! Tests what a never-credited account's free requests spend. Each spends one token from its client's share and one
+//! from the budget that all clients share. A client over its share is rejected at the door with nothing logged. A
+//! request over the shared budget is logged as a compact refusal. The engine logs that record with no reason while its
+//! own setup budget still contains a token. A request on a nonce ahead of the next is a compact record that spends no
+//! budget.
 
 use std::num::NonZeroU32;
 
 use axum::http::{Method, header};
 use engine_core::auth::MAX_EXPIRY_AHEAD_MS;
+use engine_core::request_limits::SETUP;
 
 use super::admission::settled_entries;
-use super::pre_deposit::{
-    HOUR_MS, address, deposit, key_management_auth, next_nonce, registration_hash, revocation_hash, screened,
-};
+use super::pre_deposit::{HOUR_MS, address, deposit, next_nonce, screened};
 use super::session_keys::{registration, revocation};
 use super::*;
 use crate::trusted_time::tests::logs::Logs;
 
 #[tokio::test]
-async fn a_stale_expired_or_too_far_request_spends_no_nonce_and_no_budget() {
-    // Two tokens for the client: one for the declaration, one for the registration.
-    let node = limited(Node::start("pre-deposit-fresh", true).await, 20, 2);
-    let (wallet, session) = (key(1), key(7));
+async fn a_nonce_ahead_of_the_next_spends_no_budget_and_an_expired_or_too_far_request_uses_its_nonce_and_a_token() {
+    // Three tokens for the client.
+    let node = limited(Node::start("pre-deposit-fresh", true).await, 20, 3);
+    let wallet = key(1);
     let account = address(&wallet);
     let client = 1;
     let entries = settled_entries(&node).await;
+    let declare = |nonce, expires_at| {
+        let class = EligibilityClass::Professional;
+        let hash = eip712::eligibility_hash(&eip712::domain(31_337, VAULT), account, class, nonce, expires_at);
+        let auth = RequestAuth { nonce, expires_at, signature: eip712::sign(&wallet, &hash), pq: None };
+        json!(EligibilityRequest { account, class, auth })
+    };
 
-    // Refused before the budgets, the declaration's attempts leave its token for the valid one.
-    for (nonce, expires_at, status, message) in fresh_refusals() {
-        let hash = eip712::eligibility_hash(
-            &eip712::domain(31_337, VAULT),
-            account,
-            EligibilityClass::Professional,
-            nonce,
-            expires_at,
-        );
-        let request = EligibilityRequest {
-            account,
-            class: EligibilityClass::Professional,
-            auth: RequestAuth { nonce, expires_at, signature: eip712::sign(&wallet, &hash), pq: None },
-        };
-        let (got, body, _) = send(&node, client, Method::POST, "/v1/eligibility", json!(request)).await;
-        assert_eq!((got, body["error"].as_str()), (status, Some(message.as_str())));
+    // A nonce ahead of the next is a compact refusal, which spends neither the client's share nor a nonce.
+    for _ in 0..3 {
+        let (status, body, _) = send(&node, client, Method::POST, "/v1/eligibility", declare(5, NOW + 60_000)).await;
+        assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("invalid nonce")));
     }
-    let (status, _, _) = send(&node, client, Method::POST, "/v1/eligibility", declaration(&wallet, 0)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(settled_entries(&node).await, entries + 1);
+    // An expired declaration and one expiring too far ahead reach the log, and the engine rejects each, using its
+    // nonce and a token of the client's share.
+    let (status, events, _) = send(&node, client, Method::POST, "/v1/eligibility", declare(0, NOW - 1)).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("expired")), "{events}");
+    let too_far = declare(1, NOW + MAX_EXPIRY_AHEAD_MS + 1);
+    let (status, events, _) = send(&node, client, Method::POST, "/v1/eligibility", too_far).await;
+    assert_eq!((status, &events[0]["reason"]["kind"]), (StatusCode::OK, &json!("expiry_too_far")), "{events}");
+    // The client's last token admits the valid declaration, and its next request is rejected at the door.
+    let (status, events, _) = send(&node, client, Method::POST, "/v1/eligibility", declare(2, NOW + 60_000)).await;
+    assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_attested")), "{events}");
+    let (status, body, _) = send(&node, client, Method::POST, "/v1/eligibility", declaration(&key(2), 0)).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some(crate::api::SETUP_LIMITED)));
+    assert_eq!(settled_entries(&node).await, entries + 6);
+    assert_eq!(next_nonce(&node, account).await, 3);
+}
 
-    // The same refusals on both key routes spend nothing, so the last token admits one request.
-    for (nonce, expires_at, status, message) in fresh_refusals() {
-        let nonce = nonce + 1;
-        let mut register = registration(&wallet, &session, nonce, NOW + HOUR_MS);
-        register["auth"] = key_management_auth(&wallet, registration_hash(&wallet, &session, nonce, expires_at), nonce);
-        register["auth"]["expires_at"] = json!(expires_at);
-        let (got, body, _) = send(&node, client, Method::POST, "/v1/session-keys", register).await;
-        assert_eq!((got, body["error"].as_str()), (status, Some(message.as_str())), "registration");
-        let mut revoke = revocation(&wallet, &session, nonce);
-        revoke["auth"] = key_management_auth(&wallet, revocation_hash(&wallet, &session, nonce, expires_at), nonce);
-        revoke["auth"]["expires_at"] = json!(expires_at);
-        let (got, body, _) = send(&node, client, Method::DELETE, "/v1/session-keys", revoke).await;
-        assert_eq!((got, body["error"].as_str()), (status, Some(message.as_str())), "revocation");
+#[tokio::test]
+async fn a_declaration_past_the_engines_setup_budget_is_logged_and_answered_as_limited() {
+    // The API's shared budget is the engine's own, and each client's share has room for every declaration. The
+    // declarations come from three clients, each within its per-client rate.
+    let burst = u32::try_from(SETUP.burst).unwrap();
+    let node = limited(Node::start("pre-deposit-setup-budget", true).await, burst, 2 * burst);
+    for seed in 121..121 + burst {
+        let (wallet, client) = (key(u8::try_from(seed).unwrap()), 1 + u8::try_from(seed % 3).unwrap());
+        let (status, events, _) = send(&node, client, Method::POST, "/v1/eligibility", declaration(&wallet, 0)).await;
+        assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_attested")), "{events}");
     }
-    assert_eq!(next_nonce(&node, account).await, 1);
+    // Both budgets are out. The next declaration is logged as a compact record, which the engine rejects for its empty
+    // setup budget.
+    let entries = settled_entries(&node).await;
+    let (status, body, retry_after) = send(&node, 4, Method::POST, "/v1/eligibility", declaration(&key(250), 0)).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some(crate::api::SETUP_LIMITED)));
+    assert!(retry_after.is_some_and(|seconds| seconds >= 1), "{retry_after:?}");
     assert_eq!(settled_entries(&node).await, entries + 1);
-    let register = registration(&wallet, &session, 1, NOW + HOUR_MS);
-    assert_eq!(send(&node, client, Method::POST, "/v1/session-keys", register).await.0, StatusCode::OK);
-    let revoke = revocation(&wallet, &session, 2);
-    assert_eq!(send(&node, client, Method::DELETE, "/v1/session-keys", revoke).await.0, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(settled_entries(&node).await, entries + 2);
 }
 
 #[tokio::test]
@@ -95,17 +100,17 @@ async fn each_pre_deposit_request_takes_a_token_from_its_clients_share_and_the_s
     assert_eq!(send(&node, 3, post.clone(), path, registration(&second, &session, 1, NOW + HOUR_MS)).await.0, ok);
     assert_eq!(settled_entries(&node).await, entries + 5);
 
-    // The shared budget is out: what a new wallet sees, whichever client or fresh key it uses.
+    // The API's shared budget is out, whichever client or fresh key a new wallet uses. Each request is logged as a
+    // compact refusal, which the engine logs with no reason while its own setup budget still contains a token.
     for (client, method, route, request) in [
         (4, post.clone(), "/v1/eligibility", declaration(&fresh, 0)),
         (5, post.clone(), path, registration(&second, &session, 2, NOW + HOUR_MS)),
         (6, remove.clone(), path, revocation(&second, &session, 2)),
     ] {
-        let (status, body, retry_after) = send(&node, client, method, route, request).await;
-        assert_eq!((status, &body), (limited, &json!({ "error": crate::api::SETUP_LIMITED })));
-        assert!(retry_after.is_some_and(|seconds| seconds >= 1), "{retry_after:?}");
+        let (status, body, _) = send(&node, client, method, route, request).await;
+        assert_eq!((status, &body), (StatusCode::CONFLICT, &json!({ "error": crate::api::NO_REASON })));
     }
-    assert_eq!(settled_entries(&node).await, entries + 5);
+    assert_eq!(settled_entries(&node).await, entries + 8);
     assert_eq!(screened(&node), queries + 2, "only the admitted declarations are screened");
     assert_eq!(logs.count("alert=\"api_initial_budget_full\""), 1, "the operator hears of it once per episode");
 
@@ -140,13 +145,15 @@ async fn a_wallet_with_a_pending_deposit_declares_past_an_exhausted_budget_and_s
     assert_eq!(send(&node, 1, post.clone(), "/v1/eligibility", declaration(&paid, 0)).await.0, ok);
     assert_eq!(screened(&node), queries + 1, "the paid wallet is still screened");
     assert_eq!(send(&node, 2, post.clone(), "/v1/eligibility", declaration(&unpaid, 0)).await.0, ok);
-    // The shared budget is out now; the paid wallet's keys, which are not exempt, wait with everyone.
+    // The shared budget is out now; the paid wallet's keys, which are not exempt, wait with everyone. A wallet with no
+    // deposit for it waits too, whoever else has one, and the paid wallet's second declaration is over its own bucket.
+    // Each is logged as a compact refusal, which the engine logs with no reason while its budget still contains a
+    // token.
     let register = registration(&paid, &session, 1, NOW + HOUR_MS);
-    assert_eq!(send(&node, 3, post.clone(), path, register).await.0, limited);
-    // A wallet with no deposit for it is refused, whoever else has one, and the paid wallet's second
-    // declaration is refused as before, before its rate.
-    assert_eq!(send(&node, 4, post.clone(), "/v1/eligibility", declaration(&late, 0)).await.0, limited);
-    assert_eq!(send(&node, 5, post, "/v1/eligibility", declaration(&paid, 1)).await.0, StatusCode::FORBIDDEN);
+    let unfounded = StatusCode::CONFLICT;
+    assert_eq!(send(&node, 3, post.clone(), path, register).await.0, unfounded);
+    assert_eq!(send(&node, 4, post.clone(), "/v1/eligibility", declaration(&late, 0)).await.0, unfounded);
+    assert_eq!(send(&node, 5, post, "/v1/eligibility", declaration(&paid, 1)).await.0, unfounded);
 }
 
 #[tokio::test]
@@ -170,13 +177,13 @@ async fn a_paid_wallets_refused_declarations_are_held_to_its_own_bucket_and_spen
         let (status, events, _) = declare(1, &paid, nonce).await;
         assert_eq!((status, &events[0]["type"]), (StatusCode::OK, &json!("eligibility_rejected")), "{events}");
     }
-    // Its own bucket is out: the third attempt comes from a fresh client, with the paid budget
-    // still holding, so only the account's rate can refuse it before the source or the log.
+    // Its own bucket is out: the third attempt comes from a fresh client, with the paid budget still holding, so only
+    // the account's rate rejects it. It is logged as a compact refusal with no call to the source, which the engine
+    // logs with no reason while its setup budget still contains a token.
     let (entries, queries) = (settled_entries(&node).await, screened(&node));
-    let (status, body, retry_after) = declare(2, &paid, 2).await;
-    assert_eq!((status, body["error"].as_str()), (StatusCode::TOO_MANY_REQUESTS, Some(crate::api::SETUP_LIMITED)));
-    assert!(retry_after.is_some_and(|seconds| seconds >= 1), "{retry_after:?}");
-    assert_eq!((settled_entries(&node).await, screened(&node)), (entries, queries));
+    let (status, body, _) = declare(2, &paid, 2).await;
+    assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some(crate::api::NO_REASON)));
+    assert_eq!((settled_entries(&node).await, screened(&node)), (entries + 1, queries));
     assert_eq!(next_nonce(&node, address(&paid)).await, 2, "the refused attempt used no nonce");
     // The refusals took nothing from the shared budget: two of its four tokens remain.
     node.source.lock().unwrap().jurisdiction = Jurisdiction::Allowed;
@@ -204,9 +211,29 @@ async fn the_paid_budget_running_out_is_an_alert_and_one_clients_refused_wallets
     // One client cannot take the shared budget all: the share leaves a token, and another client
     // still declares while the budget has one left.
     assert_eq!(declare(2, &wallets[3], 0).await.0, StatusCode::OK);
-    // The paid budget is out now, so the next wallet is refused, and the operator hears of it once.
-    assert_eq!(declare(3, &wallets[4], 0).await.0, StatusCode::TOO_MANY_REQUESTS);
+    // The paid budget is out now, so the next wallet is logged as a compact refusal, which the engine logs with no
+    // reason while its setup budget still contains a token. The operator hears of it once.
+    assert_eq!(declare(3, &wallets[4], 0).await.0, StatusCode::CONFLICT);
     assert_eq!(logs.count("alert=\"api_paid_declaration_budget_full\""), 1);
+}
+
+#[tokio::test]
+async fn a_declared_wallet_with_a_pending_deposit_spends_no_paid_budget() {
+    // Three shared tokens and five per client, none refilling within the test.
+    let node = limited(Node::start("pre-deposit-declared-paid", true).await, 3, 5);
+    let (first, second, later) = (key(1), key(2), key(3));
+    for (n, wallet) in [&first, &second, &later].into_iter().enumerate() {
+        deposit(&node, address(wallet), &format!("0xfunding:declared{n}")).await;
+    }
+    let declare =
+        |client, wallet, nonce| send(&node, client, Method::POST, "/v1/eligibility", declaration(wallet, nonce));
+    assert_eq!(declare(1, &first, 0).await.0, StatusCode::OK);
+    assert_eq!(declare(2, &second, 0).await.0, StatusCode::OK);
+    // A repeat declaration from a wallet that has declared spends nothing from the paid budgets, though its deposit is
+    // still pending: the wallet no longer counts as paid.
+    declare(3, &first, 1).await;
+    // A wallet with a deposit that has not declared still finds the paid shared budget's last token.
+    assert_eq!(declare(4, &later, 0).await.0, StatusCode::OK);
 }
 
 // ── Helpers ──
@@ -247,15 +274,4 @@ pub(super) async fn send(
     let retry_after = response.headers().get(header::RETRY_AFTER).map(|value| value.to_str().unwrap().parse().unwrap());
     let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
     (status, serde_json::from_slice(&bytes).unwrap(), retry_after)
-}
-
-/// `(nonce, expires_at, status, error)` of a first-nonce request refused before the budgets: a stale
-/// nonce, an expired request, and an expiry past the bound the engine would refuse.
-fn fresh_refusals() -> [(u64, i64, StatusCode, String); 3] {
-    let latest = NOW + MAX_EXPIRY_AHEAD_MS;
-    [
-        (5, NOW + 60_000, StatusCode::CONFLICT, "invalid nonce".to_owned()),
-        (0, NOW - 1, StatusCode::BAD_REQUEST, format!("request expired at {}", NOW - 1)),
-        (0, latest + 1, StatusCode::BAD_REQUEST, format!("a never-credited account's request must expire by {latest}")),
-    ]
 }

@@ -72,9 +72,9 @@ Each command in the log has a sequence number, `seq`, which the log and the aler
 - **Every log head that `LogHeads` holds.** The posted head's cumulative command prefix must be the
   one that the copy holds after the command at its `seq`. A signed head that the operator's stream
   carries is checked in the same way. Every such head is kept in `<data_dir>/evidence/heads.jsonl`.
-- **That the log is there.** A posting may name commands that the copy cannot get. The watcher then
-  raises a Warning, once the copy holds every command that the operator has and the grace has
-  passed.
+- **That the log is there.** A posting may name commands that the copy cannot get, or that the copy
+  receives too slowly to hold in time for a challenge. The watcher then raises a Warning, as
+  [`watch_log_missing`](#watch_log_missing) describes.
 - **Each checkpoint's input counters,** when the config names `input_proof`. See
   [Input counters](#input-counters).
 
@@ -183,12 +183,15 @@ pages them again.
 Each release publishes a watcher image, which starts a watcher from a short config of providers,
 alert routes and an account's key. The image reads the deployment's contracts, operators and
 archive from the release's configurations. [Run a watcher](../../docs/watching.md) describes it.
-The short config can also challenge ranges, from a second account. Run the newest release's
-`engine`, since an older one cannot read the instructions of a newer protocol version.
+The short config can also challenge ranges, from a second account. It can also play replay
+disputes with the cloud prover, from an account that no other section uses.
+
+Run the newest release's `engine`, since an older one cannot read the instructions of a newer
+protocol version.
 
 The steps below write the full config. A price voter needs it, and so does a watcher that sets
-what the short config does not accept, such as `poll_interval`, archive mirrors, `[prove.client]`
-or `[dispute]`.
+what the short config does not accept, such as `poll_interval`, archive mirrors or
+`[prove.client]`.
 
 1. Write the config. Start from [config/watch.toml](../../config/watch.toml), which describes every
    key. The deployment's own values go in `[custody]` (chain, vault, providers), `log_heads` and
@@ -755,9 +758,14 @@ raises Critical `watch_published_mismatch`.
 
 With `[availability.challenger]`, the watcher also challenges a checkpoint inside its challenge
 window whose instructions the copy lacks and no published range holds. It does so once
-`watch_log_missing` finds the copy has stopped short of the checkpoint. It waits `grace`, 5 minutes
-by default, from the checkpoint's posting and from the poll that first found the copy short. It
-challenges the first range the copy lacks, and never one its copy holds.
+`watch_log_missing` finds those instructions missing. Either the copy has stopped short of the
+checkpoint, or the copy receives the instructions too slowly to hold them in time.
+
+The watcher waits `grace`, 5 minutes by default, from the checkpoint's posting and from the poll
+that first found the copy short. The wait ends no later than 3 minutes and two poll intervals before
+the challenge window closes. A copy found short late, as after a restart, is therefore still
+challenged in time. The watcher challenges the first range the copy lacks, and never one its copy
+holds.
 
 The challenger account approves the current bond, $5,000 at launch and at most $40,000, from its
 own key. It then opens the challenge, with that bond as the challenge's maximum. Another challenge
@@ -1497,6 +1505,120 @@ account take each other's nonces, so use an account of its own:
 The bond escrow and the game each credit what they pay the account. The watcher does not pay its
 credits out. Anyone pays a credit out with `claim(<account>)` on the contract that holds it.
 
+### Proving on a cloud instance
+
+A watcher need not keep proving hardware running for a dispute that may never come. With
+`backend = "cloud"`, the watcher starts a Compute Engine instance from the release's prover image
+for each proof. The instance boots Container-Optimized OS and runs the prover image with Docker. It
+writes the proof's parts to a Cloud Storage bucket and reports a status there. The watcher deletes
+the instance once it reads the status, and then downloads the parts.
+
+```toml
+[dispute.prover]
+backend = "cloud"
+project = "my-prover-project"                  # the Compute Engine project
+bucket = "my-prover-bucket"                    # carries each input in and each proof's parts out
+credentials = { file = "/etc/engine-watch/prover-key.json" } # the service account key below
+instance_service_account = "prover-instance@my-prover-project.iam.gserviceaccount.com"
+work_dir = "/var/lib/engine-watch/prover"      # each proof's parts, once read back
+name_prefix = "watcher-a"                      # this watcher's own prefix in the project
+at_once = 2                                    # instances that run at once; 1 when left out
+boot_timeout = "10m"                           # from the request to the prover's start; 10m when left out
+max_run = "7h"                                 # the cloud deletes an instance after this; 7h when left out
+
+[[dispute.prover.images]]
+program = "0x…"                                # the program hash the release record stores
+image = "us-docker.pkg.dev/my-prover-project/prover/engine-prover@sha256:…"
+
+[[dispute.prover.placements]]                  # tried in this order
+zone = "us-central1-a"
+machine_type = "g2-standard-48"                # a GPU machine type, proposed
+gpu = true
+hourly_usd = 4.0                               # proposed
+
+[[dispute.prover.placements]]
+zone = "us-east4-a"                            # the same type in a second region
+machine_type = "g2-standard-48"
+gpu = true
+hourly_usd = 4.0
+
+[[dispute.prover.placements]]
+zone = "us-central1-a"
+machine_type = "c3-standard-88"                # the CPU fallback, proposed
+hourly_usd = 4.6                               # proposed
+```
+
+- **The images.** Each release's prover image holds that release's guest. Copy the image that the
+  release publishes into a registry that the instances can pull from, such as Artifact Registry in
+  the project, by its digest. [Run a replay dispute's prover](../../docs/proving.md) says how to
+  check an image. List the program hash that each release records beside its image.
+- **The placements.** A placement is a zone and a machine type that an instance may start in. The
+  watcher tries the placements in turn, and the first instance whose prover starts within
+  `boot_timeout` runs the proof. When a proof fails on a placement, the watcher tries the other
+  placements first for that proof.
+- **The boot timeout.** `boot_timeout` is 10 minutes by default. It counts from the watcher's
+  request for the instance. It covers the instance's creation and boot, the GPU driver's
+  installation and the prover image's download.
+- **A placement that fails.** When the cloud rejects a placement, as when a zone has no capacity
+  left, the watcher pages Warning `prover_fallback` and tries the next. When every placement fails,
+  it pages Critical `prover_unplaced`, and tries them all again a minute later.
+- **The proposed values.** The machine types and prices above are proposed. The measurements of the
+  guest's proofs on cloud GPUs and CPUs set them.
+- **The boot disk.** Each instance's boot disk is `disk_gb` in size, 100 GiB by default, of type
+  `disk_type`, `pd-balanced` by default. The G2 and C3 machine types reject a `pd-standard` disk.
+- **The key's account.** Give it a role of its own that can only create, read, list and delete
+  instances in the project, and act as the instance's account. Give it the bucket's Storage Object
+  User role, and nothing outside the project. The permissions it needs are listed below.
+- **The instance's account.** Give it the bucket's Storage Object User role and the image
+  registry's Artifact Registry Reader role.
+- **The network.** Each instance joins the project's `default` network with an external address,
+  through which it reaches the bucket and the registry. It takes no inbound connection, so the
+  network needs no firewall rule that admits one. A project whose organisation removes the
+  `default` network or forbids external addresses rejects every instance.
+- **The bucket.** Each proof's objects are under the watcher's prefix and the statement's hash. The
+  input is there, and each instance writes its parts, log and status under a prefix of its own,
+  named by the instance. The `done` object holds the name of the instance whose parts are all
+  uploaded. The watcher never deletes these objects, so add a lifecycle rule that deletes objects
+  older than 30 days.
+- **The prefix.** Each instance's name starts with `name_prefix`, and its `engine-prover` label
+  holds it. Each side that shares a project needs a prefix of its own. A prefix starts with a
+  lowercase letter and holds lowercase letters, digits and hyphens, up to 40 characters in all.
+- **The instances' lives.** The watcher deletes an instance once its proof ends, fails or runs past
+  its time. Every five minutes, and once when it starts, the watcher deletes each instance with its
+  prefix that no proof of its own run owns. That covers an instance that a stopped watcher left,
+  and one whose deletion failed. A failed deletion pages Warning `prover_cleanup_failed` until a
+  later pass deletes the instance.
+- **The longest run.** The cloud deletes any running instance once it has run for `max_run`, with
+  its disk, even when no watcher runs. An instance keeps running after its proof ends, until the
+  watcher or the cloud deletes it, so that this limit applies to it. Set `max_run` longer than the
+  longest proof window plus `boot_timeout`.
+- **A stopped instance.** Each instance stops for its host's maintenance, as a GPU instance must.
+  The cloud's limit does not apply to a stopped instance. Only a watcher's sweep deletes it, so its
+  disk costs money until a watcher with its prefix runs. When you retire a watcher, delete every
+  instance whose `engine-prover` label holds its prefix.
+- **A restart.** A watcher that restarts while an instance proves deletes that instance, and proves
+  the step again. A proof that an instance finished before the restart is read back from the
+  bucket, with no new instance. A read of the bucket that fails then is tried again a minute later,
+  rather than proving the step again.
+- **Several games.** Proofs due at once each get an instance, up to `at_once`. Past the limit, they
+  wait, and the proof whose window closes first starts first.
+- **Cost.** When an instance ends, however it ends, its log line gives its machine type, zone, name,
+  start-up time, proving time and cost, from the placement's `hourly_usd`. The sweep logs each
+  instance that it deletes. The metric `engine_prover_instances` counts the instances that the
+  watcher has asked for and not yet seen deleted.
+- **The key.** A key file that is missing or cannot be used pages Warning `prover_key_unusable` when
+  the watcher starts. The watcher then proves nothing until it restarts with a usable key.
+
+The key's account needs these permissions:
+
+- `compute.instances.create`, `compute.instances.get`, `compute.instances.list` and
+  `compute.instances.delete`;
+- `compute.instances.setMetadata`, `compute.instances.setLabels`,
+  `compute.instances.setScheduling` and `compute.instances.setServiceAccount`;
+- `compute.disks.create`, `compute.subnetworks.use`, `compute.subnetworks.useExternalIp` and
+  `compute.zoneOperations.get`;
+- `iam.serviceAccounts.actAs`, on the instance's account alone.
+
 ## Alerts
 
 [Alerts](alerts.md#log-watcher) lists each alert with its level. The log of the watcher carries the
@@ -1688,40 +1810,43 @@ read shows that the vault no longer holds the checkpoint.
 1. Find the file of the segment that the operator's manifest lists for the `seq`:
 
    ```shell
-   FILE=$(curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson seq $SEQ 'select(.first_seq <= $seq and .last_seq >= $seq) | .file')
+   FILE=$(curl -sSf $OPERATOR/v1/archive/manifest.jsonl | jq -r --argjson seq $SEQ 'select(.first_seq <= $seq and .last_seq >= $seq) | .file')
    echo $FILE
    ```
 
-   It prints one file name. No output means that the manifest lists no segment holding the `seq`.
+   It prints one file name. A read that fails prints curl's error. No output from a read that
+   succeeds means that the manifest lists no segment holding the `seq`.
 
 2. Fetch the checkpoint entry at the `seq` from that segment:
 
    ```shell
-   curl -sfL $OPERATOR/v1/archive/$FILE | zstd -dcf | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   curl -sSfL $OPERATOR/v1/archive/$FILE | zstd -dcf | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
    ```
 
    It prints the entry's `v3` fields as one JSON line. A segment that has left the server's host
    redirects to the bucket's compressed range for the segment's first sequence number, and `zstd -dcf`
    decompresses it. A segment can start in an earlier range than the one that holds the `seq`, so that
    range may not hold the entry. It passes a segment the server serves itself through unchanged.
-   If this prints nothing, go on to step 3 before concluding anything.
+   A failed read prints curl's error. If this prints nothing, go on to step 3 first.
 
 3. Read the bucket's range object that holds the `seq`:
 
    ```shell
    export ARCHIVE=https://<archive.public_url's host>/log/<custody.chain_id>/<custody.vault, lower case>
    RANGE=$(printf '%020d' $(( SEQ / 10000 * 10000 )))
-   curl -sf $ARCHIVE/$RANGE.jsonl.zst | zstd -dc | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
+   curl -sSf $ARCHIVE/$RANGE.jsonl.zst | zstd -dc | jq -c --argjson seq $SEQ 'select(.entry == "checkpoint" and .seq == $seq) | .v3'
    ```
 
-   It prints the entry's `v3` fields as one JSON line. A failed request, or no output, from both
-   this step and step 2 means that the operator does not serve the entry.
+   It prints the entry's `v3` fields as one JSON line. A read that fails prints curl's error. When
+   both this step's read and step 2's read succeed and print nothing, the operator does not serve
+   the entry. A read that failed is no evidence, so repeat it, after checking `$OPERATOR`,
+   `$ARCHIVE` and the link to the server.
 
 4. Read the store's record for the `seq`, as step 2 of `watch_checkpoint_mismatch` does. Compare
    its seal link, points root, epoch and assignment with the entry's `v3` fields. Treat a difference
    as `watch_root_mismatch` does.
-5. If neither step 2 nor step 3 printed the entry, the operator withheld it. Tell the owner, with
-   the alert's message.
+5. If both reads in steps 2 and 3 succeeded and neither printed the entry, the operator withheld
+   it. Tell the owner, with the alert's message. If a read failed, fix it and repeat it first.
 
 ### `watch_head_mismatch`
 
@@ -1749,21 +1874,61 @@ alert's steps for an exposed signing key. The page resolves once the contract ho
 
 ### `watch_log_missing`
 
-Warning. A posted checkpoint or head names commands that the copy cannot get. Either the copy
-already holds every command that the operator has said that it has, or no operator or bucket serves
-any more commands.
-The message names the missing range, and `kind` says whether a checkpoint or a head names it. The
-operator published a checkpoint over commands that it does not serve.
+Warning. A posted checkpoint or head names commands that the copy does not get in time. The alert
+fires in two cases:
 
-1. Ask the operator's archive for the range:
+- The copy's last command has not moved for `log_grace`. Either the copy already holds every command
+  that the operator has said that it has, or no operator or bucket serves any more commands.
+- The copy is still receiving a checkpoint's commands, but too slowly to hold them in time for a
+  challenge. The message then says that the copy receives the commands too slowly.
+
+The message names the missing range, and `kind` says whether a checkpoint or a head names it. Either
+the operator does not serve the commands, or serves them too slowly, or the watcher receives them
+too slowly.
+
+1. Find the alert's lines in the watcher's log. The watcher logs one at every poll while the alert
+   is open. For a copy that has stopped, each line reads
+   `the copy cannot get commands <from> to <to>`. For a slow copy, each line reads
+   `the copy is receiving commands <from> to <to>`. The number `<from>` is the copy's next command.
+   Set `FROM` to it.
+2. Ask the operator's archive for the range:
 
    ```shell
-   curl -s $OPERATOR/v1/archive/manifest.jsonl | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
+   curl -sSf $OPERATOR/v1/archive/manifest.jsonl \
+     | jq -c --argjson from $FROM 'select(.last_seq >= $from)'
    ```
 
-2. If the operator serves it, the watcher's follow is failing. Look for `watch_follow_failed`.
-3. If the operator does not, tell the owner. A checkpoint over commands that nobody can read cannot
-   be replayed. A later part of the watchers' design strikes out such a checkpoint.
+   The command prints one line for each listed segment that ends at or after `$FROM`. A read that
+   fails prints curl's error. The archive lists completed segments only. No output from a read that
+   succeeds therefore means that no completed segment holds the range yet.
+3. If the copy has stopped, check whether the operator serves the range. If the operator serves it,
+   the watcher is failing to follow the operator's stream. Look for `watch_follow_failed`.
+4. If the copy is slow, tell the owner, with the alert's lines from step 1. The operator's stream,
+   the watcher's network and the watcher's host can each make the copy slow. A watcher whose replay
+   falls behind, as after a restart, receives commands slowly however fast the operator serves
+   them. **A challenge from a slow watcher costs the operator the gas to publish the range, and
+   costs the challenger its bond.**
+5. If the operator does not serve the range, tell the owner. A checkpoint over commands that nobody
+   can read cannot be replayed. With `[availability.challenger]`, the watcher challenges the range.
+   The operator must then publish it on chain, or the checkpoint is struck.
+
+The copy must hold a checkpoint's commands before a set time, which comes before the checkpoint's
+challenge window closes. The time left after it allows for the availability `grace`, for two poll
+intervals and for 3 more minutes in which a challenge can land.
+
+At launch, the challenge window is 60 minutes, `grace` is 5 minutes and the poll interval is 5
+seconds. The copy must then hold the commands within 51 minutes and 50 seconds of the checkpoint's
+posting.
+
+Once the copy has waited `log_grace` for a checkpoint, the watcher measures the copy's pace. The
+pace is the number of commands that the copy has received since the wait began, divided by the time
+since then. A copy whose pace would not reach the checkpoint before the set time is missing the
+commands. After the set time, a copy that has not reached the checkpoint is missing them at once.
+
+A challenge window no longer than that allowance leaves no set time. The watcher then logs a warning
+when it first reads the window. It raises the alert only for a copy whose last command has stopped
+moving. A checkpoint whose challenge window has closed has no set time either, unless the watcher
+has already raised the alert for it.
 
 ### `watch_published_mismatch`
 

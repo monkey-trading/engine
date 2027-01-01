@@ -114,7 +114,9 @@ an index: load only the rule whose hint matches the current action.
   effect signs nothing, and from `V88` neither does that key for its own address (`tests/session_keys/operator_key.rs`); from `V44`, `Command::CancelAll` and
   `AccessCloseAll` in `execution/cancel.rs` and `execution/batch.rs`: one signed request cancels every resting order, or closes the named
   markets' whole positions as the single reduce-only market order, on one nonce, from `V45` at most
-  `Fixed::MAX_INPUT` units per entry); from `V101`, `Command::AccessMultiOrder` in `execution/multi.rs`: one signed
+  `Fixed::MAX_INPUT` units per entry); logged refusals and the request buckets they read in `request_limits/`, which
+  its module documentation describes (`tests/request_limits.rs`);
+  from `V101`, `Command::AccessMultiOrder` in `execution/multi.rs`: one signed
   request of two to ten market legs in distinct markets on one nonce, each priced and counted as an order of its own,
   with house capacity checked leg by leg and the account's margin once on what every leg leaves it, that fills
   every leg or none, a refusal restoring what the legs changed (`execution/undo.rs`) and naming its leg
@@ -769,7 +771,7 @@ an index: load only the rule whose hint matches the current action.
   naming the hybrid delivery, `handover/secrets.rs`), the REST API with the
   operator's admin
   route, the browser-origin allowlist (`api.allowed_origins`, in `api/origin.rs`), the
-  `/v1/session-keys` registration and revocation a session key trades under (from `V41`), admission before a first deposit (`api/state.rs`: a never-credited account may declare, then manage its session keys, each within the fresh-account budgets in `limits/`, set by `[api.fresh_accounts]` apart from `api.per_ip` and `api.per_account` and capped in a production build (`config/fresh_accounts.rs`), with a declaration from an account with a pending deposit exempt from both, and nothing else; declarations hold at most half the API's screening slots), from `V66` a credited account's per-account and session-key buckets at its volume tier's request rate, read from the API's engine copy (`ApiState::read`), the bursts set in `[api.request_bursts]` as seconds of that rate and capped in a production build (`config/request_bursts.rs`), and a 429 naming the tier and its rate (`limits/`), `/v1/orders/oco` (from `V99`, `api/actions.rs`: two resting legs on one nonce and one screening, a slot of the screening reserve when both only reduce a position the account holds), `/v1/orders/cancel-all` and `/v1/positions/close-all` (from `V44`), `/v1/positions/levels` and an order's `take_profit` and `stop_loss` (from `V79`, `api/actions.rs`), screened and admitted as close-all is, `/v1/sub-accounts` and `/v1/transfers` (from `V94`, `api/sub_accounts.rs`), signed by the owner's wallet key, a sub-account's requests admitted on its owner's signature and screened as its owner (`ApiState::admit_screened`), the client address from a trusted pass-through proxy's PROXY protocol v2 header (`[api.proxy_protocol]`, in `tls/proxy.rs`), account proofs, exit proofs (at the vault's exit checkpoint, `exitSeq` or before the exit its `latestPastWindow`, read through the checkpoint endpoint into `LatestCheckpoint::exit_seq`, the root worker keeping the released versions from it on, `root_worker/state.rs`), MONKEY entitlement proofs, and MONKEY distribution proofs, and the resumable WebSocket stream (TLS from an attested in-enclave key, on aws-lc-rs with the X25519MLKEM768 key exchange first (`tls/provider.rs`), taken from any client that lists it (`Acceptors::hybrid`), and alone for `engine admin`, `engine ct-watch`'s reads and every link between trading servers (`standby/tls.rs`, and `standby::archive::ArchiveClient` for archive reads, whose mirror and bucket reads, and the command line's, take it first),
+  `/v1/session-keys` registration and revocation a session key trades under (from `V41`), admission before a first deposit (`api/state.rs`: a never-credited account may declare, then manage its session keys, each within the fresh-account budgets in `limits/`, set by `[api.fresh_accounts]` apart from `api.per_ip` and `api.per_account` and capped in a production build (`config/fresh_accounts.rs`), with a declaration from an account with a pending deposit exempt from both, and nothing else; declarations hold at most half the API's screening slots), from `V66` a credited account's per-account and session-key buckets at its volume tier's request rate, read from the API's engine copy (`ApiState::read`), the bursts set in `[api.request_bursts]` as seconds of that rate and capped in a production build (`config/request_bursts.rs`), and a 429 naming the tier and its rate (`limits/`), the admission of logged refusals in `api/state/logged.rs`, which its module documentation describes, `/v1/orders/oco` (from `V99`, `api/actions.rs`: two resting legs on one nonce and one screening, a slot of the screening reserve when both only reduce a position the account holds), `/v1/orders/cancel-all` and `/v1/positions/close-all` (from `V44`), `/v1/positions/levels` and an order's `take_profit` and `stop_loss` (from `V79`, `api/actions.rs`), screened and admitted as close-all is, `/v1/sub-accounts` and `/v1/transfers` (from `V94`, `api/sub_accounts.rs`), signed by the owner's wallet key, a sub-account's requests admitted on its owner's signature and screened as its owner (`ApiState::admit_screened`), the client address from a trusted pass-through proxy's PROXY protocol v2 header (`[api.proxy_protocol]`, in `tls/proxy.rs`), account proofs, exit proofs (at the vault's exit checkpoint, `exitSeq` or before the exit its `latestPastWindow`, read through the checkpoint endpoint into `LatestCheckpoint::exit_seq`, the root worker keeping the released versions from it on, `root_worker/state.rs`), MONKEY entitlement proofs, and MONKEY distribution proofs, and the resumable WebSocket stream (TLS from an attested in-enclave key, on aws-lc-rs with the X25519MLKEM768 key exchange first (`tls/provider.rs`), taken from any client that lists it (`Acceptors::hybrid`), and alone for `engine admin`, `engine ct-watch`'s reads and every link between trading servers (`standby/tls.rs`, and `standby::archive::ArchiveClient` for archive reads, whose mirror and bucket reads, and the command line's, take it first),
   with rate limits and connection caps, and with `[api.tls.acme]` a public CA certificate for that
   key, obtained and renewed over ACME TLS-ALPN-01 answered on the API's listener, in `tls/acme/`,
   which a restart or the member's next daily turn under the same key serves again from the member's
@@ -1400,7 +1402,8 @@ an index: load only the rule whose hint matches the current action.
   whether it was final and its vault count (`inputs_judged`); Critical `watch_inputs_false` naming the seq, epoch, source and kind at every
   poll, kept in `inputs.json`, until a final block shows the vault no longer holds the checkpoint or its epoch struck
   (`settled`). `watch/short.rs` builds the whole config from the short form that `engine watch --release <dir>`
-  reads, and `following::operator_key_id` gives the operators' ML-DSA-65 key id. With `[prove]` (`watch/prove/`) it proves
+  reads, and `following::operator_key_id` gives the operators' ML-DSA-65 key id. The short form's `[dispute]` plays the
+  deployment's `[replay_dispute]` game with the prover that the section sets. With `[prove]` (`watch/prove/`) it proves
   each conflict `FaultProof.strike` accepts among what it holds at each seq a page names, and at each kept head's,
   those read at a start included, against the other heads and the postings at its seq at once and against the copy once
   the copy has read past it (`gather.rs`): a posted checkpoint's or head's signed form from its posting transaction's
@@ -1488,7 +1491,8 @@ an index: load only the rule whose hint matches the current action.
   `watch_published_untaken`, and a copy left behind its replica (`OutOfStep`) ending the
   following, and with `[availability.challenger]` challenges,
   one at a time, the first range its copy lacks of a
-  posting past its grace from the posting and from the poll that found the copy short, counted from the parent the
+  posting that the judgment finds missing (`watch/check.rs`), past its grace from the posting and from the poll that
+  found the copy short (`watch/availability/challenge.rs`), counted from the parent the
   store records, from a key of its own at the voted nonce, paging Warning `watch_range_challenged` once a voted read
   shows it open and Warning `watch_challenge_refused` for a refusal no open or published range explains, striking its
   challenge unanswered at the deadline and closing it once another dispute struck the checkpoint, and after an answer
@@ -1615,6 +1619,9 @@ an index: load only the rule whose hint matches the current action.
   The `prove/` module proves a replay game's last step, and its module documentation holds the proof's rules.
   `claims.rs` and `play::Side::step` build the step's guest input and statement. `prove/release.rs` holds the release's
   prover, `prove/queue.rs` its queue, `prove/local.rs` its local backend and `config/prover.rs` its configuration.
+  `prove/cloud/` is the cloud backend. It starts a Compute Engine instance from the release's prover image for each
+  proof, and deletes it once the proof is done. Its module documentation holds its rules. `cloud/startup.sh` is the
+  instance's startup script. `cloud/stand_in.rs` is the loopback stand-in for the cloud's APIs that its tests use.
   `prove/parts.rs` reads a proof's parts, and `prove/session.rs` feeds them to `Sp1StepVerifier`. A development build
   may use a stand-in prover instead.
   `sequencer/alerts/` tests benchmark retirement, scalar fallback, and webhook recovery;
