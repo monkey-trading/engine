@@ -52,8 +52,9 @@ pub(crate) struct LiveReplay {
     checked: Option<crate::log_check::answer::CheckedHeads>,
     /// Where each command's derived rows are written as the replica applies it (`store_rows_in`).
     rows: Option<Arc<RowsStore>>,
-    /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took.
-    rooted: rooted::Rooted,
+    /// The seqs whose state root the replica takes as it passes them (`want_root`), and the roots it took. It is boxed,
+    /// as a member's futures hold a replica by value across their awaits, several times over, on a thread's stack.
+    rooted: Box<rooted::Rooted>,
     /// The checkpoint of the daily snapshot the replica went on from, before which it read no entry.
     resumed_at: Option<u64>,
 }
@@ -78,7 +79,7 @@ impl LiveReplay {
             retained: Retained::default(),
             checked: None,
             rows: None,
-            rooted: rooted::Rooted::default(),
+            rooted: Box::default(),
             resumed_at: None,
         }
     }
@@ -201,11 +202,18 @@ impl LiveReplay {
                     ts: command.sequenced.ts,
                     sealer: command.seal.as_ref().map(|seal| seal.signer),
                 });
-                if self.rooted.wanted.remove(&command.sequenced.seq) {
-                    self.take_root(command.sequenced.seq);
+                let seq = command.sequenced.seq;
+                let at_link = self.rooted.pass_link_boundary(seq);
+                if self.rooted.wanted.remove(&seq) | at_link {
+                    self.take_root(seq);
+                }
+                // A posted link there is compared on the command's prefix and stamp too, whenever it lands.
+                if at_link {
+                    self.keep_link_present(seq);
                 }
             }
             LogEntry::Checkpoint(checkpoint) => {
+                self.anchor_link_roots(checkpoint.seq);
                 self.retained.checkpoint(checkpoint);
                 self.record_entry_root(checkpoint);
                 let engine = &self.replay.engine;
@@ -223,6 +231,24 @@ impl LiveReplay {
                     let from = self.replay.takings.applied_from().unwrap_or(0);
                     checked.record(crate::log_check::answer::Checked { head, taken, signer, from });
                 }
+                if self.checkpoints.len() > RETAINED_CHECKPOINTS {
+                    self.checkpoints.pop_first();
+                    self.complete = false;
+                }
+            }
+            // A rebuilt link is outstanding work as a checkpoint entry is, at its own seq's stamp, and what a posting at
+            // its seq is compared with; the replay checked its signature above.
+            LogEntry::Link(link) => {
+                let work = &link.work;
+                if let Some(v3) = &work.checkpoint.v3 {
+                    let stamp = Millis::try_from(v3.stamp).unwrap_or(Millis::MAX);
+                    self.checkpoints.insert(work.checkpoint.seq, (work.clone(), stamp));
+                }
+                let unsigned =
+                    crate::log::Checkpoint { signature: String::new(), pq_signature: None, ..work.checkpoint.clone() };
+                // A later link at the same seq, as a rebuild in a new signer epoch logs one, replaces the earlier.
+                self.rooted.links.insert(work.checkpoint.seq, unsigned);
+                self.anchor_link_roots(work.checkpoint.seq);
                 if self.checkpoints.len() > RETAINED_CHECKPOINTS {
                     self.checkpoints.pop_first();
                     self.complete = false;

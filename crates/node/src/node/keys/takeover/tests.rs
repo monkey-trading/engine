@@ -277,6 +277,107 @@ fn a_cut_reads_no_segment_before_the_vaults_checkpoint() {
     assert_eq!(due.map(|to| (to.seq, to.root)), Some((3, root(3))), "the first segment is only in the archive");
 }
 
+/// A vault whose checkpoint the log holds as a rebuilt link, logged after later commands, is due a cut, which ends the
+/// log at the link's command with the link after it, though that command ended a listed segment. The cut log is due no
+/// cut, nor is it once this key's commands follow the link. Another key's commands after those are due a cut again.
+#[tokio::test]
+async fn a_cut_to_a_link_leaves_the_link_after_its_command_and_is_due_no_more() {
+    let dir = log("takeover-link", &[(1, OUTGOING, 1), (5, OUTGOING, 5)]);
+    let mut writer = open_writer(&dir);
+    writer.append(&link(3, OUTGOING, 3)).unwrap();
+    writer.flush().unwrap();
+    drop(writer);
+    let listed = |seq: u64| Manifest::load(&dir).unwrap().segments.iter().any(|listed| listed.first_seq == seq);
+    assert!(listed(2), "the segment holding the link's command is listed");
+    let vault = Vault { signer: OURS, anchor: (3, root(3)) };
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap().map(|to| to.seq), Some(3));
+    let rollback = cut_against(&dir, OURS, &vault).await.unwrap().expect("the cut drops commands");
+    assert_eq!((rollback.checkpoint_seq, rollback.from_ms, rollback.to_ms), (3, 3, 5));
+    let entries = log_entries(&dir);
+    assert!(matches!(&entries[..], [.., LogEntry::Command(command), LogEntry::Link(link)]
+        if command.sequenced.seq == 3 && link.work.checkpoint.seq == 3));
+    assert!(!listed(2), "the segment the link was appended to stands open");
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap(), None, "the cut log is the vault's");
+    let append = |seqs: std::ops::Range<u64>, sealer: AccountId| {
+        let mut writer = open_writer(&dir);
+        for seq in seqs {
+            writer.append(&sealed(seq, sealer)).unwrap();
+        }
+        writer.flush().unwrap();
+    };
+    append(4..8, OURS);
+    assert_eq!(cut_due(&dir, OURS, vault.anchor.clone()).unwrap(), None, "this key's commands after the link stay");
+    append(8..10, OUTGOING);
+    assert_eq!(cut_due(&dir, OURS, vault.anchor).unwrap().map(|to| to.seq), Some(3), "another key's are cut");
+}
+
+/// A checkpoint entry between a link and its command, at the link's seq with another root, keeps the link from standing
+/// as the vault's checkpoint: the cut is due, and a new key's walk takes no anchor there. One at the link's seq and
+/// root, as a cut to the link keeps another key's, leaves the link standing: no cut is due, and the walk ends at the
+/// link. With no checkpoint in the log at all, another key's commands after the vault's checkpoint are due a cut too.
+#[test]
+fn a_checkpoint_between_a_link_and_its_command_keeps_it_from_anchoring() {
+    let linked = |label: &str, byte: u8| {
+        let dir = log(label, &[(1, OUTGOING, 1), (3, AccountId([0x44; 20]), byte)]);
+        let mut writer = open_writer(&dir);
+        writer.append(&link(3, OUTGOING, 3)).unwrap();
+        writer.flush().unwrap();
+        dir
+    };
+    let key = EnclaveKey::generate();
+    let journal = key.journal_mac_key();
+    let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
+    let own = crate::log::journal::frontier::Own { key: &journal, signer: OURS, pq: key.pq_public_key(), domain };
+    let checkpoints = vec![(3, root(3).parse().unwrap())];
+    let anchors = crate::log::journal::frontier::Anchors { checkpoints, named: Some(3), ..Default::default() };
+
+    let dir = linked("takeover-link-between", 9);
+    assert_eq!(cut_due(&dir, OURS, (3, root(3))).unwrap().map(|to| to.seq), Some(3), "the link does not stand");
+    let refused = crate::log::journal::frontier::recover_tail(&dir, &own, &anchors).unwrap_err();
+    assert!(refused.is::<crate::log::journal::frontier::TailUnauthenticated>(), "{refused:#}");
+
+    let beside = linked("takeover-link-beside", 3);
+    assert_eq!(cut_due(&beside, OURS, (3, root(3))).unwrap(), None, "the link stands");
+    assert_eq!(crate::log::journal::frontier::recover_tail(&beside, &own, &anchors).unwrap(), None, "nothing to cut");
+    // The link's own signer's walk takes it as the anchor too, where no MAC after another key's checkpoint does.
+    let signer = crate::log::journal::frontier::Own { signer: OUTGOING, ..own };
+    assert_eq!(crate::log::journal::frontier::recover_tail(&beside, &signer, &anchors).unwrap(), None, "its signer's");
+    assert!(matches!(log_entries(&beside).last(), Some(LogEntry::Link(_))), "the link stays");
+
+    let bare = scratch_dir("takeover-no-checkpoint");
+    let manifest = tokio::sync::watch::channel(Manifest::default()).0;
+    let mut writer = SegmentedLog::open(&bare, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap();
+    for seq in 0..4 {
+        writer.append(&sealed(seq, OUTGOING)).unwrap();
+    }
+    writer.flush().unwrap();
+    drop(writer);
+    assert_eq!(cut_due(&bare, OURS, (1, root(1))).unwrap().map(|to| to.seq), Some(1), "no checkpoint at all");
+}
+
+/// Another key's commands after the vault's checkpoint are cut with a rollback, though no checkpoint follows them, as
+/// after a new key that never posted one fails and a third takes over. This key's own commands there are not.
+#[tokio::test]
+async fn another_keys_commands_after_the_vaults_checkpoint_are_due_a_cut() {
+    let sealed_log = |label: &str, sealer: AccountId| {
+        let dir = log(label, &[(1, OUTGOING, 1)]);
+        let mut writer = open_writer(&dir);
+        for seq in 2..4 {
+            writer.append(&sealed(seq, sealer)).unwrap();
+        }
+        writer.flush().unwrap();
+        dir
+    };
+    let ours = sealed_log("takeover-ours-after", OURS);
+    assert_eq!(cut_due(&ours, OURS, (1, root(1))).unwrap(), None, "this key's commands stay");
+    let theirs = sealed_log("takeover-theirs-after", OUTGOING);
+    assert_eq!(cut_due(&theirs, OURS, (1, root(1))).unwrap().map(|to| to.seq), Some(1));
+    let vault = Vault { signer: OURS, anchor: (1, root(1)) };
+    let rollback = cut_against(&theirs, OURS, &vault).await.unwrap().expect("the cut drops commands");
+    assert_eq!((rollback.checkpoint_seq, rollback.from_ms, rollback.to_ms), (1, 1, 3));
+    assert!(matches!(log_entries(&theirs).last(), Some(LogEntry::Checkpoint(checkpoint)) if checkpoint.seq == 1));
+}
+
 /// The rollback a cut back to the vault's checkpoint makes names that checkpoint and the stamps from its command
 /// to the last command the cut drops; a cut that drops no command makes none.
 #[test]
@@ -308,6 +409,32 @@ fn log(label: &str, checkpoints: &[(u64, AccountId, u8)]) -> std::path::PathBuf 
     }
     writer.flush().unwrap();
     dir
+}
+
+/// The writer of the log in `dir`, in segments of two commands.
+fn open_writer(dir: &Path) -> crate::log::LogWriter {
+    let manifest = tokio::sync::watch::channel(Manifest::default()).0;
+    SegmentedLog::open(dir, |_| Ok(())).unwrap().into_writer(2, manifest).unwrap()
+}
+
+/// A tick at `seq` whose seal names `signer`, signed by no key: the cut reads no signature.
+fn sealed(seq: u64, signer: AccountId) -> LogEntry {
+    let sequenced = Sequenced { seq, ts: i64::try_from(seq).unwrap(), cmd: Command::Tick };
+    let domain = crate::log::CheckpointDomain { chain_id: 1, vault: AccountId([0; 20]) };
+    let seal = crate::log::command_seal::CommandSeal { domain, signer, signature: String::new(), epoch: None };
+    LogEntry::Command(CommandEntry { sequenced, events: Some(Vec::new()), seal: Some(seal) })
+}
+
+/// A rebuilt link at `seq` that `signer` names, with `root(byte)`, signed by no key: the cut reads no signature.
+fn link(seq: u64, signer: AccountId, byte: u8) -> LogEntry {
+    let engine = engine_core::Engine::new();
+    let work = crate::checkpoints::Work::capture(checkpoint(seq, signer, byte), Default::default(), &engine);
+    LogEntry::Link(crate::log::LinkEntry {
+        work,
+        signature: String::new(),
+        pq_public_key: String::new(),
+        pq_signature: String::new(),
+    })
 }
 
 /// A checkpoint at `seq` that `signer` names, with `root(byte)`.

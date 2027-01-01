@@ -1199,10 +1199,7 @@ an index: load only the rule whose hint matches the current action.
   reaches (`checkpoints/supersede.rs`, `sequencer/checkpoints/chains.rs`, a recovery sorting the log's
   checkpoints into the two in `sequencer/recovery/chains.rs`, and the custody audit's replay, given the store's cap,
   taking a checkpoint of exactly the cap over an earlier one as a fallback link that supersedes no checkpoint a gap's
-  edge proved, `Replay::hold_to_cap`); the limits #2192 and #2057 close are in `interval.rs`,
-  and the fallback chain's two that #2192 closes, a second checkpoint covering fewer commands than the cap leaving it
-  behind for good and a move onto it that an interval closes before its next checkpoint reading as a fallback link at
-  a restart, in `chains.rs` and `recovery/chains.rs`,
+  edge proved, `Replay::hold_to_cap`); the limit a signer's retirement leaves is in `interval.rs`,
   from V121 each signing the engine's inputs digest and held
   while the carried stakes are mirrored again or the log records no counters and, with `[checkpoints] input_proof`,
   whose allowed lag the setup reads, until the input proof's sources are read and while one counts and the log does
@@ -1224,6 +1221,14 @@ an index: load only the rule whose hint matches the current action.
   prefix as the bytes it holds, bounded FIFO reissue scheduling
   (`sequencer/payout_schedule.rs`), public queue/account-position reads, and an account's unpaid
   payouts with their latest authorizations (`api/payouts.rs`, answered from the sequencer's memory).
+  The interval links a chain lacks are rebuilt from the log on a thread of its own (`sequencer/checkpoints/rebuild.rs`,
+  `sequencer/replay/links.rs`). The gate logs each as a `link` entry (`log/link.rs`), and every replay applies it
+  (`Replay::apply_link`). `engine replay` checks each link with `replay_audit/links.rs`. A watcher checks it on the
+  state its replica took at the link's seq (`LiveReplay::want_link_roots`), or by a replay of its copy
+  (`watch/links.rs`). `availability/range.rs` answers a challenge of a link's range. A takeover's cut to a link ends
+  the copy after the entries at the link's seq and writes back the chain of links the vault took
+  (`log::truncate::truncate_to_link`). The new key's start anchors on that link (`log::LinkPlace`,
+  `journal::frontier`), and its replay covers the outgoing key's run with it (`Cover::cover_by_link`).
   From #594, the log check before withdrawals (`log_check/`, `sequencer/log_check.rs`, `node/log_check.rs`):
   while a daily turn is in effect whose set names two or more members, which turning rotation off leaves
   until an installation ends the turns, a withdrawal is signed only for an approval at or below the head the last check verified, #14's posted root still
@@ -2886,8 +2891,11 @@ an index: load only the rule whose hint matches the current action.
   with a 60 s challenge window and a 10% cap a withdrawal refused inside its checkpoint's window and paid after it and
   one past the cap refused until its checkpoint is no longer young and then paid, each refusal read as of a mined block
   from the authorization's issue time, the payouts read's times checked
-  against the store (`withdrawal_scenario/window.rs`), and guardian
-  pause and signer retirement scenario; `dev-exit.sh`, the exit against the latest checkpoint past its window on Anvil,
+  against the store (`withdrawal_scenario/window.rs`), and guardian pause and signer retirement scenario. In its
+  interval links leg (`withdrawal_scenario/interval_links.rs`), a node on a store capped at two hundred commands stops
+  between an interval's last command and its checkpoint entry. Its restart withholds checkpoints past the cap, then
+  rebuilds, logs and posts the missing link. A withdrawal approved before the stop then pays; `dev-exit.sh`, the exit
+  against the latest checkpoint past its window on Anvil,
   which the vault took on both halves and the store's `latestPastWindow` names, a holder's senior notes included, from the stopped node's
   public log, after the API's proof passes the verifier's reads a wallet makes (`previewClaim` included) and matches the
   log's; `dev-sub-accounts.sh`, the sub-accounts scenarios: first, from `V98`, on a dev node on deterministic time

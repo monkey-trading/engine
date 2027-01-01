@@ -22,6 +22,12 @@ impl ScanTime {
         self.0.store(0, Ordering::Relaxed);
     }
 
+    /// A time fixed at `seconds`, shared with no watcher: what a rebuilt link's input hold reads, its vault's deposits
+    /// bounded by the live state's receipts instead (`checkpoints::rebuild`).
+    pub(crate) fn fixed(seconds: u64) -> Self {
+        Self(Arc::new(AtomicU64::new(seconds)))
+    }
+
     /// The time last published; `None` before any, or since it was cleared.
     pub(crate) fn read(&self) -> Option<u64> {
         Some(self.0.load(Ordering::Relaxed)).filter(|seconds| *seconds != 0)

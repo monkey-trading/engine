@@ -22,6 +22,7 @@ mod struck;
 mod collateral;
 mod late_link;
 mod orphaned;
+mod replaced_anchor;
 mod supersede;
 mod torn;
 

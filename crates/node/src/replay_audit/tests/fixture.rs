@@ -275,7 +275,7 @@ pub(super) fn seal<'k>(entries: &mut [LogEntry], domain: CheckpointDomain, key_o
             }
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint).unwrap(),
             LogEntry::Withdrawal(_) => {}
-            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
     }
 }

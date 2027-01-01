@@ -166,7 +166,7 @@ async fn reissues_on_an_old_root_survive_two_rotations_without_an_intermediate_c
             LogEntry::Command(command) => command.sequenced.seq <= 4,
             LogEntry::Checkpoint(cp) => cp.seq == 4,
             LogEntry::Withdrawal(payout) => payout.authorization.as_ref().unwrap().checkpoint_seq == 4,
-            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => false,
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => false,
         });
         fixture.chain.accepted.lock().unwrap().remove(&5);
         let accepted = fixture.chain.accepted.lock().unwrap().get(&4).unwrap().clone();

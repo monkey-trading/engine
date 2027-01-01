@@ -389,6 +389,20 @@ fn main() -> anyhow::Result<()> {
                 replayed.checkpoint_signers.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
             );
             println!("{}", replayed.coverage);
+            // A log with gaps lacks commands a link's check would replay.
+            if replayed.gaps.is_empty() {
+                match engine_node::rebuilt_links::check(log.path())? {
+                    0 => {}
+                    links => {
+                        println!(
+                            "rebuilt links: {links}, each at the root, prefix, inputs digest and stamp the log's \
+                             commands give"
+                        )
+                    }
+                }
+            } else {
+                println!("rebuilt links: not checked, as the log has gaps");
+            }
             print!("{}{pq}", replayed.gaps.iter().map(|gap| format!("gap: {gap}\n")).collect::<String>());
             if replayed.ranges > 1 {
                 println!("replayed in {} ranges from the daily snapshots", replayed.ranges);

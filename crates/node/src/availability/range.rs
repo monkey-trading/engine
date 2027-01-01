@@ -4,8 +4,9 @@
 //! two neighbouring points, which the contract rehashes.
 //!
 //! A checkpoint over a parent the log holds an entry for walks from that entry, where the counter starts again. One
-//! over a parent the log holds no entry for, as a promotion's fixed checkpoint, walks from the last checkpoint entry
-//! before it, found by reading back in doubling steps, or from the log's start.
+//! over a parent the log holds no entry for walks from the last checkpoint entry before it, found by reading back in
+//! doubling steps, or from the log's start when there is none. Such a parent is a promotion's fixed checkpoint, or a
+//! rebuilt link, however many links its run holds before it.
 
 use std::path::Path;
 
@@ -21,8 +22,6 @@ use crate::log::{
 
 /// The first step back from an unheld parent when looking for the checkpoint entry before it.
 const FIRST_STEP_BACK: u64 = 1 << 10;
-/// The longest step back: past it, a log with no checkpoint entry is walked from its start.
-const LONGEST_STEP_BACK: u64 = 1 << 24;
 
 /// A checkpoint the log holds, with its interval's points.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,20 +59,41 @@ impl Interval {
     }
 }
 
-/// The checkpoint the log in `dir` holds at `seq`, with its interval's points; `None` when the log holds no v3
-/// checkpoint entry at `seq`.
+/// Returns the checkpoint the log in `dir` holds at `seq`, with its interval's points. The checkpoint is an entry at
+/// `seq` or a rebuilt link after it. The log may hold several at `seq`, such as a checkpoint an older release signed
+/// past the cap and the link rebuilt there. Then the one whose points root is `points` is returned, or the first when
+/// none is. Returns `None` when the log holds no v3 checkpoint at `seq`.
 /// Error cases:
 /// - the log cannot be read, or holds no checkpoint entry to start the walk from that is local
 /// - the walk's prefix or points root differs from what the checkpoint entry signs
-pub(crate) fn interval(dir: &Path, manifest: &watch::Receiver<Manifest>, seq: u64) -> anyhow::Result<Option<Interval>> {
-    let Some((parent, v3)) = checkpoint_at(dir, manifest, seq)? else { return Ok(None) };
+pub(crate) fn interval(
+    dir: &Path,
+    manifest: &watch::Receiver<Manifest>,
+    seq: u64,
+    points: Option<B256>,
+) -> anyhow::Result<Option<Interval>> {
+    let Some((parent, v3, link)) = checkpoint_at(dir, manifest, seq, points)? else { return Ok(None) };
     let start = start_for(dir, manifest, parent)?;
     let from = match start {
         Start::Genesis => Offset::start_of(0),
         Start::Checkpoint { seq, .. } => Offset::start_of(seq),
     };
     let reader = LogReader::open(dir, from, manifest.clone()).context("reading the log for the checkpoint's points")?;
-    walk(entries(reader), start, (seq, parent, v3)).map(Some)
+    walk(entries(reader), start, (seq, parent, v3), link).map(Some)
+}
+
+/// Returns whether the log in `dir` holds a v3 checkpoint at `seq` whose points root is `points`. It is `None` when the
+/// log holds no v3 checkpoint at `seq`, and `Some(false)` when it holds only others there. A copy that trails may log
+/// the one with `points` later, as a rebuilt link after the commands since its seq.
+/// Error cases:
+/// - the log cannot be read
+pub(crate) fn holds(
+    dir: &Path,
+    manifest: &watch::Receiver<Manifest>,
+    seq: u64,
+    points: B256,
+) -> anyhow::Result<Option<bool>> {
+    Ok(checkpoint_at(dir, manifest, seq, Some(points))?.map(|(_, v3, _)| v3.points == points))
 }
 
 /// The entries of `interval`'s range from point `index`, read from the log in `dir`.
@@ -160,7 +180,8 @@ pub(crate) fn first_missing(
 
 /// Walks `entries`, which begin at `start`, to the checkpoint `target` names: its seq, its parent and the v3 fields
 /// its entry signs. Every command extends the prefix and counts towards the next point, and every checkpoint entry
-/// is a point, as the sequencer counts them.
+/// is a point, as the sequencer counts them. A rebuilt link, `link`, which the log holds after the commands since its
+/// seq, stands right after its command.
 /// Error cases:
 /// - an entry cannot be read or encoded, the walk ends before the checkpoint, or its prefix or points root differs
 ///   from the entry's
@@ -168,6 +189,7 @@ pub(crate) fn walk(
     entries: impl Iterator<Item = anyhow::Result<(Offset, LogEntry)>>,
     start: Start,
     (seq, parent, v3): (u64, CheckpointParent, CheckpointV3),
+    link: bool,
 ) -> anyhow::Result<Interval> {
     let (mut points, mut prefix, after) = match start {
         Start::Genesis => (Points::from_start(), B256::ZERO, None),
@@ -190,17 +212,13 @@ pub(crate) fn walk(
                 if parent.has_checkpoint && at == parent.seq {
                     at_parent = Some(prefix);
                 }
+                if link && at == seq {
+                    return interval_at(&points, (seq, parent, v3), prefix, at_parent);
+                }
             }
             LogEntry::Checkpoint(checkpoint) if after.is_none_or(|after| offset.seq > after) => {
-                if checkpoint.seq == seq {
-                    ensure!(prefix == v3.prefix, "the walk's prefix at the checkpoint differs from the one it signs");
-                    let found =
-                        points.of(parent, seq, prefix, |at| (at == parent.seq).then_some(at_parent).flatten())?;
-                    ensure!(
-                        crate::log::points::root(&found) == v3.points,
-                        "the walk's points root differs from the one the checkpoint signs"
-                    );
-                    return Ok(Interval { seq, parent, v3, points: found });
+                if checkpoint.seq == seq && !link {
+                    return interval_at(&points, (seq, parent, v3), prefix, at_parent);
                 }
                 points.checkpoint(checkpoint.seq, prefix);
             }
@@ -210,45 +228,81 @@ pub(crate) fn walk(
     bail!("the log ends before the checkpoint at seq {seq}")
 }
 
-/// The checkpoint entry's parent and v3 fields at `seq`, if the log holds a v3 one there.
+/// The interval of the checkpoint `(seq, parent, v3)` from the points a walk holds where it stands, at the checkpoint's
+/// seq with the prefix `prefix`, `at_parent` being the prefix the walk passed at the parent's seq.
+/// Error cases:
+/// - the prefix or the points root differs from the checkpoint's, or the points are not held
+fn interval_at(
+    points: &Points,
+    (seq, parent, v3): (u64, CheckpointParent, CheckpointV3),
+    prefix: B256,
+    at_parent: Option<B256>,
+) -> anyhow::Result<Interval> {
+    ensure!(prefix == v3.prefix, "the walk's prefix at the checkpoint differs from the one it signs");
+    let found = points.of(parent, seq, prefix, |at| (at == parent.seq).then_some(at_parent).flatten())?;
+    ensure!(
+        crate::log::points::root(&found) == v3.points,
+        "the walk's points root differs from the one the checkpoint signs"
+    );
+    Ok(Interval { seq, parent, v3, points: found })
+}
+
+/// Returns the parent and v3 fields of the v3 checkpoint the log holds at `seq`, and whether it is a rebuilt link. A
+/// link stands later in the log, where the gate took it. Of several at `seq`, the one whose points root is `points` is
+/// returned, or the first when none is. Returns `None` when the log holds none.
 /// Error cases:
 /// - the log cannot be read
 fn checkpoint_at(
     dir: &Path,
     manifest: &watch::Receiver<Manifest>,
     seq: u64,
-) -> anyhow::Result<Option<(CheckpointParent, CheckpointV3)>> {
+    points: Option<B256>,
+) -> anyhow::Result<Option<(CheckpointParent, CheckpointV3, bool)>> {
     let reader = LogReader::open(dir, Offset::start_of(seq), manifest.clone())?;
+    let fields = |checkpoint: crate::log::Checkpoint, link: bool| {
+        let parent = checkpoint.parent.unwrap_or(CheckpointParent { has_checkpoint: false, seq: 0, root: B256::ZERO });
+        checkpoint.v3.map(|v3| (parent, v3, link))
+    };
+    let mut first = None;
     for entry in entries(reader) {
         let (offset, entry) = entry?;
-        if offset.seq > seq {
-            break;
+        let found = match entry {
+            LogEntry::Checkpoint(checkpoint) if offset.seq == seq && checkpoint.seq == seq => fields(checkpoint, false),
+            LogEntry::Link(link) if link.work.checkpoint.seq == seq => fields(link.work.checkpoint, true),
+            _ => continue,
+        };
+        if points.is_none() || found.as_ref().is_some_and(|(_, v3, _)| Some(v3.points) == points) {
+            return Ok(found);
         }
-        if let LogEntry::Checkpoint(checkpoint) = entry
-            && checkpoint.seq == seq
-        {
-            let parent =
-                checkpoint.parent.unwrap_or(CheckpointParent { has_checkpoint: false, seq: 0, root: B256::ZERO });
-            return Ok(checkpoint.v3.map(|v3| (parent, v3)));
-        }
+        first = first.or(found);
     }
-    Ok(None)
+    Ok(first)
 }
 
 /// Where the walk to a checkpoint over `parent` starts: the log's start with no parent, the parent's own entry, or the
-/// last checkpoint entry before an unheld parent, read back in doubling steps.
+/// last checkpoint entry before an unheld parent, read back in doubling steps. A run of rebuilt links can reach far
+/// past any fixed step back from its entry, so the steps go on until they find one or reach the log's start.
 /// Error cases:
 /// - the log cannot be read, or a checkpoint entry to start from carries no prefix
 fn start_for(dir: &Path, manifest: &watch::Receiver<Manifest>, parent: CheckpointParent) -> anyhow::Result<Start> {
+    start_back_from(parent, |from| Ok(entries(LogReader::open(dir, Offset::start_of(from), manifest.clone())?)))
+}
+
+/// `start_for` over `read`, which gives the log's entries from the command at a seq on.
+/// Error cases:
+/// - as `start_for`
+fn start_back_from<I: Iterator<Item = anyhow::Result<(Offset, LogEntry)>>>(
+    parent: CheckpointParent,
+    mut read: impl FnMut(u64) -> anyhow::Result<I>,
+) -> anyhow::Result<Start> {
     if !parent.has_checkpoint {
         return Ok(Start::Genesis);
     }
     let mut step = 0;
     loop {
         let from = parent.seq.saturating_sub(step);
-        let reader = LogReader::open(dir, Offset::start_of(from), manifest.clone())?;
         let mut last = None;
-        for entry in entries(reader) {
+        for entry in read(from)? {
             let (offset, entry) = entry?;
             if offset.seq > parent.seq {
                 break;
@@ -263,7 +317,7 @@ fn start_for(dir: &Path, manifest: &watch::Receiver<Manifest>, parent: Checkpoin
         if let Some(start) = last {
             return Ok(start);
         }
-        if from == 0 || step >= LONGEST_STEP_BACK {
+        if from == 0 {
             return Ok(Start::Genesis);
         }
         step = if step == 0 { FIRST_STEP_BACK } else { step * 2 };

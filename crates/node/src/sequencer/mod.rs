@@ -187,6 +187,9 @@ pub struct Sequencer {
     snapshot_work: Vec<crate::checkpoints::Work>,
     snapshot_anchor_work: Option<crate::checkpoints::Work>,
     snapshot_signers: BTreeSet<AccountId>,
+    /// Each signer's ML-DSA key the log's seals adopted, as recovery's replay held them, which a rebuild holds a daily
+    /// snapshot's signature to (`checkpoints::rebuild`).
+    signer_pq_keys: std::collections::BTreeMap<AccountId, engine_wire::PqPublicKey>,
     /// When a recovery cache is next due, and the newest checkpoint not captured, for shutdown.
     captures: snapshots::Captures,
     /// Live mark reporting for the derived marks cache, and the dashboard record fed beside it.

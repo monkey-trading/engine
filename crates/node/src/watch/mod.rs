@@ -39,6 +39,7 @@ use crate::telemetry::{Telemetry, init_worker_telemetry};
 
 pub(crate) mod availability;
 mod bucket;
+mod cap;
 mod chain;
 mod check;
 mod client;
@@ -51,6 +52,7 @@ mod held;
 pub(crate) mod inputs;
 mod judge;
 mod lines;
+mod links;
 mod prove;
 mod reads;
 mod short;
@@ -154,6 +156,11 @@ pub(crate) async fn shutdown_signal() {
 async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain).await?;
+    // Until the store's interval cap is read, a rebuilt link's root waits on a replay of the copy from its start
+    // (`links`), and any seq is a place where a link may stand. So a task of its own reads the cap until a read
+    // succeeds, and a slow provider holds up no poll.
+    let vault = cfg.custody.vault.parse::<AccountId>().context("the custody section's vault")?;
+    let cap = cap::read_cap(&cfg.custody, vault);
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
     // Each step hands the responder the copy that the step leaves open.
     watcher.answering = feed;
@@ -163,7 +170,7 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
         Some(responder) => {
             let mut answering = tokio::spawn(responder.run());
             let outcome = tokio::select! {
-                outcome = watch_loop(&mut watcher) => outcome,
+                outcome = watch_loop(&mut watcher, cap) => outcome,
                 joined = &mut answering => match joined {
                     Ok(outcome) => outcome.and_then(|()| anyhow::bail!("the availability responder stopped")),
                     Err(e) => Err(anyhow::anyhow!("the availability responder failed: {e}")),
@@ -172,16 +179,41 @@ async fn watch(cfg: &WatchConfig) -> anyhow::Result<()> {
             answering.abort();
             outcome
         }
-        None => watch_loop(&mut watcher).await,
+        None => watch_loop(&mut watcher, cap).await,
     }
 }
 
-/// Polls the watcher forever.
+/// Polls the watcher forever. It takes the store's interval cap from `cap` once the task reading it has read it. While
+/// no read has succeeded, Warning `watch_store_cap_unread` pages from the third poll on.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
 /// - the disputes' task has stopped (`Watcher::dispute`)
-async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>) -> anyhow::Result<()> {
+async fn watch_loop(
+    watcher: &mut Watcher<'_, WatchReader>,
+    mut cap: tokio::sync::oneshot::Receiver<Option<u64>>,
+) -> anyhow::Result<()> {
+    let mut unread_polls = 0u32;
     loop {
+        if watcher.link_cap.is_none() {
+            match cap.try_recv() {
+                Ok(read) => {
+                    watcher.link_cap = Some(read);
+                    if unread_polls >= cap::CAP_UNREAD_POLLS {
+                        info!(alert_resolved = "watch_store_cap_unread", "the checkpoint store's interval cap is read");
+                    }
+                }
+                Err(_) => {
+                    unread_polls += 1;
+                    if unread_polls == cap::CAP_UNREAD_POLLS {
+                        warn!(
+                            alert = "watch_store_cap_unread",
+                            "the checkpoint store's interval cap is not read yet: a rebuilt link is judged only on a \
+                             replay of the copy, and a posting at any passed seq waits for a link"
+                        );
+                    }
+                }
+            }
+        }
         watcher.step().await?;
         watcher.availability().await;
         watcher.dispute()?;
@@ -261,6 +293,12 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
+    /// The roots the copy replays to at rebuilt links' seqs that postings name (`links`).
+    link_roots: links::LinkRoots,
+    /// The checkpoint store's interval cap, at whose multiples after each checkpoint the replica takes the state a
+    /// rebuilt link would stand at (`LiveReplay::want_link_roots`). It is `Some(None)` for a store with no cap, where no
+    /// link stands, and `None` while no read has succeeded.
+    link_cap: Option<Option<u64>>,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -447,6 +485,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             unreadable: None,
             head_checked: None,
             head_unread: None,
+            link_roots: Default::default(),
+            link_cap: None,
             stored: BTreeMap::new(),
             stored_final: BTreeMap::new(),
             reread: VecDeque::new(),
@@ -458,6 +498,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         // first poll does not walk the history again.
         watcher.check_head(&observed).await;
         watcher.read_stored(&observed).await;
+        watcher.link_roots.poll();
         watcher.judge_inputs(&observed).await?;
         watcher.judge(&observed)?;
         watcher.prove(&observed).await?;

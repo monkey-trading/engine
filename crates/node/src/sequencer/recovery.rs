@@ -357,6 +357,7 @@ impl Sequencer {
                 gate.registry = cfg.checkpoint_registry;
                 gate.stalled_after = cfg.checkpoint_stalled_after;
                 gate.max_interval = cfg.checkpoint_max_interval;
+                gate.links.paths = Some((cfg.log_dir.to_owned(), cfg.daily_snapshots.clone()));
                 gate.approvals = cfg.approval_registry;
                 gate.times.wanted = cfg.times_registry;
                 gate.signing = cfg.checkpoint_signing;
@@ -385,6 +386,7 @@ impl Sequencer {
             snapshot_work: resumed.work.clone(),
             snapshot_anchor_work: recovery_anchor_work.clone(),
             snapshot_signers: checkpoint_signers,
+            signer_pq_keys: cover.keys().clone(),
             captures: snapshots::Captures::publishing(cfg.daily_snapshots.as_deref(), dedup_checkpoint_seq, fold),
             marks: Default::default(),
             pipeline: None,

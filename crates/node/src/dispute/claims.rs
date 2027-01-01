@@ -161,6 +161,32 @@ impl LogClaims {
         Ok(claims)
     }
 
+    /// Returns the claims after each of `positions` commands, in ascending order, each with the inputs digest after the
+    /// commands and the input counters behind it. The replay starts from the newest stored state or daily snapshot this
+    /// log has, or from the first command when it has neither. Its callers build the log with `LogClaims::new`, so
+    /// their replays start from the first command. The function stores no state.
+    /// Error cases:
+    /// - as `command_claims`, but a base whose next command does not apply fails the call, with no retry from an older
+    ///   one
+    pub(crate) fn command_states(
+        &self,
+        positions: &[u64],
+    ) -> anyhow::Result<Vec<(CommandClaim, B256, crate::sequencer::replay::Counters)>> {
+        ensure!(positions.is_sorted(), "positions must ascend");
+        let (Some(&first), Some(&last)) = (positions.first(), positions.last()) else { return Ok(Vec::new()) };
+        let mut states = Vec::with_capacity(positions.len());
+        let mut wanted = positions.iter().copied().peekable();
+        self.replay((first, last), |position, engine, (prefix, logged)| {
+            while wanted.next_if_eq(&position).is_some() {
+                let claim = CommandClaim { root: B256::from(engine.state_root()), prefix, logged };
+                let counters = crate::sequencer::replay::counters_of(engine);
+                states.push((claim, engine.inputs_digest(), counters));
+            }
+        })?;
+        ensure!(states.len() == positions.len(), "the log holds fewer than {last} commands");
+        Ok(states)
+    }
+
     /// Refuses `base`, the position of a base a replay found false (`FalseBase`): the store forgets the state there and
     /// refuses the daily snapshot there, so the next replay starts from an older base.
     fn refuse(&self, base: u64, e: &anyhow::Error) {

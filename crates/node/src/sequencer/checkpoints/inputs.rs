@@ -26,7 +26,7 @@ use crate::sequencer::checkpoints::{Gate, Withheld};
 
 /// How long before the allowed lag runs out for an unconsumed event a checkpoint is held: the stamp a proof judges
 /// may be ahead of the chain's block times, and the oldest event's age grows while the next checkpoint waits.
-const INPUT_LAG_MARGIN: Duration = Duration::from_secs(10 * 60);
+pub(super) const INPUT_LAG_MARGIN: Duration = Duration::from_secs(10 * 60);
 
 /// How long a hold lasts before it raises `checkpoint_withheld`: a carried genesis's stakes mirrored again, or the
 /// staking scan's first frontier after an activation, hold checkpoints for a while in the ordinary course.
@@ -40,7 +40,7 @@ pub(super) struct InputsHeld {
 }
 
 /// Why the inputs hold a checkpoint of `engine`'s state, as the module states, if they do.
-pub(super) fn input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
+pub(in crate::sequencer) fn input_hold(engine: &Engine, inputs: &InputHold) -> Option<String> {
     if engine.protocol_version() < ProtocolVersion::V121 {
         return None;
     }

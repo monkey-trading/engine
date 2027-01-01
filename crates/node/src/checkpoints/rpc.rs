@@ -123,8 +123,8 @@ pub(crate) struct CheckpointRpc {
 
 /// Why a standby takes over: the vault's latest accepted checkpoint — the anchor the published
 /// log must extend — and the signer the vault recorded there, whose later published checkpoints
-/// the copy keeps. Serialized into the copy's `takeover.json` marker so an interrupted
-/// finalization repairs on restart.
+/// the copy keeps. A cut's `takeover.json` marker holds these fields (`standby::cut`), so an
+/// interrupted finalization repairs on restart.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Takeover {

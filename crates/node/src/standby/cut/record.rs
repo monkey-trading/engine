@@ -1,10 +1,13 @@
-//! The rollback a cut back to a checkpoint makes, kept beside the copy from before the cut until the log records it:
-//! a start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`), so a crash anywhere
-//! between the cut and that record, or a standby's cut before the start under the new key, still reopens every
-//! market through its rollback window. The record is host storage: it is honoured only for a checkpoint the copy
-//! holds at its root, or, where it holds none at that seq as after a promotion's cut, a seal the copy holds there, at the
-//! stamp its command carries, with nothing but the node's own admin commands after it, so a host that forges one can
-//! at most hold the markets in a window and name its span, as stopping the node would.
+//! The rollback that a cut back to a checkpoint makes. It is kept beside the copy from before the cut until the log
+//! records it. A start that resumes from the cut sequences it first (`Sequencer::resume_kept_rollback`). So every
+//! market still reopens through its rollback window after a crash anywhere between the cut and that record. It does so
+//! too after a standby's cut before the start under the new key.
+//!
+//! The record is host storage, so it is honoured only where the copy holds its anchor. That is a checkpoint at its
+//! root, as an entry or a rebuilt link. Where the copy holds none at that seq, as after a promotion's cut, it is a seal
+//! the copy holds there. The command there must carry the record's stamp, with nothing but the node's own admin
+//! commands after it. A host that forges a record can then at most hold the markets in a window and name its span, as
+//! stopping the node would.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -166,10 +169,11 @@ pub(crate) enum Standing {
     Refused,
 }
 
-/// How `rollback` stands against the log in `dir`: whether the log holds its checkpoint at its seq and root, or, where
-/// it holds none at that seq, as after a promotion's cut, a `pq` seal there and a root, the command there stamped at
-/// its start, and what follows it. A record that stands has its anchor at the log's tip, in the segment the local
-/// window never removes, so a log whose segments on this host start after the anchor has gone on past it.
+/// How `rollback` stands against the log in `dir`: whether the log holds its checkpoint at its seq and root, as an
+/// entry or a rebuilt link, or, where it holds none at that seq, as after a promotion's cut, a `pq` seal there and a
+/// root, the command there stamped at its start, and what follows it. A record that stands has its anchor at the log's
+/// tip, in the segment the local window never removes, so a log whose segments on this host start after the anchor has
+/// gone on past it.
 /// Error cases:
 /// - the log cannot be read from the checkpoint's command on, but for a segment no longer on this host
 pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Result<Standing> {
@@ -187,6 +191,11 @@ pub(crate) fn rollback_standing(dir: &Path, rollback: &Rollback) -> anyhow::Resu
             }
             LogEntry::Checkpoint(held) if held.seq == rollback.checkpoint_seq => {
                 (checkpoint, root_held) = (true, root_held || held.root.eq_ignore_ascii_case(&root));
+            }
+            // A cut to a rebuilt link puts the link after its command.
+            LogEntry::Link(link) if link.work.checkpoint.seq == rollback.checkpoint_seq => {
+                let held = &link.work.checkpoint.root;
+                (checkpoint, root_held) = (true, root_held || held.eq_ignore_ascii_case(&root));
             }
             LogEntry::Pq(seal) if seal.seq == rollback.checkpoint_seq => sealed = true,
             _ => {}

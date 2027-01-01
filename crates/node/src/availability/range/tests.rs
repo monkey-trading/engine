@@ -13,7 +13,7 @@ fn a_walk_from_the_start_gives_the_points_the_sequencer_signs() {
     let mut log = Log::default();
     log.commands(0..2500, 0);
     let entries = log.checkpoint(2499, None);
-    let interval = walk(ok(entries), Start::Genesis, log.target(2499, None)).unwrap();
+    let interval = walk(ok(entries), Start::Genesis, log.target(2499, None), false).unwrap();
     assert_eq!(seqs(&interval.points), [0, 999, 1999, 2499]);
     assert_eq!(interval.points[0].prefix, B256::ZERO, "the first point is the prefix before any command");
     assert_eq!(interval.range(0), Some((0, 999)), "the first range starts at seq zero");
@@ -33,7 +33,7 @@ fn a_walk_from_the_parents_entry_counts_from_it_and_a_large_entry_places_a_point
     let parent = Some(10);
     let entries = log.checkpoint(1500, parent);
     let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
-    let interval = walk(ok(entries), start, log.target(1500, parent)).unwrap();
+    let interval = walk(ok(entries), start, log.target(1500, parent), false).unwrap();
     assert_eq!(seqs(&interval.points), [10, 20, 1020, 1500]);
 }
 
@@ -48,7 +48,7 @@ fn an_unheld_parent_takes_the_prefix_at_its_seq_and_the_counter_from_before_it()
     let parent = Some(600);
     let entries = log.checkpoint(1700, parent);
     let start = Start::Checkpoint { seq: 10, prefix: log.prefix(10) };
-    let interval = walk(ok(entries), start, log.target(1700, parent)).unwrap();
+    let interval = walk(ok(entries), start, log.target(1700, parent), false).unwrap();
     assert_eq!(seqs(&interval.points), [600, 1010, 1700]);
     assert_eq!(interval.points[0].prefix, log.prefix(600));
 }
@@ -61,13 +61,13 @@ fn a_walk_that_does_not_reach_the_signed_prefix_or_root_is_refused() {
     let entries = log.checkpoint(29, None);
     let (seq, parent, mut v3) = log.target(29, None);
     v3.points = B256::from([9; 32]);
-    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3), false).unwrap_err();
     assert!(error.to_string().contains("points root"), "{error:#}");
     let (seq, parent, mut v3) = log.target(29, None);
     v3.prefix = B256::from([9; 32]);
-    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3)).unwrap_err();
+    let error = walk(ok(entries.clone()), Start::Genesis, (seq, parent, v3), false).unwrap_err();
     assert!(error.to_string().contains("prefix"), "{error:#}");
-    let error = walk(ok(entries[..20].to_vec()), Start::Genesis, log.target(29, None)).unwrap_err();
+    let error = walk(ok(entries[..20].to_vec()), Start::Genesis, log.target(29, None), false).unwrap_err();
     assert!(error.to_string().contains("ends before"), "{error:#}");
 }
 
@@ -83,11 +83,11 @@ fn the_interval_and_a_ranges_entries_read_from_a_log_on_disk() {
     log.checkpoint(2499, Some(1199));
     log.commands(2500..2510, 0);
     let manifest = log.write(&dir);
-    let first = interval(&dir, &manifest, 1199).unwrap().unwrap();
+    let first = interval(&dir, &manifest, 1199, None).unwrap().unwrap();
     assert_eq!(seqs(&first.points), [0, 999, 1199]);
-    let second = interval(&dir, &manifest, 2499).unwrap().unwrap();
+    let second = interval(&dir, &manifest, 2499, None).unwrap().unwrap();
     assert_eq!(seqs(&second.points), [1199, 2199, 2499]);
-    assert!(interval(&dir, &manifest, 2000).unwrap().is_none(), "no checkpoint entry there");
+    assert!(interval(&dir, &manifest, 2000, None).unwrap().is_none(), "no checkpoint entry there");
     let range = entries_of(&dir, &manifest, &second, 1).unwrap();
     assert_eq!(range.first().map(|entry| entry.seq), Some(2200));
     assert_eq!(range.len(), 300);
@@ -98,6 +98,102 @@ fn the_interval_and_a_ranges_entries_read_from_a_log_on_disk() {
         prefix = B256::from(extend_command_prefix(prefix.0, identity.digest));
     }
     assert_eq!(prefix, log.prefix(2499), "the range's entries extend the prefix to its end");
+}
+
+/// A rebuilt link, which the log holds after the commands since its seq, gives its interval from a walk that stops right
+/// after its command, with the points it signs.
+#[test]
+fn a_rebuilt_links_interval_is_read_from_the_log() {
+    let dir = scratch_dir("availability-range-link");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2500, 0);
+    log.link(2199, Some(1199));
+    let manifest = log.write(&dir);
+    let found = interval(&dir, &manifest, 2199, None).unwrap().expect("the link's interval");
+    assert_eq!(seqs(&found.points), [1199, 2199]);
+    assert_eq!(found.v3.prefix, log.prefix(2199));
+    assert!(interval(&dir, &manifest, 2000, None).unwrap().is_none(), "no checkpoint and no link there");
+}
+
+/// A link far along a run of rebuilt links walks from the checkpoint entry the run extends, many doubling steps back
+/// from its parent, with no bound on how far back that entry stands.
+#[test]
+fn a_link_far_along_a_run_walks_from_the_entry_the_run_extends() {
+    let dir = scratch_dir("availability-range-run");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..9000, 0);
+    let mut parent = 1199;
+    for seq in (2699..=8699).step_by(1500) {
+        log.link(seq, Some(parent));
+        parent = seq;
+    }
+    let manifest = log.write(&dir);
+    let link = CheckpointParent { has_checkpoint: true, seq: 7199, root: B256::from([7199u64 as u8; 32]) };
+    assert_eq!(
+        super::start_for(&dir, &manifest, link).unwrap(),
+        Start::Checkpoint { seq: 1199, prefix: log.prefix(1199) }
+    );
+    let found = interval(&dir, &manifest, 8699, None).unwrap().expect("the last link's interval");
+    assert_eq!((found.parent.seq, found.v3.prefix), (7199, log.prefix(8699)));
+}
+
+/// The step back from an unheld parent has no bound: an entry more than 2^24 commands back, past any run of links a
+/// fixed bound would cover, is still where the walk starts, not the log's start.
+#[test]
+fn the_step_back_from_an_unheld_parent_finds_an_entry_however_far_back() {
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    let entries = log.checkpoint(1199, None);
+    let parent = CheckpointParent { has_checkpoint: true, seq: (1 << 25) + 7199, root: B256::repeat_byte(1) };
+    let mut reads = 0;
+    let read = |from: u64| {
+        reads += 1;
+        let later = entries.clone().into_iter().filter(move |(offset, _)| offset.seq >= from);
+        Ok::<_, anyhow::Error>(later.map(Ok))
+    };
+    let start = super::start_back_from(parent, read).unwrap();
+    assert_eq!(start, Start::Checkpoint { seq: 1199, prefix: log.prefix(1199) });
+    assert!(reads > 15, "past every step up to 2^24");
+}
+
+/// Where the log holds a checkpoint entry an older release signed past the cap and a rebuilt link at the same seq, the
+/// interval read for a challenge is the one whose points root the challenge names, and a cut to that seq is refused.
+#[test]
+fn a_challenges_points_root_picks_the_link_or_the_entry_at_its_seq() {
+    let dir = scratch_dir("availability-range-both");
+    let mut log = Log::default();
+    log.commands(0..1200, 0);
+    log.checkpoint(1199, None);
+    log.commands(1200..2200, 0);
+    log.checkpoint(2199, None);
+    let (.., entry) = log.target(2199, None);
+    log.commands(2200..2500, 0);
+    log.link(2199, Some(1199));
+    let manifest = log.write(&dir);
+    let LogEntry::Link(link) = &log.entries.last().unwrap().1 else { panic!("the link is the last entry") };
+    let linked = link.work.checkpoint.v3.as_ref().unwrap().points;
+    assert_ne!(linked, entry.points, "the entry and the link cover other intervals");
+    let found = interval(&dir, &manifest, 2199, Some(linked)).unwrap().expect("the link's interval");
+    assert_eq!((found.parent.seq, found.v3.points), (1199, linked));
+    let found = interval(&dir, &manifest, 2199, Some(entry.points)).unwrap().expect("the entry's interval");
+    assert_eq!((found.parent.has_checkpoint, found.v3.points), (false, entry.points));
+    // A takeover's cut to that seq and root keeps the link, though the entry before it shares them.
+    let root = |seq: u64| format!("0x{}", hex::encode([seq as u8; 32]));
+    let lines = crate::log::truncate::link_lines(&dir, 2199, &root(2199)).unwrap().expect("the link beside the entry");
+    let kept: Vec<LogEntry> = lines.iter().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(kept, [LogEntry::Link(link.clone())], "the link, as the log holds it");
+    assert_eq!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).unwrap(), None, "an entry alone");
+    // A last line a crash cut short counts for nothing, and a complete line that does not parse is an error.
+    let (_, segment) = crate::log::list_segments(&dir).unwrap().pop().unwrap();
+    let mut file = std::fs::OpenOptions::new().append(true).open(&segment).unwrap();
+    std::io::Write::write_all(&mut file, b"{\"entry\":\"li").unwrap();
+    assert_eq!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).unwrap(), None, "past a torn last line");
+    std::io::Write::write_all(&mut file, b"\n").unwrap();
+    assert!(crate::log::truncate::link_lines(&dir, 1199, &root(1199)).is_err(), "a complete line that does not parse");
 }
 
 /// The first range a copy lacks counts every checkpoint entry after the parent as a point, a superseded one the vault

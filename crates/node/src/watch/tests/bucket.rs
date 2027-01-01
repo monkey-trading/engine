@@ -45,7 +45,9 @@ async fn the_log_is_read_from_the_bucket_through_the_newest_posted_checkpoint_it
     let mut checks = Checks::new(Duration::from_secs(60));
     let now = Instant::now();
     assert_eq!(checks.judge(Judged::Checkpoint(through, root), &mut follower, now), Verdict::Matches);
-    // A false checkpoint at a seq inside the copy, with no entry of its own, holds no root there.
+    // A false checkpoint at a seq inside the copy, with no entry of its own and where no rebuilt link may stand under
+    // production's cap, holds no root there.
+    follower.want_link_roots(Some(1 << 20));
     let inside = (0..through).find(|seq| !held.iter().any(|(entry, _)| entry == seq)).expect("a seq with no entry");
     assert_eq!(
         checks.judge(Judged::Checkpoint(inside, false_post.1), &mut follower, now),

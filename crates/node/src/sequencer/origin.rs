@@ -284,6 +284,12 @@ impl Origin {
         self.cover.coverage()
     }
 
+    /// Takes a rebuilt link at `seq`, the last command's seq, that `signer` signed over the replay's seal link and
+    /// prefix there (`Cover::cover_by_link`).
+    pub(crate) fn cover_by_link(&mut self, seq: u64, signer: AccountId) {
+        self.cover.cover_by_link(seq, signer);
+    }
+
     /// The commands' cover, for the sequencer that goes on from this replay and for a follower's provisional entries.
     pub(crate) fn cover(&self) -> &Cover {
         &self.cover
@@ -368,26 +374,34 @@ impl Origin {
         self.mac_before = matches!(self.tail, tail::Tail::Mac { .. });
         self.link = checkpoint_link(checkpoint)?;
         if authenticated {
-            ensure!(
-                self.domain.is_none_or(|previous| previous == domain),
-                "command origin checkpoint deployment mismatch"
-            );
-            if let Some(seq) = self.first_untrusted.filter(|_| self.copy) {
-                bail!(
-                    "the command at seq {seq} carries no seal by an accepted signer, and the checkpoint at seq {} \
-                     covers it: a copy must hold every seal its writer wrote",
-                    checkpoint.seq
-                );
-            }
-            self.authorized_signers.insert(checkpoint.signer.parse()?);
-            if let Some((seq, sealed_domain, signer)) = self.historical_staking.take()
-                && (sealed_domain != domain || !self.authorized_signers.contains(&signer))
-            {
-                self.unbound_staking.get_or_insert(seq);
-            }
-            self.domain = Some(domain);
-            (self.first_untrusted, self.first_untrusted_by) = (None, None);
+            self.authenticate(checkpoint, domain)?;
         }
+        Ok(())
+    }
+
+    /// Takes every command through `checkpoint`, in `domain`, as vouched for by its signer, whose authority the replay
+    /// checked. `checkpoint` is at the last command's seq. It is a checkpoint entry (`checkpoint`), or a rebuilt link
+    /// at the last command's seq, where a takeover's cut to it puts it. A link restarts no seal chain and ends no run.
+    /// Error cases:
+    /// - the checkpoint's signer is no address, or its deployment conflicts with the one authenticated before
+    /// - in a copy, it covers a command sealed by no accepted signer
+    pub(crate) fn authenticate(&mut self, checkpoint: &Checkpoint, domain: CheckpointDomain) -> anyhow::Result<()> {
+        ensure!(self.domain.is_none_or(|previous| previous == domain), "command origin checkpoint deployment mismatch");
+        if let Some(seq) = self.first_untrusted.filter(|_| self.copy) {
+            bail!(
+                "the command at seq {seq} carries no seal by an accepted signer, and the checkpoint at seq {} covers \
+                 it: a copy must hold every seal its writer wrote",
+                checkpoint.seq
+            );
+        }
+        self.authorized_signers.insert(checkpoint.signer.parse()?);
+        if let Some((seq, sealed_domain, signer)) = self.historical_staking.take()
+            && (sealed_domain != domain || !self.authorized_signers.contains(&signer))
+        {
+            self.unbound_staking.get_or_insert(seq);
+        }
+        self.domain = Some(domain);
+        (self.first_untrusted, self.first_untrusted_by) = (None, None);
         Ok(())
     }
 

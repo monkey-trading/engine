@@ -453,3 +453,27 @@ fn a_gaps_missing_seals_are_let_pass_and_no_others() {
     let refused = log.seal().unwrap_err();
     assert!(format!("{refused:#}").contains("a seal was removed or added"), "{refused:#}");
 }
+
+/// A rebuilt link right after its command, signed by a signer the replay holds to an identity, covers that command as a
+/// seal there would: the run may end on it with no seal, and a log head stands there. A link by a signer the replay was
+/// given no identity for covers nothing.
+#[test]
+fn a_link_after_its_command_covers_the_run_end_only_for_a_signer_with_an_identity() {
+    let other = Some((AccountId([9; 20]), domain()));
+    let run = |linker: Option<AccountId>| {
+        let mut log = Log::new(Some(Expected::Key(EnclaveKey::test_key().pq_public_key().clone())));
+        log.command().unwrap();
+        log.seal().unwrap();
+        log.command().unwrap();
+        log.cover.cover_by_link(1, linker.unwrap_or_else(|| log.signer()));
+        let head = log.cover.head().map(|head| head.seq);
+        (head, log.cover.command(2, other, Log::link(2), 2))
+    };
+    let (head, ended) = run(None);
+    assert_eq!(head, Some(1), "a log head stands at the linked command");
+    ended.expect("the link covers the run's last command");
+    let (head, ended) = run(Some(AccountId([9; 20])));
+    assert_eq!(head, Some(0), "no head past the last seal");
+    let refused = ended.expect_err("a link by a signer with no identity covers nothing");
+    assert!(refused.to_string().contains("no pq seal on its last command"), "{refused:#}");
+}

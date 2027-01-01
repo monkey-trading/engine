@@ -242,7 +242,7 @@ fn resealed(path: &Path) -> Vec<LogEntry> {
                     withdrawal.nonce,
                 );
             }
-            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
+            LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
         entry
     };

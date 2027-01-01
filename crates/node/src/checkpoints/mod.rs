@@ -49,7 +49,7 @@ use crate::log::{Checkpoint, CheckpointDomain};
 use crate::sequencer::Request;
 
 /// A signed checkpoint and the custody liabilities its replayed state carries.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Work {
     pub checkpoint: Checkpoint,

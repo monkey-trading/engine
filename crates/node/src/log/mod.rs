@@ -51,6 +51,9 @@ pub(crate) use seals_ahead::SealsAhead;
 pub use seals_ahead::{ReplayWorkers, SealChecks};
 mod segments;
 pub(crate) use segments::{list_segments, segment_name, segment_seq};
+mod link;
+pub use link::LinkEntry;
+pub(crate) use link::LinkPlace;
 mod local;
 pub(crate) use local::{NotLocal, Pairing, ensure_local};
 mod malformed;
@@ -96,6 +99,9 @@ pub enum LogEntry {
     Mac(JournalMac),
     /// A signer's ML-DSA-65 public key (`journal`).
     Signer(SignerKey),
+    /// A checkpoint at an earlier seq that the chain lacked, rebuilt from the log and logged where the gate took it
+    /// (`sequencer::checkpoints::rebuild`): the signed checkpoint and the custody work at its seq.
+    Link(LinkEntry),
 }
 
 /// A sequenced command and the events applying it produced.

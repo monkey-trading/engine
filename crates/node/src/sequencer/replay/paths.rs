@@ -243,7 +243,7 @@ fn sealed_after_in_segment(dir: &Path) -> BTreeSet<u64> {
                 LogEntry::Checkpoint(checkpoint) => after = Some(checkpoint.seq),
                 LogEntry::Signer(_) => after = None,
                 LogEntry::Pq(_) => sealed.extend(after.take()),
-                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) => {}
+                LogEntry::Command(_) | LogEntry::Withdrawal(_) | LogEntry::Mac(_) | LogEntry::Link(_) => {}
             }
         }
     }
@@ -423,7 +423,10 @@ pub(crate) fn replay_path_with_authorities_filling(
     let pairing = replay.pairing();
     let mut anchored = !parent.has_checkpoint;
     let mut visit = |entry: LogEntry| {
-        if let LogEntry::Checkpoint(cp) = &entry
+        // The anchor may be a rebuilt link, which the log holds after the commands since its seq.
+        if let LogEntry::Checkpoint(cp)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint: cp, .. }, .. }) =
+            &entry
             && parent.has_checkpoint
             && cp.seq == parent.seq
         {

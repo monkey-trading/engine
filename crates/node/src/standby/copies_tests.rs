@@ -459,7 +459,7 @@ fn link_before(dir: &std::path::Path, seq: u64) -> B256 {
             LogEntry::Command(command) if command.sequenced.seq == seq => return link,
             LogEntry::Command(command) => link = command_link(link, &command).unwrap(),
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(&checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
     }
     panic!("no command at seq {seq}")

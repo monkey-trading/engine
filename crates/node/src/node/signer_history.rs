@@ -44,10 +44,13 @@ pub(super) async fn load(setup: Option<&Setup>, dir: &Path, start: Option<Start>
                 earlier.insert(auth.checkpoint_seq);
             }
         }
-        if let LogEntry::Checkpoint(checkpoint) = entry
+        // A rebuilt link is a checkpoint of the chain at its own seq, which the log holds after the commands since it.
+        if let LogEntry::Checkpoint(checkpoint)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint, .. }, .. }) = entry
             && setup.parent.has_checkpoint
             && checkpoint.seq <= setup.parent.seq
             && checkpoint.parent.is_some()
+            && !crate::checkpoints::history::past_cap(&checkpoint, setup.max_interval)
         {
             candidates.push(checkpoint);
         }
@@ -68,6 +71,7 @@ pub(super) async fn load(setup: Option<&Setup>, dir: &Path, start: Option<Start>
             CheckpointParent::default()
         }
     };
+    let candidates = crate::checkpoints::history::without_replaced(candidates);
     let (chain, at, domain) = (&setup.poster.chain, &setup.observation, setup.poster.domain);
     let prior = start.as_ref().map(|(_, _, prior)| prior.clone()).unwrap_or_default();
     accepted_history(chain, at, domain, (setup.parent, from, &prior), &candidates, (epochs, earlier)).await

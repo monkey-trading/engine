@@ -65,6 +65,35 @@ pub(crate) fn at_seq(dir: &Path, seq: u64) -> anyhow::Result<Vec<Signed>> {
             Err(e) => return Err(e).with_context(|| format!("reading the copy at seq {seq}")),
         }
     }
+    // A rebuilt link at `seq` stands in the log after the commands since its seq, beside an entry there or not. An
+    // outgoing key's entry and a link a promoted key rebuilt at the same seq are of two epochs. A link signed again in
+    // a later epoch stands beside the earlier one.
+    if passed {
+        found.extend(links_at(&files[last..], seq)?);
+    }
+    Ok(found)
+}
+
+/// The rebuilt links at `seq` the segment files `files` hold, as artefacts, oldest first.
+/// Error cases:
+/// - a segment cannot be read, or an entry does not parse
+fn links_at(files: &[(u64, std::path::PathBuf)], seq: u64) -> anyhow::Result<Vec<Signed>> {
+    let mut found = Vec::new();
+    for (_, path) in files {
+        read_file(path, |entry| {
+            if let LogEntry::Link(link) = entry
+                && link.work.checkpoint.seq == seq
+                && link.work.checkpoint.v3.is_some()
+            {
+                match Signed::entry(&link.work.checkpoint) {
+                    Ok(signed) => found.push(signed),
+                    Err(e) => debug!(seq, "the copy's rebuilt link is not an artefact: {e:#}"),
+                }
+            }
+            Ok(())
+        })
+        .with_context(|| format!("reading the copy for links at seq {seq}"))?;
+    }
     Ok(found)
 }
 
@@ -92,6 +121,7 @@ fn checkpoint_before(path: &Path, seq: u64) -> anyhow::Result<bool> {
 mod tests {
     use std::io::Write;
 
+    use engine_core::Engine;
     use engine_core::command::Command;
 
     use super::*;
@@ -163,5 +193,24 @@ mod tests {
         assert_eq!(kinds, [Kind::Seal, Kind::Checkpoint]);
         assert_eq!(held[1], Signed::entry(&entry).unwrap());
         assert_eq!(held[1].prefix, Some(B256::repeat_byte(1)));
+
+        // A rebuilt link at the seq, logged after the entry, and the same link signed again in a later epoch are each
+        // taken too, oldest first.
+        let mut linked = Vec::new();
+        for epoch in [1, 2] {
+            let checkpoint = crate::log::Checkpoint {
+                v3: Some(crate::log::CheckpointV3 { epoch, ..entry.v3.unwrap() }),
+                ..entry.clone()
+            };
+            let work = crate::checkpoints::Work::capture(checkpoint.clone(), Default::default(), &Engine::new());
+            let link = crate::log::LinkEntry::sign(work, &crate::tee::EnclaveKey::test_key()).unwrap();
+            let mut line = serde_json::to_vec(&LogEntry::Link(link)).unwrap();
+            line.push(b'\n');
+            let (_, segment) = list_segments(&dir).unwrap().pop().unwrap();
+            std::fs::OpenOptions::new().append(true).open(segment).unwrap().write_all(&line).unwrap();
+            linked.push(Signed::entry(&checkpoint).unwrap());
+            let held = at_seq(&dir, last).unwrap();
+            assert_eq!(held[2..], linked[..], "the links at the seq after epoch {epoch}'s");
+        }
     }
 }

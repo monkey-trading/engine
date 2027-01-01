@@ -126,6 +126,9 @@ pub(super) struct Replay {
     range: Option<ranges::Refs>,
     /// The spans of the log that hold only commands published on chain (`gaps`).
     gaps: gaps::Gaps,
+    /// The interval links the replay takes as it passes their boundaries, for a rebuild (`links`). It is boxed, as a
+    /// member's futures hold a replay by value across their awaits, several times over, on a thread's stack.
+    taking: Option<Box<links::Taking>>,
 }
 
 impl Replay {
@@ -328,6 +331,7 @@ impl Replay {
                     self.captured_ts = Some(c.sequenced.ts);
                 }
                 self.commands += 1;
+                self.take_link(seq)?;
             }
             LogEntry::Withdrawal(w) => self.apply_withdrawal(w)?,
             LogEntry::Pq(seal) => self.origin.pq(seal)?,
@@ -336,6 +340,7 @@ impl Replay {
             // its writer's, under a key no other node holds.
             LogEntry::Mac(_) => {}
             LogEntry::Checkpoint(cp) => self.apply_checkpoint(cp)?,
+            LogEntry::Link(link) => self.apply_link(link)?,
         }
         Ok(())
     }
@@ -465,7 +470,9 @@ pub(crate) mod carried_tests;
 mod fold;
 mod gaps;
 pub(crate) use fold::Fold;
+pub(crate) use gaps::{Counters, counters_of};
 pub use gaps::{Gap, Proved};
+pub(crate) mod links;
 mod live;
 mod resumed;
 pub(crate) use live::{LiveReplay, RETAINED_LINKS};

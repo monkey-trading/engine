@@ -1,11 +1,11 @@
-//! A copy cut back to one of its checkpoints: a takeover's, to the checkpoint it resumes from, and a
-//! replica's, to the last checkpoint before a tail no accepted signer sealed; and a promotion's, to its
-//! predecessor's last `pq` seal (`cut_to_seal`). Each cut runs behind a
-//! `takeover.json` marker, from which everything that reads or extends a copy first finishes a cut a crash
+//! A copy cut back to one of its checkpoints. A takeover cuts its copy to the checkpoint it resumes from, which may be
+//! a rebuilt link the copy holds after later commands. A replica cuts its copy to the last checkpoint before a tail no
+//! accepted signer sealed. A promotion cuts its copy to its predecessor's last `pq` seal (`cut_to_seal`). Each cut runs
+//! behind a `takeover.json` marker, from which everything that reads or extends a copy first finishes a cut a crash
 //! interrupted (`finish`): an open of the copy (`open_copy_replayed`), a whole-log take
-//! (`handover::successor::take_with`), the archive restore before one (`handover::sync_predecessor_log`)
-//! and a takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end
-//! state before it removes any file.
+//! (`handover::successor::take_with`), the archive restore before one (`handover::sync_predecessor_log`) and a
+//! takeover's start (`node::keys::cut_to_finalized_anchor`). The truncation lists the copy's end state before it
+//! removes any file.
 
 use std::path::{Path, PathBuf};
 
@@ -17,20 +17,58 @@ use tracing::warn;
 use crate::checkpoints::Takeover;
 use crate::log::{LogEntry, MANIFEST, segment_seq, truncate_to_checkpoint};
 
-/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker.
+/// Truncates the copy in `dir` after the checkpoint `to` names, behind the marker. The copy may hold that checkpoint as
+/// a rebuilt link, as when the outgoing operator failed after the vault took a link and before it took the checkpoint
+/// over it. The copy then ends after the entries at the link's seq, with the links the cut keeps after them and that
+/// link last (`log::truncate::truncate_to_link`). The marker carries the links, so a cut a crash interrupts is finished
+/// from it.
 /// Error cases:
+/// - the copy cannot be read for a link at `to`'s seq and root
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
+    let links = crate::log::truncate::link_lines(dir, to.seq, &to.root)?.unwrap_or_default();
+    tracing::info!(
+        seq = to.seq,
+        root = %to.root,
+        links = links.len(),
+        "cutting the copy back to the vault's checkpoint and the rebuilt links it keeps"
+    );
+    let marker = Marker { seq: to.seq, root: to.root.clone(), signer: to.signer, links };
     // Published whole, or not at all: a marker a crash cut short would block every open.
     let staged = dir.join("takeover.json.staging");
-    std::fs::write(&staged, serde_json::to_string(to).context("encoding the takeover marker")?)
+    std::fs::write(&staged, serde_json::to_string(&marker).context("encoding the takeover marker")?)
         .context("writing the takeover marker")?;
     std::fs::File::open(&staged)?.sync_all().context("syncing the takeover marker")?;
     std::fs::rename(&staged, dir.join("takeover.json")).context("publishing the takeover marker")?;
     // The marker is listed before the truncation replaces the manifest.
     sync(dir)?;
-    truncate_to_checkpoint(dir, to.seq, &to.root)?;
+    marker.truncate(dir)?;
     unmark(dir)
+}
+
+/// What a takeover's cut writes in its `takeover.json` marker: the checkpoint it cuts back to (`Takeover`), and the
+/// lines of the rebuilt links it keeps, where the copy holds that checkpoint as a link (`log::truncate::link_lines`).
+/// A marker with no links has a `Takeover`'s fields alone, as releases before links wrote it.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Marker {
+    seq: u64,
+    root: String,
+    signer: AccountId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    links: Vec<String>,
+}
+
+impl Marker {
+    /// Truncates the copy in `dir` to the marker's checkpoint, or to its link's command and the links it keeps.
+    /// Error cases:
+    /// - the truncation fails
+    fn truncate(&self, dir: &Path) -> anyhow::Result<()> {
+        match self.links.is_empty() {
+            true => truncate_to_checkpoint(dir, self.seq, &self.root),
+            false => crate::log::truncate::truncate_to_link(dir, self.seq, &self.links),
+        }
+    }
 }
 
 /// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal
@@ -217,8 +255,8 @@ pub(crate) fn finish(dir: &Path) -> anyhow::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         read => read.context("reading the interrupted takeover marker")?,
     };
-    let to: Takeover = serde_json::from_slice(&bytes).context("parsing the interrupted takeover marker")?;
-    truncate_to_checkpoint(dir, to.seq, &to.root).context("repairing the interrupted takeover")?;
+    let marker: Marker = serde_json::from_slice(&bytes).context("parsing the interrupted takeover marker")?;
+    marker.truncate(dir).context("repairing the interrupted takeover")?;
     unmark(dir)
 }
 

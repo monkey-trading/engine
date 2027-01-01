@@ -250,7 +250,12 @@ pub(super) async fn check(
 /// - a v2 checkpoint's signer is malformed
 fn index(entry: LogEntry) -> anyhow::Result<Option<Indexed>> {
     Ok(match entry {
-        LogEntry::Checkpoint(cp) if cp.parent.is_some() => Some(Indexed::Checkpoint(slot(&cp)?)),
+        LogEntry::Checkpoint(cp)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint: cp, .. }, .. })
+            if cp.parent.is_some() =>
+        {
+            Some(Indexed::Checkpoint(slot(&cp)?))
+        }
         LogEntry::Signer(signer) => PqPublicKey::from_base64(&signer.pq_public_key).ok().map(Indexed::Key),
         _ => None,
     })
@@ -268,7 +273,11 @@ fn check_entry(
     tally: &Tally,
 ) -> anyhow::Result<()> {
     match entry {
-        LogEntry::Checkpoint(cp) if cp.parent.is_some() => {
+        // A rebuilt link carries its checkpoint's ML-DSA half as an entry does.
+        LogEntry::Checkpoint(cp)
+        | LogEntry::Link(crate::log::LinkEntry { work: crate::checkpoints::Work { checkpoint: cp, .. }, .. })
+            if cp.parent.is_some() =>
+        {
             let slot = slot(&cp)?;
             let (address, rows) = (slot.2, checkpoint_epochs(epochs, recorded, slot));
             let name = format!("the checkpoint at seq {}", cp.seq);

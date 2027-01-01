@@ -1362,6 +1362,17 @@ that the published log does not. Or the log may have been cut back and extended 
    position, timestamp, turn, generation, and the time that the store recorded the post.
 3. Treat a difference as `watch_root_mismatch` does, with the same steps.
 
+### `watch_store_cap_unread`
+
+Warning. The watcher has not read the checkpoint store's interval cap by its third poll. It reads
+the cap through the custody providers, on a task of its own, until a read succeeds. Until then, it
+judges a posted rebuilt link only by replaying its copy from the first instruction. A posting at any
+passed sequence number also waits up to 15 minutes for a link before it pages.
+
+1. Check that the custody providers in the watcher's config answer and agree on a final block. The
+   watcher's log names each failed read at debug level.
+2. Fix or replace the provider that fails. The alert resolves once a read succeeds.
+
 ### `watch_checkpoint_unauthenticated`
 
 Warning. The copy took the instructions of a range from chain, because the operator published them
@@ -1377,6 +1388,26 @@ and last sequence numbers.
 The copy has passed the `seq`, so it cannot take the entry any more. The watcher reads the vault's
 record of each warned checkpoint again in turn, within each poll's reads. The alert resolves once a
 read shows that the vault no longer holds the checkpoint.
+
+An alert that names no gap is for a rebuilt link. The trading server wrote no checkpoint at the end
+of an interval. It later rebuilt one there from its log, and logged it as a `link` entry after the
+instructions that follow it. Every field that the vault stores matches that entry.
+
+The watcher replays its copy to the link's `seq` to check the posted root, prefix, inputs digest and
+timestamp. The alert means that the replay is still running, or that it failed, so the root is
+unchecked. While it runs, the log line says the copy is replaying, and the alert resolves once the
+replay matches.
+
+A replay that reaches another root raises `watch_root_mismatch` instead. A posted root, prefix,
+inputs digest, seal link or timestamp that differs from the link raises `watch_checkpoint_mismatch`
+at once, while the replay runs. A link signed again, or rebuilt over another parent, may carry
+another points root, epoch, assignment or signer at the same `seq`. So a difference in one of those
+first waits for the operator's head, for at most 15 minutes, as such a link comes later in the log.
+
+If the replay failed, its log line gives the reason. Fix what the reason names, then restart the
+watcher, which replays again.
+
+For a gap:
 
 1. Find the file of the segment that the operator's manifest lists for the `seq`:
 
@@ -1715,7 +1746,8 @@ alert resolves at the first poll after the account is funded.
 ### `replay_states_stalled`
 
 Warning. Before each dispute poll, at most every five seconds, the watcher reads its copy from where
-it last read, and stores the engine's state at each checkpoint. Its moves replay from those states.
+it last read. It stores the engine's state at each checkpoint entry, but not at a rebuilt link. Its
+moves replay from those states.
 Ten reads in a row failed. The message names the reason, such as a segment of the copy that cannot
 be read, or a missing instruction.
 

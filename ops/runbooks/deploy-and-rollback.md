@@ -2458,6 +2458,11 @@ addresses.
 A trading server on a minter deployed before it had an emission start does not start. It raises
 Critical `minter_outdated`, naming the minter.
 
+A release that rebuilds missing interval links logs each one as a `link` entry. A release from
+before that cannot read a log or a stream that holds one. Upgrade every rotation member, watcher
+and voter before the operator in effect. A follower on the older release stops following at the
+first `link` entry, and a member there can no longer confirm the operator's log.
+
 1. **Prepare `B`,** as [Prepare a release](#prepare-a-release) describes. Settle the protocol
    version check in [Know before you start](#know-before-you-start), so that you know whether the
    upgrade can be undone.
@@ -2629,7 +2634,8 @@ Rolling back is then another upgrade, to `A`'s release.
 
 1. Check the protocol version rule in [Know before you start](#know-before-you-start). If `B`
    activated a newer protocol version, no rollback is possible. Ship a fix as a further release,
-   `C`.
+   `C`. The same holds when `B` logged a `link` entry and `A` cannot read one: search the log for
+   `"entry":"link"`.
 2. Follow [Upgrade to a new release](#upgrade-to-a-new-release) with `A`'s image and configuration
    as the new release. The vault names it in a new generation, so `A` receives the keys afresh from
    `B`.

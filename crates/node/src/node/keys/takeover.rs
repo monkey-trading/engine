@@ -10,7 +10,7 @@ use tracing::error;
 
 use crate::checkpoints::Takeover;
 use crate::config::NodeConfig;
-use crate::log::{Checkpoint, LogEntry, Offset, SegmentedLog};
+use crate::log::{Checkpoint, LinkPlace, LogEntry, Offset, SegmentedLog};
 use crate::tee::EnclaveKey;
 
 /// On a takeover's first start under the new signer, cuts the log to the vault's finalized
@@ -167,17 +167,20 @@ fn last_command(dir: &Path) -> anyhow::Result<Option<Option<AccountId>>> {
     Ok(None)
 }
 
-/// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under
-/// `signer`, the vault's: one unless the log's last checkpoint is `signer`'s, or is the vault's
-/// checkpoint itself. Only a tail another key signed is cut: a node's own unposted checkpoints are its
-/// poster's queued work, which an ordinary restart keeps. An ordinary restart finds its own key's in
-/// the log's newest segments, and so reads no more of a long log than of a short one. The signer it
-/// finds there is not checked against the signature, but one forged to name this key cuts nothing,
-/// and recovery's replay refuses a checkpoint this key did not sign. A cut writes the log, so it is
-/// decided on a read of every segment it could cut, from the one holding the vault's checkpoint's command
-/// on, which refuses one that does not open, or a checkpoint whose signer is not an address, before anything
-/// is cut; the segments before it need not be on this host. A log that holds no checkpoint from there on is
-/// judged by its last one, as the newest segments give it.
+/// The cut back to the vault's finalized checkpoint `(seq, root)` that the log in `dir` is due under `signer`, the
+/// vault's. No cut is due when the log's last checkpoint is `signer`'s. Nor is one due when that checkpoint is the
+/// vault's own and no command after it carries another key's seal. Only a tail another key signed is cut: a node's own
+/// unposted checkpoints are its poster's queued work, which an ordinary restart keeps. An ordinary restart finds its
+/// own key's in the log's newest segments, and so reads no more of a long log than of a short one. The signer it finds
+/// there is not checked against the signature, but one forged to name this key cuts nothing, and recovery's replay
+/// refuses a checkpoint this key did not sign. A cut writes the log, so it is decided on a read of every segment it
+/// could cut, from the one holding the vault's checkpoint's command on, which refuses one that does not open, or a
+/// checkpoint whose signer is not an address, before anything is cut; the segments before it need not be on this host.
+/// A log that holds no checkpoint from there on is judged by its last one, as the newest segments give it. A cut to a
+/// link leaves it where it stands as the checkpoint at its seq (`log::LinkPlace`, `standby::cut_marked`), and such a
+/// link counts as a checkpoint there. A link the gate logged after later commands counts for nothing here. Another
+/// key's commands after the vault's checkpoint are cut with a rollback kept, as after a new key that never posted a
+/// checkpoint fails and a third takes over.
 /// Error cases:
 /// - the log cannot be read from the vault's checkpoint's command on, or a checkpoint's signer there is not an
 ///   address
@@ -187,16 +190,31 @@ fn cut_due(dir: &Path, signer: AccountId, (seq, root): (u64, String)) -> anyhow:
     if newest.as_ref().map(signer_of).transpose()? == Some(signer) {
         return Ok(None);
     }
-    let mut last: Option<Checkpoint> = None;
+    // The last checkpoint from the vault's on, where a link stands as the checkpoint at its seq, and whether a command
+    // after the vault's checkpoint carries another key's seal.
+    let (mut last, mut place, mut foreign): (Option<Checkpoint>, LinkPlace, bool) = (None, LinkPlace::default(), false);
     SegmentedLog::open_from(dir, Offset::start_of(seq), |entry| {
-        if let LogEntry::Checkpoint(checkpoint) = entry {
-            signer_of(&checkpoint)?;
-            last = Some(checkpoint);
+        let stands = place.take(&entry);
+        match entry {
+            LogEntry::Command(command) => {
+                let sealer = command.seal.as_ref().map(|seal| seal.signer);
+                foreign |= command.sequenced.seq > seq && sealer.is_some_and(|sealer| sealer != signer);
+            }
+            LogEntry::Checkpoint(checkpoint) => {
+                signer_of(&checkpoint)?;
+                last = Some(checkpoint);
+            }
+            LogEntry::Link(link) if stands => {
+                signer_of(&link.work.checkpoint)?;
+                last = Some(link.work.checkpoint);
+            }
+            LogEntry::Link(_) | LogEntry::Mac(_) | LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Signer(_) => {}
         }
         Ok(())
     })?;
-    let Some(last) = last.or(newest) else { return Ok(None) };
-    if signer_of(&last)? == signer || (last.seq <= seq && last.root == root) {
+    // With no checkpoint at all, another key's commands after the vault's checkpoint still call for the cut.
+    let Some(last) = last.or(newest) else { return Ok(foreign.then_some(Takeover { seq, root, signer })) };
+    if signer_of(&last)? == signer || (last.seq <= seq && last.root == root && !foreign) {
         return Ok(None);
     }
     Ok(Some(Takeover { seq, root, signer }))

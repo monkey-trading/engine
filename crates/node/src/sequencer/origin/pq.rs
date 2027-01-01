@@ -1,11 +1,12 @@
 //! Whether a replay's commands are covered by their signers' ML-DSA seals (`log::journal`). A seal names a command
-//! since the last checkpoint, its seal link and cumulative prefix, which must be the ones the replay computed, and
-//! its signer's previous seal, which must be the last one the replay found. A signer whose expected identity
-//! carries an ML-DSA key requires its seals whatever the log holds: from its first seal on, each of its runs that
-//! ends before the log's end must end on a seal, and its runs before its first seal are covered by that seal through
-//! the cumulative prefix, which a whole replay requires to come. Stripping a seal therefore breaks the next one's
-//! `previous`, or leaves a run end unsealed, or leaves a run before the first seal uncovered, and is refused. The
-//! commands after the last seal are covered by ECDSA alone: a replay reports how many.
+//! since the last checkpoint, its seal link and cumulative prefix, which must be the ones the replay computed, and its
+//! signer's previous seal, which must be the last one the replay found. A signer whose expected identity carries an
+//! ML-DSA key requires its seals whatever the log holds: from its first seal on, each of its runs that ends before the
+//! log's end must end on a seal, and its runs before its first seal are covered by that seal through the cumulative
+//! prefix, which a whole replay requires to come. A rebuilt link right after a run's last command, which a signer with
+//! an identity signed on both halves, ends the run as a seal there would (`cover_by_link`). Stripping a seal therefore
+//! breaks the next one's `previous`, or leaves a run end unsealed, or leaves a run before the first seal uncovered, and
+//! is refused. The commands after the last seal are covered by ECDSA alone: a replay reports how many.
 //!
 //! The identity comes from outside the log: an attestation, the node's own key, a follower's configured or attested
 //! key, or a caller's key. A `signer` entry gives only a candidate key, which the cover adopts once a seal of its
@@ -109,6 +110,8 @@ pub(crate) struct Cover {
     /// checkpoints are missing, so a run that ends in one needs no seal there, and a seal after one may name a previous
     /// seal in it, which the replay did not read (`gap`).
     gaps: BTreeMap<u64, u64>,
+    /// The last command a rebuilt link right after it covers (`cover_by_link`), where a run may end with no seal.
+    linked: Option<u64>,
 }
 
 /// What a replay's commands' cover came to.
@@ -254,6 +257,16 @@ impl Cover {
         self.expected.contains_key(signer).then(|| self.key(signer).cloned()).flatten()
     }
 
+    /// The id of the ML-DSA key the replay holds `signer`'s seals to: the identity it was given for `signer`, whether a
+    /// key or only its id, or else the key a seal adopted; `None` with neither.
+    pub(crate) fn key_id(&self, signer: &AccountId) -> Option<[u8; 32]> {
+        match self.expected.get(signer) {
+            Some(Expected::Key(key) | Expected::Own(key)) => Some(key.key_id()),
+            Some(Expected::KeyId(id)) => Some(*id),
+            None => self.keys.get(signer).map(PqPublicKey::key_id),
+        }
+    }
+
     /// Takes a command at `seq`, sealed by `sealer` in `domain`, whose seal link is `link` and stamp `ts`, ending the
     /// open run first when the command is another signer's or has no seal.
     /// Error cases:
@@ -296,6 +309,26 @@ impl Cover {
     pub(crate) fn prefix(&mut self, prefix: B256) {
         if let Some(held) = self.held.back_mut() {
             (held.command.prefix, held.known_prefix) = (prefix, true);
+        }
+    }
+
+    /// Takes a rebuilt link at `seq`, the last command taken. The replay checked that `signer` signed it on both
+    /// halves, over the seal link and the prefix the replay holds there, under the identity the replay requires of
+    /// `signer`. A takeover's cut to a link leaves it so (`standby::cut_marked`). The outgoing key's `pq` seal may
+    /// follow the command there, where one of its batches ended, and the link ends the run where none does.
+    ///
+    /// The link covers that command as a seal there would. The open run may end on it, and a log head may stand there.
+    /// A link by a signer that the replay was given no identity for covers nothing, since the key it carries is the
+    /// log's own.
+    pub(crate) fn cover_by_link(&mut self, seq: u64, signer: AccountId) {
+        if !self.requires(&signer) {
+            return;
+        }
+        let Some(held) = self.held.back().filter(|held| held.command.seq == seq).copied() else { return };
+        (self.linked, self.sealed, self.after) = (Some(seq), Some(held.command), 0);
+        // A log head stands only where the replay computed the prefix it names, which a range of an audit does not.
+        if held.known_prefix {
+            (self.clean, self.after_head) = (Some(held.command), None);
         }
     }
 
@@ -381,15 +414,17 @@ impl Cover {
         Ok(())
     }
 
-    /// Ends the open run before the log's end: its last command must carry its signer's seal from that signer's first
-    /// seal on, a first seal before the snapshot a replay went on from included (`resume`), and before it, that first
-    /// seal must come, but for the enclave's own runs, which need none to come.
+    /// Ends the open run before the log's end. Once its signer has sealed, its last command must carry that signer's
+    /// seal. A first seal before the snapshot a replay went on from counts (`resume`). A rebuilt link at that command's
+    /// seq, which covers it (`cover_by_link`), also ends the run. Before its signer's first seal, that seal must come,
+    /// but for the enclave's own runs, which need none to come.
     /// Error cases:
-    /// - the signer requires its seals, has sealed before, and no seal names the run's last command
+    /// - the signer requires its seals, has sealed before, and no seal or link covers the run's last command
     fn end_run(&mut self) -> anyhow::Result<()> {
         let Some(run) = self.run.take() else { return Ok(()) };
-        // A run that ends in a gap ends where the log's seals are missing with the rest of the gap.
-        if !self.requires(&run.signer) || self.in_gap(run.last) {
+        // A run that ends in a gap ends where the log's seals are missing with the rest of the gap, and one a link
+        // covers where the link stands.
+        if !self.requires(&run.signer) || self.in_gap(run.last) || self.linked == Some(run.last) {
             return Ok(());
         }
         match self.sealed_by.get(&run.signer) {

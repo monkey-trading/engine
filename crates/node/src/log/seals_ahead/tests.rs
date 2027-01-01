@@ -421,7 +421,7 @@ fn seals_with_links(entries: &[LogEntry], mut link: B256) -> Vec<(u64, CommandSe
                 }
             }
             LogEntry::Checkpoint(checkpoint) => link = checkpoint_link(checkpoint).unwrap(),
-            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) => {}
+            LogEntry::Withdrawal(_) | LogEntry::Pq(_) | LogEntry::Mac(_) | LogEntry::Signer(_) | LogEntry::Link(_) => {}
         }
     }
     seals
