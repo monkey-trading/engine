@@ -92,8 +92,8 @@ pub(crate) struct Standby {
     unsent: bool,
     /// The `standby_keys_single_epoch` episode.
     single_epoch: revouch::SingleEpoch,
-    /// This member's own next turn's boundary, as the member loop last read it.
-    own_next: Option<Millis>,
+    /// Whether the last registration pass found the key promotable, which a re-vouch needs (`upkeep`).
+    listed: bool,
 }
 
 /// Whether a member runs the rule's standby side: rotation on, `[log_heads]`, EVM custody, sealing.
@@ -235,7 +235,7 @@ impl Standby {
             revouching: revouch::Revouching::default(),
             unsent: false,
             single_epoch: revouch::SingleEpoch::default(),
-            own_next: None,
+            listed: false,
         };
         let samples = standby.samples.subscribe();
         standby.spawn(cfg, samples)?;
@@ -333,11 +333,6 @@ impl Standby {
         self.spawn(cfg, samples)
     }
 
-    /// Takes this member's own next turn's boundary from the member loop's latest read, `None` while none is drawn.
-    pub(crate) fn own_turn_at(&mut self, own_next: Option<Millis>) {
-        self.own_next = own_next;
-    }
-
     /// Takes the member's latest trusted time sample, for the vouches the member link answers.
     pub(crate) fn sampled(&self, sample: Sample) {
         self.samples.send_replace(Some(sample));
@@ -398,9 +393,8 @@ impl Standby {
     /// promotable and no written registration's vouch is still good: from `operator`'s API first,
     /// then from each member of the turn in effect's set on its handover endpoint. Quotes the vouch's request
     /// with `attestor` at `reached`, trusted time's lower bound, serving it on the member link only while the
-    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`). Once the key
-    /// is promotable, it sends the signer's vouch under each new signer epoch (`revouch`). First it watches the set's
-    /// keys for `standby_keys_single_epoch`.
+    /// link serves no attestation: the task beside the link quotes the one it serves (`attestation`). It records
+    /// whether the key is promotable, for `upkeep`.
     /// Error cases:
     /// - none: a failed read or vouch is retried at the next call
     pub(crate) async fn register(
@@ -410,11 +404,7 @@ impl Standby {
         reached: Millis,
         operator: Option<&Followed>,
     ) {
-        // Close to its own turn, the member leaves both to later calls, so neither delays its take.
-        let quiet = self.own_next.is_some_and(|next| next.saturating_sub(reached) < revouch::quiet_before_turn_ms());
-        if !quiet {
-            self.watch_single_epoch().await;
-        }
+        self.listed = false;
         let read: BoxFuture<'_, anyhow::Result<Option<AccountId>>> = Box::pin(async {
             let block = self.chain.latest().await?;
             promotable(&block, &self.domain, self.candidate).await
@@ -429,9 +419,7 @@ impl Standby {
                 }
                 // The operator takes this member's statuses on both halves of the key once it verifies the
                 // key's attestation, which the member link answers with from the task beside it.
-                if !quiet {
-                    self.revouch(quoting, attestor, reached, operator).await;
-                }
+                self.listed = true;
                 return;
             }
             Ok(_) if self.excluded().await => return,
@@ -502,4 +490,5 @@ mod orphans;
 mod registration;
 pub(crate) mod renewal;
 mod revouch;
+pub(in crate::node::member) use revouch::upkeep_allowed;
 mod vouching;

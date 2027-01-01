@@ -126,13 +126,15 @@ impl Renewal {
             revouching: Default::default(),
             unsent: true,
             single_epoch: Default::default(),
-            own_next: None,
+            listed: false,
         };
         let quoting = Quoting { provider: tee.0, processor: tee.1.as_deref(), kds_base: &tee.2 };
         let mut opened = false;
         loop {
             if let Some(reached) = trusted.reached_ms() {
                 standby.register(&quoting, attestor.as_ref(), reached, None).await;
+                // The serving operator watches the set too, and its loop never takes a turn that the read could delay.
+                standby.watch_single_epoch().await;
                 let mut attesting = standby.attesting.lock().await;
                 match std::mem::replace(&mut opened, true) {
                     false => attesting.open(reached).await,

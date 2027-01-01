@@ -4,6 +4,10 @@
 //! leaves out any member it gives of a set its unit reads is refused or reaches the same claim; and the accounts a
 //! command's fills touched prove from the parts of their trees the witness gives.
 
+#[path = "witness/accounts.rs"]
+mod accounts;
+#[path = "witness/bounds.rs"]
+mod bounds;
 mod common;
 #[path = "witness/filled.rs"]
 mod filled;
@@ -20,7 +24,7 @@ use common::levels::{open_with, trailing};
 use common::notes::{governed, holder, redeem, set_terms, subscribe, terms};
 use common::session_keys::funded_at;
 use common::sub_accounts::{factory, open, rest_for, sub, trade, transfer, withdraw_as};
-use common::witness::{Unit, prove_log, quiet_missing};
+use common::witness::{Unit, address, prove_log, quiet_missing};
 use common::{BTC, Client, ETH, Harness};
 use engine_core::command::{AdminCommand, Command};
 use engine_core::event::Event;
@@ -92,6 +96,31 @@ fn every_unit_of_senior_notes_redeemed_one_a_unit_proves_from_its_witness() {
     assert!(proved.sparse > 0 && payments >= 3, "{proved:?}: {payments} payment units");
 }
 
+/// The notes' market leaf takes the mark the witness gives while a unit leaves what a note's value reads as it was; the
+/// check binds that mark to the root, so a witness forging it is refused.
+#[test]
+fn a_witness_forging_the_notes_mark_is_refused() {
+    let mut h = governed(ProtocolVersion::LATEST, "90000000");
+    set_terms(&mut h, 1, terms(30_000));
+    let lp = holder(&mut h, 0x80, "10");
+    subscribe(&mut h, &lp, "10");
+    h.advance(1_000);
+    h.cmd(engine_core::command::Command::Tick);
+    let notes_leaf = engine_core::merkle::market_key(engine_core::notes::NOTES_MARKET);
+    let mut forged = 0;
+    prove_log(&h.log, |unit| {
+        let (mut header, engine, markets, part) = forged::sections(unit.witness);
+        if header["given"]["notes_mark"].is_null() {
+            return;
+        }
+        header["given"]["notes_mark"] = serde_json::json!("1.5");
+        let refused = forged::joined(&header, &engine, &markets, &part).step(unit.input).err();
+        assert_eq!(refused, Some(engine_core::witness::WitnessError::LeafMismatch(notes_leaf)), "a forged mark");
+        forged += 1;
+    });
+    assert!(forged > 0, "no unit's witness gave the notes' mark");
+}
+
 #[test]
 fn every_unit_of_the_latest_reference_log_under_v116_proves_from_its_witness() {
     let name = format!("{:?}.jsonl", ProtocolVersion::LATEST).to_lowercase();
@@ -120,6 +149,34 @@ fn is_custody(command: &Command) -> bool {
             | Command::CustodyFinalised(_)
             | Command::CustodyReorganisation { .. }
     )
+}
+
+/// A witness gives the markets its unit reads and names the rest: a unit that reads none gets none, and a price unit
+/// whose witness leaves its own market out ends the step with `Missing::Entries`.
+#[test]
+fn a_witness_gives_the_markets_its_unit_reads_and_a_read_of_one_left_out_ends_the_step() {
+    use engine_core::command::Command;
+    use engine_core::witness::Missing;
+    let (mut h, _, _) = funded_at(ProtocolVersion::LATEST);
+    h.advance(1_000);
+    h.price(BTC, "100500");
+    let (mut bare, mut ended) = (0, 0);
+    let proved = prove_log(&h.log, |unit| {
+        let given = unit.witness.members().iter().filter(|path| path[0] == "markets").count();
+        if unit.outcome.report.phase == Phase::Input && !unit.engine.markets().is_empty() && given == 0 {
+            bare += 1;
+        }
+        let pricing = matches!(unit.input.sequenced().cmd, Command::Prices { market: BTC, .. });
+        if !pricing || unit.outcome.report.phase != Phase::Prices {
+            return;
+        }
+        let left_out = unit.witness.without(&["markets", &BTC.to_string()]).expect("the unit's witness gives BTC");
+        let payload = catch_unwind(AssertUnwindSafe(|| left_out.step(unit.input))).expect_err("the step ends");
+        assert_eq!(payload.downcast_ref::<Missing>(), Some(&Missing::Entries), "the panic's payload");
+        ended += 1;
+    });
+    assert!(proved.sparse > 0 && bare > 0, "{proved:?}: {bare} units read no market and were given none");
+    assert!(ended > 0, "no price unit of BTC was proved");
 }
 
 #[test]

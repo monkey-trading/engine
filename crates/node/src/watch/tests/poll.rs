@@ -126,6 +126,8 @@ pub(super) fn watcher<'a, C: WatchChain>(
         frames: Default::default(),
         frame_rx: None,
         client: None,
+        route: None,
+        latest: None,
         chain,
         prover: None,
         availability: None,

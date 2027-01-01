@@ -244,7 +244,7 @@ impl Side<'_> {
         let id = U256::from(game);
         if state.stage != stage::OPENING {
             let (claims, _) = self.round_claims(state, points, (state.tail.defenderClaim.clone(), false)).await?;
-            return self.own((sends, state.due), "post", postCall { game: id, claims }).await;
+            return self.own(sends, state, "post", postCall { game: id, claims }).await;
         }
         let seq = state.hi - 1;
         let levels = reads.view(self.deployment.game, horizonLevelsCall {}).await?;
@@ -276,7 +276,7 @@ impl Side<'_> {
             })
             .await?;
         info!(game, seq, "opening the disputed command");
-        self.own((sends, state.due), "open", openCall { game: id, opening, claims }).await
+        self.own(sends, state, "open", openCall { game: id, opening, claims }).await
     }
 
     /// The challenger's answer: the defender's claims, read from their log, with its own at the same points. Inside a
@@ -318,14 +318,14 @@ impl Side<'_> {
                     challenge = challenge.seq,
                     "the defender's I is not this log's command: asking for it"
                 );
-                return self.request(reads, sends, game, state.due).await;
+                return self.request(reads, sends, game, state).await;
             }
             halt = digest;
         }
         let (mine, logged) = self.round_claims(state, points, (state.tail.challengerClaim.clone(), true)).await?;
         let mine = if state.stage == stage::COMMANDS { answer_claims((mine, &logged), &theirs) } else { mine };
         let call = answerCall { game: U256::from(game), theirs, mine, halt };
-        self.own((sends, state.due), "answer", call).await
+        self.own(sends, state, "answer", call).await
     }
 
     /// This side's list of the last step, once.
@@ -343,7 +343,7 @@ impl Side<'_> {
         }
         let entries = self.honest_list(state).await?;
         let entries = serde_json::to_vec(&entries).context("encoding the list")?;
-        self.own((sends, state.due), "list", listCall { game: U256::from(game), entries: entries.into() }).await
+        self.own(sends, state, "list", listCall { game: U256::from(game), entries: entries.into() }).await
     }
 
     /// The list an honest side posts for `state`'s last step.

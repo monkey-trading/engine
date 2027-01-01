@@ -18,7 +18,7 @@ fn a_decoded_market_hashes_and_encodes_as_the_engines_with_its_spec_encoded_unti
 
 /// Encodes `engine`'s markets with the peaks of `peaks` given, and checks each decodes as the engine holds it.
 fn round_trip(engine: &crate::engine::Engine, peaks: &BTreeSet<MarketId>) {
-    let given = decoded(&encode(engine, peaks)).expect("an encoded section decodes");
+    let given = decoded(&encode(engine, &every(engine), peaks)).expect("an encoded section decodes");
     assert_eq!(given.markets.len(), engine.markets.len());
     let version = engine.protocol_version;
     for (id, market) in &*engine.markets {
@@ -41,7 +41,7 @@ fn round_trip(engine: &crate::engine::Engine, peaks: &BTreeSet<MarketId>) {
 #[test]
 fn a_section_that_is_not_one_engines_markets_does_not_decode() {
     let h = trading();
-    let section = encode(&h.engine, &BTreeSet::new());
+    let section = encode(&h.engine, &every(&h.engine), &BTreeSet::new());
     let spans = spans(&section).expect("an encoded section has spans");
     let malformed = |bytes: &[u8]| matches!(decoded(bytes), Err(WitnessError::Malformed(_)));
     // Cut short, or with a byte past its end.
@@ -80,7 +80,7 @@ fn peaks_given_or_left_out_cover_the_stops_the_markets_json_counts() {
     let id = *h.engine.markets.keys().next().expect("a market");
     for given in [false, true] {
         let peaks: BTreeSet<MarketId> = if given { [id].into() } else { BTreeSet::new() };
-        let section = encode(&h.engine, &peaks);
+        let section = encode(&h.engine, &every(&h.engine), &peaks);
         let span = spans(&section).expect("spans")[0].1.clone();
         let (head, json) = parts(&section[span]);
         // The market's JSON counts a stop its peaks do not hold: the member goes at its end.
@@ -107,7 +107,7 @@ fn a_market_splits_only_where_its_spec_and_quotes_end() {
 
 /// Every split of each of `h`'s markets but its own is refused.
 fn splits_only_at_its_own_lengths(h: &Harness) {
-    let section = encode(&h.engine, &BTreeSet::new());
+    let section = encode(&h.engine, &every(&h.engine), &BTreeSet::new());
     for (id, span) in spans(&section).expect("spans") {
         let (head, json) = parts(&section[span]);
         let head = &head[..head.len() - 16];
@@ -161,7 +161,7 @@ fn a_split_at_a_quotes_source_named_quotes_leaves_a_spec_and_quotes_that_decode_
         let quote = crate::price::SourceQuote { source: source.into(), mid, ts: 0, contract: None };
         h.engine.markets.get_mut(&BTC).expect("BTC").quotes.insert(source.into(), quote);
     }
-    let section = encode(&h.engine, &BTreeSet::new());
+    let section = encode(&h.engine, &every(&h.engine), &BTreeSet::new());
     let span = spans(&section).expect("spans").into_iter().find(|(id, _)| *id == BTC).expect("BTC").1;
     let (head, json) = parts(&section[span]);
     let head = &head[..head.len() - 16];
@@ -194,7 +194,7 @@ fn a_split_at_a_quotes_source_named_quotes_leaves_a_spec_and_quotes_that_decode_
 #[test]
 fn leaving_a_market_out_keeps_the_others_and_names_none_it_does_not_give() {
     let h = listed();
-    let section = encode(&h.engine, &BTreeSet::new());
+    let section = encode(&h.engine, &every(&h.engine), &BTreeSet::new());
     let left = without(&section, USDJPY).expect("the section gives USD-JPY");
     let given = decoded(&left).expect("the rest decodes");
     assert!(!given.markets.contains_key(&USDJPY));
@@ -204,6 +204,11 @@ fn leaving_a_market_out_keeps_the_others_and_names_none_it_does_not_give() {
 }
 
 // ── Helpers ──
+
+/// Every market `engine` lists.
+fn every(engine: &crate::engine::Engine) -> BTreeSet<MarketId> {
+    (*engine.markets).keys().copied().collect()
+}
 
 /// The markets `bytes` give.
 fn decoded(bytes: &[u8]) -> Result<GivenMarkets, WitnessError> {

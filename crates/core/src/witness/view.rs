@@ -46,8 +46,20 @@ pub struct Keep {
     pub note_queue: BTreeSet<u64>,
     /// The pending markouts given, by queue index.
     pub markouts: BTreeSet<u64>,
+    /// The markets given, each with its markout spread; every other market is left out, named by the remaining state.
+    pub markets: BTreeSet<MarketId>,
+    /// The accounts given whole; every other account given gives its entries at each market given and those
+    /// `entries` names (`witness::entries`).
+    pub whole_accounts: BTreeSet<AccountId>,
+    /// The entries of accounts given in part a unit reads by key: the account, the kind and the key.
+    pub entries: BTreeSet<(AccountId, crate::account::EntryKind, u64)>,
+    /// Whether every account given gives all its orders, as a read of a market's resting orders needs.
+    pub orders_whole: bool,
     /// The markets whose trailing-stop peaks are given; every other market's are left out.
     pub peaks: BTreeSet<MarketId>,
+    /// The markets whose bounds are given, each a leaf of its own; every other market's are left out, proven held
+    /// (`Given::bounds_left`).
+    pub bounds: BTreeSet<MarketId>,
     /// From `V119`, the committed custody indexes' entries given, each by the name its reads go by (`custody_*`).
     pub custody_pending: BTreeSet<String>,
     pub custody_holds: BTreeSet<String>,
@@ -200,7 +212,8 @@ impl Engine {
         let Engine {
             params,
             markets: _,
-            accounts,
+            // Given whole or in part (`witness::entries`).
+            accounts: _,
             house_cash,
             benchmarks,
             credited_refs,
@@ -289,15 +302,16 @@ impl Engine {
             horizon: _,
             restore_states: _,
             emission_weights: _,
+            markouts_left: _,
             trace_units: _,
             lodged_held: _,
             lodged_probes: _,
         } = self;
+        // Each account whole, or the entries of it `keep` gives (`witness::entries`).
         let given: BTreeMap<AccountId, Account> = keep
             .accounts
             .iter()
-            .filter_map(|id| (**accounts).get(id).map(|acct| (*id, acct)))
-            .map(|(id, acct)| (id, acct.clone()))
+            .filter_map(|id| crate::witness::entries::given(self, keep, *id).map(|(acct, _)| (*id, acct)))
             .collect();
         let nonces: BTreeSet<AccountId> = keep.accounts.union(&keep.nonces).copied().collect();
         let all_actions: BTreeSet<String> = corporate_actions.keys().cloned().collect();
@@ -370,7 +384,7 @@ impl Engine {
         put("staking", serde_json::to_value(staking));
         put("staked", serde_json::to_value(Picked { map: staked, keep: &keep.accounts }));
         put("distributions", serde_json::to_value(Picked { map: distributions, keep: &keep.accounts }));
-        put("operator_bounds", serde_json::to_value(operator_bounds));
+        put("operator_bounds", bounds_view(operator_bounds, &keep.bounds));
         put("operator_election", serde_json::to_value(operator_election));
         put("daily_turns", serde_json::to_value(daily_turns));
         put("governance", serde_json::to_value(governance));
@@ -387,7 +401,7 @@ impl Engine {
         put("pending_ceiling", serde_json::to_value(pending_ceiling));
         put("session_keys", serde_json::to_value(Picked { map: session_keys, keep: &keep.accounts }));
         put("toxicity_scores", serde_json::to_value(Picked { map: toxicity_scores, keep: &keep.accounts }));
-        put("markout_spreads", serde_json::to_value(&**markout_spreads));
+        put("markout_spreads", serde_json::to_value(Picked { map: markout_spreads, keep: &keep.markets }));
         put("volumes", serde_json::to_value(Picked { map: volumes, keep: &keep.accounts }));
         put("house_loss", serde_json::to_value(house_loss));
         put("sub_account_factory", serde_json::to_value(sub_account_factory));
@@ -437,4 +451,27 @@ fn take_out(engine: &mut serde_json::Map<String, serde_json::Value>, part: &Lodg
     if let Some(serde_json::Value::Object(holder)) = holder {
         holder.remove(&key);
     }
+}
+
+/// The operator's bounds with only the markets' bounds `keep` names, each map encoded as the engine encodes it.
+/// Error cases:
+/// - a bounds map that does not encode
+fn bounds_view(
+    bounds: &crate::operator_bounds::OperatorBounds,
+    keep: &BTreeSet<MarketId>,
+) -> serde_json::Result<serde_json::Value> {
+    let mut value = serde_json::to_value(bounds)?;
+    let Some(fields) = value.as_object_mut() else { return Ok(value) };
+    let picked = [
+        ("markups", serde_json::to_value(Picked { map: &bounds.markups, keep })?),
+        ("launch_bands", serde_json::to_value(Picked { map: &bounds.launch_bands, keep })?),
+        ("proposed_listings", serde_json::to_value(Picked { map: &bounds.proposed_listings, keep })?),
+    ];
+    for (name, map) in picked {
+        fields.remove(name);
+        if map.as_object().is_some_and(|map| !map.is_empty()) {
+            fields.insert(name.to_owned(), map);
+        }
+    }
+    Ok(value)
 }

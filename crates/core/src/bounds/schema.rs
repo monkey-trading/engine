@@ -122,6 +122,20 @@ impl<K: Ord + JsonSchema, V: JsonSchema> JsonSchema for TrackedMap<K, V> {
     }
 }
 
+impl<K: Ord + JsonSchema, V: JsonSchema> JsonSchema for crate::account::Held<K, V> {
+    fn schema_name() -> Cow<'static, str> {
+        BTreeMap::<K, V>::schema_name()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        BTreeMap::<K, V>::json_schema(generator)
+    }
+}
+
 impl<T: Ord + JsonSchema> JsonSchema for TrackedSet<T> {
     fn schema_name() -> Cow<'static, str> {
         BTreeSet::<T>::schema_name()

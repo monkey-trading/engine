@@ -14,6 +14,7 @@ use engine_core::types::AccountId;
 
 use crate::liveness::chain::rotationStateCall;
 
+pub(crate) mod nameable;
 mod registration;
 pub(crate) mod strikes;
 pub(crate) mod vouches;

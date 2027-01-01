@@ -1,0 +1,182 @@
+//! Holds the watcher's side of the route. It has the queue between the route and the poll loop, and it says how the loop
+//! answers each submission.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject as _;
+use tokio::sync::mpsc;
+use tracing::warn;
+use x509_parser::prelude::{FromDer as _, X509Certificate};
+
+use crate::custody::Observed;
+use crate::limits::ThrottledAlert;
+use crate::watch::chain::WatchChain;
+use crate::watch::config::ListenSection;
+use crate::watch::evidence::Answers;
+use crate::watch::prove::Prover;
+use crate::watch::prove::artefact::Signed;
+use crate::watch::submit::limits::Window;
+use crate::watch::submit::server::Listener;
+use crate::watch::submit::{Check, Intake, UNREADABLE, Verdict};
+
+/// How many submissions wait for the poll loop at most. The route answers 503 to one that finds the queue full.
+const QUEUED: usize = 64;
+/// How many submissions one poll answers at most, so a queue of checks cannot hold up the poll's proving.
+const PER_POLL: usize = 8;
+/// How long before its certificate expires the route raises its alert.
+const EXPIRING: Duration = Duration::from_secs(14 * 24 * 3600);
+
+/// Creates the queue between the route and the poll loop.
+pub(super) fn queue() -> (mpsc::Sender<Check>, mpsc::Receiver<Check>) {
+    mpsc::channel(QUEUED)
+}
+
+/// What the watcher holds of the route: the submissions that wait for it, the chain calls they may spend, and the
+/// listener that runs while the watcher does.
+pub(in crate::watch) struct Route {
+    received: mpsc::Receiver<Check>,
+    reads: Window,
+    listener: Option<Listener>,
+    /// When the served certificate expires, in seconds since the Unix epoch.
+    not_after: Option<i64>,
+    expiring: ThrottledAlert,
+}
+
+impl Route {
+    /// Binds the route `listen` describes, which appends verified records to `answers`.
+    /// Error cases:
+    /// - the listener cannot be bound, or its certificate and key cannot be read
+    pub(in crate::watch) async fn bind(listen: &ListenSection, answers: PathBuf) -> anyhow::Result<Self> {
+        let (sender, received) = queue();
+        let intake = Intake::new(listen, answers, sender);
+        let listener = Listener::bind(listen, intake).await?;
+        let not_after = expiry(&listen.certificate);
+        Ok(Self::from_parts(received, listen.chain_reads_per_minute, Some(listener), not_after))
+    }
+
+    /// Creates a route over `received` that allows `reads` chain calls a minute.
+    pub(in crate::watch) fn from_parts(
+        received: mpsc::Receiver<Check>,
+        reads: u32,
+        listener: Option<Listener>,
+        not_after: Option<i64>,
+    ) -> Self {
+        let expiring = ThrottledAlert::new(
+            "watch_submit_certificate_expiring",
+            "the evidence route's certificate expires within 14 days; replace its files and restart the watcher",
+        );
+        Self { received, reads: Window::new(reads), listener, not_after, expiring }
+    }
+
+    /// Returns whether the task that accepts connections has ended.
+    pub(in crate::watch) fn ended(&self) -> bool {
+        self.listener.as_ref().is_some_and(Listener::ended)
+    }
+
+    /// Returns the address the route listens on.
+    #[cfg(test)]
+    pub(in crate::watch) fn address(&self) -> Option<std::net::SocketAddr> {
+        self.listener.as_ref().map(|listener| listener.address)
+    }
+
+    /// Raises the Warning `watch_submit_certificate_expiring` while the certificate has fewer than 14 days left, and
+    /// after it has expired.
+    pub(in crate::watch) fn check_certificate(&self, now: std::time::SystemTime) {
+        let Some(not_after) = self.not_after else { return };
+        let now = now.duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+        if expires_within_fourteen_days(not_after, now) {
+            self.expiring.raise(&format!("it expires {}", if not_after > now { "soon" } else { "now" }));
+        }
+    }
+
+    /// Answers up to `PER_POLL` of the submissions that wait, each with the check a line of the client's file passes.
+    /// A submission whose client has given up is dropped without a check, which spends no reads. The rest wait for the
+    /// next poll once the chain cannot be read.
+    pub(in crate::watch) async fn serve(
+        &mut self,
+        (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
+        answers: &Answers,
+    ) {
+        for _ in 0..PER_POLL {
+            let Ok(check) = self.received.try_recv() else { return };
+            if check.reply.is_closed() {
+                continue;
+            }
+            let found = verdict((prover, chain, latest), answers, &check.signed, &mut self.reads).await;
+            // A route that gave up while the check ran has dropped its end.
+            check.reply.send(found).ok();
+            if found == Verdict::Unavailable(UNREADABLE) {
+                return;
+            }
+        }
+    }
+}
+
+/// Returns whether a certificate that expires at `not_after` has fewer than 14 days left at `now`, both in seconds since
+/// the Unix epoch, or has expired.
+fn expires_within_fourteen_days(not_after: i64, now: i64) -> bool {
+    not_after - now < EXPIRING.as_secs() as i64
+}
+
+/// Returns when the certificate in the PEM file at `path` expires, in seconds since the Unix epoch. A file that does
+/// not parse gives none, as the listener has refused it already.
+fn expiry(path: &std::path::Path) -> Option<i64> {
+    let der = CertificateDer::pem_file_iter(path).ok()?.next()?.ok()?;
+    match X509Certificate::from_der(&der) {
+        Ok((_, certificate)) => Some(certificate.validity().not_after.timestamp()),
+        Err(e) => {
+            warn!("the evidence route's certificate has no readable expiry date: {e}");
+            None
+        }
+    }
+}
+
+/// Returns what the watcher finds of `signed`, a submission. It may hold the record already in its file of kept
+/// answers, or it checks the record over the block the last poll read.
+async fn verdict(
+    (prover, chain, latest): (&mut Prover, &impl WatchChain, Option<&Observed>),
+    answers: &Answers,
+    signed: &Signed,
+    reads: &mut Window,
+) -> Verdict {
+    // A record that waits for its write is not stored yet, so its submission is checked and appended too.
+    if answers.holds(signed) && !answers.writing() {
+        return Verdict::Known;
+    }
+    // The poll passes over a line older than every answer held once as many are held as can be.
+    if answers.older_than_held(signed) {
+        return Verdict::Invalid("the watcher holds newer answers than this one, and passes over it");
+    }
+    let Some(observed) = latest else { return Verdict::Unavailable("the watcher has not read the chain yet") };
+    prover.submitted(chain, observed, signed, reads, Instant::now()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_certificate_is_expiring_for_its_last_fourteen_days_and_after() {
+        let day = 24 * 3600;
+        let now = 1_800_000_000;
+        assert!(!expires_within_fourteen_days(now + 14 * day, now), "exactly 14 days left is not yet");
+        assert!(expires_within_fourteen_days(now + 14 * day - 1, now));
+        assert!(expires_within_fourteen_days(now, now), "expiring now");
+        assert!(expires_within_fourteen_days(now - day, now), "expired");
+    }
+
+    #[test]
+    fn the_expiry_of_a_certificate_file_is_read_from_its_first_certificate() {
+        let dir = crate::test_support::scratch_dir("watch-submit-expiry");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
+        params.not_after = rcgen::date_time_ymd(2031, 1, 2);
+        std::fs::write(dir.join("cert.pem"), params.self_signed(&key).unwrap().pem()).unwrap();
+        // 2031-01-02T00:00:00Z.
+        assert_eq!(expiry(&dir.join("cert.pem")), Some(1_925_078_400));
+        assert_eq!(expiry(&dir.join("missing.pem")), None);
+    }
+}

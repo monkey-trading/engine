@@ -11,9 +11,11 @@ import {StepStatement} from "../src/IStepVerifier.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
 import {ReplayDisputeState} from "../src/ReplayDisputeState.sol";
+import {ReplayDisputeTakeOver} from "../src/ReplayDisputeTakeOver.sol";
 import {ReplayProofs} from "../src/ReplayProofs.sol";
 import {TEST_PQ_KEY, encodingPqVerifier, pqSign} from "./mocks/MockPqVerifier.sol";
 import {CHALLENGE_WINDOW, nextCheckpoint, signCheckpoint} from "./helpers/CheckpointSigning.sol";
+import {MAX_RUNTIME} from "./helpers/CodeLimits.sol";
 import {CommandBuilder} from "./helpers/CommandBuilder.sol";
 import {RangeBuilder} from "./helpers/RangeBuilder.sol";
 import {ReplayDisputeTest} from "./helpers/ReplayDisputeTest.sol";
@@ -95,7 +97,9 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
     /// @notice Unnamed by the vault, the game can neither bond nor hold.
     function test_anUnnamedGameIsDisabled() public {
         uint64[3] memory times = [MOVE, PROOF_WINDOW, SESSION];
-        ReplayDisputeExtension other = new ReplayDisputeExtension(vault, escrow, availability, GENESIS, times, WEIGHT);
+        ReplayDisputeTakeOver takeOverExtension = game.extension().takeOverExtension();
+        ReplayDisputeExtension other =
+            new ReplayDisputeExtension(vault, escrow, availability, takeOverExtension, GENESIS, times, WEIGHT);
         ReplayDispute unnamed = new ReplayDispute(vault, escrow, availability, other, GENESIS, times, WEIGHT, LEVELS);
         _postDisputed(SEQ);
         vm.prank(challenger);
@@ -1336,14 +1340,34 @@ contract ReplayDisputeGameTest is ReplayDisputeTest {
 
     function test_theExtensionRefusesACallNotDelegated() public {
         ReplayDisputeExtension direct = game.extension();
-        vm.expectRevert(ReplayDisputeExtension.NotDelegated.selector);
+        vm.expectRevert(ReplayDisputeState.NotDelegated.selector);
         direct.settle(1);
+    }
+
+    /// @notice The game, its two extensions and the two contracts it deploys each fit EIP-170's runtime limit, which
+    /// Arbitrum enforces. Forge's test EVM sets no limit on code size, so among the contract tests only this one
+    /// catches a contract past EIP-170's limit.
+    function test_theGameAndEveryContractItRunsFitEip170() public view {
+        ReplayDisputeExtension extension = game.extension();
+        address[5] memory contracts = [
+            address(game),
+            address(extension),
+            address(extension.takeOverExtension()),
+            address(game.init()),
+            address(game.proofs())
+        ];
+        string[5] memory names = ["the game", "the extension", "the take-over extension", "INIT's hasher", "the proofs"];
+        for (uint256 i; i < contracts.length; ++i) {
+            assertLe(contracts[i].code.length, MAX_RUNTIME, names[i]);
+        }
     }
 
     function test_theGameTakesOnlyAnExtensionOfItsOwnTerms() public {
         uint64[3] memory times = [MOVE, PROOF_WINDOW, SESSION];
+        ReplayDisputeTakeOver takeOverExtension =
+            new ReplayDisputeTakeOver(vault, escrow, availability, GENESIS, times, WEIGHT + 1);
         ReplayDisputeExtension other =
-            new ReplayDisputeExtension(vault, escrow, availability, GENESIS, times, WEIGHT + 1);
+            new ReplayDisputeExtension(vault, escrow, availability, takeOverExtension, GENESIS, times, WEIGHT + 1);
         vm.expectRevert(ReplayDisputeState.WrongExtension.selector);
         new ReplayDispute(vault, escrow, availability, other, GENESIS, times, WEIGHT, LEVELS);
     }

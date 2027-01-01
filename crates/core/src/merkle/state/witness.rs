@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use alloy_primitives::B256;
 
+use crate::Fixed;
 use crate::engine::Engine;
 use crate::merkle::state::Touched;
 use crate::merkle::tree::LeafUpdate;
@@ -37,16 +38,17 @@ pub(crate) enum Unwritten {
 
 impl Engine {
     /// Every leaf the engine encodes but the exit terms and its markets' leaves, which a witness gives with its markets
-    /// (`witness::markets`), by key, as a root over it alone would hold them.
+    /// (`witness::markets`), by key, as a root over it alone would hold them. The notes' market leaf is marked at
+    /// `notes_mark` where given, the mark the witness gives for it, which binds that mark to the root.
     /// Error cases:
     /// - two entries the engine holds write one key, as a position at the senior notes' market beside a note holding,
     ///   so that one would hide the other from the root
-    pub(crate) fn witness_leaves(&self) -> Result<BTreeMap<B256, B256>, B256> {
+    pub(crate) fn witness_leaves(&self, notes_mark: Option<Fixed>) -> Result<BTreeMap<B256, B256>, B256> {
         let mut every = self.every_key();
         every.markets.clear();
         let mut leaves = BTreeMap::new();
         let mut written = std::collections::BTreeSet::new();
-        for (key, value) in self.witness_writes(&every) {
+        for (key, value) in self.witness_writes(&every, notes_mark) {
             if !written.insert(key) {
                 return Err(key);
             }
@@ -57,10 +59,13 @@ impl Engine {
         Ok(leaves)
     }
 
-    /// Returns the leaves that the unit that just ran changed, as writes, and clears the record of what changed. The
-    /// writes include the exit terms after the unit when they differ from the terms before it, `terms`. That applies in
-    /// protocol version `V119` and later. It also returns the receipts of the changed pending and held deposits. The
-    /// caller requires the witness to prove each of them present or absent.
+    /// Returns the leaves that the unit that just ran changed, as writes, and clears the record of what changed.
+    ///
+    /// When `notes_mark` is given, the notes' market leaf is marked at it. The step passes the witness's mark only when
+    /// the unit left every input of a note's value unchanged. Otherwise the leaf is marked at a note's value after the
+    /// unit. The writes include the exit terms after the unit when they differ from the terms before it, `terms`. That
+    /// applies in protocol version `V119` and later. It also returns the receipts of the changed pending and held
+    /// deposits. The caller requires the witness to prove each of them present or absent.
     /// Error cases:
     /// - a changed count leaf of an account `given` does not hold, which counts what the witness does not give
     /// - a changed pending markout the witness left out
@@ -70,6 +75,7 @@ impl Engine {
         &mut self,
         given: impl Fn(AccountId) -> bool,
         terms: Option<&TermsBefore>,
+        notes_mark: Option<Fixed>,
     ) -> Result<Changes, Unwritten> {
         let touched = self.take_touched();
         if let Some(account) = touched.changed.counts.iter().copied().find(|account| !given(*account)) {
@@ -87,7 +93,7 @@ impl Engine {
         if custody && self.custody_indexes.is_none() {
             return Err(Unwritten::Custody);
         }
-        let mut writes = self.witness_writes(&touched);
+        let mut writes = self.witness_writes(&touched, notes_mark);
         if let Some(before) = terms {
             let after = before.after(self, &touched.pending, &touched.holds);
             if after != *before.terms() {
@@ -101,28 +107,27 @@ impl Engine {
     /// The writes a root takes for `touched`, with the remaining-state leaf, from `V119` the custody state leaf, and
     /// the notes' market leaf. In protocol version `V123` and later, they include each part with a leaf of its own that
     /// the witness gives.
-    fn witness_writes(&self, touched: &Touched) -> Vec<(B256, Option<B256>)> {
+    fn witness_writes(&self, touched: &Touched, notes_mark: Option<Fixed>) -> Vec<(B256, Option<B256>)> {
         let mut updates: Vec<LeafUpdate> = self.leaf_updates(touched);
         updates.push(LeafUpdate::hashed(globals_key(), Some(json_hash(&self.globals()))));
         if let Some(hash) = self.custody_state_hash() {
             updates.push(LeafUpdate::hashed(custody_state_key(), Some(hash)));
         }
-        updates.extend(self.notes_market_update());
+        updates.extend(self.notes_market_update(notes_mark));
         updates.extend(self.lodged_updates(&self.lodged_held).0);
         updates.into_iter().map(|update| (update.key, update.value_hash)).collect()
     }
 
-    /// Whether the queue's markout at `index` is a place the witness left empty.
+    /// Whether the queue's markout at `index` is at a place the witness left out.
     fn elided_markout(&self, index: u64) -> bool {
         let position = index.checked_sub(self.markout_base).and_then(|at| usize::try_from(at).ok());
-        position.and_then(|at| (*self.markouts).get(at)).is_some_and(|markout| markout.elided)
+        position.is_some_and(|at| self.markouts.left_out(at))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Fixed;
     use crate::access::{AccessReject, HeldDeposit, receipt_access_deposit};
     use crate::deposits::{DepositBeneficiary, DepositReceipt};
 
@@ -144,7 +149,7 @@ mod tests {
         engine.custody_indexes = Some(Box::default());
         engine.pending_deposits.insert("pending".into(), deposit.clone());
         engine.held_deposits.insert("held".into(), HeldDeposit { deposit, reason: AccessReject::PayerMissing });
-        let changes = engine.witness_changes(|_| true, None).expect("a custody change writes in V119 and later");
+        let changes = engine.witness_changes(|_| true, None, None).expect("a custody change writes in V119 and later");
         assert_eq!(changes.receipts, [deposit_key("pending"), deposit_key("held")]);
         assert!(changes.writes.iter().any(|(key, _)| *key == crate::merkle::pending_deposit_key("pending")));
     }

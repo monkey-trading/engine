@@ -205,9 +205,52 @@ pub(super) fn recovers(digest: &[u8; 32], signature: &[u8], signer: Address) -> 
 pub(crate) struct Signers {
     signers: std::collections::BTreeMap<u64, Address>,
     keys: std::collections::BTreeMap<u64, B256>,
+    /// The verdicts of the vault's verifier on ML-DSA signatures, by the hash of the digest and the signature, each
+    /// with the time it was given. The watcher trusts a verdict for `VERDICT_TRUSTED`, because the vault's owner may
+    /// replace the verifier. The map is cleared when it is full.
+    verdicts: std::collections::BTreeMap<B256, (bool, std::time::Instant)>,
+    /// The epochs whose signer read as zero, with the number of the finalized block they were read at.
+    unbegun: std::collections::BTreeMap<u64, u64>,
 }
 
 impl Signers {
+    /// Returns whether the vault's signer of `epoch` is stored, so that a check of its ECDSA signature reads nothing.
+    pub(crate) fn signer_kept(&self, epoch: u64) -> bool {
+        self.signers.contains_key(&epoch)
+    }
+
+    /// Returns whether the vault's signer of `epoch` read as zero at a finalized block as late as `finalized`, so that
+    /// a read at that block would read zero again.
+    pub(crate) fn unbegun_at(&self, epoch: u64, finalized: u64) -> bool {
+        self.unbegun.get(&epoch).is_some_and(|read| *read >= finalized)
+    }
+
+    /// Records that the vault's signer of `epoch` read as zero at the finalized block `finalized`.
+    pub(crate) fn note_unbegun(&mut self, epoch: u64, finalized: u64) {
+        if self.unbegun.len() >= VERDICTS_KEPT {
+            self.unbegun.clear();
+        }
+        self.unbegun.insert(epoch, finalized);
+    }
+
+    /// Returns the verifier's verdict on the ML-DSA signature `pq` of `digest`, when it gave one less than
+    /// `VERDICT_TRUSTED` before `now`.
+    pub(crate) fn pq_verdict(&self, digest: &[u8; 32], pq: &[u8], now: std::time::Instant) -> Option<bool> {
+        let (accepted, at) = self.verdicts.get(&verdict_key(digest, pq))?;
+        (now.saturating_duration_since(*at) < VERDICT_TRUSTED).then_some(*accepted)
+    }
+
+    /// Records that the verifier accepted or rejected the ML-DSA signature `pq` of `digest` at `now`.
+    pub(crate) fn note_pq_verdict(&mut self, digest: &[u8; 32], pq: &[u8], accepted: bool, now: std::time::Instant) {
+        if self.verdicts.len() >= VERDICTS_KEPT {
+            self.verdicts.retain(|_, (_, at)| now.saturating_duration_since(*at) < VERDICT_TRUSTED);
+        }
+        if self.verdicts.len() >= VERDICTS_KEPT {
+            self.verdicts.clear();
+        }
+        self.verdicts.insert(verdict_key(digest, pq), (accepted, now));
+    }
+
     /// Epoch `epoch`'s pair, once both halves were read at a final block.
     pub(crate) fn final_pair(&self, epoch: u64) -> Option<Pair> {
         Some((*self.signers.get(&epoch)?, *self.keys.get(&epoch)?))
@@ -298,6 +341,16 @@ impl Signers {
         };
         Ok((signer, key))
     }
+}
+
+/// How many verdicts on ML-DSA signatures are remembered.
+const VERDICTS_KEPT: usize = 4_096;
+/// How long a verdict on an ML-DSA signature is trusted.
+const VERDICT_TRUSTED: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Returns what identifies an ML-DSA signature of a digest.
+fn verdict_key(digest: &[u8; 32], pq: &[u8]) -> B256 {
+    alloy::primitives::keccak256([digest.as_slice(), pq].concat())
 }
 
 /// Whether the agreed block `observed`'s is final.

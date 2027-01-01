@@ -22,7 +22,7 @@ use crate::witness::part::Part;
 use crate::witness::state::{Checked, decided};
 
 /// The collections whose size the remaining-state leaf commits, or which a witness gives whole.
-const COUNTED: [&str; 17] = [
+const COUNTED: [&str; 16] = [
     "accounts",
     "awards",
     "corporate_actions",
@@ -39,7 +39,6 @@ const COUNTED: [&str; 17] = [
     "staked",
     "staking_refs",
     "markets",
-    "markout_spreads",
 ];
 
 /// Checks each of a unit's reads against its kind's classes.
@@ -159,8 +158,10 @@ fn group(read: &Read, checked: &Checked) -> Result<(), WitnessError> {
 /// Checks a read that named `key`.
 fn keyed(kind: LeafKind, collection: &str, key: &str, checked: &Checked, part: &Part) -> Result<(), WitnessError> {
     let classes = kind.classes();
-    if classes.contains(&Class::MarketKeyed) || kind == LeafKind::Markout {
-        // Every committed market is given; a markout's place is checked as it is read.
+    if classes.contains(&Class::MarketKeyed) || matches!(kind, LeafKind::Markout | LeafKind::MarketBounds) {
+        // The remaining state names every market, and a read of one the witness leaves out ends the step
+        // (`TrackedMap::left_out`); a markout's place is checked as it is read; and a market's bounds are given or
+        // proven held and left out, against the count of their leaves the remaining state commits.
         return Ok(());
     }
     if classes.contains(&Class::AccountKeyed) {

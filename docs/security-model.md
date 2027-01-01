@@ -1014,17 +1014,17 @@ leaf, of one market's leaves and of each part that has a leaf of its own.
 Each holder that a corporate action captures has a leaf of its own. The action's leaf keeps the
 instruction, the number of holders captured and the reason that a failed split failed.
 
-Every dispute step reads the remaining-state leaf, every market's leaves and every market's bounds
-leaf, which holds its pending listing notice, launch bands and proposed listing. The markets include
-each binary strike. Every step also reads the records that every witness gives whole. These are the
-operators' records, from the waiting elections to the time in office, the frozen binary models and
-launch terms, each pending governance change and the exit terms.
+A dispute step reads the remaining-state leaf, the leaves of the markets it reads and the bounds
+leaves of the markets whose bounds it reads. A market's bounds leaf holds its pending listing
+notice, launch bands and proposed listing. Every step also reads the records that every witness
+gives whole. These are the operators' records, from the waiting elections to the time in office,
+the frozen binary models and launch terms, each pending governance change and the exit terms.
 
 With every cap reached at once, the remaining-state leaf takes at most about 241 KB. One market's
 leaves take at most about 412 KB besides its trail peaks, which have a leaf of their own. Its
-bounds leaf takes at most about 666 KB. For 256 markets other than binary strikes, these leaves
-come to about 276 MB. That is only part of what a step reads. The markets of up to 2,000 binary
-strikes and the records that every witness gives whole come on top of it.
+bounds leaf takes at most about 666 KB. A step that reads all 256 markets other than binary strikes
+and all their bounds reads about 276 MB of these leaves. The markets of up to 2,000 binary strikes
+and the records that every witness gives whole come on top of that.
 
 A step that reads a part with a leaf of its own also reads that part's leaf. The largest such leaf
 is one underlying's option surfaces, at most about 2.2 MB. While the activation of `V123` moves the
@@ -2633,17 +2633,40 @@ For each address in the union, the witness gives the following:
   request nonce, its emission and distribution entries, its stake and its session keys. They also
   hold its toxicity score, volume book, eligibility, reversed deposits, sub-account link, senior
   notes and count leaf.
-- Every position of the account, with the position's opening time and its take-profit and stop-loss
-  levels. The account leaf counts the positions.
-- Every working order, pending markout and binary-option bet of the account. A pending markout is a
-  fill that waits to be measured against the index for the toxicity score. The account's count leaf
-  records how many of each the account has. The witness must give as many of each as the count leaf
-  records.
+- The account's positions, with each position's opening time and its take-profit and stop-loss
+  levels, and its working orders and binary-option bets. The witness may give all of them or only
+  part, as the next paragraphs describe.
+- The account's pending markouts. A pending markout is a fill that waits to be measured against
+  the index for the toxicity score. The account's count leaf records how many the account has. A
+  witness that gives the account whole gives all of them. Otherwise it gives those that the step
+  reads by their place in the queue and states how many it left out.
 
-The witness also gives every listed market's leaf and the history that sets its markout spread,
-because every step reads them. It also gives the leaf of the remaining state, which holds the state
-that no other leaf holds. That leaf names every listed market and holds the size of each set that a
-step counts or tests for emptiness.
+A witness that gives part of an account's positions, bets and orders states how many of each it
+left out. The account leaf counts the account's positions and bets. The count leaf counts its bets
+and orders. A count stated wrongly therefore does not match the root. The witness also names keys at
+which it proves that the account holds no entry.
+
+For every market that the witness gives, an account given in part has each entry that the market
+can hold given or proven absent. A binary strike holds bets. Any other market holds positions, with
+their opening times and levels. A step's indexes of a market's holders, levels, trailing stops and
+bets come from the accounts given. Each index is therefore complete for that market among those
+accounts, as it is for an account given whole.
+
+A bet and a position in one market would share the position's leaf, and the step rejects a witness
+that gives either in a market of the other kind. A walk of a market's holders reads the market, so
+the witness gives it.
+
+A step that reads an entry that the witness neither gives nor proves absent ends with no claim. So
+does a step that reads all of an account's entries of one kind while some are left out, which
+includes matching a fill against the account's pending markouts.
+
+A step that reads a market's working orders while any account's orders are left out also ends with
+no claim. Orders are keyed by their id and not by their market, so a witness cannot prove which of a
+market's orders an account rests without giving all of them.
+
+The witness also gives the leaf of the remaining state, which holds the state that no other leaf
+holds. That leaf names every listed market and holds the size of each set that a step counts or
+tests for emptiness.
 
 The largest parts of the remaining state have leaves of their own. The witness gives each of those
 parts only to a step that reads it, and proves each part it gives against its leaf. An honest side
@@ -2654,6 +2677,23 @@ The remaining-state leaf lists each underlying and each benchmark that holds suc
 that goes through the underlyings or the benchmarks therefore finds every one, whether or not the
 witness gives its part. The step writes each part that the witness gives into that part's leaf
 again, so no change to a part escapes the state root.
+
+The witness gives the markets that the step reads, each with the history that sets its markout
+spread. It also gives the market of each position and bet that it gives, since a step tells a
+position from a bet by its market's listing. The remaining-state leaf names every other market, so
+the step knows which markets the witness left out.
+
+A step that reads a market left out or walks past one ends with no claim. So does a step that reads
+every market while the witness leaves any out.
+
+Every root also writes the senior notes' market leaf, marked at the value of a note. That value
+depends on the house's net asset value (NAV), which depends on every market. The witness therefore
+gives that leaf's mark, which the leaf's hash binds to the root.
+
+A step reuses the mark if it leaves house cash, the house's unconfirmed deposits and the notes'
+claims unchanged. The clients' unrealised profit or loss in every market given must also be
+unchanged. While the notes have claims, any other step reads every market to mark the leaf again, so
+its witness gives them all. With no claims, a note is worth par, and marking it reads no market.
 
 The witness gives each market as the JSON that its leaf hashes. It also gives the lengths of the
 listing and the quotes, which open that JSON. The step hashes the JSON, so the market it rebuilds
@@ -2703,8 +2743,17 @@ Some records of the operators, the votes and the binary markets have leaves of t
 - the frozen binary models and the binary launch terms;
 - the market bounds and the pending governance changes.
 
-The witness gives every one of these records. The remaining-state leaf holds how many there are, so
-a witness that leaves one out does not match the root.
+The witness gives every one of these records but the market bounds that the step does not read. A
+market's bounds are its pending listing notice, its launch bands and its proposed listing. The
+remaining-state leaf holds how many of these records there are, and they all count towards that one
+number.
+
+The witness names each market whose bounds it leaves out, and its part of the state tree must hold
+the leaf of that market's bounds. A witness that leaves out any other record therefore does not
+match the root.
+
+A step that reads or changes the bounds of a market that the witness left out ends with no claim.
+So does a step that reads the bounds of every market while the witness leaves any out.
 
 A step rejects a witness that gives two of these records under one key. The root covers only one
 leaf at each key, but both records would count towards the number that the remaining-state leaf
@@ -2724,16 +2773,28 @@ An action is removed once it applies. A dividend that fails is also removed. A s
 stays pending, and its holders keep their leaves. A step that reads all of an action's holders at
 once rejects a witness that gives fewer holders than the action's leaf counts.
 
-A witness may leave out three kinds of entry that a step does not read. The first is a market's
-trailing-stop peaks. A trailing stop follows the best price that the market has reached since the
-stop was set. The peaks hold those prices for the market's stops. The market's leaf still counts the
-stops that the peaks cover.
+Besides the markets, account entries, market bounds and parts above, a witness may leave out three
+more kinds of entry that a step does not read. The first is a market's trailing-stop peaks. A
+trailing stop follows the best price that the market has reached since the stop was set. The peaks
+hold those prices for the market's stops. The market's leaf still counts the stops that the peaks
+cover.
 
-The second is the pending markouts of accounts that no list names. The third is the parts of the
-trees of a command's touched accounts that lie off the paths to the accounts that the step reads. The
-touched accounts are the accounts that the command's fills touched, and
-[The checks after fills and the markout pass](#the-checks-after-fills-and-the-markout-pass) defines
-their trees. If a step reads an entry that the witness left out, the step ends without a result.
+The second is the pending markouts that the step does not read. The remaining-state leaf holds the
+length of the queue of pending markouts. The witness gives each markout that it includes at its
+place in a queue of that length, and nothing at the other places. Building the queue therefore
+costs what the witness gives, however long the queue is.
+
+The third concerns a command's touched accounts, the accounts that its fills touched. The claim
+commits to them through a Merkle tree, as
+[The checks after fills and the markout pass](#the-checks-after-fills-and-the-markout-pass)
+describes. The witness leaves out the part of that tree that lies off the paths to the accounts
+that the step reads.
+
+A step ends with no claim in each of these cases:
+
+- it reads an entry that the witness left out;
+- it moves a markout that the witness left out;
+- it searches the whole queue of pending markouts while the witness left any out.
 
 The witness proves each part against the claim's root. It gives the part of the state tree on the
 paths from the root to each key that the step reads or writes. It gives each subtree off those paths
@@ -2787,13 +2848,13 @@ the key of the last member that it visited, and the claim commits to the cursor.
 
 The engine leaves one check out of its record of reads. An order of several legs checks the pending
 markouts that its legs matched. Those markouts belong to the account that placed the order. The
-witness gives all of that account's pending markouts once the step reads the account.
+step reads that account's whole list of pending markouts, so the witness gives all of them.
 
 | Class | What the step requires | Kinds of leaf |
 |---|---|---|
-| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, the operator, vote and binary records in leaves of their own |
-| Keyed by an address | every leaf of each listed address and its family, given or proven absent | accounts and every entry keyed by an account |
-| Keyed by a market | every listed market's leaves | markets, markout spreads |
+| Given whole | the leaf, or every member of the set | the remaining state, the exit terms, the custody state, pending corporate actions, and the operator, vote and binary records in leaves of their own, except the bounds of markets that the step does not read; the witness proves that the root holds the bounds leaf of each market it leaves out |
+| Keyed by an address | every leaf keyed by each listed address and its family alone, given or proven absent; of its positions, bets, orders, opening times and levels, those in every market given and those the step reads, given or proven absent, with the counts the account's leaves hold | accounts and every entry keyed by an account |
+| Keyed by a market | each market the step reads, or every market for a step that reads them all; the remaining-state leaf names the rest | markets, markout spreads |
 | Looked up by key | each key the step reads, proven present or absent | credited and staking references, receipts and their transactions, legacy principal, approvals, corporate references, a market's trailing-stop peaks, a corporate action's captured holders as a capture writes them and a payment or removal takes them, the custody indexes' entries but the withdrawal tickets, the largest parts of the remaining state in `V123` and later |
 | Given whole by group | every member of each group the step reads, as many as the group's own leaf counts | a corporate action's captured holders, if a step reads them all at once |
 | Walked | each member the step reads is one a list names | accounts, period results, stakes, note holdings, working orders and holders per market, holders per strike, the withdrawal queue's head, a corporate action's captured holders, pending and held deposits, the custody indexes' receipts, missing runs and recorded principals |
@@ -2878,8 +2939,8 @@ holder per step, and then pays one holder per step.
 
 A split checks every holder, every owner of a working order and every pending markout before it
 changes anything. It checks one of them per step. It then scales the holders' positions, the working
-orders and the pending markouts, one per step. It reads each markout's account by address, so the
-witness gives the markout.
+orders and the pending markouts, one per step. It reads each markout by its place in the queue, so
+the witness gives that markout.
 
 A dividend's checks take the next holder after the cursor that the claim records. Its payments take
 the first holder left, because each holder is removed as it is taken. The removal of an action's
@@ -2940,7 +3001,8 @@ by address. No other account is read.
 #### The stress refresh
 
 The stress refresh brings each market's stress level up to date. Each step refreshes one market.
-Every market is in every witness, so the next market is the same.
+The stress refresh reads every market, so its witness gives them all. The next market is therefore
+the same.
 
 #### Withdrawal approvals
 
@@ -3207,9 +3269,15 @@ custody indexes that the honest witness gives. The step must reject each, or rea
 - The activation of V119 starts the committed custody indexes in a separate step. It then builds
   them from every receipt, in a separate step for each receipt. It then lists the exit terms'
   missing ids, in a separate step for each id. Each of those steps is rejected too.
-- A step may read a trailing-stop peak, a pending markout or an account that a command's fills
-  touched. If the witness left it out, the step ends without a result, instead of returning an
-  error. Either way, no proof can be made from that witness.
+- A step may read an entry that the witness left out. The step then ends without a result,
+  instead of returning an error. Either way, no proof can be made from that witness. The entries
+  that end a step in this way are:
+  - a market, or a market's bounds;
+  - an account's position, bet, order, opening time or levels;
+  - a trailing-stop peak;
+  - a pending markout;
+  - an account that a command's fills touched;
+  - a part of the state that has a leaf of its own.
 
 ## Holds and availability challenges
 
@@ -3697,9 +3765,35 @@ abandons therefore holds the checkpoint no longer than its own deadline.
 
 The trading server that holds the turn opens the reserved defence from an account of its own.
 Its key signs only the digest that its own configuration gives for the game, the challenge and that
-account, whatever the custody providers answer. Only that account can move the game. The trading
-server plays each defence it opened for as long as its process runs, also after it hands the turn
-to the next member. The member that holds the turn then leaves that defence to it.
+account, whatever the custody providers answer. Only the account that holds a defence can move its
+game, until a hand-over below gives it to another.
+
+The trading server plays each defence its account holds for as long as its process runs, also
+after it hands the turn to the next member. The member that holds the turn then leaves that defence
+to the first member's trading server while that server plays it.
+
+A member whose process stops leaves its defence's moves unmade. Once a move it owes has waited half
+a move's time, 15 minutes at launch, the member that holds the signing key takes the defence over.
+Its trading server computes the move before it sends the hand-over. If the first member makes its
+move meanwhile, the game rejects the hand-over and that member keeps its defence. Otherwise the new
+account makes the move as soon as the hand-over lands, and every move after it.
+
+The key signs the hand-over on both halves of its pair. The digest covers the deployment, the game,
+the defender it takes the defence from, the new account and the defence's last hand-over. The game
+checks the hand-over as it checks the defence's opening. Each signed hand-over therefore moves the
+defence once at most.
+
+The member that a checkpoint identifies, whose self-bond a strike slashes, can also defend it. It
+signs the same hand-over with both halves of its admin key pair, as the registry records the pair.
+It opens the reserved defence, or takes it over, when the key has moved on to a member that does
+not defend the checkpoint. The reserved defence posts no bond. A reserved defence that wins is paid
+to the account that defends it when the game ends.
+
+A defence changes hands only after its defender has left a move it owes unmade for half the move's
+time. A defender that would have made the move later in that time can still lose the defence. The
+game opens an empty slot by a hand-over only once half the first move's time has passed. Each move
+changes hands once at most, also across a pause for a publication, so a new defender keeps the rest
+of its move.
 
 A watcher's copy stops at the first entry whose events a replay does not compute, and the watcher
 pages `watch_replay_refused`. The guardian's pause and its retirement of the signing key answer such
@@ -3848,12 +3942,24 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
   which its signer can publish. A fault proof strikes such a checkpoint where a signed log head or
   instruction seal of its epoch names the published log at the same sequence number.
 - The member that holds the signing key opens the reserved defence, and the key moves with each
-  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens
-  it, not the member the checkpoint names. If that member does not open it, or loses its game, a
-  strike takes the self-bond of the member the checkpoint names.
-- Only the account that opened the reserved defence can move it. If that member's process stops for
-  longer than a move's time, the reserved defence loses its game, and the member that holds the
-  turn cannot take it over. Only the open defences can then keep an honest checkpoint standing.
+  turn of the epoch. For a checkpoint of an earlier turn, the member that holds the key now opens it
+  from its trading server. If neither member defends the checkpoint, or the defence loses its game,
+  a strike takes the self-bond of the member the checkpoint identifies.
+- The member the checkpoint identifies can open its reserved defence or take it over only by hand,
+  as
+  [Take over a reserved defence by hand](../ops/runbooks/deploy-and-rollback.md#take-over-a-reserved-defence-by-hand)
+  describes.
+- Another member may hold the key and leave a member's checkpoint undefended. The trading server of
+  the member the checkpoint identifies pages nothing then. Its operator must watch the game and sign
+  the hand-over by hand.
+- A member that holds the signing key takes a reserved defence over only while its own process
+  runs. Suppose that no member that holds the key runs before a move falls due. If the member the
+  checkpoint identifies does not take the defence over by hand either, the defence loses its game.
+  Only the open defences can then keep an honest checkpoint standing.
+- The registry records a member's admin key pair only while the member is registered. A member that
+  deregisters can no longer open or take over its checkpoints' reserved defences, though its
+  self-bond stays at stake until its cooldown ends. A member should therefore stay registered until
+  the checkpoints of its last turn have left their challenge window.
 - The settlement of another challenge can raise the bond above a call's maximum just before a
   challenge, a defence or a request lands. The game then rejects that call. The rejection costs the
   side that sent the call only the gas.
@@ -6615,9 +6721,10 @@ Every member's trading server watches the current set, and raises the alert
 `standby_keys_single_epoch` while no promotable key in that set rests on more than the current
 epoch. A root vouch counts, and so does another epoch that no strike has marked.
 
-The count leaves out the member that the turn took its keys from. It also leaves out each member
-that held an assignment of the current turn or the one before it. A promotion past a strike may pass
-over any of them.
+The count takes only the keys that a promotion past a strike of the current epoch could install. It
+leaves out each member that held an assignment of the current turn, or that held the turn's keys.
+It also leaves out the member that the promotion treats as holding the struck epoch's key. And it
+leaves out each member that the registry does not list under the admin key that its set adopted.
 
 When every member's standby key rests only on a struck epoch, no member is promotable. In that case,
 withdrawals stay paused until the timelock's `setSigner` installs the next enclave, after the
@@ -7148,8 +7255,9 @@ quorum. It then applies the rules of the three proofs:
 - a count below that of the checkpoint before it of the same epoch, turn and position.
 
 The watcher judges each checkpoint when its copy first holds the counts, and again once the
-checkpoint's block is final. It reads what the vault stored at every poll until then, so a
-checkpoint that a reorganisation posts again with other fields is judged on the new fields.
+checkpoint's block is final. It reads what the vault stored again until then, in turn within each
+poll's reads. A checkpoint that a reorganisation posts again with other fields is therefore judged
+on the new fields.
 
 The watcher raises Critical `watch_inputs_false` for each fault, naming the sequence number, the
 epoch, the source and the kind. It raises it until a final block shows that the vault no longer

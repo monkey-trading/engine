@@ -1,31 +1,52 @@
 //! A micro-step's complete witness, from `V116`: what a step of a disputed command takes besides the claim it starts
 //! from, and the step that checks it and runs one unit (`Engine::step`) on the state it gives.
 //!
-//! Each side of a dispute lists the addresses, and the keys of other walked sets, the step reads. The witness gives
-//! the state of their union: every address closed over its family, the owner from its sub-account leaf and the owner's
-//! sub-accounts derived from the factory, each with every leaf keyed by it given or proven absent, and its orders,
-//! markouts and bets complete against its count leaf (`merkle::counts`); every committed market's leaves; the
-//! remaining-state leaf, whose committed sizes stand for the members of each set the witness leaves out
-//! (`merkle::SetCounts`); in protocol version `V123` and later, each of the largest parts of the remaining state that
-//! the unit reads, each in a leaf of its own (`merkle::Lodging`), the others left out so that a read of one ends the
-//! step (`Missing::Lodged`); every holder of each corporate action whose holders the unit reads as a group, against the
-//! count the action's leaf holds, and each holding a walk of them reaches (`corporate::holdings`); the weight a MONKEY
-//! period close's allocation unit takes, proven against the accumulator its continuation holds (`weight`); the parts
-//! of the trees of the accounts a command's fills touched that the unit reads, proven against the roots its
-//! continuation holds (`filled`); and each other entry the unit reads. In protocol version `V119` and later the
-//! witness also gives the exit terms, whose totals the step moves by what the unit changed (`terms`). Its part of the
-//! state tree (`Part`) proves all of it against the claim's root, and takes each subtree off its paths by its two
-//! children's hashes.
+//! Each side of a dispute lists the addresses that the step reads, and the keys of other sets that it walks. The
+//! witness gives the state of the union of both lists. It gives:
 //!
-//! The step checks the witness, runs the unit on it with every read recorded but those a check makes of entries the
-//! witness gives whole for another reason (`Engine::unrecorded`: a multi-order's matched markouts, its account's own),
-//! checks each read against the classes of the kind of leaf it reads (`classes`), writes what the unit changed into the part, and gives the claim after it with
-//! each side's weight: how many addresses its list names once closed over families, and how many other keys. A step
-//! from a witness that lacks what a unit reads is refused: by an error, or for an entry the unit reads in place, a
-//! trailing-stop peak, a pending markout or an account a command's fills touched, by a panic whose payload names it
-//! (`Missing`). From `V120` a unit that
-//! returns to a restore point (`machine::horizon`) runs on the state at that point, which its witness proves against
-//! the root the continuation holds for it.
+//! - each listed address closed over its family, which is the owner, from its sub-account leaf, and the owner's
+//!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
+//! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads,
+//!   and its positions, bets, open times and levels at each market given. The witness states how many entries it
+//!   leaves out, and the account's leaves count them.
+//! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
+//!   (`markets`). The remaining state names every other market.
+//! - the remaining-state leaf, whose committed sizes stand for the members of each set that the witness leaves out
+//!   (`merkle::SetCounts`), and the bounds of each market that the unit reads.
+//! - in protocol version `V123` and later, each of the largest parts of the remaining state that the unit reads, in a
+//!   leaf of its own (`merkle::Lodging`). The witness leaves out every other such part.
+//! - every holder of each corporate action whose holders the unit reads as a group, checked against the count in the
+//!   action's leaf, and each holding that a walk of them reaches (`corporate::holdings`).
+//! - the weight that a MONKEY period close's allocation unit takes, proven against the accumulator in its
+//!   continuation (`weight`).
+//! - the parts of the trees of a command's touched accounts that the unit reads, proven against the roots in its
+//!   continuation (`filled`). A command's touched accounts are the accounts that its fills touched.
+//! - in protocol version `V119` and later, the exit terms, whose totals the step moves by what the unit changed
+//!   (`terms`).
+//! - each other entry that the unit reads.
+//!
+//! The witness's part of the state tree (`Part`) proves all of this against the claim's root. It gives each subtree
+//! off its paths by the subtree's two children's hashes.
+//!
+//! The step first checks the witness. It then runs the unit with every read recorded. The exception is a check of
+//! entries that the witness gives whole for another reason (`Engine::unrecorded`), such as a multi-order's check of
+//! its account's matched markouts. The step checks each read against the classes of the kind of leaf that it reads
+//! (`classes`). It writes what the unit changed into the part. It then gives the claim after the unit, with each
+//! side's weight. A side's weight is how many addresses its list names, once closed over families, and how many
+//! other keys it names.
+//!
+//! A step from a witness that lacks what the unit reads is rejected. Most such reads return an error. A read of one
+//! of these entries in place ends the step instead, with a panic whose payload names the entry (`Missing`):
+//!
+//! - a market, or a market's bounds;
+//! - an account's entry, or a market's resting orders while any account's orders are left out;
+//! - a trailing-stop peak;
+//! - a pending markout;
+//! - an account that a command's fills touched;
+//! - a part of the state with a leaf of its own (`merkle::Lodging`).
+//!
+//! In protocol version `V120` and later, a unit that returns to a restore point (`machine::horizon`) runs on the state
+//! at that point. Its witness proves that state against the root that the continuation holds for the point.
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a
@@ -39,6 +60,8 @@
 
 mod build;
 mod classes;
+mod edit;
+mod entries;
 mod filled;
 mod markets;
 mod part;
@@ -115,7 +138,7 @@ pub struct Witness {
     pub(crate) lists: [Vec<Listed>; 2],
     /// The engine as given (`Engine::witness_encoding`), with its markets apart.
     pub(crate) engine: Vec<u8>,
-    /// Every market, as `markets` gives them.
+    /// The markets the witness gives, as `markets` encodes them.
     pub(crate) markets: Arc<[u8]>,
     pub(crate) given: Given,
     pub(crate) part: Part,
@@ -124,7 +147,9 @@ pub struct Witness {
 /// What a witness gives beside the engine's encoding. It gives the committed size of each set, which stands for the
 /// members that the witness leaves out. It gives the pending markouts at their indices and the markets whose
 /// trailing-stop peaks it gives. It also gives the weight that a period close's allocation unit reads, the parts of the
-/// touched accounts' trees the unit reads, the exit terms, and the parts with leaves of their own that it leaves out.
+/// touched accounts' trees the unit reads, and the exit terms. It states what it leaves out of each account that it
+/// gives in part, and the notes' market leaf's mark. It also names the markets whose bounds it leaves out, and the
+/// parts with leaves of their own that it leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Given {
@@ -139,6 +164,17 @@ pub(crate) struct Given {
     /// (`terms`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terms: Option<ExitTerms>,
+    /// What the witness leaves out of each account it gives in part (`entries`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) entries: std::collections::BTreeMap<AccountId, entries::LeftEntries>,
+    /// The notes' market leaf's mark, which house NAV over every market sets: a step whose unit leaves what a note's
+    /// value reads as it was marks the leaf at it (`Engine::note_value_inputs`), and the check binds it to the root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) notes_mark: Option<crate::Fixed>,
+    /// The markets whose bounds, each a leaf of its own, the witness leaves out, which the part proves the root holds,
+    /// so the count of those leaves the remaining state commits binds every other (`OperatorBounds::left_out`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) bounds_left: BTreeSet<MarketId>,
     /// In protocol version `V123` and later, the parts with leaves of their own that the witness leaves out
     /// (`merkle::Lodging`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -281,126 +317,6 @@ impl Witness {
         &self.given.lodged_left
     }
 
-    /// The witness with the entry at `path` in its engine's encoding left out: a map's entry by its key, or a set's
-    /// value, below the engine's fields, as `["accounts", "0x…", "orders", "7"]`; or with the market `["markets", id]`
-    /// or the pending markout `["markouts", index]` left out. For the tests that drop each member of a set a unit reads.
-    #[doc(hidden)]
-    pub fn without(&self, path: &[&str]) -> Option<Witness> {
-        let mut witness = self.clone();
-        if let ["markouts", index] = path {
-            let index: u64 = index.parse().ok()?;
-            let at = witness.given.markouts.iter().position(|(held, _)| *held == index)?;
-            witness.given.markouts.remove(at);
-            return Some(witness);
-        }
-        if let ["markets", id] = path {
-            witness.markets = markets::without(&witness.markets, id.parse().ok()?)?.into();
-            return Some(witness);
-        }
-        let mut engine: serde_json::Value = serde_json::from_slice(&witness.engine).ok()?;
-        let (last, parents) = path.split_last()?;
-        let parent = parents.iter().try_fold(&mut engine, |node, step| node.get_mut(*step))?;
-        let removed = match parent {
-            serde_json::Value::Object(map) => map.remove(*last).is_some(),
-            serde_json::Value::Array(values) => {
-                let before = values.len();
-                values.retain(|value| value.as_str() != Some(*last));
-                values.len() < before
-            }
-            _ => false,
-        };
-        removed.then(|| {
-            witness.engine = serde_json::to_vec(&engine).expect("a value encodes");
-            witness
-        })
-    }
-
-    /// Returns the witness with its engine's encoding changed by `change` and its set of parts left out replaced by
-    /// `left`, or `None` when the encoding does not decode as JSON. The tests that forge a part use it.
-    #[doc(hidden)]
-    pub fn forged(&self, change: impl FnOnce(&mut serde_json::Value), left: BTreeSet<Lodging>) -> Option<Witness> {
-        let mut engine: serde_json::Value = serde_json::from_slice(&self.engine).ok()?;
-        change(&mut engine);
-        let mut witness = self.clone();
-        witness.engine = serde_json::to_vec(&engine).expect("a value encodes");
-        witness.given.lodged_left = left;
-        Some(witness)
-    }
-
-    /// The witness with the market `id` it gives changed by `change`, its leaf's fields and JSON written from the market
-    /// as changed and its peaks given while they hold a record price, or `None` when it gives no such market or its
-    /// markets do not decode. For the tests that forge a market.
-    #[doc(hidden)]
-    pub fn with_market(&self, id: MarketId, change: impl FnOnce(&mut crate::engine::MarketState)) -> Option<Witness> {
-        let version = serde_json::from_slice::<serde_json::Value>(&self.engine).ok()?["protocol_version"].clone();
-        let version = serde_json::from_value(version).ok()?;
-        let mut given = markets::decode(&self.markets).ok()?.markets;
-        change(given.get_mut(&id)?);
-        let peaks = given.iter().filter(|(_, market)| !market.trail_peaks.is_empty_of_prices()).map(|(id, _)| *id);
-        let mut witness = self.clone();
-        witness.markets = markets::encode_markets(&given, version, &peaks.collect()).into();
-        Some(witness)
-    }
-
-    /// The witness with the exit terms it gives changed by `change`. For the tests that forge them.
-    #[doc(hidden)]
-    pub fn with_terms(&self, change: impl FnOnce(&mut Option<ExitTerms>)) -> Witness {
-        let mut witness = self.clone();
-        change(&mut witness.given.terms);
-        witness
-    }
-
-    /// The paths of the entries of the witness's engine below its keyed collections, and of its markets and pending
-    /// markouts, as `without` takes them.
-    #[doc(hidden)]
-    pub fn members(&self) -> Vec<Vec<String>> {
-        let Ok(engine) = serde_json::from_slice::<serde_json::Value>(&self.engine) else { return Vec::new() };
-        let mut paths: Vec<Vec<String>> = Vec::new();
-        let mut under = |path: Vec<String>, node: &serde_json::Value| match node {
-            serde_json::Value::Object(map) => {
-                paths.extend(map.keys().map(|key| path.iter().cloned().chain([key.clone()]).collect()))
-            }
-            serde_json::Value::Array(values) => paths.extend(
-                values
-                    .iter()
-                    .filter_map(|value| value.as_str())
-                    .map(|value| path.iter().cloned().chain([value.to_owned()]).collect()),
-            ),
-            _ => {}
-        };
-        for collection in COLLECTIONS {
-            if let Some(node) = engine.get(collection) {
-                under(vec![collection.to_owned()], node);
-            }
-        }
-        if let Some(accounts) = engine.get("accounts").and_then(|accounts| accounts.as_object()) {
-            for (account, acct) in accounts {
-                for inner in ["positions", "orders", "levels", "opened_at", "binaries"] {
-                    if let Some(node) = acct.get(inner) {
-                        under(vec!["accounts".to_owned(), account.clone(), inner.to_owned()], node);
-                    }
-                }
-            }
-        }
-        // From `V119`, the custody indexes' entries.
-        if let Some(custody) = engine.get("custody_indexes") {
-            for (path, inner) in
-                [(&["custody_indexes"][..], "legacy"), (&["custody_indexes"][..], "tickets")].into_iter().chain(
-                    ["pending", "holds", "above", "by_id", "missing", "unheld"]
-                        .map(|inner| (&["custody_indexes", "coverage"][..], inner)),
-                )
-            {
-                let node = path[1..].iter().try_fold(custody, |node, step| node.get(*step)).and_then(|n| n.get(inner));
-                if let Some(node) = node {
-                    under(path.iter().map(|step| (*step).to_owned()).chain([inner.to_owned()]).collect(), node);
-                }
-            }
-        }
-        paths.extend(markets::ids(&self.markets).into_iter().map(|id| vec!["markets".to_owned(), id.to_string()]));
-        paths.extend(self.given.markouts.iter().map(|(index, _)| vec!["markouts".to_owned(), index.to_string()]));
-        paths
-    }
-
     /// Runs one unit of the command `input` holds from the witness's claim, on the state it gives, and gives the claim
     /// after it with each side's weight. From `V120` a unit that returns to a restore point (`machine::horizon`) runs on
     /// the state at that point, which its witness gives against the root the continuation holds for it.
@@ -437,6 +353,18 @@ impl Witness {
 
     /// `step` under `horizon`: the release's, or a test's that its builder's engine runs to.
     pub(crate) fn step_under(self, input: &CommandInput, horizon: Horizon) -> Result<Outcome, WitnessError> {
+        self.step_probed(input, horizon, None)
+    }
+
+    /// Runs the unit in the same way as `step_under`. With `probe`, runs a witness builder's trial instead
+    /// (`Builder::prove`). A trial's witness gives every account whole, and `probe` records each read that would end a
+    /// step whose witness gave the account in part.
+    pub(crate) fn step_probed(
+        self,
+        input: &CommandInput,
+        horizon: Horizon,
+        probe: Option<&crate::account::Probe>,
+    ) -> Result<Outcome, WitnessError> {
         if self.continuation.hash() != self.claim.continuation {
             return Err(WitnessError::Continuation);
         }
@@ -461,13 +389,18 @@ impl Witness {
             return Err(WitnessError::Activation);
         }
         let checked = state::check(&engine, markets, &self, returns.unwrap_or(self.claim.root))?;
+        if let Some(probe) = probe {
+            entries::probe(&mut engine, probe);
+        }
         // The derived indexes read the specs of markets that rest orders, which the check has proven. The level index
         // is built once a unit reads a level (`Engine::ensure_level_index`).
         engine.build_indexes_but_levels();
         let (frontier, indexed) = (engine.custody_checkpoint, engine.custody_indexes.is_some());
         let terms = terms::TermsBefore::proven(self.given.terms.as_ref(), &self.part, &engine)?;
         let standing = Standing { root: Some(self.claim.root), at_point: returns.is_some() };
+        let note_value = engine.note_value_inputs();
         let (continuation, report) = engine.step_at(self.continuation, input, standing)?;
+        let notes_mark = self.given.notes_mark.filter(|_| engine.note_value_inputs() == note_value);
         // In protocol versions up to `V118` the exit terms' cursor and gaps are rebuilt from every receipt at each
         // root, which no witness gives. `V119`'s activation starts the committed custody indexes, which the step writes
         // the exit terms from.
@@ -476,7 +409,7 @@ impl Witness {
         }
         reads::check(&engine, &report.reads.reads, &checked, &self.part)?;
         let changes = engine
-            .witness_changes(|account| checked.closure.contains(&account), terms.as_ref())
+            .witness_changes(|account| checked.closure.contains(&account), terms.as_ref(), notes_mark)
             .map_err(state::unwritten)?;
         // A changed pending or held deposit's leaf depends on whether its receipt is recorded, so the witness must
         // prove the receipt present or absent.

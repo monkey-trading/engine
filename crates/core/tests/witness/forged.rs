@@ -311,7 +311,13 @@ fn next_tick(h: &mut Harness, lists: [Vec<Listed>; 2]) -> (Witness, engine_core:
     let sequenced = Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick };
     let input = CommandInput::new(sequenced.clone(), None);
     let continuation = Continuation::init(sequenced.seq, sequenced.ts, input.commitment(), false);
-    let (witness, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, Keep::default()).unwrap();
+    // The accounts listed whole, so their every entry and market is there to forge.
+    let whole_accounts = lists.iter().flatten().filter_map(|listed| match listed {
+        Listed::Account(account) => Some(*account),
+        Listed::Key { .. } => None,
+    });
+    let keep = Keep { whole_accounts: whole_accounts.collect(), ..Keep::default() };
+    let (witness, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, keep).unwrap();
     (witness, outcome, input)
 }
 
@@ -411,7 +417,7 @@ fn a_witness_that_splits_a_markets_spec_where_it_is_no_spec_is_refused() {
 
 /// A witness's sections as `Witness::encode` lays them out: its header's JSON, the engine's JSON, its markets' bytes and
 /// the part's bytes.
-type Sections = (Value, Value, Vec<u8>, Vec<u8>);
+pub(super) type Sections = (Value, Value, Vec<u8>, Vec<u8>);
 
 /// A witness's sections (`Sections`).
 pub(super) fn sections(witness: &Witness) -> Sections {
@@ -458,18 +464,13 @@ fn contains_leaf(part: &Part) -> bool {
     }
 }
 
-/// An account's key in the engine's encoding.
-fn address(account: AccountId) -> String {
-    serde_json::to_value(account).unwrap().as_str().unwrap().to_owned()
-}
-
 /// `markets` with market `id`'s spec length moved to its quotes' second `,"quotes":`, the quotes' end kept.
 fn moved_to_inner_quotes(markets: &[u8], id: u32) -> Vec<u8> {
     split_at_inner_quotes(markets, id).expect("a source named quotes")
 }
 
 /// Returns `markets` with market `id`'s spec length moved to the first `,"quotes":` inside its quotes, where its quotes
-/// still end. Returns `None` when its quotes contain no `,"quotes":`.
+/// still end. Returns `None` when the section gives no market `id`, or when its quotes contain no `,"quotes":`.
 pub(super) fn split_at_inner_quotes(markets: &[u8], id: u32) -> Option<Vec<u8>> {
     const OPENING: &[u8] = b"{\"spec\":";
     const QUOTES: &[u8] = b",\"quotes\":";
@@ -498,5 +499,5 @@ pub(super) fn split_at_inner_quotes(markets: &[u8], id: u32) -> Option<Vec<u8>> 
         }
         at += 24 + json_len;
     }
-    panic!("the section gives no market {id}");
+    None
 }

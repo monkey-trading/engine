@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::access::AccessDeposit;
+use crate::account::Probe;
 use crate::custody_indexes::ReceiptCoverage;
 use crate::engine::Engine;
 use crate::protocol::ProtocolVersion;
@@ -48,6 +49,17 @@ pub(crate) struct HotIndexes {
     pub(crate) sub_accounts: BTreeMap<AccountId, Vec<(u8, AccountId)>>,
     /// From `V79`, the take-profit and stop-loss levels by key (`levels`).
     pub(crate) levels: LevelIndex,
+    /// Whether a micro-step's witness left out an account's orders, so the books hold only some of the orders the
+    /// accounts given rest, and a read of a book ends the step (`HotIndexes::triggered`).
+    pub(crate) orders_left_out: bool,
+    /// The record of a witness builder's trial, or `None` outside one. The indexes take the record from the accounts'
+    /// orders. It records each read of a market's resting orders and each read of an account's pending markouts
+    /// (`account::Probe`).
+    pub(crate) probe: Option<Probe>,
+    /// The accounts whose positions a micro-step's witness left out, at least one position each. No market's holder set
+    /// contains these accounts, so a walk of every holder visits them from this set (`Engine::next_holder`). The set is
+    /// empty in the live engine and in a witness builder's trial.
+    pub(crate) positions_left_out: BTreeSet<AccountId>,
 }
 
 impl Engine {
@@ -136,17 +148,22 @@ impl Engine {
             coverage.track_live_max();
         }
         // A market's book is keyed once it rests an order (`Engine::index_order`), so one resting none reads nothing of
-        // its spec here.
-        for (id, market) in self.markets.iter() {
+        // its spec here; a step's engine keys the markets its witness gives (`TrackedMap::left_out`).
+        for (id, market) in (*self.markets).iter() {
             if !market.resting.is_empty() {
                 indexes.key_triggers(*id, self.least_fill_rate(*id), std::iter::empty());
             }
         }
         for (account, state) in self.accounts.iter() {
-            for market in state.positions.keys() {
+            indexes.orders_left_out |= state.orders.left().is_some_and(|left| left.probe.is_none());
+            indexes.probe = indexes.probe.take().or_else(|| state.orders.probe().cloned());
+            if state.positions.left().is_some_and(|left| left.probe.is_none() && left.count > Some(0)) {
+                indexes.positions_left_out.insert(*account);
+            }
+            for (market, _) in state.positions.given() {
                 indexes.holders.entry(*market).or_default().insert(*account);
             }
-            for order in state.orders.values() {
+            for (_, order) in state.orders.given() {
                 indexes.order(*account, order, true);
             }
         }

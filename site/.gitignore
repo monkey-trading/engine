@@ -1,0 +1,5 @@
+node_modules/
+dist/
+.astro/
+# Written by scripts/generate.mjs from config/production-genesis.toml on every build.
+src/content/docs/how-it-works/launch-values.md

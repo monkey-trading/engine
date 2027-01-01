@@ -48,7 +48,7 @@ use tracing::debug;
 pub mod acme;
 mod certificates;
 pub(crate) mod provider;
-mod proxy;
+pub(crate) mod proxy;
 use crate::config::ApiSection;
 use crate::limits::{ApiLimits, ConnectionCaps, ConnectionSlot, ThrottledAlert};
 pub use crate::tls::certificates::TlsKey;

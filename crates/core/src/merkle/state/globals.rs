@@ -269,6 +269,7 @@ impl Engine {
             horizon: _,
             restore_states: _,
             emission_weights: _,
+            markouts_left: _,
             trace_units: _,
         } = self;
         // Each part holds the entries of its collections `V114`'s activation has still to move (`merkle::relayout`).

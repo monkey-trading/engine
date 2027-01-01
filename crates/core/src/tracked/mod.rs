@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::machine::ReadMode;
 
 mod counted;
+mod left_out;
 mod queue;
 mod walk;
-pub use queue::{Slot, TrackedQueue};
+pub use queue::TrackedQueue;
 mod seek;
 
 /// What a micro-step's witness left out that a unit read in place, the payload of the panic that ends the step with
@@ -35,7 +36,18 @@ pub enum Missing {
     Markout,
     Value,
     Filled(crate::types::AccountId),
+    /// A part of the state with a leaf of its own that the witness left out (`lodged`).
     Lodged,
+    /// An account's entry the witness left out, at the key a read named, or every such entry for a read of them all
+    /// (`account::Held`).
+    AccountEntry {
+        account: crate::types::AccountId,
+        kind: crate::account::EntryKind,
+        key: Option<u64>,
+    },
+    /// The orders of an account the witness left out, which a read of a market's resting orders needs
+    /// (`hot_indexes::triggers`).
+    Orders,
 }
 
 /// Ends a step whose witness left out what a unit read.
@@ -58,6 +70,10 @@ pub struct TrackedMap<K: Ord, V> {
     /// The entries a micro-step's witness leaves out, which its length counts (`witness`): zero but in a step.
     #[serde(skip)]
     missing: usize,
+    /// The keys of the entries a micro-step's witness leaves out where the state names each (`witness`), each a read
+    /// of which ends the step: empty but in a step.
+    #[serde(skip)]
+    left_out: BTreeSet<K>,
 }
 
 /// A `BTreeSet` that records the values inserted into it. It serializes as the set.
@@ -85,7 +101,14 @@ pub(crate) struct ReadLog {
 impl<K: Ord, V> Default for TrackedMap<K, V> {
     /// An empty map.
     fn default() -> Self {
-        Self { map: BTreeMap::new(), touched: BTreeSet::new(), watched: None, reads: ReadLog::default(), missing: 0 }
+        Self {
+            map: BTreeMap::new(),
+            touched: BTreeSet::new(),
+            watched: None,
+            reads: ReadLog::default(),
+            missing: 0,
+            left_out: BTreeSet::new(),
+        }
     }
 }
 
@@ -93,6 +116,21 @@ impl<K: Ord, V> From<BTreeMap<K, V>> for TrackedMap<K, V> {
     /// The map, with nothing recorded, as a decoded map starts.
     fn from(map: BTreeMap<K, V>) -> Self {
         Self { map, ..Self::default() }
+    }
+}
+
+impl<K: Ord + Clone, V: Clone> Clone for TrackedMap<K, V> {
+    /// The entries and what a witness left out, with nothing recorded.
+    fn clone(&self) -> Self {
+        let left_out = self.left_out.clone();
+        Self { map: self.map.clone(), missing: self.missing, left_out, ..Self::default() }
+    }
+}
+
+impl<K: Ord, V: PartialEq> PartialEq for TrackedMap<K, V> {
+    /// Whether the entries are equal; the records are no part of the value.
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
     }
 }
 
@@ -125,6 +163,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// Removes an entry and records its key for deleting the committed leaf.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.reads.record(ReadMode::Key, || key_of(key), 1);
+        self.refuse_left_out(key);
         self.record(key);
         self.map.remove(key)
     }
@@ -132,6 +171,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// The entry at `key` for change, recording `key` whether or not it is present.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.reads.record(ReadMode::Key, || key_of(key), 1);
+        self.refuse_left_out(key);
         self.record(key);
         self.map.get_mut(key)
     }
@@ -139,6 +179,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// The entry at `key`, recording `key`.
     pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
         self.reads.record(ReadMode::Key, || key_of(&key), 1);
+        self.refuse_left_out(&key);
         self.record(&key);
         self.map.entry(key)
     }
@@ -146,6 +187,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// Inserts `value` at `key`, recording `key`.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         self.reads.record(ReadMode::Key, || key_of(&key), 1);
+        self.refuse_left_out(&key);
         self.record(&key);
         self.map.insert(key, value)
     }
@@ -164,7 +206,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     /// Whether the map is empty, for `skip_serializing_if`.
     pub fn is_empty(&self) -> bool {
         self.reads.record(ReadMode::Len, || None, 0);
-        self.map.is_empty() && self.missing == 0
+        self.map.is_empty() && self.missing == 0 && self.left_out.is_empty()
     }
 
     /// Sets how many entries a micro-step's witness leaves out of the map, so its length is the committed one.
@@ -179,7 +221,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
 
     /// Ends a step that changes every entry of a map its witness holds only part of.
     fn require_whole(&self) {
-        if self.missing > 0 {
+        if self.missing > 0 || !self.left_out.is_empty() {
             missing(Missing::Entries);
         }
     }
@@ -199,6 +241,7 @@ impl<K: Ord + Clone + Serialize, V> TrackedMap<K, V> {
     pub fn pop_first(&mut self) -> Option<(K, V)> {
         let first = self.map.first_key_value().map(|(key, _)| key);
         self.reads.record(ReadMode::First, || first.and_then(key_of), 1);
+        self.refuse_left_out_before::<K, _>(first, ..);
         let (key, value) = self.map.pop_first()?;
         self.touched.insert(key.clone());
         if let Some(watched) = &mut self.watched {
@@ -316,6 +359,7 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         K: Borrow<Q>,
     {
         self.reads.record(ReadMode::Key, || key_of(key), 1);
+        self.refuse_left_out(key);
         self.map.get(key)
     }
 
@@ -325,24 +369,28 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         K: Borrow<Q>,
     {
         self.reads.record(ReadMode::Key, || key_of(key), 1);
+        self.refuse_left_out(key);
         self.map.contains_key(key)
     }
 
     /// Every entry, in key order.
     pub fn iter(&self) -> btree_map::Iter<'_, K, V> {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.refuse_any_left_out();
         self.map.iter()
     }
 
     /// Every key, in order.
     pub fn keys(&self) -> btree_map::Keys<'_, K, V> {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.refuse_any_left_out();
         self.map.keys()
     }
 
     /// Every value, in key order.
     pub fn values(&self) -> btree_map::Values<'_, K, V> {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.refuse_any_left_out();
         self.map.values()
     }
 
@@ -352,19 +400,21 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
         K: Borrow<T>,
     {
         self.reads.record(ReadMode::Iteration, || None, self.map.len());
+        self.refuse_left_out_in(&range);
         self.map.range(range)
     }
 
     /// How many entries the map holds.
     pub fn len(&self) -> usize {
         self.reads.record(ReadMode::Len, || None, 0);
-        self.map.len() + self.missing
+        self.map.len() + self.missing + self.left_out.len()
     }
 
     /// The entry with the least key, recorded with that key.
     pub fn first_key_value(&self) -> Option<(&K, &V)> {
         let first = self.map.first_key_value();
         self.reads.record(ReadMode::First, || first.and_then(|(key, _)| key_of(key)), 1);
+        self.refuse_left_out_before::<K, _>(first.map(|(key, _)| key), ..);
         first
     }
 
@@ -372,6 +422,7 @@ impl<K: Ord + Serialize, V> TrackedMap<K, V> {
     pub fn last_key_value(&self) -> Option<(&K, &V)> {
         let last = self.map.last_key_value();
         self.reads.record(ReadMode::Last, || last.and_then(|(key, _)| key_of(key)), 1);
+        self.refuse_left_out_after::<K, _>(last.map(|(key, _)| key), ..);
         last
     }
 
@@ -435,60 +486,4 @@ fn key_of<Q: Serialize + ?Sized>(key: &Q) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_change_is_recorded_and_reads_are_not() {
-        let mut map: TrackedMap<u32, u32> = TrackedMap::default();
-        map.insert(1, 10);
-        *map.entry(2).or_default() += 1;
-        let _ = map.get_mut(&3);
-        assert_eq!(map.get(&1), Some(&10));
-        assert_eq!(map.take_touched(), BTreeSet::from([1, 2, 3]));
-        assert_eq!(map.get(&2), Some(&1));
-        assert!(map.take_touched().is_empty());
-        map.iter_mut().for_each(|(_, value)| *value += 1);
-        assert_eq!(map.take_touched(), BTreeSet::from([1, 2]));
-        assert_eq!(map.remove(&1), Some(11));
-        assert_eq!(map.remove(&3), None);
-        assert_eq!(*map, BTreeMap::from([(2, 2)]));
-        assert_eq!(map.take_touched(), BTreeSet::from([1, 3]));
-        assert!(map.take_touched().is_empty());
-        assert_eq!(map.take_all(), BTreeMap::from([(2, 2)]));
-        assert!(map.is_empty());
-        assert_eq!(map.take_touched(), BTreeSet::from([2]));
-
-        assert!(map.take_watched().is_empty(), "the second record starts at its first call");
-        map.insert(4, 4);
-        let _ = map.get_mut(&5);
-        map.take_touched();
-        assert_eq!(map.take_watched(), BTreeSet::from([4, 5]), "clearing the root's record keeps it");
-        map.iter_mut().for_each(|_| ());
-        assert_eq!(map.take_watched(), BTreeSet::from([4]));
-        assert_eq!(map.remove(&4), Some(4));
-        assert_eq!(map.take_watched(), BTreeSet::from([4]));
-        assert!(map.take_watched().is_empty());
-
-        let mut set: TrackedSet<String> = TrackedSet::default();
-        assert!(set.insert("a".into()));
-        assert!(!set.insert("a".into()));
-        assert!(set.contains("a"));
-        assert_eq!(set.take_touched(), BTreeSet::from(["a".to_owned()]));
-    }
-
-    #[test]
-    fn they_serialize_as_the_plain_collections() {
-        let mut map: TrackedMap<u32, u32> = TrackedMap::default();
-        map.insert(1, 10);
-        let plain = BTreeMap::from([(1, 10)]);
-        assert_eq!(serde_json::to_string(&map).unwrap(), serde_json::to_string(&plain).unwrap());
-        let back: TrackedMap<u32, u32> = serde_json::from_str(r#"{"1":10}"#).unwrap();
-        assert_eq!(*back, plain);
-
-        let mut set: TrackedSet<String> = TrackedSet::default();
-        set.insert("b".into());
-        set.insert("a".into());
-        assert_eq!(serde_json::to_string(&set).unwrap(), r#"["a","b"]"#);
-    }
-}
+mod tests;

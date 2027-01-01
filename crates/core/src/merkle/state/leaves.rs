@@ -91,7 +91,9 @@ impl Engine {
         updates.extend(holders.into_iter().map(|id| {
             let value = self.accounts.get(&id).map(|acct| {
                 let mut leaf = AccountLeaf::of(acct);
-                let mut markets: Vec<_> = acct.positions.keys().chain(acct.binaries.keys()).copied().collect();
+                // The tree's record of the account's leaves; a step's witness hashes the leaf alone (`account::Held`).
+                let given = acct.positions.given().chain(acct.binaries.given());
+                let mut markets: Vec<_> = given.map(|(market, _)| *market).collect();
                 markets.sort_unstable();
                 // From `V95` an account's senior notes are a position at the notes' market, the highest id.
                 if self.note_position(id).is_some() {
@@ -99,8 +101,11 @@ impl Engine {
                     markets.push(NOTES_MARKET);
                 }
                 // The levels leaves exist from `V79` only.
-                let levels =
-                    if version >= ProtocolVersion::V79 { acct.levels.keys().copied().collect() } else { Vec::new() };
+                let levels = if version >= ProtocolVersion::V79 {
+                    acct.levels.given().map(|(market, _)| *market).collect()
+                } else {
+                    Vec::new()
+                };
                 (leaf.value_hash(), LeafValue::Account { markets, levels, leaf })
             });
             LeafUpdate::valued(account_key(id), value)
@@ -180,8 +185,10 @@ impl Engine {
         }));
         updates.extend(self.binary_leaves(&changed.positions));
         updates.extend(changed.positions.iter().map(|&(id, market)| {
-            let position = self.accounts.get(&id).and_then(|acct| {
-                acct.positions.get(&market).copied().or_else(|| acct.binaries.get(&market).map(exit_position))
+            let bets = self.holds_bets(market);
+            let position = self.accounts.get(&id).and_then(|acct| match bets {
+                true => acct.binaries.get(&market).map(exit_position),
+                false => acct.positions.get(&market).copied(),
             });
             let value = position.map(|position| (position_hash(&position), LeafValue::Position(position)));
             LeafUpdate::valued(position_key(id, market), value)

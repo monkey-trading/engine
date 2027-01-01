@@ -108,9 +108,15 @@ A source that the engine does not count is judged with a count and a hash of zer
 proof judges it.
 
 The watcher judges each checkpoint when its copy first holds the counts, and again once the
-checkpoint's block is final. It reads what the store keeps at every poll until then. A checkpoint
-that a reorganisation posts again at the same `seq` and root with other fields is judged on the new
-fields.
+checkpoint's block is final. It reads what the store keeps of the checkpoint again until then. A
+checkpoint that a reorganisation posts again at the same `seq` and root with other fields is judged
+on the new fields.
+
+Each poll reads up to 16 of the store's records. Up to 8 of those reads are reserved for records
+that the watcher reads again, which take turns. The rest are reserved for checkpoints that the
+watcher has not read yet. Reads that one kind leaves go to the other. A record is read at the next
+poll when fewer than eight records of its kind are ahead of it. Each further eight records ahead of
+it add at most one poll.
 
 The watcher raises Critical `watch_inputs_false` for each fault. It raises it again at every poll
 until a final block shows that the vault no longer holds the checkpoint, or that a strike has struck
@@ -556,6 +562,131 @@ To start again from an empty file, empty it in place rather than naming a new on
 watcher runs. Let a poll pass before you stop the watcher. The watcher then writes each line that it
 held from the file and that its copy has not agreed with. Under a new name, or in a file emptied
 while the watcher is stopped, those lines are lost, and the watcher warns at its start.
+
+### Accept answers from clients over HTTPS
+
+A browser cannot append to a file. A watcher that proves can instead accept answers and frames on an
+HTTPS route, so that a client can send the watcher the answers that the client holds.
+
+1. Get a certificate and its private key for the watcher's host from a public CA, as PEM files.
+   The watcher serves them as they are. To renew them, replace the files and restart the watcher.
+   The Warning `watch_submit_certificate_expiring` fires once fewer than 14 days remain.
+
+2. Add a `[prove.client.listen]` section under `[prove.client]`:
+
+   ```toml
+   [prove.client.listen]
+   address = "0.0.0.0:8443"
+   certificate = "/etc/engine-watch/route-cert.pem"
+   key = "/etc/engine-watch/route-key.pem"
+   allowed_origins = ["https://console.example.com"]
+   ```
+
+3. Restart the watcher. It logs `the watcher takes clients' answers over HTTPS`, with the address.
+
+A client sends `POST /v1/evidence` with `Content-Type: application/json` and one JSON object, which
+has the fields of a line of the client's file. The watcher checks the object as it checks a line of
+that file. When the object verifies, the watcher appends it to the file, and the next poll reads it
+with the same bounds. Anyone may submit, because each answer's signatures verify themselves.
+
+The watcher keeps each client's address in memory, with its limits. When the table of 65,536
+addresses fills, it drops the addresses whose limits have refilled. If the table is still full, it
+then drops the oldest half. At the `info` level and above, the watcher logs and stores nothing about
+the submitter.
+
+The route answers with these status codes:
+
+| Status | Meaning |
+| --- | --- |
+| 204 | The watcher holds the answer now, or held it already. |
+| 400 | The body is not one answer or frame, or has a field the watcher does not know. |
+| 403 | The request names an `Origin` that `allowed_origins` does not list. |
+| 404, 405, 408 | The path is not `/v1/evidence`, the method is not `POST` or `OPTIONS`, or the body did not arrive within 10 seconds. |
+| 411, 413, 415 | The request has no `Content-Length` or is chunked, its body is over `max_body_bytes`, or it is not JSON. |
+| 422 | A signature has the wrong length or does not verify under its epoch's key, the epoch is 0, or the watcher holds 4,096 answers that are all newer. The watcher stores nothing. |
+| 429 | The client address used its share for the minute, or all clients used the bytes. `Retry-After` says when to try again. |
+| 503 | The watcher cannot check or store the answer yet. `Retry-After` says when to try again. |
+
+A 503 has one of these causes:
+
+- the chain cannot be read, or has no finalized block, or the watcher has not read it yet;
+- the signer epoch has not begun at the watcher's last read, or at its last finalized block;
+- the minute's chain calls or stored records are spent, or the queue of checks is full;
+- the watcher did not answer within 30 seconds;
+- the client's file is full, is locked by another process, or cannot be written.
+
+After a 503 the answer may be in the file anyway. A write can finish while its sync fails, and the
+poll may then read the record. When the client tries again, the route syncs the file and does not
+append the record again. The route remembers up to 4,096 lines. It forgets all of them when it
+reaches that count. It also forgets them when it restarts.
+
+These settings of `[prove.client.listen]` bound what the route accepts. Each has a default:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `requests_per_minute` | 10 | Requests from one client address. An IPv6 client counts by its /64. |
+| `bytes_per_minute` | 262144 | Body bytes from one client address. |
+| `total_bytes_per_minute` | 4194304 | Bytes of the lines of records that all clients send and the route has not appended. |
+| `max_body_bytes` | 65536 | The longest body, which is the longest line the watcher reads. |
+| `chain_reads_per_minute` | 36 | Calls of the chain that submissions may make. It is at least 4. |
+| `stored_per_minute` | 120 | Records the route may append. The watcher checks it against what a poll reads. |
+| `max_file_bytes` | 1073741824 | The length at which the client's file counts as full. |
+
+The watcher does not start when `stored_per_minute` is more than a poll reads. A poll reads 16
+lines, and polls come every `poll_interval`. While `[prove.client.listen]` is set, the route should
+be the file's only writer. Any other writer must hold an advisory lock on the file while it appends,
+as the route does. The route waits 5 seconds for a lock that another process holds.
+
+Each address may have three records in a minute that do not verify. A record that is still being
+checked counts too. An address gets one more allowance every 20 seconds, and `Retry-After` says
+when.
+
+The route holds each address to 8 connections and all clients to 256. A connection takes one request
+and lasts at most a minute. The Warning `watch_submit_connections_full` means all 256 were open.
+
+The watcher reads the vault's signing key for a signer epoch once, and stores it. After that it
+checks an answer's ECDSA signature with no read, so a forged signature costs no read. A frame that
+no chain point signs has no ML-DSA signature, so it costs no read after that.
+
+The vault's verifier checks an ML-DSA signature, which costs up to three calls of the chain. The
+watcher remembers the verdict for ten minutes, whether it accepted the signature or rejected it. A
+poll that reads the stored line within ten minutes does not ask again. A poll that reads it later
+asks again, outside the budget of chain calls.
+
+Some ways remain to use up what all clients share. Each makes genuine submissions wait with 503 or
+429 until the limit refills, and each raises the Warning `watch_submit_saturated`:
+
+- An attacker who holds one genuine answer can pair its ECDSA signature with forged ML-DSA
+  signatures, which uses the chain calls up. An address that does so is limited to three records a
+  minute.
+- Anyone can send answers that the trading server signed, and the public frames of its stream. Each
+  distinct answer costs up to three calls of the chain and a stored record. Each distinct frame costs
+  a stored record.
+- Many addresses can each send a few records, which uses up the bytes, the stored records or the
+  queue of checks.
+
+Checking ML-DSA signatures locally would remove the cost in calls of the chain, and needs the
+epoch's public key. It would leave the limit on stored records.
+
+To learn each client's real address, put the route behind a pass-through proxy and list the proxy:
+
+```toml
+[prove.client.listen.proxy_protocol]
+trusted = ["10.0.0.0/24"]
+```
+
+A connection from a listed range must begin with a PROXY protocol version 2 header, which names the
+client. The watcher believes the header only from those ranges, so list only addresses that reach
+the route solely through your proxy. The Warning `watch_submit_proxy_refused` means a connection
+from one of them had no valid header.
+
+A page may submit only from an origin in `allowed_origins`, which is empty by default. Write each
+origin in lower case, as a browser sends it, and leave out the port when it is the scheme's default,
+443 for `https` and 80 for `http`.
+
+The route rejects a request that carries any other `Origin` with 403. It also requires a JSON body,
+so that a browser sends a CORS preflight request before it submits. A client that is not a browser
+sends no `Origin`, and the list does not restrict it.
 
 ## The operator's watcher
 
@@ -1504,6 +1635,65 @@ the watcher holds games, tell the owner, with the message and the games' next de
 
 Critical. The watcher stopped, so the vault is no longer watched. The message gives the cause. Start
 it again. If it stops at once, read its error.
+
+### `watch_submit_unwritable`
+
+Warning. The watcher verified an answer that a client submitted, but the client's file is full, is
+locked by another process, or cannot be written. The route answers 503 until it can write again.
+
+1. Read the alert's detail. `the client's file is full` means the file reached `max_file_bytes`.
+2. Check the file's permissions and the disk's free space.
+3. For a full file, check that the `read` field of `<data_dir>/client.json` equals the file's length,
+   so that the poll has read every line. Then empty the file in place while holding its lock:
+
+   ```shell
+   flock <file> truncate -s 0 <file>
+   ```
+
+   Here `<file>` is the `answers` path of `[prove.client]`.
+4. Another process may hold the lock. Find it with `lsof <file>`.
+
+The route stops raising the alert once it can store records again. The episode ends after
+`alerts.episode_quiet` passes with no new alert.
+
+### `watch_submit_saturated`
+
+Warning. A limit that all clients of the route share is used up, so the route rejects every client until
+it refills. The limits are the bytes of records, the chain calls, the stored records and the queue of
+checks.
+
+The alert also fires when the poll does not check a submission within 30 seconds. That happens when
+the providers answer slowly, so that one poll takes longer than that.
+
+1. Read the alert's detail to see which limit, or whether the poll was slow. For a slow poll, check
+   the providers' latency, and skip the steps about addresses.
+2. Look at the proxy's or the host's connection logs for addresses that send many requests. The route
+   logs nothing about submitters at the `info` level.
+3. Block the addresses at the proxy. Raise `stored_per_minute` or `chain_reads_per_minute` only if the
+   poll can read the records, which the watcher checks.
+
+The alert stops when the limit refills.
+
+### `watch_submit_connections_full`
+
+Warning. All 256 connections to the route are open, so it closes new ones. Look at the proxy's or the
+host's connection table for a client that holds many connections, and block it. Each address may hold
+8 connections, so the cause is several addresses.
+
+### `watch_submit_accept_failed`
+
+Warning. The route cannot accept connections, as when the host is out of file descriptors. Raise the
+limit with `ulimit -n`, or free descriptors, and restart the watcher if the alert does not stop.
+
+### `watch_submit_proxy_refused`
+
+Warning. A connection from a range in `proxy_protocol.trusted` has no valid PROXY protocol version 2
+header. Check that the proxy sends version 2 headers, and that the listed ranges are the proxy's.
+
+### `watch_submit_certificate_expiring`
+
+Warning. The certificate that the route serves has fewer than 14 days left, or has expired. Replace the
+files named by `certificate` and `key` with a renewed certificate, and restart the watcher.
 
 ### Alerts of the copy
 

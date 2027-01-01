@@ -576,6 +576,7 @@ contract FaultProofStrikeTest is StrikeTest {
 
     /// @notice A latch a struck epoch's head made names no key holder: the walk passes over it to where the epoch found
     /// the keys, so a head the stolen key posted for another member's turn cannot steer which member a promotion skips.
+    /// `struckHolder` names that member before the strike.
     function test_aStruckEpochsLatchNamesNoKeyHolder() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -588,18 +589,22 @@ contract FaultProofStrikeTest is StrikeTest {
         LogHeads.HeadV2 memory head = _beat();
         (address before,) = logHeads.keyHolder();
         assertEq(before, bob, "bob's fresh head names him");
+        (address predicted, uint64 epoch) = logHeads.struckHolder();
+        assertEq(epoch, vault.signerEpoch());
         CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
         c.prefix = keccak256("another prefix");
         vm.mockCallRevert(address(schedule), abi.encodeWithSelector(OperatorSchedule.promote.selector), "held");
         faultProof.strike(_signed(c), _v2(head), address(0));
         (address holder,) = logHeads.keyHolder();
         assertTrue(holder != bob && holder != alice, "no struck latch names a holder");
+        assertEq(holder, predicted, "struckHolder named the strike's key holder before it");
     }
 
     /// @notice After a strike, the promotion names neither the member the walk finds holding the key nor any member that
     /// held an assignment of the turn, which may have taken the struck key by handover. Epoch 2 begins with a promotion
     /// in alice's turn, and the next turn's member, carol, takes its key at her boundary; a strike of epoch 2 passes over
     /// her struck latch to the promoted member, so carol, who holds a key vouched for under epoch 1, is never promoted.
+    /// Before the strike, `struckHolder` names the promoted member while `keyHolder` names carol.
     function test_aStrikesPromotionPassesOverEveryMemberAssignedInTheTurn() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -623,10 +628,17 @@ contract FaultProofStrikeTest is StrikeTest {
             if (members[i] != carol && members[i] != promoted) _registerStandby(members[i]);
         }
         assertTrue(schedule.promotable(carol) != address(0), "carol's key, vouched under epoch 1, stays promotable");
+        (address holder,) = logHeads.keyHolder();
+        assertEq(holder, carol, "carol's fresh head names her");
+        (address predicted, uint64 epoch) = logHeads.struckHolder();
+        assertEq(predicted, promoted, "a strike would leave the promoted member as the key holder");
+        assertEq(epoch, 2);
         CheckpointStore.Checkpoint memory c = _checkpoint(head.seq, "root");
         c.prefix = keccak256("another prefix");
         faultProof.strike(_signed(c), _v2(head), address(0));
         assertEq(vault.signerEpoch(), 2, "no member that held an assignment of the turn is promoted");
+        (holder,) = logHeads.keyHolder();
+        assertEq(holder, predicted, "the struck epoch's key holder is the one struckHolder named");
         assertEq(vault.checkpointSigner(), address(0));
         vm.expectRevert(abi.encodeWithSelector(OperatorSchedule.NoQualifiedPosition.selector, turn + 1));
         schedule.promote();

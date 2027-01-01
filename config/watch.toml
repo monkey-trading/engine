@@ -102,6 +102,18 @@ url_env = "ENGINE_WATCH_WARNING_URL"
 # [prove.client]
 # The file clients append to, one JSON line each, read at every poll.
 # answers = "data/watch-client-answers.jsonl"
+# Optional. Also accept answers and frames on `POST /v1/evidence` over HTTPS, so that a browser can submit them.
+# The certificate and key are PEM files from a public CA. `ops/runbooks/watcher.md` gives the limits, which each have
+# a default.
+# [prove.client.listen]
+# address = "0.0.0.0:8443"
+# certificate = "data/route-cert.pem"
+# key = "data/route-key.pem"
+# The browser origins that may submit. The list is empty by default, and a page on any other origin is rejected.
+# allowed_origins = ["https://console.example.com"]
+# Set this behind a pass-through proxy that sends PROXY protocol version 2 headers. It lists the proxy's ranges.
+# [prove.client.listen.proxy_protocol]
+# trusted = ["10.0.0.0/24"]
 
 # The deployment's `Availability` contract, whose published ranges the copy is held to, and with `[challenger]` the
 # account the watcher bonds its challenges from: optional, and absent here, where the dev deployment has none.

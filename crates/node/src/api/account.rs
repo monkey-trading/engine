@@ -189,7 +189,7 @@ pub(crate) fn account_view(e: &Engine, id: AccountId) -> Option<AccountView> {
             .iter()
             .map(|(market, held)| (*market, Position { qty: bears.qty(*market, held.qty), ..*held }))
             .collect(),
-        orders: acct.orders.clone(),
+        orders: acct.orders.whole().clone(),
         toxicity_bps: acct.toxicity_bps,
         toxicity: e.toxicity_standing(id),
         closeouts,
