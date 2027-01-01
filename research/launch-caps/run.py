@@ -32,7 +32,7 @@ sys.path.insert(0, str(HERE))
 
 from caps.common import RESULTS  # noqa: E402
 
-PATHS = {"sweep": (2000, 500), "joint": (2000, 25), "total": (2000, 25), "stress": (2000, 25), "sensitivity": (1000, 25), "income": (1000, None)}  # paths, batch paths
+PATHS = {"sweep": (2000, 500), "joint": (2000, 25), "total": (2000, 25), "stress": (2000, 25), "sensitivity": (1000, 25), "income": (1000, None)}  # For each stage, the number of paths and the number of paths in a batch.
 
 
 def set_design(design: str, discounts: dict[int, float]) -> None:
@@ -132,7 +132,7 @@ def stage_propose(args):
     (RESULTS / "proposal.json").write_text(json.dumps(out, indent=1, default=float))
 
 
-GENESIS_FLOORS = False  # `--floors genesis`: the launch genesis's own market floors in place of the proposal's
+GENESIS_FLOORS = False  # Whether `--floors genesis` is set, which uses the launch genesis's own market floors instead of the proposal's.
 
 
 def proposed_floors(symbols: list[str]):
@@ -181,7 +181,7 @@ def stage_stress(args):
 
     floors, choice = proposed_floors(markets.symbols)
     sweep = house.read_rows(tier_dir(args.tier) / "per_market_sweep.csv")
-    # Each market's floor where its refusals end, or the grid's top where they never do (risk level 1).
+    # Each market's floor where its refusals end, or the top of the grid where they never end. Risk level 1 selects this floor.
     binding = level_floors(sweep, markets.symbols, PROPOSAL_MEASURE)[LEVELS.index(1.0)]
     families = {"proposed": floors, "uniform_1M": np.full(len(floors), 1e6), "uniform_10M": np.full(len(floors), 1e7), "binding": binding}
     sc = house.scenario(args.tier, priced, *PATHS["stress"])
@@ -210,7 +210,7 @@ def stage_sensitivity(args):
     manifest(f"sensitivity_tier{args.tier}", args, sc, started, proposal=[choice["family"], choice["level"]])
 
 
-INCOME_FLOORS = slice(3, 9)  # the retained grid from $16.4M to $172M: #623 retained $107M, and tier 0 trades less notional
+INCOME_FLOORS = slice(3, 9)  # The part of the retained grid from $16.4M to $172M. The spread-calibration study's retained NAV is $107M, and tier 0 trades less notional.
 
 
 def stage_income(args):
@@ -292,12 +292,12 @@ def stage_unprice(args):
     rows, check, check_734 = [], 0.0, {o: 0.0 for o in unprice.OPENS}
     with Pool(args.workers) as pool:
         for out, c, c734 in sorted(pool.imap_unordered(_unprice_job, [(h, first[h.market], fees, terms) for h in hours], chunksize=2),
-                                   key=lambda o: (o[0][0]["market"], o[0][0]["hour"])):  # a fixed summation order
+                                   key=lambda o: (o[0][0]["market"], o[0][0]["hour"])):  # The sums are added in a fixed order, so that the results are the same on every run.
             rows += out
             check += c
             for o, v in c734.items():
                 check_734[o] += v
-    rows.sort(key=lambda r: tuple(str(r[k]) for k in ("market", "hour", "tier", "opens", "closes", "spell_s", "trigger")))  # a fixed summation order
+    rows.sort(key=lambda r: tuple(str(r[k]) for k in ("market", "hour", "tier", "opens", "closes", "spell_s", "trigger")))  # The sums are added in a fixed order, so that the results are the same on every run.
     out = {"pair_notional": PAIR_NOTIONAL, "margin": unprice.MARGIN, "fees": fees, "first_band": {m: first[m] for m in unprice.MARKETS},
            "stress_terms": terms, "hours": len(hours), "check_697_stress_hours": check * PAIR_NOTIONAL,
            "check_734_stress_hours": {o: v * PAIR_NOTIONAL for o, v in check_734.items()},

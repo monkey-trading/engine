@@ -1,12 +1,16 @@
-"""Shared inputs: the genesis, and the sibling studies this one runs.
+"""This module holds the inputs that the stages share: the genesis, and the sibling studies that this study runs.
 
-The hourly house simulation, its client flow and its price bars are `research/cap-calibration`'s
-(#111, #134); the trade grids and the unpriced-spell measure are `research/rogue-operator`'s
-(#549); the fee curves and target flow are `research/spread-calibration`'s (#623, #697). The first
-two both name their code `model`, so a process uses one of them: `use("cap")` or `use("rogue")`
-puts that study first on the import path. `use_spread()` adds the third, whose code is `calib`.
-This study's own code is `caps`.
-"""
+This study reads code from three sibling studies in place:
+
+- `research/cap-calibration` provides the hourly house simulation, its client flow and its price bars.
+- `research/rogue-operator` provides the trade grids and the measure of an unpriced spell.
+- `research/spread-calibration` provides the fee curves and the target flow.
+
+The first two studies both name their code `model`, so a process can use only one of them. The call `use("cap")` or
+`use("rogue")` puts that study first on the import path. The call `use_spread()` adds the third study, whose code is
+named `calib`. This study's own code is named `caps`.
+
+This module does not import any of those studies. It only sets the import path for the callers."""
 
 import sys
 import tomllib
@@ -21,7 +25,9 @@ RESULTS = HERE / "results"
 
 
 def use(study: str) -> Path:
-    """Puts `study`'s directory first on the import path, so `model` is its package."""
+    """Puts `study`'s directory first on the import path, so that `model` is its package, and returns the directory.
+
+    The function raises `RuntimeError` when the process has already put the other study on the path."""
     path = STUDIES[study]
     if any(str(p) in sys.path for name, p in STUDIES.items() if name != study):
         raise RuntimeError(f"a process imports one sibling study's `model`, not both: {study}")
@@ -31,11 +37,12 @@ def use(study: str) -> Path:
 
 
 def use_spread() -> None:
-    """Puts `research/spread-calibration` on the import path, for its `calib` package."""
+    """Puts `research/spread-calibration` on the import path, so that its `calib` package can be imported."""
     if str(SPREAD) not in sys.path:
         sys.path.append(str(SPREAD))
 
 
 def genesis() -> dict:
+    """Returns the `[genesis]` section of `config/production-genesis.toml`."""
     with GENESIS.open("rb") as fh:
         return tomllib.load(fh)["genesis"]

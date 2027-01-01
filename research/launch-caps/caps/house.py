@@ -1,14 +1,19 @@
-"""The cap study's floor calibration (#111) at the launch pricing bundle, for accounts at one tier.
+"""This module runs the cap study's floor calibration at the launch pricing bundle, for accounts at one volume tier.
 
-The study's stages run as `research/cap-calibration` runs them, with every fill priced through its
-market's spread bands at the tier's best-price size and every close paying the tier's fee
-(`caps/pricing.py`). The tier distribution of the flow is unknown (the derived flow has no account
-volumes), so each stage runs at the two ends of the tier range: every account at tier 0, a fresh
-wallet, which pays the most spread and fee and takes at most 20x; and every account at tier 3, which
-pays the least and takes the market's own leverage. Every account starts at tier 0, and tier 2 takes
-five days of counted volume, so the house's first days, when the floors carry it, are tier 0's.
+The stages run in the way that `research/cap-calibration` runs them. Each fill is priced through its market's spread
+bands at the tier's best-price size, and each close pays the tier's fee (`caps/pricing.py`).
 
-A floor set meets a target only if it meets it at both ends (`propose`).
+The derived flow has no account volumes, so the share of the flow at each tier is unknown. Each stage therefore runs
+at the two ends of the tier range. At tier 0, every account is a fresh wallet. It pays the most spread and fee, and
+it takes at most 20x leverage. At tier 3, every account pays the least and takes each market's own leverage.
+
+The two ends matter because every account starts at tier 0, and tier 2 needs counted volume on at least five days. The
+house's first days, when the floors carry the house, are therefore tier 0's.
+
+A floor set meets a target only if it meets the target at both ends. `propose` applies this rule.
+
+This module does not price fills or build the tiers. `caps/pricing.py` does that. The `run.py` stages call this
+module and write the results.
 """
 
 import csv
@@ -20,18 +25,21 @@ import numpy as np
 from caps import pricing
 from caps.common import STUDIES, genesis, use
 
-BRACKET = (0, 3)  # the ends of the tier range the stages run at
-UNIFORM_FLOORS = (1e5, 3e5, 1e6, 3e6, 1e7, 3e7)  # the same floor on every market
-TARGET = 0.01
+BRACKET = (0, 3)  # The two ends of the tier range, which the stages run at.
+UNIFORM_FLOORS = (1e5, 3e5, 1e6, 3e6, 1e7, 3e7)  # The floors in US dollars that the joint run applies to every market alike.
+TARGET = 0.01  # The largest probability of the target event (the `p_short` or `p_ever` measure) that a proposed floor set may allow.
 
 
 def derived():
+    """Returns the directory of the cap study's derived data."""
     return STUDIES["cap"] / "data" / "derived"
 
 
 def inputs(tier: int):
-    """The cap model's bars, flow and markets for accounts at `tier`, and the scenario fields that
-    price its fills: the genesis's 34 launch markets, its margins, and the tier's pricing."""
+    """Returns the cap model's bars, flow and markets for accounts at `tier`, and the scenario fields that price its fills.
+
+    The markets are the 34 launch markets that the genesis lists, with the genesis's margins. The scenario fields hold
+    the tier's spread bands and fee schedule. The function raises an error when a genesis market has no hourly bars."""
     use("cap")
     from model import prices, simulate
     from model.expansion import require_profiles
@@ -64,12 +72,14 @@ def inputs(tier: int):
 
 
 def scenario(tier: int, priced: dict, paths: int, batch_paths: int, seed: int = 1, **changes):
+    """Returns the cap model's scenario for `tier`, with the pricing fields in `priced` and any `changes` to other fields."""
     from model import simulate
 
     return simulate.Scenario(name=f"tier {tier}", seed=seed, paths=paths, batch_paths=batch_paths, **priced, **changes)
 
 
 def read_rows(path) -> list[dict]:
+    """Reads a CSV file into rows, and converts each value that reads as a number to a float."""
     with open(path) as fh:
         rows = list(csv.DictReader(fh))
     for row in rows:
@@ -82,15 +92,17 @@ def read_rows(path) -> list[dict]:
 
 
 def genesis_floors(symbols: list[str]) -> np.ndarray:
-    """The launch genesis's `house_cap_floor` of each market."""
+    """Returns the genesis's `house_cap_floor` of each market in `symbols`, in the order of `symbols`."""
     by_symbol = {m["symbol"]: float(m["house_cap_floor"]) for m in genesis()["markets"]}
     return np.array([by_symbol[s] for s in symbols])
 
 
 def candidate_lanes(sweeps: dict[int, list[dict]], symbols: list[str], launch: bool = False) -> list[tuple[str, float, np.ndarray]]:
-    """Every floor set the joint run compares, as (family, level, floors): each measure's risk-level
-    floors from each end's per-market sweep (`experiments.level_floors`), and the uniform floors; with
-    `launch`, also the genesis's own floors, as family `genesis`."""
+    """Returns every floor set that the joint run compares, as tuples of family, level and floors.
+
+    The sets are the risk-level floors of each measure from each end's per-market sweep (`experiments.level_floors`),
+    and the uniform floors in `UNIFORM_FLOORS`. When `launch` is true, the genesis's own floors are added as the
+    family `genesis`."""
     from model import experiments
 
     out = []
@@ -106,8 +118,9 @@ def candidate_lanes(sweeps: dict[int, list[dict]], symbols: list[str], launch: b
 
 
 def joint(scenario, markets, bars, flow, lanes: list[tuple[str, float, np.ndarray]], workers: int) -> list[dict]:
-    """All markets together on the same paths at every floor set in `lanes`, each distinct set run
-    once; a row per lane."""
+    """Runs all markets together on the same paths at every floor set in `lanes`, and returns one row for each lane.
+
+    A floor set that appears in more than one lane is run once."""
     from model import experiments, simulate
 
     unique, index = distinct([f for _, _, f in lanes])
@@ -117,30 +130,32 @@ def joint(scenario, markets, bars, flow, lanes: list[tuple[str, float, np.ndarra
 
 
 def distinct(floor_sets: list[np.ndarray]) -> tuple[np.ndarray, list[int]]:
-    """The distinct floor sets, (n, markets), and each given set's row among them."""
+    """Returns the distinct floor sets as an array with one row for each set, and the row of each given set in that array."""
     unique, index = np.unique(np.array(floor_sets), axis=0, return_inverse=True)
     return unique, [int(i) for i in np.ravel(index)]
 
 
-REFUSAL_LIMIT = 0.01  # a floor set serves a market's flow when it refuses at most this share of its directional notional over 90 days (as `model/retained.py`)
+REFUSAL_LIMIT = 0.01  # A floor set serves a market's flow when it refuses at most this share of the market's directional notional over 90 days. `model/retained.py` in the cap study uses the same limit.
 
 
 def worst_market_refusal(row: dict) -> float:
-    """The largest share of any market's directional opening notional the floor set refuses over the
-    90 days."""
+    """Returns the largest share of any one market's directional opening notional that the floor set refuses over the 90 days."""
     refused = row["refused_by_market"]
     refused = json.loads(refused) if isinstance(refused, str) else refused
     return max(refused.values())
 
 
 def propose(joints: dict[int, list[dict]], key: str, target: float = TARGET, refusal: float = REFUSAL_LIMIT) -> dict | None:
-    """Of the floor sets whose `key` meets `target` at both ends of the tier range, the smallest in
-    total that serves every market's flow at both, refusing at most `refusal` of each market's
-    directional notional over the 90 days; when none does, the one whose worst market refuses the
-    least. Each floor dollar is unbacked exposure the house may carry at zero NAV, so of the sets that
-    meet the target and serve the flow the least is taken. None when no set meets the target. The
-    rows of each end are matched by family and level, and the family and level break a tie between
-    identical floor sets."""
+    """Returns the proposed floor set, or `None` when no floor set meets the target at both ends of the tier range.
+
+    A floor set meets the target when its `key` measure is at most `target` at both ends. The rows of the two ends are
+    matched by family and level. Among the floor sets that meet the target, the proposal is the one with the smallest
+    total floor that also serves every market's flow at both ends. A set serves the flow when its worst market
+    refuses at most `refusal` of that market's directional notional over the 90 days.
+
+    Each floor dollar is exposure that the house may carry without backing at zero NAV, so the smallest total is
+    taken. When no set that meets the target also serves the flow, the proposal is the set whose worst market
+    refuses the least. Equal totals are broken by the worst market's refusal, and then by the family and level."""
     by_end = {tier: {(r["family"], r["level"]): r for r in rows} for tier, rows in joints.items()}
     common = set.intersection(*(set(rows) for rows in by_end.values()))
     meeting = [k for k in common if all(by_end[t][k][key] <= target for t in by_end)]
@@ -155,14 +170,16 @@ def propose(joints: dict[int, list[dict]], key: str, target: float = TARGET, ref
 
 
 def market_floors(row: dict, symbols: list[str]) -> np.ndarray:
+    """Returns the market floors in `row` as an array in the order of `symbols`. The row holds them as a dictionary or as its JSON text."""
     floors = row["market_floors"]
     floors = json.loads(floors) if isinstance(floors, str) else floors
     return np.array([floors[s] for s in symbols])
 
 
 def total_sweep(scenario, markets, bars, flow, floors: np.ndarray, workers: int) -> list[dict]:
-    """The proposed market floors with the total floor at `experiments.TOTAL_FRACTIONS` of their
-    sum, on the same paths."""
+    """Runs the proposed market floors with a total floor at each fraction in `experiments.TOTAL_FRACTIONS` of their sum.
+
+    Every total floor runs on the same paths. The function returns one row for each fraction."""
     from model import experiments, simulate
 
     lanes = np.repeat(floors[None, :], len(experiments.TOTAL_FRACTIONS), axis=0)
@@ -172,6 +189,7 @@ def total_sweep(scenario, markets, bars, flow, floors: np.ndarray, workers: int)
 
 
 def write_rows(path, rows: list[dict]) -> None:
+    """Writes `rows` to a CSV file at `path`, and creates its directory when needed. A value that is a dictionary is written as JSON text."""
     path.parent.mkdir(parents=True, exist_ok=True)
     flat = [{k: (json.dumps(v) if isinstance(v, dict) else v) for k, v in r.items()} for r in rows]
     keys = list(dict.fromkeys(k for r in flat for k in r))
@@ -182,8 +200,10 @@ def write_rows(path, rows: list[dict]) -> None:
 
 
 def per_market(scenario, markets, bars, flow, workers: int) -> list[dict]:
-    """Each market alone, at its own share of the flow and its own bands, over the cap study's floor
-    grid with no total cap (`experiments.per_market`)."""
+    """Runs each market alone at its own share of the flow and its own spread bands, and returns one row for each market and floor.
+
+    The floors are the cap study's floor grid (`experiments.MARKET_FLOORS`), and there is no total cap
+    (`experiments.per_market` runs a market in the same way)."""
     from model import experiments, simulate
 
     floors = experiments.MARKET_FLOORS[:, None]
@@ -198,9 +218,11 @@ def per_market(scenario, markets, bars, flow, workers: int) -> list[dict]:
 
 
 def income(scenario, markets, bars, flow, paths: int, grid: np.ndarray, workers: int) -> list[dict]:
-    """The retained-NAV run (`model/retained.py`, its baseline at the launch markets): the house
-    opens at each grid floor as its capital, sweeps everything above it every hour, and trades under
-    the genesis's NAV-share caps with no dollar floors; a row per floor with what it distributed."""
+    """Runs the retained-NAV simulation (`model/retained.py`, its baseline case) on the launch markets.
+
+    The house starts each run with one grid floor as its capital. Every hour, it sweeps out everything above that
+    capital. It trades under the genesis's caps as shares of NAV, with no dollar floors. The function returns one row
+    for each floor, with the amount that the house distributed."""
     from model import retained, simulate
 
     n = len(markets.symbols)
@@ -210,15 +232,17 @@ def income(scenario, markets, bars, flow, paths: int, grid: np.ndarray, workers:
     return retained.lane_rows(out, "baseline", n, grid)
 
 
-SENSITIVITIES = {  # name -> scenario changes; "target flow" changes the flow (`calib.target`)
+SENSITIVITIES = {  # Each name maps to the scenario changes that it makes. The "target flow" case changes the flow instead (`calib.target`).
     "baseline": {}, "target flow": {}, "flow x0.25": {"flow_scale": 0.25}, "no farming": {"hedged_scale": 0.0},
     "vol x2": {"vol_scale": 2.0}, "one client direction": {"common_direction": True},
 }
-SENSITIVITY_SCALES = (0.3, 1.0)  # the proposed floors scaled
+SENSITIVITY_SCALES = (0.3, 1.0)  # The factors by which the sensitivity runs scale the proposed floors.
 
 
 def sensitivity(scenario, markets, bars, flow, target_flow, floors: np.ndarray, workers: int) -> list[dict]:
-    """The proposed floors, and the same scaled down, under each of `SENSITIVITIES`, on the same paths."""
+    """Runs the proposed floors, and the same floors scaled by each factor in `SENSITIVITY_SCALES`, under each case in `SENSITIVITIES`.
+
+    Every case runs on the same paths. The function returns one row for each case and scale."""
     from model import experiments, simulate
 
     lanes = np.array(SENSITIVITY_SCALES)[:, None] * floors[None, :]

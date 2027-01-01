@@ -1,5 +1,7 @@
-"""The unpriced-pair measure's launch rules: each fill's spread at its stress level, the level the
-engine sets at the repricing, and the pair's payoff on hand-built paths."""
+"""This module tests the launch rules of the unpriced-pair measure.
+
+The tests check each fill's spread at its stress level and the level that the engine sets at the repricing. They also
+check the pair's payoff on paths that the tests build by hand."""
 
 import numpy as np
 import pytest
@@ -8,8 +10,8 @@ from caps import gaps, unprice
 from caps.common import genesis
 
 TERMS = unprice.stress_terms(genesis()["params"])
-S1 = 2e-4  # BTC-USD's first band
-FEE = 0.09  # tier 2's: the 10% base less its 10% discount
+S1 = 2e-4  # BTC-USD's first band.
+FEE = 0.09  # Tier 2's fee, which is the base of 10% less a discount of 10%.
 
 
 def test_a_stress_level_multiplies_the_first_band_and_adds_its_minimum():
@@ -20,19 +22,20 @@ def test_a_stress_level_multiplies_the_first_band_and_adds_its_minimum():
 
 
 @pytest.mark.parametrize("move, unpriced_s, level0, since0_s, level", [
-    (0.025, 3.0, 0, 1000.0, 2),  # a short spell: the window reads the 250 bps move, and the level rises at once
-    (0.008, 30.0, 2, 400.0, 1),  # the move reads 80 bps; level 2 changed 400 s ago, past its cooldown, so it falls to 1
-    (0.008, 30.0, 2, 100.0, 2),  # ... but 130 s after it changed, it holds
-    (0.025, 120.0, 2, 50.0, 2),  # past the window the repricing reads no move; 170 s after the change the level holds
-    (0.025, 300.0, 2, 0.0, 0),  # unpriced past the cooldown: the level falls to 0
+    (0.025, 3.0, 0, 1000.0, 2),  # The spell is short, so the window reads the move of 250 basis points, and the level rises at once.
+    (0.008, 30.0, 2, 400.0, 1),  # The move reads 80 basis points. Level 2 changed 400 seconds earlier, which is past its cooldown, so the level falls to 1.
+    (0.008, 30.0, 2, 100.0, 2),  # The move is the same, but level 2 changed only 130 seconds earlier, so the level holds.
+    (0.025, 120.0, 2, 50.0, 2),  # The spell is longer than the window, so the repricing reads no move. The change was 170 seconds earlier, so the level holds.
+    (0.025, 300.0, 2, 0.0, 0),  # The market was unpriced for longer than the cooldown, so the level falls to 0.
 ])
 def test_the_close_pays_the_level_the_engine_sets_at_the_repricing(move, unpriced_s, level0, since0_s, level):
     assert unprice.close_level(move, unpriced_s, level0, since0_s, TERMS) == level
 
 
 def jump_path(rise: float, over_s: int, first: float = 0.0) -> np.ndarray:
-    """A one-second log path, flat to 100 s, then up `first` at once and on to `rise` linearly over
-    `over_s` seconds."""
+    """Returns a one-second log path. The path is flat up to 100 seconds, and then rises by `first` at once.
+
+    It then continues up to `rise` in a straight line over `over_s` seconds."""
     x = np.zeros(800)
     x[100:100 + over_s] = np.log1p(first) + (np.log1p(rise) - np.log1p(first)) * np.arange(0, over_s) / max(over_s - 1, 1)
     x[100 + over_s:] = np.log1p(rise)
@@ -46,8 +49,9 @@ def run(x, level0: int, since0: float, opens: str) -> dict:
 
 
 def test_a_jump_past_the_balance_pays_the_pair_at_the_moves_level():
-    # A 2.5% jump in one second: unpriced at once and priced again 3 s later, past the goal. Both
-    # legs close at level 2; opened at the trigger's level 0, each fill on average pays half of each.
+    # The price jumps by 2.5% in one second. The market is unpriced at once, and priced again 3 seconds later, past the
+    # goal. Both legs close at level 2. The pair opens at the trigger's level 0, so each fill on average pays half of
+    # each.
     out = run(jump_path(0.025, 1, first=0.025), 0, 1000.0, "trigger")
     s_close = float(unprice.level_spread(2, S1, TERMS))
     winner, _ = gaps.leg_results(0.025, S1, s_close, unprice.MARGIN, FEE, 0.0)
@@ -59,10 +63,10 @@ def test_a_jump_past_the_balance_pays_the_pair_at_the_moves_level():
 
 
 def test_a_spell_past_the_window_and_the_cooldown_closes_at_level_0():
-    # The venues jump 0.5% (the trigger), then the move takes about 80 s more to reach the goal: the
-    # repricing reads no move, and a level 2 set 250 s before the spell has passed its cooldown, so
-    # the closes pay the first band alone; set 50 s before, it holds. A standing pair opened at
-    # level 0 pays less than one opened at level 2.
+    # The venues jump by 0.5%, which is the trigger. The move then takes about 80 seconds more to reach the goal, so
+    # the repricing reads no move. A level 2 that was set 250 seconds before the spell has passed its cooldown, so the
+    # closes pay the first band alone. A level 2 that was set 50 seconds before the spell holds. A standing pair that
+    # opens at level 0 pays less than a pair that opens at level 2.
     x = jump_path(0.05, 400, first=0.005)
     fresh = run(x, 2, 250.0, "trigger")
     held = run(x, 2, 50.0, "trigger")
@@ -74,10 +78,10 @@ def test_a_spell_past_the_window_and_the_cooldown_closes_at_level_0():
 
 
 def test_a_spell_counts_its_move_from_no_earlier_than_the_last_repricing():
-    # The venues jump 2.5% at 100 s and the rule fires at 100 s and 101 s. The first spell prices
-    # again at once, past the goal; the second starts from that repricing, so its move is nothing
-    # and its pair pays only its four fills' spreads, where counting from 3 s before it would have
-    # paid the jump twice (`marks.rs`, `store_quotes`).
+    # The venues jump by 2.5% at 100 seconds, and the rule fires at 100 seconds and at 101 seconds. The first spell
+    # prices again at once, past the goal. The second spell starts from that repricing, so its move is nothing, and its
+    # pair pays only the spreads of its four fills. Counting from 3 seconds before the second spell would have paid the
+    # jump twice (`store_quotes` in `marks.rs`).
     x = jump_path(0.025, 1, first=0.025)
     level, since = np.zeros(800, dtype=int), np.full(800, 1000.0)
     goal = unprice.MARGIN / (1 - FEE) + 0.003
@@ -88,9 +92,9 @@ def test_a_spell_counts_its_move_from_no_earlier_than_the_last_repricing():
 
 
 def test_closes_at_the_moves_level_ignore_the_window():
-    # A move that reaches the goal (about 1.4%) 80 s after the trigger: the engine reads no move at
-    # the repricing and the level, set 250 s before, falls to 0; #734's convention closes at the
-    # level the 1.4% move reads as, 1.
+    # A move reaches the goal, which is about 1.4%, 80 seconds after the trigger. The engine reads no move at the
+    # repricing, and the level, which was set 250 seconds before, falls to 0. The convention of the loss-rate trigger
+    # study closes at the level that the move of 1.4% reads as, which is 1.
     x = jump_path(0.05, 400, first=0.005)
     goal = unprice.MARGIN / (1 - FEE) + 0.003
     level, since = np.full(800, 2), np.full(800, 250.0)

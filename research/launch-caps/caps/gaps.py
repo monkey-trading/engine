@@ -1,40 +1,55 @@
-"""Paired positions held across session gaps, at each volume tier's leverage and pricing.
+"""This module measures paired positions that are held across session gaps, at each volume tier's leverage and pricing.
 
-A pair is a long in one account and a short of the same notional in another. It leaves the house's
-net exposure, and so its caps, where it was, and each leg's loss stops at its account's balance
-(negative balance protection), so a gap past the balance is the house's while the other leg keeps
-its gain less the profit fee. Opened at the last hour's close before a market closes and closed at
-its reopening open, per unit of each leg's USD notional at entry, with gap `J` at the reopening:
+A pair is a long in one account and a short of the same notional in another account. The pair leaves the house's net
+exposure, and therefore its caps, where they were. Each leg's loss stops at its account's balance, which is negative
+balance protection. A gap that passes the balance is therefore a loss of the house, while the other leg keeps its profit
+less the profit fee.
+
+The pair is opened at the close of the last hour before a market closes, and it is closed at the open of the market's
+reopening. Each leg's result is stated per unit of its USD notional at entry. Let `J` be the gap at the reopening.
+A leg's result is:
 
     leg = max(pnl - 2 s - fee - financing, -(m + s)),   fee = f * max(pnl - 2 s, 0)
 
-where `pnl` is the leg's price move in USD (`J` for the long, `-J` for the short, times the change
-in the quote currency's USD value for a market quoted in another currency), `s` one fill's spread
-(its first band: each leg stays within the account's best-price size), `m` the tier's initial
-requirement (D5: the market's first band, less the tier's discount (#1589), or the tier's floor, whichever is higher), `f` the profit
-fee past the hold curve (the base less the tier's discount; every closure is longer than the curve's
-15 minutes) and `financing` what the leg pays at the rollovers it crosses. The fee is on realised
-PnL at the spread-adjusted fills. The engine admits a fill only if the account's equity after it,
-at the mid, covers the requirement (`execution/mod.rs`, `check_risk`), so the least an account
-holds is `m` plus its opening fill's spread, and that is the most it loses.
-The pair's payoff is the sum of its legs, which is the house's loss on it; the house's bad debt is
-the part of a leg's loss past its balance. Both legs close at the reopening's open, as a close-out
-there would fill; the close-out level does not enter.
+The terms are:
 
-The closures are each market's in the cap study's hourly bars (`research/cap-calibration`, 102
-weeks to 2026-10-12): a run of closed hours between two open ones, with the gap the bars record at
-the reopening. The stress level at the reopening is taken as 0, the least the pair can pay.
+- `pnl` is the leg's price move in USD. It is `J` for the long and `-J` for the short. For a market that is quoted in
+  another currency, it is also multiplied by the change in the quote currency's USD value.
+- `s` is the spread of one fill. It is the market's first band, because each leg stays within the account's best-price
+  size.
+- `m` is the tier's initial requirement. It is the market's first band less the tier's margin discount, or the
+  tier's margin floor, whichever is higher.
+- `f` is the profit fee past the hold curve. It is the base fee less the tier's discount. Every closure is longer than
+  the curve's 15 minutes.
+- `financing` is what the leg pays at the rollovers that it crosses.
+
+The fee applies to the realised profit and loss at the spread-adjusted fills. The engine admits a fill only if the
+account's equity after the fill, at the mid price, covers the requirement (`check_risk` in
+`crates/core/src/execution/risk.rs`). The least that an account holds is therefore `m` plus the spread of its
+opening fill, and that is the most that the account loses.
+
+The pair's payoff is the sum of its legs, which is the house's loss on the pair. The house's bad debt is the part of a
+leg's loss that is past its balance. Both legs close at the reopening's open price, as a close-out there would fill. The
+close-out level does not enter.
+
+The closures are those of each market in the cap study's hourly bars (`research/cap-calibration`, 102 weeks up to
+2026-10-12). A closure is a run of closed hours between two open hours, with the gap that the bars record at the
+reopening. The stress level at the reopening is taken as 0, which is the least that the pair can pay.
+
+This module does not run the simulation of the house. `caps/house.py` does that, and `run.py` calls this module for
+its `gaps` stage.
 """
 
 import numpy as np
 
 CLASSES = ("fx", "index", "commodity")
-KINDS = (("break", 0, 3), ("closure", 3, 40), ("weekend", 40, 10_000))  # (name, hours from, to) a closure lasts
+KINDS = (("break", 0, 3), ("closure", 3, 40), ("weekend", 40, 10_000))  # Each entry is a closure kind and the range of closed hours that it lasts. The range includes its first value and excludes its second.
 
 
 def closures(is_open: np.ndarray) -> list[tuple[int, int]]:
-    """Each closure of one market as (last open hour, reopening hour): a run of closed hours with an
-    open hour on either side."""
+    """Returns each closure of one market as a pair of the last open hour and the reopening hour.
+
+    A closure is a run of closed hours with an open hour on either side."""
     out, last = [], None
     for h, open_now in enumerate(is_open):
         if open_now:
@@ -45,8 +60,9 @@ def closures(is_open: np.ndarray) -> list[tuple[int, int]]:
 
 
 def log_levels(bars: np.ndarray, column: int) -> tuple[np.ndarray, np.ndarray]:
-    """A market's log open and close at each hour, from the bars' moves (`prices.build`); a closed
-    hour carries the last close."""
+    """Returns a market's log open price and log close price at each hour, built from the bars' moves (`prices.build`).
+
+    A closed hour carries the last close."""
     from model.prices import CLOSED
 
     b = bars[:, column].astype(np.float64)
@@ -58,9 +74,12 @@ def log_levels(bars: np.ndarray, column: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def leg_results(pnl, s_open: float, s_close: float, margin: float, fee: float, financing) -> tuple[np.ndarray, np.ndarray]:
-    """One leg's result per unit of notional and the house's bad debt on it: its PnL after its opening
-    and closing fills' spreads, the fee on that and financing, losing at most its balance, the
-    requirement `margin` plus the opening spread its equity had to cover (`check_risk`)."""
+    """Returns one leg's result per unit of notional, and the house's bad debt on that leg.
+
+    The result is the leg's profit and loss after the spreads of its opening and closing fills, less the fee on that
+    and financing. The leg loses at most its balance. The balance is the requirement `margin` plus the opening
+    spread, because the account's equity had to cover both when the leg opened (`check_risk`). The bad debt is the
+    loss that is past the balance."""
     realised = np.asarray(pnl, dtype=float) - s_open - s_close
     net = realised - fee * np.maximum(realised, 0.0) - np.asarray(financing, dtype=float)
     balance = margin + s_open
@@ -68,8 +87,10 @@ def leg_results(pnl, s_open: float, s_close: float, margin: float, fee: float, f
 
 
 def pair_rows(bars: np.ndarray, symbols: list[str], specs: dict, fin_long: dict, fin_short: dict, tiers: dict, base_fee: float) -> list[dict]:
-    """A row per (market, closure, tier) of the FX, index and commodity markets: the gap, the
-    rollovers crossed, the pair's payoff and the house's bad debt, per unit of leg notional."""
+    """Returns one row for each market, closure and tier of the FX, index and commodity markets.
+
+    A row holds the gap, the number of rollovers that the closure crosses, the pair's payoff and the house's bad debt.
+    The payoff and the bad debt are per unit of each leg's notional."""
     from model.prices import CLOSED
     from model.simulate import is_rollover
 
@@ -87,8 +108,9 @@ def pair_rows(bars: np.ndarray, symbols: list[str], specs: dict, fin_long: dict,
         spread = spec["spread_tiers"][0]["tenth_bps"] / 1e5
         for last, reopen in closures(is_open):
             move = np.expm1(log_open[reopen] - log_close[last])
-            # A market quoted in yen converts its PnL at USD-JPY's price at the fill (#98): USD-JPY
-            # at its own reopening price, Japan 225 at USD-JPY's last close before its reopening.
+            # A market quoted in another currency converts its profit and loss at the FX market's price at the
+            # fill. In the yen case, USD-JPY converts at its own reopening price. Japan 225 converts at the last
+            # close of USD-JPY before the reopening.
             if fx_symbol == symbol:
                 g = np.exp(-(log_open[reopen] - log_close[last]))
             elif fx is not None:
@@ -111,9 +133,11 @@ def pair_rows(bars: np.ndarray, symbols: list[str], specs: dict, fin_long: dict,
 
 
 def summary(rows: list[dict], years: float) -> list[dict]:
-    """Per (market, tier, closure kind and all kinds): closures a year, the mean absolute gap, the
-    share of closures whose gap passes a leg's balance, and the pair's payoff and the house's bad debt
-    a year, in bps of each leg's notional, with the payoff as a share of the margin the pair posts."""
+    """Returns one row for each market, tier and closure kind, and one row for all the kinds together.
+
+    A row holds the closures a year, the mean absolute gap, and the share of closures whose gap passes a leg's balance.
+    It also holds the pair's payoff and the house's bad debt a year, in basis points of each leg's notional. The payoff
+    is also given as a share of the margin that the pair posts. `years` is the length of the history in years."""
     out = []
     keys = sorted({(r["symbol"], r["tier"]) for r in rows}, key=lambda k: (k[1], k[0]))
     for symbol, tier in keys:
@@ -137,10 +161,13 @@ MARGIN_SWEEP_BPS = (50, 100, 150, 200, 300, 400, 500, 750, 1000)
 
 
 def breakeven(bars, symbols, specs, fin_long, fin_short, base_fee: float, best_price_tier, kind: str = "weekend") -> dict:
-    """Per market, the pair's payoff a year across closures of `kind` (bps of a leg) at each margin in
-    `MARGIN_SWEEP_BPS` (the market's first band where it is higher), at `best_price_tier`'s fee, the
-    least any tier pays, on the market's own bands whatever discount that tier carries; and the smallest of those margins at
-    which the pair no longer pays."""
+    """Returns, for each market, the pair's payoff a year across the closures of `kind`, and the margin at which the pair stops paying.
+
+    The payoff is in basis points of a leg. It is measured at each margin in `MARGIN_SWEEP_BPS`, or at the market's
+    first band where that band is higher. The fee is that of `best_price_tier`, which is the least that any tier pays.
+    The margin is based on the market's own bands, whatever discount `best_price_tier` carries. The margin at which the
+    pair stops paying is the smallest of those margins, at or above the first band, at which the payoff is at most zero.
+    It is `None` when there is none."""
     from dataclasses import replace
 
     tiers = {bps: replace(best_price_tier, margin_floor_bps=bps, margin_discount=0.0) for bps in MARGIN_SWEEP_BPS}

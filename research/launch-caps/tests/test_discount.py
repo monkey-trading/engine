@@ -1,4 +1,4 @@
-"""The discount report's helpers on hand cases."""
+"""This module tests the helpers of the discount report on hand-worked cases."""
 
 import json
 
@@ -11,14 +11,14 @@ def test_the_discount_a_budget_allows_is_where_the_loss_first_reaches_it():
     pts = [(0, 10e6), (10, 20e6), (20, 30e6)]
     assert discount.carried(pts, 15e6, 20) == pytest.approx(5.0)
     assert discount.carried(pts, 25e6, 20) == pytest.approx(15.0)
-    assert discount.carried(pts, 40e6, 20) == float("inf")  # within the budget across every point run
-    assert discount.carried(pts, 5e6, 20) == 0.0  # already over it with no discount
+    assert discount.carried(pts, 40e6, 20) == float("inf")  # The loss stays within the budget across every run.
+    assert discount.carried(pts, 5e6, 20) == 0.0  # The loss is already over the budget with no discount.
 
 
 def test_a_curve_missing_its_baseline_or_a_run_is_not_measured():
     curve = (0, 10, 20)
-    assert discount.carried([(10, 10e6), (20, 30e6)], 20e6, 20, curve) is None  # no run at no discount
-    assert discount.carried([(0, 10e6), (20, 30e6)], 20e6, 20, curve) is None  # the 10% run is missing
+    assert discount.carried([(10, 10e6), (20, 30e6)], 20e6, 20, curve) is None  # There is no run at a discount of zero.
+    assert discount.carried([(0, 10e6), (20, 30e6)], 20e6, 20, curve) is None  # The run at 10% is missing.
     assert discount.carried([(0, 10e6), (10, 20e6), (20, 30e6)], 25e6, 20, curve) == pytest.approx(15.0)
 
 
@@ -32,7 +32,7 @@ def test_the_runs_either_side_of_a_budget_are_named():
 def test_a_curve_that_does_not_reach_the_full_discount_or_has_no_points_is_not_measured():
     assert discount.carried([], 20e6, 30) is None
     assert discount.carried([(0, 10e6)], 20e6, 30) is None
-    assert discount.carried([(0, 10e6), (10, 15e6)], 20e6, 30) is None  # within the budget, but only to 10%
+    assert discount.carried([(0, 10e6), (10, 15e6)], 20e6, 30) is None  # The loss is within the budget, but the runs reach only 10%.
 
 
 def test_a_flat_stretch_does_not_move_where_a_budget_is_first_reached():
@@ -80,5 +80,5 @@ def test_the_report_states_and_looks_up_the_discounts_its_run_set(tmp_path, monk
     monkeypatch.setattr(discount, "LOSS_RATE", trigger)
     text = discount.write(results)
     assert "Tiers 1 to 3 take 12.5%, 20% and 30% off" in text and "10%, 20%" not in text
-    assert "| 1 (12.5%) | current | $107M |" in text and "(13%)" not in text and "(10%)" not in text  # labelled exactly
-    assert "| 12.5% | current | $2M |" in text  # the trigger tables are by discount, reading discount_12.5's income
+    assert "| 1 (12.5%) | current | $107M |" in text and "(13%)" not in text and "(10%)" not in text  # The labels state the discounts exactly.
+    assert "| 12.5% | current | $2M |" in text  # The trigger tables are by discount, and this row reads the income in the directory `discount_12.5`.
