@@ -1,16 +1,29 @@
-"""Writes `test/Unrolled.t.sol`: the operations of a Poseidon2 permutation fully unrolled in
-assembly, the state at fixed memory slots, as a verifier tuned for gas would run it. It takes Poseidon2's
-rounds and linear layers as Plonky3 builds them: an external layer before the first round and after each
-full round, each the 4x4 matrix on every four elements followed by adding each position's sum across the
-fours, and after each partial round the internal layer, a diagonal multiplication plus the state's sum.
-Its round constants and diagonal are arbitrary: it measures gas and bytecode, and is not a hash.
+"""Writes the Solidity test `test/Unrolled.t.sol`, which measures the gas of a Poseidon2 permutation that is
+fully unrolled in assembly.
 
     python -I gas/unrolled.py > gas/test/Unrolled.t.sol
+
+The generated code stores the state at fixed memory slots, as a verifier tuned for gas would. It follows the
+rounds and the linear layers of Poseidon2 as Plonky3 builds them.
+
+- An external layer runs before the first round and after each full round. It multiplies each group of four
+  elements by the 4x4 matrix, then adds to each element the sum of the elements at the same position in all
+  the groups.
+- An internal layer runs after each partial round. It multiplies the state by a diagonal and adds the
+  state's sum.
+
+The round constants and the diagonal are arbitrary. The generated code therefore measures gas and bytecode
+size, and it is not a hash.
+
+The script does not run the test. `forge test -vv` in `gas/` does.
+
+`analysis/gas.py` hard-codes two of the measured figures. They are the RISC Zero permutation at width 24 and
+the SP1 permutation at width 16.
 """
 
 FULL = 8
-# (name, prime, S-box degree, width, partial rounds): BabyBear at width 16 and at width 24, RISC Zero's,
-# and KoalaBear at width 16, SP1's.
+# Each entry is (name, prime, S-box degree, width, partial rounds). The two BabyBear entries are RISC Zero's
+# configurations, at width 16 and at width 24. The KoalaBear entry is SP1's, at width 16.
 FIELDS = [
     ("babybear_width16", 2013265921, 7, 16, 13),
     ("babybear_width24", 2013265921, 7, 24, 21),
@@ -23,7 +36,11 @@ def slot(i):
 
 
 def external_layer(p, width):
-    """The 4x4 matrix on each four elements, then each position's sum across the fours added to it."""
+    """Returns the assembly lines of one external layer.
+
+    The layer multiplies each group of four elements by the 4x4 matrix. It then adds to each element the sum
+    of the elements at the same position in every group. All arithmetic is modulo `p`.
+    """
     lines = []
     for chunk in range(width // 4):
         a = [slot(4 * chunk + k) for k in range(4)]

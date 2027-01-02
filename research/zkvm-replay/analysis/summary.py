@@ -1,12 +1,18 @@
-"""Prints the README's cycle tables from the executions and witnesses in a results directory: each
-book's `witnesses-<book>.jsonl` (the witness builder's `witnesses.jsonl`) and `exec-*.jsonl`
-(`scripts/execute.sh`'s output).
+"""Prints the README's cycle tables from the executions and witnesses in a results directory.
 
     python -I analysis/summary.py results
 
-For each case and witness kind: the cycles at each book in each zkVM, and, where a case was executed
-at two book sizes, the cycles each added account costs and the value the line through them gives at
-100,000 accounts.
+The directory holds each book's `witnesses-<book>.jsonl`, which the witness builder writes as
+`witnesses.jsonl`, and the `exec-*.jsonl` files that `scripts/execute.sh` writes.
+
+The first table has one row for each case, witness kind and book. It gives the cycles in each zkVM.
+
+The second table has one row for each case, witness kind and zkVM. It gives the cycles that each account
+given adds, and the value of the line at 100,000 accounts. The line passes through the points with the
+fewest and the most accounts given, and the `a100k` book is left out. A row needs at least two books with
+different numbers of accounts given.
+
+The script does not run the executions. `scripts/execute.sh` does.
 """
 
 import json
@@ -61,7 +67,8 @@ def main():
                 continue
             (x0, total0, y0), (x1, _, y1) = points[0], points[-1]
             slope = (y1 - y0) / (x1 - x0)
-            # The accounts given grow with the book: the smaller book's share, at 100,000 accounts.
+            # The accounts given are assumed to grow in proportion to the book. The smaller book gives `x0`
+            # accounts out of `total0`. At 100,000 accounts, the same share gives `x0 * 100_000 / total0` accounts.
             at_100k = y0 + slope * (x0 * 100_000 / total0 - x0)
             print(f"| {case} | {variant} | {zkvm} | {slope:,.0f} | {at_100k / 1e9:,.1f}B |")
 

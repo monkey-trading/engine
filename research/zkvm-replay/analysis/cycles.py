@@ -1,12 +1,18 @@
-"""Joins the witnesses' sizes with each zkVM's cycles and fits each case's cycles against the book's
-accounts, for the study's tables.
+"""Joins the witnesses' sizes with each zkVM's cycles, and fits the cycles of each case against the number of
+accounts in the book, for the study's tables.
 
     python -I analysis/cycles.py results > results/cycles.csv
 
-The results directory holds each book's `witnesses-<book>.jsonl`, the witness builder's
-`witnesses.jsonl`, and the `exec-*.jsonl` files `scripts/execute.sh` writes. Prints one CSV row per case,
-variant, book and zkVM, then, on stderr, each case's fit: cycles = fixed + per_account x accounts,
-by least squares over the books that hold the case, and the fit's value at 100,000 accounts.
+The results directory holds each book's `witnesses-<book>.jsonl`, which the witness builder writes as
+`witnesses.jsonl`, and the `exec-*.jsonl` files that `scripts/execute.sh` writes. The script prints one CSV
+row for each case, variant, book and zkVM.
+
+The script then prints a fit for each zkVM, case and variant on standard error. The fit is
+cycles = fixed + per_account x accounts, by least squares over the books that hold the case. Each line also
+gives the fit's value at 100,000 accounts. A run that failed is left out of the fit. So is a run that has no
+cycle count, or whose book has no `total_accounts`.
+
+The script does not run the executions. `scripts/execute.sh` does.
 """
 
 import csv
@@ -33,7 +39,10 @@ def witnesses(root):
 
 
 def fit(points):
-    """Least squares of y on x; a single point gives the line through the origin's fixed share."""
+    """Returns `(fixed, slope)` of the least-squares line of y on x.
+
+    Returns `None` for fewer than two points, and also when every x is equal.
+    """
     n = len(points)
     if n < 2:
         return None

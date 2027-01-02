@@ -1,7 +1,13 @@
-"""Prints the positions and resting orders in each captured book's state before its rollover, the file
-`results/book-counts.txt` holds.
+"""Prints, for each captured book, how many accounts, positions and resting orders its state holds before the
+rollover.
+
+The output is the content of `results/book-counts.txt`. For each book, the script reads
+`<captures dir>/<book>/rollover/state.json`, and counts the entries of each account's `positions` and
+`orders` maps. An account with no such map adds nothing to the count.
 
     python -I analysis/book_counts.py <captures dir> <book> ... > results/book-counts.txt
+
+The script does not capture the books. The capture hooks in `capture/capture.rs` write the state files.
 """
 
 import json

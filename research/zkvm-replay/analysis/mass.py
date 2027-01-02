@@ -1,9 +1,31 @@
-"""Prints the README's mass-event table: for each mass-event case and the rollover, the smallest witness
-that gives the captured post-state root (pruned when it does, else holders), its accounts and SP1 cycles
-at 1,000 and 4,000 accounts, the cycles each account adds, the line's value at 100,000 accounts, and
-RISC Zero's cycles at 1,000.
+"""Prints the README's table of mass-event cases, with one row for each mass-event case and for the rollover.
 
     python -I analysis/mass.py results
+
+Each row gives the following columns:
+
+- the witness kind, which is the smallest witness whose step reproduces the captured post-state root. The
+  kind is `pruned` when the row of the pruned witness at the 1,000-account book is `ok`, which means that the
+  step's post-state root equals the captured root. Otherwise the kind is `holders`;
+- the accounts given in the witness at the 1,000-account and the 4,000-account book;
+- the events at 4,000 accounts;
+- the SP1 cycles at 1,000 and at 4,000 accounts;
+- the SP1 cycles that each account given adds, which is the slope between those two runs;
+- the value of that line at 100,000 accounts;
+- the RISC Zero cycles at 1,000 accounts.
+
+The line at 100,000 accounts assumes that the accounts given grow in proportion to the book's accounts.
+
+A case is left out when its witness at 1,000 accounts is missing or is not `ok`. A cell is empty when the
+results do not hold its value.
+
+The per-account and the 100,000-account cells are empty when:
+
+- the SP1 cycle count at 1,000 accounts is missing;
+- the SP1 cycle count at 4,000 accounts is missing;
+- the two books give the same number of accounts.
+
+The script does not run the executions. `scripts/execute.sh` does.
 """
 
 import json
@@ -17,7 +39,8 @@ def rows(path):
 
 def main():
     results = sys.argv[1]
-    # The mass-event books, and the rollover from the interval books under the same names.
+    # The mass-event books are `m1k` and `m4k`. The books `a1k` and `a4k` are the interval books. They supply only
+    # the rollover case, and are filed under the names `m1k` and `m4k`.
     books = {"m1k": "m1k", "m4k": "m4k", "a1k": "m1k", "a4k": "m4k"}
     witnesses = {}
     for book, as_book in books.items():

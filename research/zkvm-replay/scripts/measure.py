@@ -1,17 +1,29 @@
-"""Runs one proof under a memory cap and appends one JSON line of what it cost to a results file: the wall
-time, the CPU time of the process and its threads, the peak memory and the machine's load, with the line the
-host program printed (cycles, proof size) merged in.
+"""Runs one proof under a memory cap, and appends to a results file one JSON line that records what the proof
+cost.
 
     python -I scripts/measure.py <run name> <limit MiB> <out.jsonl> <command> [args ...]
 
-The CPU time is the child's `rusage`, so it counts every thread of the prover. The peak memory is the highest
-sum over the command and its descendants of `footprint.py`'s figure (the resident set on Linux, the physical
-footprint on macOS), sampled each second; `maxrss_mib` is the kernel's own peak for the one largest process.
-The load is the one-minute load average at the start and its highest value sampled while the proof ran, which
-includes the proof's own threads. A run that passes the cap, or the seconds in `MEASURE_TIMEOUT_S` when
-that is set, is stopped and recorded as such. The sampler needs `pgrep` and `ps`, which are checked before the
-command starts; a sampler that fails while the command runs stops it and records the run as failed
-(`sampler_failed`), since neither the cap nor the time limit holds without it.
+The line holds the wall time, the CPU time of the process and its threads, the peak memory and the machine's
+load. Any line that the command prints to standard output and that starts with `{`, such as the host
+program's cycles and proof size, is merged into the record. The script also prints the record.
+
+The CPU time is the `rusage` that `wait4` returns for the command, so it counts every thread of the prover.
+The peak memory is the highest sum of `footprint.py`'s figure over the command and its descendants. That
+figure is the resident set on Linux and the physical footprint on macOS. The sampler reads it each second.
+The field `maxrss_mib` is the kernel's own peak for the one largest process.
+
+The load is the one-minute load average at the start, and its highest value sampled while the proof ran. The
+peak load includes the load of the proof's own threads.
+
+The script stops the command, and records the run as such, when its memory passes the cap. It does the same
+when its wall time passes the seconds in `MEASURE_TIMEOUT_S`, if that variable is set. The sampler needs
+`pgrep` and `ps`, and the script checks for them before it starts the command. If the sampler fails while the
+command runs, the script stops the command and records `sampler_failed`, because neither limit holds without
+the sampler.
+
+The script exits with 1 when it stopped the command or the sampler failed, and when `pgrep` or `ps` is
+missing. Otherwise it exits with the command's own exit code. A command that a signal killed has a negative
+`exit` in the record. The script does not prove anything itself. The command does.
 """
 
 import json
@@ -27,8 +39,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from footprint import footprint_kib  # noqa: E402
 
 
-# The environment variables that set a prover's workers, buffers and trace sizes, by name: a record keeps no
-# other variable, so a key or a token in the environment never reaches a results file.
+# The prefixes of the environment variables that a record stores. They set a prover's workers, buffers and
+# trace sizes, except `MEASURE_TIMEOUT_S`, which is this script's own time limit. A variable whose name starts
+# with none of them is not stored, so a key or a token in the environment never reaches a results file.
 SETTINGS = ("MEASURE_TIMEOUT_S", "SP1_WORKER_", "RAYON_NUM_THREADS", "ELEMENT_THRESHOLD", "TRACE_CHUNK_SLOTS",
             "MINIMAL_TRACE_CHUNK_THRESHOLD", "GAS_TRACE_CHUNK_")
 
@@ -77,7 +90,7 @@ def main():
                     state["capped"] = True
                     kill(pids)
         except Exception as error:  # noqa: BLE001
-            # Without the sampler neither limit holds: stop the run and record it as failed.
+            # Neither limit holds without the sampler, so the script stops the command and records the failure.
             state["sampler_failed"] = f"{type(error).__name__}: {error}"
             kill(pids)
 
@@ -91,6 +104,7 @@ def main():
     watcher.join()
     record = {
         "run": run,
+        # Each argument is recorded by its base name.
         "command": [os.path.basename(command[0])] + [os.path.basename(a) for a in command[1:]],
         "wall_s": round(wall, 1),
         "user_s": round(usage.ru_utime, 1),
