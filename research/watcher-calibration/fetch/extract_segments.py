@@ -11,7 +11,7 @@ command's timestamp in milliseconds, the market, the source, the quote's timesta
 the script reads the file back and counts its lines. Third, it removes the segment.
 
 The newest `KEEP` segments stay on disk, so that the node's own readers never miss one. The file name uses the segment's
-first command timestamp. This keeps a fresh log's segments, which are numbered from zero again, apart from an earlier
+first command timestamp. This distinguishes a fresh log's segments, which are numbered from zero again, from an earlier
 log's. `derive/quotes.py` reads these files beside the segments still on disk.
 
 When the node stops and restarts on a fresh log, the old log's newest `KEEP` segments are still unextracted.
@@ -35,9 +35,9 @@ KEEP = 30
 def extract(segment: Path, out: Path, stopped: bool = False) -> int:
     """Writes the quotes of `segment` to `out`, reads the file back, and returns the number of quotes.
 
-    The function parses only the lines that contain `"type":"prices"`. A parsed line that is not valid JSON raises
-    JSONDecodeError. The exception applies when `stopped` is set and the line has no trailing newline. That line is the
-    unfinished last line of a stopped node's log, and the function stops reading the segment there.
+    The function parses only the lines that contain `"type":"prices"`. A line that is not valid JSON raises
+    JSONDecodeError. The exception is when `stopped` is set and the line has no trailing newline. The function treats
+    that line as the unfinished last line of a stopped node's log and stops reading the segment there.
 
     The function writes the quotes through a temporary file, and reads that file back. It raises ValueError when the
     number of lines read back differs from the number of quotes. Otherwise it renames the file to `out`.

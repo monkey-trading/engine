@@ -5,8 +5,7 @@ and its guardian. The token is staging's mock USDC, and the governance contract 
 constructor reads the timelock's minimum delay. It requires the timelock to have code and a nonzero `getMinDelay()`, so
 the address must be a real timelock. The script itself reads nothing from the timelock.
 
-The script matches an older `Vault` constructor, which takes seven arguments. The current `Vault` constructor takes ten.
-The script therefore fails against the current vault.
+The script passes seven constructor arguments, and the current `Vault` constructor takes ten, so the deployment fails.
 
 The script then posts four checkpoints. It signs each over the `engine.checkpoint.v2` digest, with the same formula as
 `checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`. The enclave's `sign_checkpoint_v2` is compiled only for

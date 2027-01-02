@@ -5,13 +5,13 @@ A log line is `{"entry":"command",` followed by the fields of the command entry.
 server's prefix differs from the line. For a command without a v2 seal, the identity is SHA-256 over
 `engine.log.command.v1` and the serialized `CommandEntry` alone, without that envelope
 (`crates/node/src/log/commitment.rs`, `command_digest`). `crates/node/src/log/encoded.rs` builds the line around the
-same bytes. The script does not compute the chunked identity of a command with a v2 seal, which `engine.log.command.v2`
-names.
+same bytes. The script does not compute the identity of a command with a v2 seal, which is hashed in chunks under
+`engine.log.command.v2`.
 
 The publication probe must hash the bytes that the engine hashes for a command's identity, and the log line carries an
-envelope that the identity does not cover. The script keeps `count` consecutive command lines of a segment, from `first
-seq` on. It writes each line without the envelope, one to a line, so that the probe and its check hash the same bytes as
-the engine. The segment must be the node's own. The identity commits to the seal as its writer wrote it.
+envelope that the identity does not cover. The script selects `count` consecutive command lines of a segment, starting
+at `first seq`. It writes each line without the envelope, one to a line, so that the probe and its check hash the same
+bytes as the engine. The segment must be the node's own. The identity commits to the seal as its writer wrote it.
 
 Usage: python -I fetch/log_sample.py <segment file> <first seq> <count> <out .jsonl.gz>
 

@@ -9,7 +9,7 @@ The script adds SOL-USD as market 3, with ETH-USD's dev terms. Those terms inclu
 100000. It also gives SOL-USD a close-spread ceiling of 30 basis points, the same as ETH-USD's dev ceiling.
 
 The node's own files go under `<data dir>`. Its API and its metrics listen on ports that no other dev node uses. Its log
-segments and its checkpoints each cover 10,000 commands. Its history index keeps two days.
+segments and its checkpoints each cover 10,000 commands. Its history index retains two days.
 
 Usage: python -I fetch/node_config.py <config/dev.toml> <out config> <data dir>
 Then:  engine run --config <out config>
@@ -46,12 +46,22 @@ symbols = {CRYPTO % ("BTC/USD", "ETH/USD", "SOL/USD")}
 
 
 def node_config(text: str, data: str) -> str:
-    """Returns the text of `config/dev.toml` changed as this script describes.
+    """Returns the text of `config/dev.toml` with these changes.
 
-    Error cases: - A replacement of a single line matches no line. - The venue connections are not Coinbase then Kraken.
-    - No ETH-USD market 2 is listed. - The close-spread ceiling for market 2 does not appear exactly once.
+    The changes move the API to port 18480 and the metrics to port 19480. They put the log, history and alerts
+    directories under the directory `data`, set segments and checkpoints to 10,000 commands each, and set the history
+    retention to two days. They switch the feed provider to `venues`, replace the venue connections with four, and add
+    SOL-USD as market 3 with a close-spread ceiling.
 
-    Each of these raises ValueError. A replacement of a single line changes the first matching line.
+    A replacement of a single line changes the first matching line.
+
+    Error cases:
+    - A replacement of a single line matches no line.
+    - The venue connections are not Coinbase then Kraken.
+    - No ETH-USD market 2 is listed.
+    - The close-spread ceiling for market 2 does not appear exactly once.
+
+    Each error case raises ValueError.
     """
     def sub(pattern, replacement):
         nonlocal text

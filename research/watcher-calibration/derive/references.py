@@ -245,7 +245,8 @@ def fill_test(quotes, indices, raw: Path):
 class FillRows:
     """Collects each market's command timestamp and logged index for every logged quote whose index is set.
 
-    The quotes are fed in log order a batch at a time. The class keeps each market's (timestamp, index) pairs as arrays.
+    The quotes are fed in log order a batch at a time. The class stores each market's (timestamp, index) pairs as
+    arrays.
     """
 
     def __init__(self):

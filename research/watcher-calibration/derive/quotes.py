@@ -11,8 +11,8 @@ price-vote rule must exceed the largest honest distance, or an honest quote fail
 For each logged quote, the script reads the source's top of book from each vantage point's recording, as of the quote's
 effective time. That book is the newest one that the venue timestamped at or before that time. A change below the top of
 the book counts as the same book with a fresh timestamp. For the `coinbase` source the script reads both of Coinbase's
-hosts and uses the book with the later timestamp, because the node keeps the later-timestamped of a source's quotes. The
-script records the distance from the quote to that book's mid, in basis points. A vantage point whose newest book is
+hosts and uses the book with the later timestamp, because the node stores the later-timestamped of a source's quotes.
+The script records the distance from the quote to that book's mid, in basis points. A vantage point whose newest book is
 more than `STALE_MS` older than the quote had no view of the quote. The script counts those quotes apart.
 
 The script also recomputes each logged index. It applies the engine's rule to the quotes that the log holds at each
@@ -83,7 +83,7 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
     quote ms, mid).
 
     The quotes come from two places. First come the extracts of finished segments, `<node>/quotes/*.tsv.gz`, which the
-    recording keeps in place of the segments. Each extract is named by its segment's first timestamp. Then come the
+    recording stores in place of the segments. Each extract is named by its segment's first timestamp. Then come the
     segments still in `log_dir`. The function leaves out commands timestamped at or after `until_ms`.
 
     The function lists the segments before it reads the extracts, and the extractor writes an extract before it removes
@@ -290,7 +290,7 @@ def gzip_lines(path: Path):
 def recording(directory: Path, hours: set[str]):
     """Returns each feed's books in the given hours, as {(feed, symbol): (venue ms array, mid array)}.
 
-    The arrays are sorted by venue timestamp. Lines with equal timestamps keep the order of the file.
+    The arrays are sorted by venue timestamp. Lines with equal timestamps stay in the order of the file.
 
     A `B` line is a change of the top of the book, and a `K` line is a change below an unchanged top
     (`fetch/record_venues.py`). A `K` line repeats the mid of the book before it, at the new timestamp. A `K` line

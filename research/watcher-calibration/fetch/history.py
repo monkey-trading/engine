@@ -1,5 +1,6 @@
-"""Fetches the venues' published trades for every recorded hour, which is the history that a voter can read after the
-fact.
+"""Fetches the venues' published trades for every hour from the first to the last given.
+
+The trades are the history that a voter can read after the fact.
 
 For each UTC hour from the first hour to the last hour given, the script pulls every Coinbase Exchange trade and every
 Kraken trade of BTC-USD, ETH-USD and SOL-USD. The pull runs from `LEAD_S` seconds before the hour to `TAIL_S` seconds
@@ -10,7 +11,7 @@ the `coinbase` source.
 
 Usage: python -I fetch/history.py <raw dir> <first hour YYYYmmddHH> <last hour YYYYmmddHH>
 
-Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, with one `[ms, price, size]` on each line. The script keeps a
+Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, with one `[ms, price, size]` on each line. The script skips a
 file that already exists, so an interrupted pull resumes.
 
 The script does not pull Kraken's candles, which `fetch/kraken_ohlc.py` saves. It does not read the trades back, which

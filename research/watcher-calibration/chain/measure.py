@@ -6,7 +6,7 @@ same key it then sends two kinds of transaction.
 - `publish`, with real commands of growing total size. The commands come from `data/derived/log_entries.jsonl.gz`, which
   is a dev node's log. Each command is the `CommandEntry` bytes that the engine hashes for the command's identity,
   without the log line's `"entry":"command"` envelope (`fetch/log_sample.py` writes them). The script sends one
-  transaction for each size in `CALLDATA_SIZES`. A rejection by the chain, for example for a transaction that is too
+  transaction for each size in `CALLDATA_SIZES`. A `cast send` that fails, for example for a transaction that is too
   large, is recorded in the row's `refused` field. After each transaction that succeeds, the script checks the probe's
   prefix against the prefix that it computes here. `tests/command_vector.json` holds that computation to the engine's
   over the same bytes.
@@ -44,7 +44,8 @@ SEPOLIA = "https://sepolia-rollup.arbitrum.io/rpc"
 ONE = "https://arb1.arbitrum.io/rpc"
 ARB_GAS_INFO = "0x000000000000000000000000000000000000006C"
 NODE_INTERFACE = "0x00000000000000000000000000000000000000C8"
-# The target sizes of the `publish` calldata, in bytes. The list spans the sequencer's limit on a transaction's data.
+# The target sizes of the `publish` calldata, in bytes.
+# The list extends to the sequencer's limit on a transaction's data.
 CALLDATA_SIZES = (4_000, 16_000, 32_000, 64_000, 88_000, 92_000, 94_000, 95_000, 96_000, 100_000, 110_000)
 STORE_COUNTS = (1, 4, 16)
 
