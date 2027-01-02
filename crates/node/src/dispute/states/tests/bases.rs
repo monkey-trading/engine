@@ -135,6 +135,71 @@ fn a_snapshot_past_a_cut_log_gives_way_to_an_older_base() {
     assert!(!states.refused(at), "the snapshot past the log is not refused: the log may reach it later");
 }
 
+/// A pinned state is read as a state stored at its position. A read returns whichever of the pinned state and the
+/// stored states is newest at or before the position asked for. The pinned state counts toward no budget, so a store
+/// whose budget holds nothing keeps it. A clear of every state keeps it. Forgetting its position drops it, as a failed
+/// round's check does, and so does a replay that rejects it as a base.
+#[test]
+fn a_pinned_state_is_kept_apart_from_the_budget_and_through_a_clear() {
+    let states = States::new(0);
+    states.pin(20, &Engine::new(), ([2; 32], [3; 32])).unwrap();
+    assert!(states.before(19).is_none(), "no state before the pinned one");
+    let pinned = states.before(u64::MAX).expect("the pinned state");
+    assert_eq!((pinned.position, pinned.prefix, pinned.logged), (20, [2; 32], [3; 32]));
+    assert_eq!(states.held(), (Vec::new(), 0), "outside the budget, which holds nothing");
+    states.clear();
+    assert_eq!(states.pinned(), Some(20), "a clear keeps it");
+    states.forget(20);
+    assert_eq!((states.pinned(), states.before(u64::MAX).map(|state| state.position)), (None, None), "forgotten");
+
+    let states = States::new(usize::MAX);
+    states.pin(20, &Engine::new(), ([2; 32], [2; 32])).unwrap();
+    for position in [10, 30] {
+        states.store(position, &Engine::new(), ([0; 32], [0; 32]), states.generation()).unwrap();
+    }
+    let read = |position| states.before(position).map(|state| state.position);
+    assert_eq!((read(15), read(25), read(35)), (Some(10), Some(20), Some(30)), "the newest at or before each");
+    states.refuse(20);
+    assert_eq!((states.pinned(), read(25)), (None, Some(10)), "a refused base's pinned state goes");
+}
+
+/// A follower whose store pins the state at a checkpoint of the log starts its first pass there: it stores no state
+/// before it, and reaches a whole replay's claims. Once the log is cut back under it, it starts again from the pinned
+/// state, not from the log's first command.
+#[test]
+fn a_follower_starts_from_a_pinned_state_and_again_after_a_cut() {
+    let (checkpoints, commands) = super::checkpoints();
+    let (at, _) = snapshot_checkpoint(&checkpoints);
+    let (engine, prefix, _) = LogClaims::new(&reference()).before(at).unwrap();
+    let dir = crate::test_support::scratch_dir("dispute-states-pinned-cut");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("log.jsonl");
+    let lines = super::lines();
+    std::fs::write(&path, lines.concat()).unwrap();
+    let states = Arc::new(States::new(usize::MAX));
+    states.pin(at, &engine, (prefix.0, prefix.0)).unwrap();
+    let mut follower = Follower::new(LogClaims::new(&path).with_states(states.clone()), states.clone());
+    assert_eq!(follower.pass().unwrap(), commands);
+    let (held, _) = states.held();
+    assert!(held.iter().all(|&position| position > at), "no state stored before the pinned one: {held:?}");
+    let whole = LogClaims::new(&path).command_claims(&[commands]).unwrap();
+    let from_pinned = LogClaims::new(&path).with_states(states.clone());
+    assert_eq!(from_pinned.command_claims(&[commands]).unwrap(), whole, "a whole replay's claims");
+
+    // The log is cut back to the first command past the pinned state's: the follower forgets what it stored, and
+    // follows the cut log from the pinned state, past no checkpoint before it.
+    let end = 1 + lines
+        .iter()
+        .position(|line| {
+            matches!(log::parse_line(0, line.as_bytes()), Ok(Some(LogEntry::Command(c))) if c.sequenced.seq == at)
+        })
+        .expect("the command past the pinned state");
+    std::fs::write(&path, lines[..end].concat()).unwrap();
+    assert_eq!(follower.pass().unwrap(), at + 1, "followed the cut log");
+    assert_eq!(states.held(), (Vec::new(), 0), "started from the pinned state, storing none before it");
+    assert_eq!(states.pinned(), Some(at), "the pinned state stays");
+}
+
 // ── Helpers ──
 
 /// Returns the position of the first checkpoint a daily snapshot can stand at, and the position and root of the

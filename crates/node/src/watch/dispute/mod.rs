@@ -11,6 +11,8 @@
 //!
 //! The disputes run on a task of their own (`DisputeTask`), so following and judging go on while they replay or wait
 //! for a send. Each poll first brings the states its replays start from up to the copy (`crate::dispute::states`).
+//! Before the first of those passes, the states start from the newest daily snapshot the vault vouches for, where one
+//! passes its checks (`snapshot`), and the pass replays the copy only past it.
 //!
 //! The watcher reads at the latest agreed block, which a reorganisation may still replace: every challenge is read
 //! again until it is settled (`crate::dispute::cursor`), and a challenge or defence it sent counts as made only until a
@@ -20,6 +22,7 @@
 
 mod chain;
 mod reads;
+pub(crate) mod snapshot;
 mod task;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use alloy::primitives::{Address, B256, U256};
 use anyhow::Context;
+use engine_core::types::AccountId;
 use prometheus_client::metrics::gauge::Gauge;
 use serde::Deserialize;
 use tracing::{debug, error, info, warn};
@@ -42,8 +46,10 @@ use crate::dispute::cursor::Cursor;
 use crate::dispute::play::{Deployment, Played, Side};
 use crate::dispute::prove::{Prover, ProverEnv};
 use crate::dispute::states::{Follower, States, Stopper};
+use crate::log::CheckpointDomain;
 use crate::watch::availability::Account;
 pub(crate) use chain::{Pinned, Signed};
+pub(crate) use snapshot::Snapshots;
 pub(crate) use task::{DisputeTask, Poll};
 
 /// How long a move's transaction is waited for.
@@ -127,6 +133,8 @@ pub(crate) struct Disputes {
     follower: Option<(PathBuf, Follower)>,
     /// When the follower's last pass over the copy ended.
     followed: Option<Instant>,
+    /// Where the first follower of this process fetches the daily snapshot it starts from, until it has tried once.
+    snapshots: Option<Snapshots>,
     /// Stops a follower's pass under way when the disputes drop, as when the watcher stops.
     stop: Stopper,
 }
@@ -198,24 +206,61 @@ impl Disputes {
             states: Arc::default(),
             follower: None,
             followed: None,
+            snapshots: None,
             stop: Stopper(Arc::default()),
         })
     }
 
+    /// Returns these disputes, their first follower starting from the newest daily snapshot that `snapshots` fetches
+    /// and the vault vouches for (`snapshot`).
+    pub(crate) fn with_snapshots(self, snapshots: Snapshots) -> Self {
+        Self { snapshots: Some(snapshots), ..self }
+    }
+
+    /// Returns the disputes of the watcher that `cfg` describes, under its `section`, as `open` returns them. Their
+    /// first follower starts from a daily snapshot that `[follow]`'s origins publish (`Snapshots::for_watch`).
+    /// Error cases:
+    /// - as `open`, or as `Snapshots::for_watch`
+    pub(crate) fn for_watch(
+        section: &DisputeWatch,
+        cfg: &crate::watch::WatchConfig,
+        copy: PathBuf,
+        instances: Gauge,
+    ) -> anyhow::Result<Self> {
+        Ok(Self::open(section, cfg.custody.chain_id, copy, instances)?.with_snapshots(Snapshots::for_watch(cfg)?))
+    }
+
+    /// Returns the states its replays start from, for a test.
+    #[cfg(test)]
+    pub(crate) fn states(&self) -> Arc<States> {
+        self.states.clone()
+    }
+
     /// Brings the states up to the copy at `copy` by one pass of its follower, on a blocking thread. The first pass
-    /// replays the copy from its first command, or from the newest state stored for another copy. A pass that fails is
+    /// replays the copy from the state of a daily snapshot that the vault vouches for (`start_from_snapshot`). The
+    /// vault is read through `reader` at the final block `finalized`. Without such a state, the first pass replays the
+    /// copy from the newest state stored for another copy, or from the copy's first command. A pass that fails is
     /// logged, and the poll plays from the states stored.
     /// Error cases:
     /// - the follower's thread panicked, which no later pass mends: the watcher stops
-    async fn follow(&mut self, copy: &Path) -> anyhow::Result<()> {
+    async fn follow(
+        &mut self,
+        copy: &Path,
+        (reader, finalized): (&WatchReader, Option<BlockRef>),
+    ) -> anyhow::Result<()> {
         let same = self.follower.as_ref().is_some_and(|(followed, _)| followed == copy);
         if same && self.followed.is_some_and(|at| at.elapsed() < crate::dispute::states::FOLLOW_EVERY) {
             return Ok(());
         }
         let follower = match self.follower.take() {
             Some((followed, follower)) if followed == copy => follower,
-            _ => Follower::new(LogClaims::new(copy).with_states(self.states.clone()), self.states.clone())
-                .stopping_with(self.stop.0.clone()),
+            _ => {
+                if !self.start_from_snapshot(reader, finalized, copy).await {
+                    return Ok(());
+                }
+                Follower::new(LogClaims::new(copy).with_states(self.states.clone()), self.states.clone())
+                    .stopping_with(self.stop.0.clone())
+            }
         };
         let passed = tokio::task::spawn_blocking(move || {
             let mut follower = follower;
@@ -245,6 +290,31 @@ impl Disputes {
         }
     }
 
+    /// Pins the state of the newest daily snapshot that the vault vouches for, for the follower of `copy` to start
+    /// from (`Snapshots::start`). The vault is read through `reader` at the final block `finalized`. The start runs once
+    /// in each process, at the first follower's start, and not at all without snapshots.
+    ///
+    /// Returns whether the follower may start. It may not while the start waits for its reads
+    /// (`snapshot::Start::Later`), as while the custody quorum admits no provider. A follower started then would
+    /// replay the whole copy, so the next poll tries again.
+    async fn start_from_snapshot(&mut self, reader: &WatchReader, finalized: Option<BlockRef>, copy: &Path) -> bool {
+        let Some(snapshots) = self.snapshots.as_mut() else { return true };
+        let outcome = match reader.admit().await {
+            Err(e) => snapshots.unread(e.context("the disputes' custody quorum admits no provider")),
+            Ok(()) => {
+                let vault = AccountId(reader.vault().into_array());
+                let domain = CheckpointDomain { chain_id: reader.chain_id(), vault };
+                let vault = finalized.map(|at| snapshot::AtBlock { reader, at });
+                snapshots.start(vault.as_ref(), (copy, domain), &self.states).await
+            }
+        };
+        if outcome == snapshot::Start::Later {
+            return false;
+        }
+        self.snapshots = None;
+        true
+    }
+
     /// The copy a poll plays from, given `copy`, the follower's while it follows: that one, else the last one seen.
     pub(super) fn copy_for(&mut self, copy: Option<PathBuf>) -> PathBuf {
         if let Some(copy) = copy {
@@ -269,7 +339,7 @@ impl Disputes {
         copy: Option<PathBuf>,
     ) -> anyhow::Result<()> {
         let followed = self.copy_for(copy.clone());
-        self.follow(&followed).await?;
+        self.follow(&followed, (reader, observed.2)).await?;
         self.play(reader, observed, differs, copy).await;
         Ok(())
     }
@@ -294,6 +364,11 @@ impl Disputes {
         differs: &[(u64, B256)],
         copy: Option<PathBuf>,
     ) -> anyhow::Result<()> {
+        // A claim computed with no state stored would replay the copy from its first command.
+        if self.follower.is_none() {
+            debug!("the replay dispute's states have not started following the copy, so the poll plays nothing");
+            return Ok(());
+        }
         let copy = self.copy_for(copy);
         let claims = LogClaims::new(&copy).with_states(self.states.clone());
         let reads = Pinned { reader, at, time };

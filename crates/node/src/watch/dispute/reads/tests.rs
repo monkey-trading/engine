@@ -121,6 +121,7 @@ fn disputes() -> crate::watch::dispute::Disputes {
         states: Default::default(),
         follower: None,
         followed: None,
+        snapshots: None,
         stop: crate::dispute::states::Stopper(Default::default()),
     }
 }

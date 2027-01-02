@@ -57,6 +57,35 @@ fn a_restart_keeps_only_listed_snapshots_of_checkpoints_the_log_holds() {
     assert_eq!(read_manifest(&dir).unwrap(), [listing]);
 }
 
+/// `keep_only` leaves the directory with the kept snapshot alone, and lists it though the manifest did not. It removes
+/// every other listed snapshot, an unlisted one, a fetch's staging file, and a listing whose file is already gone. A
+/// listing under a name that no offset gives loses only its line, and its file stays.
+#[test]
+fn keep_only_leaves_the_kept_snapshot_alone() {
+    let dir = scratch_dir("daily-keep-only");
+    let older = publish_now(&dir, job(Offset { seq: 5, index: 1 }, 0)).unwrap();
+    let kept = publish_now(&dir, job(Offset { seq: 9, index: 1 }, DAY_MS)).unwrap();
+    let gone = publish_now(&dir, job(Offset { seq: 12, index: 1 }, 2 * DAY_MS)).unwrap();
+    std::fs::remove_file(dir.join(&gone.file)).unwrap();
+    let mut misnamed = older.clone();
+    misnamed.file = "other.json".into();
+    std::fs::write(dir.join(&misnamed.file), b"{}").unwrap();
+    // The kept snapshot is left unlisted, as when a fetch could not list it.
+    writer::write_manifest(&dir, &[older, gone, misnamed]).unwrap();
+    std::fs::write(dir.join("00000000000000000007-0000000001.json"), b"{}").unwrap();
+    std::fs::write(dir.join(format!("{}.tmp", kept.file)), b"{").unwrap();
+    keep_only(&dir, &kept).unwrap();
+    let mut held: Vec<String> =
+        std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    held.sort();
+    assert_eq!(held, [kept.file.clone(), MANIFEST.to_owned(), "other.json".to_owned()]);
+    assert_eq!(read_manifest(&dir).unwrap(), std::slice::from_ref(&kept));
+
+    // `drop_listed` removes a snapshot and its line.
+    drop_listed(&dir, &kept).unwrap();
+    assert!(read_manifest(&dir).unwrap().is_empty() && !dir.join(&kept.file).exists());
+}
+
 /// A published snapshot carries the SHA-256 of its engine's encoding, which is that engine's state digest, the
 /// replay state and history anchors it was handed, the writer's ML-DSA-65 key, and the writer's hybrid signature over
 /// its deployment, offset, root, the SHA-256s of the engine, the replay state and the anchors as written and its PQ

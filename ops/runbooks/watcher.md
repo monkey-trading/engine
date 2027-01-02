@@ -199,10 +199,14 @@ what the short config does not accept, such as `poll_interval`, archive mirrors 
    ```toml
    [follow]
    operators = ["https://operator-a.example", "https://operator-b.example"]
+   bucket = "https://archive.example"
    ```
 
    List every operator that may hold the keys. The watcher follows the first operator that serves
-   the vault's signer, and tries the next at once when a stream fails.
+   the vault's signer, and tries the next at once when a stream fails. Set `bucket` to the
+   operator's `[archive] public_url`, the public origin of the log archive's bucket. **Set `bucket`
+   on every production watcher. Without it, a trading server can redirect the watcher's snapshot
+   fetches to any host.**
 
    To check the input counters too, name the deployment's `InputProof` contract at the top of the
    file, beside `log_heads`:
@@ -1067,18 +1071,83 @@ watcher sent counts as made until a read of a later block shows that the chain d
 watcher then sends it again, and logs that a reorganisation took it.
 
 The watcher plays its disputes separately from following and judging. It therefore goes on following
-and judging while a dispute replays the log or waits for its transaction to land. Its first dispute
-poll after a start replays the copy from its first instruction, and stores the engine's state at
-each checkpoint. Later polls replay only what the copy gained, and each move replays from the newest
-state stored.
+and judging while a dispute replays the log or waits for its transaction to land.
 
-A start first replays the whole copy before it follows, and the first dispute poll then replays it
-again. The start's replay runs at about 6,300 commands a second, so a month of launch flow takes
-about ten hours. The dispute poll's replay runs on one thread. A round's replay on the launch book
-ran at about 2,700 commands a second, which puts the same month at about a day.
+Its first dispute poll after a start replays the copy from the newest daily snapshot that the vault
+vouches for, and stores the engine's state at each checkpoint after it. A daily snapshot is a
+trading server's signed copy of its state at its first checkpoint of each UTC day. Later polls
+replay only what the copy gained, and each move replays from the newest state stored.
 
-Until both replays end, the watcher sends no challenge, defence or move. A watcher restarted while
-it holds games misses every move due in that time, and loses those games.
+The watcher accepts a snapshot only when each of these checks passes:
+
+- The snapshot's checkpoint is settled. A checkpoint is settled once its challenge window has
+  passed. It also needs no challenge to hold it or an earlier checkpoint.
+- The watcher's copy holds that checkpoint with the snapshot's state root.
+- The vault holds that checkpoint with the same state root, command prefix and signing key.
+- The snapshot is signed with both halves of that signing key, as the vault records the key pair
+  for the checkpoint.
+- The snapshot's state reaches the checkpoint's state root, and the replay state it carries matches
+  its state.
+
+The watcher reads the vault through its custody providers at the latest final block. It then
+searches its sources for a snapshot in this order:
+
+1. each mirror in `follow.mirrors`;
+2. each trading server in `follow.operators`;
+3. the snapshot that it stored in `<data_dir>/snapshots` at its last start.
+
+The search of each mirror and trading server also tries the stored snapshot. It tries the stored
+snapshot and the source's snapshots together, newest first. From each source, the watcher tries the
+snapshots of at most seven checkpoints.
+
+The search of each source may take 30 minutes at most in all. The watcher searches the sources one
+after another, so each source can add up to 30 minutes before the first dispute poll plays. The
+watcher fetches each snapshot from the source that lists it, or from the bucket that the source
+redirects it to.
+
+With `follow.bucket` set, the watcher follows such a redirect only to that bucket. Without it, the
+watcher follows a redirect to any host, and checks the file against its listing afterwards.
+
+A failed read of the chain delays the start to the next poll. So do a poll with no final block and a
+failed read of the copy's last checkpoint. The next poll goes on from the source and the snapshot
+where the search stopped. Once ten minutes have passed since the first delay, the next delay pages
+`snapshot_start_refused` instead. The watcher then replays the copy from its first instruction.
+
+The watcher keeps the snapshot it accepts in `<data_dir>/snapshots`, and removes the others. A
+snapshot is estimated at about 420 MB at 100,000 accounts, and the start reads it whole into memory.
+A snapshot that fails a check pages `snapshot_start_refused`. The watcher then removes it from
+`<data_dir>/snapshots` and tries an older one. With none, the first dispute poll replays the copy
+from its first instruction.
+
+A start first replays the whole copy before it follows, and the first dispute poll then replays the
+copy again, from the snapshot. The start's replay runs at about 6,300 commands a second, so a month
+of launch flow takes about ten hours.
+
+The dispute poll's replay runs on one thread, at about 2,700 commands a second on the launch book.
+It also stores a state at each checkpoint it passes, which takes about two seconds. On a server with
+48 threads, reading, checking and pinning the snapshot took 16 seconds on the launch book, as
+[the security model](../../docs/security-model.md#the-replay-dispute-game) describes.
+
+The newest settled snapshot is at most about a day old, plus the 60-minute challenge window and the
+chain's finality delay. A day of launch flow is about 7.5 million commands. Their replay takes about
+46 minutes, plus two seconds for each checkpoint. Both figures hold only while:
+
+- the trading server publishes a snapshot each day;
+- its checkpoints settle;
+- no challenge holds one of its checkpoints.
+
+A missed day of snapshots, a stall in posting checkpoints, or an open challenge makes the newest
+usable snapshot older. A trading server can also withhold its snapshots or serve false ones. The
+watcher then replays from the first instruction, unless another source gives a snapshot that passes.
+The watcher searches each mirror before any trading server, so a trading server's false listings use
+none of a mirror's tries or time.
+
+From the copy's first instruction, a month of launch flow takes about a day, plus two seconds for
+each checkpoint.
+
+Until the search for a snapshot and both replays end, the watcher sends no challenge, defence or
+move. A watcher restarted while it holds games misses every move due in that time, and loses those
+games.
 
 - **The challenge.** It names the state root and the command prefix that the watcher's copy reaches
   at the checkpoint's `seq`. The game refuses a challenge outside the checkpoint's challenge window,
@@ -1889,12 +1958,64 @@ further behind as the copy grows. A move can then come late.
 
 1. Check that `<data_dir>/copy` is readable and that its disk has room.
 2. Check `watch_follow_failed` and the copy's alerts, which say why the copy itself stopped.
-3. **Do not restart a watcher that holds games.** A restart replays the whole copy twice before the
-   watcher moves again, and loses every game whose move falls due meanwhile, as
-   [Replay disputes](#replay-disputes) describes. Restart it only once its games have ended.
+3. **Do not restart a watcher that holds games.** A restart replays the whole copy, searches for a
+   daily snapshot, and then replays the copy from that snapshot, before the watcher moves again. It
+   loses every game whose move falls due meanwhile, as [Replay disputes](#replay-disputes)
+   describes. Restart it only once its games have ended.
 
 The alert resolves at the next read that succeeds. If it has not resolved within 30 minutes while
 the watcher holds games, tell the owner, with the message and the games' next deadlines.
+
+### `snapshot_start_refused`
+
+Warning. While its dispute follower starts, the watcher rejected a daily snapshot or gave up on the
+snapshots. A failed read delays the start to the next poll. Once ten minutes have passed since the
+first delay, the next delay makes the watcher give up.
+
+The watcher also pages a source whose search took longer than 30 minutes. It pages once when no
+mirror or trading server answers with its list of snapshots.
+
+The message names the snapshot and the check it failed, the read that failed, or the source. The
+checks are listed under [Replay disputes](#replay-disputes).
+
+Each rejected snapshot pages, and the watcher then tries an older one. It tries the snapshots of at
+most seven checkpoints from each source. It may still start from an older snapshot, which its log
+names as `the disputes start from a daily snapshot`. Otherwise it replays the copy from its first
+instruction, about a day for a month of launch flow. Until that replay ends, it sends no challenge,
+defence or move. The alert does not resolve by itself.
+
+1. If the message names a failed read, check the custody providers and `<data_dir>/copy`. The
+   watcher delayed its start for at least ten minutes first.
+2. If the message names a mirror or trading server that took too long, check that the watcher's
+   host reaches it:
+
+   ```sh
+   curl -fsS --max-time 30 "<source>/v1/archive/snapshots/manifest.jsonl" | tail -n 3
+   ```
+
+   `<source>` is the origin in the message's `source` field, such as `https://operator-a.example`.
+   A source that works prints its newest listings, one JSON line each.
+3. If the message names the watcher's own directory as the source that took too long, check
+   `<data_dir>/snapshots` and the disk that holds it.
+4. A snapshot may have failed its signature, its state root or its replay state. A snapshot from an
+   earlier start is read from `<data_dir>/snapshots`, and may be damaged on this disk. The watcher
+   removes every snapshot that it rejects.
+5. Fetch the file that the message names from each source that lists it, and keep it as evidence:
+
+   ```sh
+   curl -fsSLO "<source>/v1/archive/snapshots/<file>"
+   ```
+
+   `<source>` is a mirror or trading server from `[follow]`, such as `https://operator-a.example`.
+   `<file>` is the snapshot's file name, the last part of the path in the message, such as
+   `00000000000000000009-0000000001.json`. curl stores the file under that name in the current
+   directory.
+
+6. Tell the owner, with the message and the file.
+7. If the vault holds another state root, command prefix or signing key at the snapshot's
+   checkpoint, the snapshot belongs to a history that the vault does not hold. Tell the owner.
+8. **Restart the watcher to try again only once it holds no games.** A restart replays the whole
+   copy before the watcher moves again.
 
 ### `watch_stopped`
 

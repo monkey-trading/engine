@@ -39,7 +39,8 @@ struct Watched {
 impl Player for Watched {
     async fn follow(&mut self, poll: &Poll) -> anyhow::Result<()> {
         let copy = self.disputes.copy_for(poll.copy.clone());
-        self.disputes.follow(&copy).await
+        // A snapshot start reads the vault at the poll's final block.
+        self.disputes.follow(&copy, (&self.reader, poll.observed.2)).await
     }
 
     async fn play(&mut self, Poll { observed, differs, copy }: Poll) {

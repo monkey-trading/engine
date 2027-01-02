@@ -1595,8 +1595,10 @@ an index: load only the rule whose hint matches the current action.
   the game once it opens) and the settling pass are each a task of its own, which a poll starts and never waits for,
   with a reader of its own, at most `PLAYS_AT_ONCE`, openings first (`defend/plays.rs`, `Did`), the relayer's sends
   (`defend/sends.rs`). The state store, `States` in `dispute/states.rs`, stores the engine states that moves replay
-  from. A `Follower` fills it as it follows the log, and so do the replays. `LogClaims::copy` copies an engine through
-  its encoding for a step that needs two.
+  from. A `Follower` fills it as it follows the log, and so do the replays. `States::pin` stores the state that the
+  watcher's follower starts from. `LogClaims::copy` copies an engine through its encoding for a step that needs two.
+  `sequencer::recovery_scale::dispute_start` measures the watcher's follower's start from a daily snapshot against
+  its start from the log's first command.
   `sequencer::recovery_scale::dispute_bench` measures the moves at launch flow; a move refused or missed under Critical
   `replay_move_failed`, a lost defence under Critical `replay_defence_lost` once, a loss within a week of its
   challenge found at a start included);
@@ -1605,7 +1607,8 @@ an index: load only the rule whose hint matches the current action.
   holds played from the copy last seen once following stops, the copy's directory from the start (`opening_copy`), a
   posting the judge found false or a checkpoint to defend still one the copy reaches, and no posting judged once
   following stops; its disputes run on a task of their own (`watch/dispute/task.rs`, `DisputeTask`), and each replay
-  starts from the states a follower of the copy keeps (`States`)); a command
+  starts from the states a follower of the copy keeps (`States`). The module `watch/dispute/snapshot.rs` starts the
+  follower from a daily snapshot that the vault vouches for. Its module documentation gives the checks); a command
   publication counting the entry's chunks or more, as a chunk landed twice leaves it, ended with one whole zero chunk
   the contract discards and published again (`availability::command::overruns`); the dispute endpoint's errors
   redacted of its URL's credentials; and the
@@ -2723,6 +2726,9 @@ an index: load only the rule whose hint matches the current action.
   checkpoint covering fewer than the cap, which the store refuses while the fallback chain posts and a withdrawal pays
   after it, and checkpoints signed with the node's key pass at the cap and are refused one command past it; then the
   side's session code feeds the deployed `Sp1StepVerifier` the committed fixture proof (`prove/session/scenario.rs`);
+  then `dev-replay-dispute.sh` runs the scenario in `replay_dispute/snapshot.rs`. That scenario's watcher rejects an
+  altered snapshot, and does not try a newer snapshot whose checkpoint is not settled. It starts its disputes from a
+  snapshot that the vault vouches for, and then challenges a false checkpoint;
   `dev-replay-proof.sh` runs the proved scenario (`replay_dispute/proved.rs`), in which the watcher's proof of the
   release's guest strikes a false root;
   `dev-bounty-awards.sh`, the bug bounty awards scenario on the parameter votes scenario's Anvil stack, from

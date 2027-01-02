@@ -69,6 +69,7 @@ impl AcceptedRoots for NoRoots {
 }
 
 /// Where a candidate snapshot is: in the member's own directory, or listed by an origin.
+#[derive(PartialEq, Eq)]
 enum Source {
     Held,
     Offered(String),
@@ -119,7 +120,7 @@ pub(crate) async fn snapshot_start(
 /// whose root is not the one the vault accepted at its seq, where `roots` names one, or whose checkpoint is not signed
 /// by the pair `roots` names at its seq, one of `signers`, before fetching or decoding it, and passing over one after
 /// `bounds.keep_from`. A snapshot the directory lists whose file its host no longer holds, which the bucket keeps, is
-/// a candidate only where an origin lists it.
+/// a candidate only where an origin lists it. It tries the `ATTEMPTS` newest offsets.
 pub(crate) async fn snapshot_start_against(
     fetching: Option<Fetching<'_>>,
     (dir, copy): (&Path, &Path),
@@ -127,11 +128,61 @@ pub(crate) async fn snapshot_start_against(
     bounds: Bounds,
     roots: &impl AcceptedRoots,
 ) -> Option<Signed> {
+    let tried = snapshot_start_trying(fetching, (dir, copy), (domain, signers), bounds, roots, ATTEMPTS).await;
+    if !tried.answered {
+        warn!(alert = "snapshot_start_refused", "no origin's daily snapshot manifest could be read");
+    }
+    tried.found.map(|(signed, _)| signed)
+}
+
+/// What `snapshot_start_trying` found, and how far it went.
+pub(crate) struct Tried {
+    /// The snapshot that passed, with its listing, or none.
+    pub found: Option<(Signed, Listed)>,
+    /// The number of offsets at which every candidate was tried and none passed. The offset found is not among them,
+    /// nor one that a failed read stopped.
+    pub offsets: usize,
+    /// The seq of the oldest of those offsets. A later search that starts below it tries none of them again.
+    pub passed: Option<u64>,
+    /// The listings of the snapshots in the node's own directory that the search rejected.
+    pub refused: Vec<Listed>,
+    /// The failed read of the chain that stopped the search, marked `Unread`, if one did. It rejects no snapshot.
+    pub unread: Option<anyhow::Error>,
+    /// Whether an origin answered, with its manifest or with a `404`. It is true when the search has no origins.
+    pub answered: bool,
+}
+
+/// The mark on a candidate's error when a read of the chain failed, not a check of the snapshot. A search stops at
+/// such an error without paging it, so its caller can try again later.
+#[derive(Debug)]
+pub(crate) struct Unread;
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a read of the chain failed")
+    }
+}
+
+impl std::error::Error for Unread {}
+
+/// Returns what `snapshot_start_against` returns, but tries the `attempts` newest offsets in place of `ATTEMPTS`. It
+/// also returns the listing of the snapshot found and how far the search went (`Tried`). A candidate whose error is
+/// marked `Unread` ends the search, and no alert is raised for it. No alert is raised when no origin answers either.
+/// An origin that lists one snapshot more than once gives one candidate for it.
+pub(crate) async fn snapshot_start_trying(
+    fetching: Option<Fetching<'_>>,
+    (dir, copy): (&Path, &Path),
+    (domain, signers): (CheckpointDomain, &BTreeSet<AccountId>),
+    bounds: Bounds,
+    roots: &impl AcceptedRoots,
+    attempts: usize,
+) -> Tried {
+    let mut tried = Tried { found: None, offsets: 0, passed: None, refused: Vec::new(), unread: None, answered: true };
     let held = match read_manifest(dir) {
         Ok(held) => held,
         Err(e) => {
             warn!(alert = "snapshot_start_refused", "the daily snapshots this node holds cannot be listed: {e:#}");
-            return None;
+            return tried;
         }
     };
     let (offers, answered) = match fetching {
@@ -140,9 +191,7 @@ pub(crate) async fn snapshot_start_against(
         }
         _ => (Vec::new(), true),
     };
-    if !answered {
-        warn!(alert = "snapshot_start_refused", "no origin's daily snapshot manifest could be read");
-    }
+    tried.answered = answered;
     // By offset, the node's own first, then each origin that lists it in order, each giving way to the next.
     let fits = |listing: &Listed| {
         listing.seq <= bounds.finalized
@@ -150,47 +199,143 @@ pub(crate) async fn snapshot_start_against(
             && bounds.keep_from.is_none_or(|keep| listing.seq < keep)
     };
     let mut candidates: BTreeMap<(u64, u32), Vec<(Source, Listed)>> = BTreeMap::new();
+    // A source that lists an offset more than once names one snapshot there, so the later lines are passed over.
+    let mut add = |source: Source, listing: Listed| {
+        let group = candidates.entry((listing.seq, listing.index)).or_default();
+        if group.iter().all(|(listed, _)| *listed != source) {
+            group.push((source, listing));
+        }
+    };
     let holds = |listing: &&Listed| canonical(listing) && of_this_format(&dir.join(&listing.file)) == Some(true);
     for listing in held.iter().filter(|listing| fits(listing) && holds(listing)) {
-        candidates.entry((listing.seq, listing.index)).or_default().push((Source::Held, listing.clone()));
+        add(Source::Held, listing.clone());
     }
     for (origin, listing) in offers.into_iter().filter(|(_, listing)| fits(listing)) {
-        candidates.entry((listing.seq, listing.index)).or_default().push((Source::Offered(origin), listing));
+        add(Source::Offered(origin), listing);
     }
     let ids = (domain, signers, bounds.before);
-    for (source, listing) in candidates.into_values().rev().take(ATTEMPTS).flatten() {
-        match candidate(fetching, (dir, copy), &source, &listing, ids, roots).await {
-            Ok(signed) => {
-                if matches!(source, Source::Offered(_)) {
-                    let offset = (listing.seq, listing.index);
-                    let mut listed: Vec<Listed> =
-                        held.iter().filter(|held| (held.seq, held.index) != offset).cloned().collect();
-                    listed.push(listing.clone());
-                    listed.sort_by_key(|listing| (listing.seq, listing.index));
-                    if let Err(e) = write_manifest(dir, &listed) {
-                        warn!(
-                            alert = "snapshot_start_refused",
-                            seq = listing.seq,
-                            "listing a fetched snapshot failed: {e:#}"
-                        );
-                    }
-                    info!(seq = listing.seq, bytes = listing.bytes, "fetched a daily snapshot to start from");
+    for ((seq, _), group) in candidates.into_iter().rev().take(attempts) {
+        for (source, listing) in group {
+            let listed = (&source, &listing, held.as_slice());
+            if let Some(signed) = try_one(fetching, (dir, copy), listed, ids, roots, &mut tried).await {
+                tried.found = Some((signed, listing));
+                return tried;
+            }
+            if tried.unread.is_some() {
+                return tried;
+            }
+        }
+        tried.offsets += 1;
+        tried.passed = Some(seq);
+    }
+    tried
+}
+
+/// Returns the snapshot `listing` names from `source`, when it passes its checks (`candidate`). A fetched snapshot
+/// that passes is listed beside those in `held`. A candidate that fails raises Warning `snapshot_start_refused`,
+/// unless it is of an earlier format or its error is marked `Unread`. An `Unread` error is stored in `tried.unread`
+/// instead. The listing of a snapshot in the node's own directory that fails is added to `tried.refused`.
+async fn try_one(
+    fetching: Option<Fetching<'_>>,
+    (dir, copy): (&Path, &Path),
+    (source, listing, held): (&Source, &Listed, &[Listed]),
+    ids: (CheckpointDomain, &BTreeSet<AccountId>, Option<Millis>),
+    roots: &impl AcceptedRoots,
+    tried: &mut Tried,
+) -> Option<Signed> {
+    match candidate(fetching, (dir, copy), source, listing, ids, roots).await {
+        Ok(signed) => {
+            if matches!(source, Source::Offered(_)) {
+                let offset = (listing.seq, listing.index);
+                let mut listed: Vec<Listed> =
+                    held.iter().filter(|held| (held.seq, held.index) != offset).cloned().collect();
+                listed.push(listing.clone());
+                listed.sort_by_key(|listing| (listing.seq, listing.index));
+                if let Err(e) = write_manifest(dir, &listed) {
+                    warn!(
+                        alert = "snapshot_start_refused",
+                        seq = listing.seq,
+                        "listing a fetched snapshot failed: {e:#}"
+                    );
                 }
-                return Some(signed);
+                info!(seq = listing.seq, bytes = listing.bytes, "fetched a daily snapshot to start from");
             }
-            // As one this node holds, a snapshot of an earlier format carries no hybrid signature, and is passed over.
-            Err(e) if e.is::<EarlierFormat>() => {
-                debug!(seq = listing.seq, "daily snapshot {} offered: {e:#}", listing.file);
-            }
-            Err(e) => warn!(
+            Some(signed)
+        }
+        // As one this node holds, a snapshot of an earlier format carries no hybrid signature, and is passed over.
+        Err(e) if e.is::<EarlierFormat>() => {
+            debug!(seq = listing.seq, "daily snapshot {} offered: {e:#}", listing.file);
+            None
+        }
+        Err(e) if e.is::<Unread>() => {
+            debug!(seq = listing.seq, "daily snapshot {} not checked: {e:#}", listing.file);
+            tried.unread = Some(e);
+            None
+        }
+        Err(e) => {
+            warn!(
                 alert = "snapshot_start_refused",
                 seq = listing.seq,
                 "the start does not take daily snapshot {}: {e:#}",
                 listing.file
-            ),
+            );
+            if *source == Source::Held {
+                tried.refused.push(listing.clone());
+            }
+            None
         }
     }
-    None
+}
+
+/// Removes from the directory `dir` every daily snapshot but the one that `kept` lists. Only a caller that owns the
+/// whole directory calls it, such as the watcher. The manifest then lists `kept` alone, even where a fetch could not
+/// list it. The function removes each file whose name an offset gives, listed or not, and each file that a fetch
+/// stages under such a name. It removes no other file, so a listing under another name loses only its line.
+/// Error cases:
+/// - the directory or its manifest cannot be read, the manifest cannot be written, or a file cannot be removed
+pub(crate) fn keep_only(dir: &Path, kept: &Listed) -> anyhow::Result<()> {
+    if read_manifest(dir)? != std::slice::from_ref(kept) {
+        write_manifest(dir, std::slice::from_ref(kept))?;
+    }
+    let entries = std::fs::read_dir(dir).with_context(|| format!("listing {}", dir.display()))?;
+    for entry in entries {
+        let name = entry.with_context(|| format!("listing {}", dir.display()))?.file_name();
+        let Some(name) = name.to_str() else { continue };
+        // A fetch stages a snapshot as its name with `.tmp` appended (`download`).
+        let staged = name.strip_suffix(".tmp");
+        if crate::daily_snapshots::offset_named(staged.unwrap_or(name)).is_none()
+            || (staged.is_none() && name == kept.file)
+        {
+            continue;
+        }
+        remove(&dir.join(name))?;
+    }
+    Ok(())
+}
+
+/// Removes the snapshot that `listing` lists from the directory `dir`, with its line. A caller removes a snapshot this
+/// way once it rejects it. A listing under a name that no offset gives loses only its line.
+/// Error cases:
+/// - the manifest cannot be read or written, or the file cannot be removed
+pub(crate) fn drop_listed(dir: &Path, listing: &Listed) -> anyhow::Result<()> {
+    let listed = read_manifest(dir)?;
+    if listed.contains(listing) {
+        let kept: Vec<Listed> = listed.into_iter().filter(|held| held != listing).collect();
+        write_manifest(dir, &kept)?;
+    }
+    if canonical(listing) { remove(&dir.join(&listing.file)) } else { Ok(()) }
+}
+
+/// Removes the file at `path`, which may already be gone.
+/// Error cases:
+/// - the file is there and cannot be removed
+fn remove(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The seqs of the newest daily snapshots in `dir` at or before `finalized` that a start from them without origins
@@ -300,7 +445,13 @@ async fn candidate(
             download(fetching.client, origin, dir, listing, takes).await?
         }
     };
-    let checked = open_signed(&path, domain, required).and_then(|signed| {
+    // The file is read and decoded on a blocking thread, as it takes seconds at launch scale.
+    let opened = {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || open_signed(&path, domain, required)).await
+    };
+    let opened = opened.map_err(|e| anyhow::anyhow!("reading daily snapshot {} did not finish: {e}", path.display()));
+    let checked = opened.and_then(|opened| opened).and_then(|signed| {
         ensure!(signed.snapshot.checkpoint == held, "its checkpoint is not the one the copy holds at {offset}");
         // Without the MAC its writer put there, the read from the checkpoint would not know the lines the first MAC
         // after it binds when the host holds no segment before it, so lines put after the checkpoint would stand.

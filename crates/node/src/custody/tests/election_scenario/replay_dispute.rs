@@ -18,13 +18,15 @@
 //!    list, two verification sessions open, the first decides, and the checkpoint is struck with its signer, the
 //!    watcher's bond returned and the liar's paid to it.
 //!
-//! `cap` holds the node's checkpoints to a small interval cap through posting outages, and `proved` strikes a false
-//! root with a real proof of the release's guest on a machine that can prove.
+//! The module `cap` holds the node's checkpoints to a small interval cap through posting outages. The module
+//! `snapshot` starts the watcher's disputes from a daily snapshot that the vault vouches for. The module `proved`
+//! strikes a false root with a real proof of the release's guest, on a machine that can prove.
 
 mod cap;
 mod liar;
 mod players;
 mod proved;
+mod snapshot;
 mod take_over;
 
 use std::sync::Arc;
