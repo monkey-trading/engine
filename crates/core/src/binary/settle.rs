@@ -2,9 +2,11 @@
 //! from the index counted through its settlement window (`windows`).
 //!
 //! The bet settles at the time-weighted mean of the underlying's index mid over its window, each interval between
-//! two commands weighted by the index the underlying held through it. A strike pays its yes side when the mean is at
-//! or above it and its no side otherwise. A window in which the index was missing for more than a sixth of its length
-//! (5 of 30 minutes), or for all of it, voids every strike of the expiry: each holder is refunded what it paid.
+//! two commands weighted by the index the underlying held through it. The index counts as present through an
+//! interval only until its quotes stop being fresh enough to price (`SettlementWindow::count`), and the rest of the
+//! interval counts as missing. A strike pays its yes side when the mean is at or above it and its no side otherwise. A
+//! window in which the index was missing for more than a sixth of its length (5 of 30 minutes), or for all of it,
+//! voids every strike of the expiry: each holder is refunded what it paid.
 //! Each strike logs one `BinarySettled` with its holders' count, what they were paid and the root over their
 //! payouts (`payouts`); each holder's payout is a row of the command's derived output (`Engine::take_derived`).
 //!
@@ -13,11 +15,21 @@
 //! a weekly, each one's strikes by market id and each strike's holders by account, the next `Tick` going on from the
 //! first holder left unpaid, so the prices and requests sequenced between two `Tick`s wait behind one bound's payouts
 //! at most. Each command that settles a strike or pays some of its holders logs a `BinarySettled` for them, `holders`
-//! 0 for a strike nobody held, which names how many it leaves; the strike stays listed until its last holder is paid, its market's book counting only the holders left,
-//! and the expiry's window stays until its last strike leaves. Each `Tick` first marks every strike due that is not
-//! void at what a yes contract pays, 1 or 0, an expiry a unit before it pays anyone, so the house's NAV and the
-//! vault's exit value a holding at its payout whichever command pays it; a void strike keeps its mark, as its refunds
-//! differ by holder.
+//! 0 for a strike nobody held, which names how many it leaves; the strike stays listed until its last holder is paid,
+//! its market's book counting only the holders left, and the expiry's window stays until its last strike leaves. Each
+//! `Tick` first marks every strike due that is not void at what a yes contract pays, 1 or 0, an expiry a unit before
+//! it pays anyone, so the house's NAV and the vault's exit value a holding at its payout whichever command pays it; a
+//! void strike keeps its mark, as its refunds differ by holder.
+//!
+//! A holder that the settlement paid may still owe a debt. Once a strike has paid the holders it reaches, the
+//! settlement settles the debt of each such holder, in account order. It settles only the holders that hold no CFD
+//! position and have negative cash. The payout has already gone towards the debt. The settlement then sells back that
+//! holder's other bets that can still trade, one in each unit. Whatever that holder still owes once it holds no bet
+//! is written off (`closeout`).
+//!
+//! Settlement runs in `machine::Phase::Binaries`, the last phase before a command halts. That phase comes after the
+//! command's rollover, its close-out checks and the senior notes' work. The engine then lists any ladder that is due
+//! (`list`).
 
 use std::collections::BTreeSet;
 use std::ops::Bound;

@@ -8,6 +8,24 @@
 //! `Replace` does, with its cash and principal lock netting out, and a replacement may take an id only
 //! from receipts that move away in the same command. A receipt the chain dropped reverses by its own
 //! `Reverse`, which the custody watcher sequences before the moves.
+//!
+//! The command applies every move or none. It runs in stages, in the order below, and each stage processes its
+//! moves or accounts one at a time (`ReorganisationStep`):
+//!
+//! - The engine checks each move. It then rejects any replacement whose vault id is held by a live receipt that
+//!   does not move. A failed check rejects the command, naming the failed move, before any state changes.
+//! - The engine finds whether each move's orphan and replacement are credited, from the orphan's record and the
+//!   replacement's screening. It then moves cash for each move that changes its deposit's credit. A failure there
+//!   undoes the cash already moved and rejects the command.
+//! - The engine reverses each orphan, and then records each replacement.
+//! - Each deposit that gains its credit repays any write-offs stored against it. Each trader's deposit that loses
+//!   its credit is stored against the trader's account (`write_offs`).
+//! - After every move has applied, the engine checks each trader's account that lost a credit for close-out. It closes
+//!   out only an account whose equity is below its close-out level.
+//!
+//! In protocol version `V119` and later, a micro-step runs one step of a stage in each unit, such as one move's
+//! check or one account's close-out. In protocol versions up to `V118`, a micro-step runs the whole reorganisation
+//! in one unit.
 
 use std::collections::BTreeSet;
 use std::ops::Bound;

@@ -3,13 +3,19 @@
 //!
 //! A sub-account's address is the CREATE2 address its owner's clone takes from the recorded
 //! [`SubAccountFactory`] (`contracts/src/SubAccountFactory.sol`), which pays only the owner: the vault, which
-//! pays an account's own address, pays a sub-account's exit claim there, deployed or not. The owner's key
-//! signs for a sub-account, with the sub-account as the signed `account`, on the sub-account's own nonce
-//! sequence (`auth`); a session key acts only for the account it was registered for. A sub-account is
-//! screened and checked for a declaration as its owner (`Engine::standing_account`). A transfer moves the
-//! owner's cash between its accounts, at most what the source could withdraw, and a sub-account's
-//! withdrawal is refused: its cash leaves through the owner's main account. From `V98` its volume tier,
-//! toxicity score and emissions are its owner's too (`standing`).
+//! pays an account's own address, pays a sub-account's exit claim there, deployed or not. The node records the
+//! factory once, with `SetSubAccountFactory`, from its configuration. Neither the operator's signature nor a vote
+//! can apply that command.
+//!
+//! The owner opens each sub-account with an `AccessOpenSubAccount` request signed by the owner, at the owner's
+//! next free index. The engine screens the owner for that request. The owner's key signs for a sub-account, with
+//! the sub-account as the signed `account`, on the sub-account's own nonce sequence (`auth`); a session key acts
+//! only for the account it was registered for. A sub-account is screened and checked for a declaration as its
+//! owner (`Engine::standing_account`). Each transfer between the owner's accounts is an `AccessTransferFunds`
+//! request signed by the owner, and the engine screens the owner for it too. A transfer moves the owner's cash
+//! between its accounts, at most what the source could withdraw, and a sub-account's withdrawal is refused: its
+//! cash leaves through the owner's main account. From `V98` its volume tier, toxicity score and emissions are its
+//! owner's too (`standing`).
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

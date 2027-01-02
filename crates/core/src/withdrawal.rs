@@ -1,4 +1,16 @@
 //! Whole-USDC withdrawal reservations and immutable payouts, processed in public FIFO order.
+//!
+//! These rules apply in protocol version `V22` and later. A withdrawal request's amount is rounded toward zero to a
+//! whole number of USDC base units, each 0.000001 USDC. An accepted request takes that amount out of the account's
+//! trading cash at once and joins the back of the queue (`Engine::reserve_withdrawal`). Any remainder below one base
+//! unit stays in the account's cash.
+//!
+//! The engine stores the physical cash that no approval has taken yet in `withdrawal_cash`. The queue approves
+//! its head request first. An approval covers only part of the head request when `withdrawal_cash` is short. In
+//! protocol version `V34` and later, the queue approves no part below `MIN_WITHDRAWAL`, 10 USDC, unless that part
+//! settles the request. The head then waits for more cash. Each
+//! approval takes the account's next payout nonce and becomes an immutable payout leaf. In protocol versions up to
+//! `V21`, a withdrawal is approved at once, with no queue (`funds`).
 
 use std::ops::Bound::{Excluded, Unbounded};
 

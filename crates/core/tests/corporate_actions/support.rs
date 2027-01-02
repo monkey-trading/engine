@@ -1,3 +1,13 @@
+//! This module holds the shared fixtures for the corporate action tests:
+//!
+//! - an AAPL market under `V23`, whose quotes stay fresh for seven days;
+//! - accounts with long and short positions in that market;
+//! - the dividend and split instructions;
+//! - the event checks.
+//!
+//! The helper `tick` applies a `Tick` both whole and unit by unit. It checks that the two runs give the same events and
+//! state root.
+
 #![allow(dead_code)]
 
 use engine_core::command::{AdminCommand, Command};

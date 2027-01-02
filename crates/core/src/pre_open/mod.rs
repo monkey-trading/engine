@@ -4,23 +4,31 @@
 //! the first price, stale intentions after a rollback, and the triggers that would all fire on that first price.
 //! A market therefore reopens through a window in which nothing fills, then at one price:
 //!
-//! - **Entry.** After a rollback, the node's `ResumeAfterRollback` puts every market in the window for the
-//!   parameters' `rollback_ms` (`rollback`). Before every open of its session, a market enters it once it is
-//!   shut and opens within `session_ms`, so the window ends at the open and delays nothing. A market marked
-//!   before that opens with no window before it, as when no command fell inside one or its whole closure fell
-//!   between two commands, enters a window that has already ended. An always-open market enters it only after a
-//!   rollback. Windows that overlap run to the later end.
+//! - **Entry.** After a rollback, the node's `ResumeAfterRollback` puts every market in the window for the parameters'
+//!   `rollback_ms` (`rollback`). Before every open of its session, a market enters it once it is shut and opens within
+//!   `session_ms`, so the window ends at the open and delays nothing. In protocol version `V115` and later, any open
+//!   within `session_ms` counts, whether or not the session still runs at the end of that span. The engine finds that
+//!   open with `Schedule::next_open_after` (`session/opens.rs`), from the instants at which a schedule can turn open.
+//!   When the span crosses a change of the market's UTC offset, the engine instead checks the span a minute at a time.
+//!   It then misses an open that falls between two whole minutes. In protocol versions up to `V114`, a market enters
+//!   the window only when its session has it open at the end of that span. A market marked before that opens with no
+//!   window before it, as when no command fell inside one or its whole closure fell between two commands, enters a
+//!   window that has already ended. An always-open market enters it only after a rollback. Windows that overlap run to
+//!   the later end.
 //! - **Window.** The market reads as shut while its window runs, so no resting order, level or close-out fills
 //!   in it and it takes no mark. It takes orders, cancels and level changes: a market order waits as an order
 //!   of its own kind, using a resting-order slot, and a guaranteed stop, which is not set while a market cannot
-//!   trade, is refused on it.
+//!   trade, is refused on it. A close-all entry for the market is rejected as `MarketClosed`, because a close-all
+//!   fills at once and does not wait. A multi-leg order with a leg in the market is rejected as `MarketClosed` for
+//!   the same reason.
 //! - **Reopening.** At the first stamp from the window's end at which the market is in its session and has an
 //!   index, it takes that index as its one reopening price (`reopen`); until then it reads as shut. Its guaranteed
 //!   stops the price passes fill at their levels first, as on any price, then the waiting and triggered reduce-only
 //!   orders and the levels the price reaches, together in sequence order (an order's id, a level's
-//!   `PositionLevels::sequence`), then every other waiting and triggered order in order id order. A level a fill's
-//!   move of the stress level brings within reach fills before the next order, among the closes left, and the
-//!   levels are counted once more after the last order. From `V115` the levels a triggered fill attaches take their
+//!   `PositionLevels::sequence`), then every other waiting and triggered order in order id order. A waiting market
+//!   order fills at the reopening price with no slippage check against the price it quoted. A level a fill's move
+//!   of the stress level brings within reach fills before the next order, among the closes left, and the levels are
+//!   counted once more after the last order. From `V115` the levels a triggered fill attaches take their
 //!   turn among the closes left, not at once. Each fill pays the spread of the stress level in force;
 //!   house caps and margin apply to each in that order, and the market's close-outs then run at the same price.
 

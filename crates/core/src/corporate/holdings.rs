@@ -3,6 +3,11 @@
 //! many holders it took, so no step of the timeline carries a whole snapshot. A dividend pays from those leaves, and
 //! an action that completes takes its holders' leaves with it.
 //!
+//! A read of all of one action's holders goes through `TrackedMap::counted_range`, which records it as a read of as
+//! many holders as the action's leaf counts. A step's witness therefore gives every one of those holders, checked
+//! against that count (`witness::Class::CountedGroup`). A walk instead reads one holding in each unit, through
+//! `TrackedMap::first_in`, and the witness gives each such holding alone, as a member of a counted walk.
+//!
 //! `V118`'s activation splits each snapshot captured before it into those leaves, one holder a unit of its command,
 //! in the order of the actions' ids and then the accounts (`Engine::split_next_holder`); until its walk ends, an
 //! action it has yet to finish keeps the rest of its snapshot in its own leaf.

@@ -1,5 +1,9 @@
 //! From `V122`, a listing notice's and a relisting's change to a listed market's sources (`market::sources`), held to
 //! a notice or a vote.
+//!
+//! A notice that sets sources, `ListingNotice::sources`, must set at least one. The notice's sources are checked
+//! together with the contracts and price rules that the same notice sets, against the listing the notice would leave
+//! (`noticed_listing`).
 
 use crate::engine::Engine;
 use crate::listing_bounds::ListingNotice;

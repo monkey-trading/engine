@@ -16,6 +16,11 @@
 //! back out of the account's emission result. What it leaves of its own count passes to the deposit kept
 //! before it, which would have prevented it too. Each account's record is a leaf of its own
 //! (`merkle::reversed`).
+//!
+//! A credit's repayment is the last work of its command's dispatch phase. The engine runs it after the refresh of the
+//! exit terms (`Engine::custody_tail`). The command's later phases, such as the withdrawal approvals and the binaries
+//! phase, run after the repayment. A micro-step processes one stored deposit in each unit, whether or not the custody
+//! indexes are committed. A reorganisation repays within its own stages instead (`reorganisation`).
 
 use serde::{Deserialize, Serialize};
 
