@@ -35,7 +35,8 @@ pub(crate) fn cut_marked(dir: &Path, to: &Takeover) -> anyhow::Result<()> {
 
 /// Truncates the copy in `dir` before its first command after the one at `seq`, the last its predecessor's `pq` seal
 /// names with no command between them, behind a marker of its own: a promotion goes on from there, so every run end in
-/// the log stays sealed.
+/// the log stays sealed. A promotion past a strike that left the vault no checkpoint also cuts the copy this way, with
+/// `seq` the genesis credit's, whose seal is the genesis end (`node::member::promoted`).
 /// Error cases:
 /// - the marker cannot be written, synced or removed, or the truncation fails
 pub(crate) fn cut_to_seal(dir: &Path, seq: u64) -> anyhow::Result<()> {

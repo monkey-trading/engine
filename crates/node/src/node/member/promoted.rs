@@ -11,6 +11,10 @@
 //! the turn's keys under the promotion's generation before its first command, takes the certificate
 //! its standby obtained for its TLS key into its certificate store, and starts.
 //!
+//! A promotion after a strike that retired the outgoing signer first cuts the copy back to the checkpoint it fixed.
+//! When the strike left the vault no checkpoint, the promotion fixed none, and the copy goes back to its genesis end
+//! instead (`fixed`, `genesis`).
+//!
 //! A restart while the record stands resumes from the copy (`resume_promoted`), never through the cut
 //! back to the vault's anchor a takeover makes: while the schedule at the latest agreed block records
 //! the same promotion, with the same commitments, the vault names the key in the promotion's epoch, and
@@ -74,8 +78,12 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     ///   one (`outgoing::covered`), a rebuild of it does not replay (`refused_for_good`), cut back to that signer's
     ///   last seal it does not read back to it (`read_back`), or it lacks a prefix the promotion fixed once every
     ///   member was asked for the gap (Critical `promotion_start_refused`)
-    /// - the vault's record (`outgoing::recorded`) or, for a rebuild, the copy or the chain cannot be read, or the cut,
-    ///   the reseal, the record or the start's reads fail: the start is tried again; a stop ends the member
+    /// - past a strike that left the vault no checkpoint, the copy holds no genesis end that this member's config would
+    ///   write, or its genesis carried from another source than the source vault's last accepted checkpoint
+    ///   (`fixed::struck_decision`, Critical `promotion_start_refused`)
+    /// - the vault's record (`outgoing::recorded`) or, for a rebuild, the copy or the chain cannot be read, the copy's
+    ///   genesis end or a carried genesis's source vault cannot be read, or the cut, the reseal, the record or the
+    ///   start's reads fail: the start is tried again; a stop ends the member
     pub(super) async fn start_promoted(
         &mut self,
         standby: Standby,
@@ -128,33 +136,37 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
         if let Err(e) = confirmed {
             return Err(refuse_start(standby, &promotion, e).await);
         }
-        // A struck outgoing epoch's key signed what the log does not support: the promotion goes on from the
-        // checkpoint it fixed, the vault's latest the strike left, and drops every command after it, as a takeover
-        // does, with the rollback the start records first.
-        if let Some(cut) = struck_resume(follower.replica(), &promotion) {
-            let fixed = match cut {
-                Ok(fixed) => fixed,
-                Err(e) => return Err(refuse_start(standby, &promotion, e).await),
-            };
-            warn!(to = fixed.seq, tip = ?follower.replica().last_seq(), "the outgoing epoch was struck: the promotion goes on from the checkpoint it fixed");
+        // A struck outgoing epoch's key signed what the log does not support. The promotion goes on from the checkpoint
+        // it fixed, the vault's latest that the strike left. When the strike left the vault none, it goes on from the
+        // copy's genesis end. It drops every command after that point, as a takeover does, and the start records the
+        // rollback first.
+        // The decision reads the copy and the source vault and cuts nothing. A failed read is tried again, as a failed
+        // open of the copy is.
+        let struck = match struck_decision(self.cfg, follower.replica(), &promotion).await? {
+            Struck::Refused(refused) => return Err(refuse_start(standby, &promotion, refused).await),
+            Struck::Cut(fixed) => Some(fixed),
+            Struck::Keep => None,
+        };
+        if let Some(fixed) = struck {
+            let to = fixed.seq();
+            warn!(
+                to,
+                tip = ?follower.replica().last_seq(),
+                ?fixed,
+                "the outgoing epoch was struck: the promotion goes on from the point its copy is cut back to"
+            );
             drop((follower, stats, history, marks));
             cut_back(&self.cfg.node.log_dir, &fixed)?;
             (follower, stats, history, marks) =
                 match Box::pin(self.open_admitting(None, (None, expect.clone(), None), &keep)).await {
                     Err(e) if refused_for_good(&e) => {
-                        return Err(refuse_start(
-                            standby,
-                            &promotion,
-                            e.context("the copy cut to the fixed checkpoint"),
-                        )
-                        .await);
+                        return Err(refuse_start(standby, &promotion, e.context("the copy cut back")).await);
                     }
                     rebuilt => rebuilt?,
                 };
-            if follower.replica().last_seq() != Some(fixed.seq) {
+            if follower.replica().last_seq() != Some(to) {
                 let ended = anyhow::anyhow!(
-                    "the copy cut to the checkpoint at seq {} reads back ending at {:?}",
-                    fixed.seq,
+                    "the copy cut back to seq {to} reads back ending at {:?}",
                     follower.replica().last_seq()
                 );
                 return Err(refuse_start(standby, &promotion, ended).await);
@@ -478,8 +490,11 @@ fn quarantine(log_dir: &Path, sealing: &Path, key: &Path, record: &Record) -> an
 
 mod fixed;
 mod gap;
+mod genesis;
 pub(crate) use fixed::missing;
-use fixed::{cut_back, struck_resume};
+#[cfg(test)]
+use fixed::struck_resume;
+use fixed::{Struck, cut_back, struck_decision};
 mod outgoing;
 use outgoing::{confirm_outgoing, covered, cut_with_rollback, outgoing, provisional, recorded, restart_expects};
 mod record;

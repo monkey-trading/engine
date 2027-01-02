@@ -5,6 +5,7 @@ use engine_core::command::Command;
 
 use super::*;
 use crate::log::{CheckpointDomain, LogEntry};
+use crate::node::member::promoted::fixed::Resume;
 use crate::standby::Follower;
 use crate::standby_key::{StandbyKeys, StandbyStart};
 use crate::tee::EnclaveKey;
@@ -58,10 +59,9 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
 }
 
 /// A promotion past a strike that retired the outgoing signer cuts a copy running past the checkpoint it fixed back to
-/// that checkpoint, which the copy must hold at its root, keeping the rollback first, and refuses a strike that left the
-/// vault no checkpoint; a promotion with no such strike, or a copy that ends on that checkpoint, goes on as it stands.
-/// The copy cut back stands as the start then requires: covered by the outgoing signer's seals, ending on one, and
-/// holding the checkpoint the promotion fixed.
+/// that checkpoint, which the copy must hold at its root, keeping the rollback first; a promotion with no such strike,
+/// or a copy that ends on that checkpoint, goes on as it stands. The copy cut back stands as the start then requires:
+/// covered by the outgoing signer's seals, ending on one, and holding the checkpoint the promotion fixed.
 #[tokio::test]
 async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() {
     let dir = scratch_dir("promoted-struck");
@@ -91,16 +91,18 @@ async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() 
         carried: 20_400,
         struck: true,
     };
-    assert!(struck_resume(replica, &Promotion { struck: false, ..promotion }).is_none(), "no strike: no cut");
+    let mut cfg = crate::test_support::dev_config();
+    cfg.node.log_dir = dir.clone();
+    let unstruck = Promotion { struck: false, ..promotion };
+    assert!(struck_resume(replica, &unstruck, &cfg).is_none(), "no strike: no cut");
     let at_tip = Promotion { checkpoint_seq: last, ..promotion };
-    assert!(replica.checkpoint_at(last).is_some() && struck_resume(replica, &at_tip).is_none(), "ends on it");
-    let fixed = struck_resume(replica, &promotion).expect("a cut").unwrap();
-    assert_eq!((fixed.seq, fixed.root.as_str()), (checkpoint.seq, checkpoint.root.as_str()));
-    assert_eq!(fixed.signer, signer);
+    assert!(replica.checkpoint_at(last).is_some() && struck_resume(replica, &at_tip, &cfg).is_none(), "ends on it");
+    let fixed = struck_resume(replica, &promotion, &cfg).expect("a cut").unwrap();
+    let Resume::Checkpoint(to) = &fixed else { panic!("a cut to the fixed checkpoint, not {fixed:?}") };
+    assert_eq!((to.seq, to.root.as_str()), (checkpoint.seq, checkpoint.root.as_str()));
+    assert_eq!(to.signer, signer);
     let other = Promotion { checkpoint_root: B256::repeat_byte(0xee), ..promotion };
-    assert!(struck_resume(replica, &other).unwrap().unwrap_err().to_string().contains("lacks the checkpoint"));
-    let none = Promotion { checkpoint_seq: 0, checkpoint_root: B256::ZERO, ..promotion };
-    assert!(struck_resume(replica, &none).unwrap().unwrap_err().to_string().contains("no checkpoint"));
+    assert!(struck_resume(replica, &other, &cfg).unwrap().unwrap_err().to_string().contains("lacks the checkpoint"));
     // The cut keeps the rollback first, then drops every command after the checkpoint.
     drop(follower);
     cut_back(&dir, &fixed).unwrap();
@@ -450,6 +452,7 @@ async fn sealed_copy(dir: &std::path::Path) -> (AccountId, engine_wire::PqPublic
     (AccountId(EnclaveKey::test_key().address()), EnclaveKey::test_key().pq_public_key().clone())
 }
 
+mod genesis;
 mod recorded;
 mod refusals;
 mod restart;

@@ -1,6 +1,6 @@
 //! Genesis is all or nothing: a genesis the engine would reject writes nothing, and recovery refuses
-//! a log whose genesis did not reach the checkpoint after its house capital credit, or is not the
-//! config's.
+//! a log whose genesis did not close at the checkpoint after its house capital credit or at the seal
+//! over that credit, or is not the config's.
 
 use super::*;
 
@@ -14,6 +14,7 @@ use crate::sequencer::genesis::rejection;
 use crate::test_support::ANVIL_CONFIG;
 
 mod carry;
+mod sealed;
 
 #[test]
 fn a_benchmark_the_engine_rejects_writes_no_genesis_and_the_fixed_config_then_lists_every_market() {
@@ -141,7 +142,7 @@ fn a_genesis_cut_short_is_refused_at_recovery_and_nothing_is_written() {
                 Ok(_) => panic!("{name}: a log cut inside genesis recovered"),
                 Err(err) => {
                     assert_ne!(cut, 0, "{name}: {err:#}");
-                    let expected = "did not reach the checkpoint after its house capital credit";
+                    let expected = "reached neither the checkpoint after its house capital credit";
                     assert!(format!("{err:#}").contains(expected), "{name}: {err:#}");
                     assert!(format!("{err:#}").contains("remove node.log_dir"), "{name}: {err:#}");
                     assert_eq!(log_entries(&dir), before, "{name}: recovery wrote to the log");

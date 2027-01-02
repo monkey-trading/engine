@@ -124,7 +124,7 @@ async fn run_member(
     let keys = KeySet::for_key(&key).unwrap();
     let store = KeyStore::create(&sealing.dir, &sealer, cfg.file_sha256, GENERATION, keys).unwrap();
     let ready = Ready {
-        setup: Some(setup(&cfg, &data, &anchor, signer)),
+        setup: Some(setup(&cfg, &data, Some(&anchor), signer)),
         anchor: Some(anchor),
         minter_schedule: None,
         staking_terms,
@@ -477,18 +477,27 @@ fn unreachable(data: &std::path::Path, log: &std::path::Path) -> NodeConfig {
 }
 
 /// The checkpoint setup a member reads before it connects, here built by hand: the vault's finalized
-/// checkpoint is `anchor`, and its client talks to nothing.
-fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoint, signer: AccountId) -> Setup {
+/// checkpoint is `anchor`, none when the vault holds none, and its client talks to nothing.
+fn setup(
+    cfg: &NodeConfig,
+    data: &std::path::Path,
+    anchor: Option<&crate::log::Checkpoint>,
+    signer: AccountId,
+) -> Setup {
     let domain = CheckpointDomain { chain_id: cfg.custody.chain_id, vault: cfg.custody.vault.parse().unwrap() };
     let section = cfg.checkpoints.as_ref().unwrap();
     let usdc = cfg.custody.evm.as_ref().unwrap().usdc;
     let chain = CheckpointRpc::new(section, domain, usdc, FinalityTag::Finalized, 0, data, signer).unwrap();
-    let parent = CheckpointParent { has_checkpoint: true, seq: anchor.seq, root: anchor.root.parse().unwrap() };
+    let parent = anchor.map_or_else(CheckpointParent::default, |anchor| CheckpointParent {
+        has_checkpoint: true,
+        seq: anchor.seq,
+        root: anchor.root.parse().unwrap(),
+    });
     let (tx, rx) = tokio::sync::mpsc::channel(64);
     let state = VaultState {
         height: 1,
         signer,
-        checkpoint: Some((anchor.seq, anchor.root.clone())),
+        checkpoint: anchor.map(|anchor| (anchor.seq, anchor.root.clone())),
         balance: Fixed::ZERO,
         deposits: 0,
         deposited: Fixed::ZERO,
@@ -502,7 +511,7 @@ fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoi
         times: Default::default(),
         observation: Observation { view: View::Finalized, state, lifecycle: None },
         parent,
-        posted_seq: Some(anchor.seq),
+        posted_seq: anchor.map(|anchor| anchor.seq),
         max_interval: Some(crate::test_support::MAX_INTERVAL),
         registry_operator: None,
         input_lag: None,
@@ -510,3 +519,4 @@ fn setup(cfg: &NodeConfig, data: &std::path::Path, anchor: &crate::log::Checkpoi
 }
 
 mod promoted;
+mod struck;

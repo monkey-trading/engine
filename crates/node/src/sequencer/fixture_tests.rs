@@ -18,6 +18,71 @@ use crate::sequencer::{Sequencer, SequencerConfig};
 use crate::tee::EnclaveKey;
 use crate::test_support::{dev_config, sequencer_config, trusted_now};
 
+/// Writes a log into a new directory named for `name`, and returns the directory and the seq of the genesis's house
+/// capital credit. The log holds the dev genesis, then `ticks` ticks. Its sequencer's checkpoints wait for the input
+/// counters, as every trading server's do until its custody watcher records them. The log therefore holds no
+/// checkpoint. A `pq` seal follows the credit before any later command, and another seals the last tick, as a drain
+/// seals the log's end.
+pub(crate) fn held_genesis_log(name: &str, ticks: usize) -> (std::path::PathBuf, u64) {
+    held_log(name, ticks, |seq| seq.genesis(&dev_config().genesis))
+}
+
+/// The node's reference log whose genesis carries the reference session's state, at its last checkpoint a source that
+/// can be carried again.
+const CARRIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/v90-carried.jsonl");
+
+/// The dev genesis with staking, which a carried genesis needs before its parts. The staking starts on 2100-01-01, in
+/// Unix milliseconds, later than any test's stamp, so the genesis applies whenever a test runs it.
+pub(crate) fn carrying_genesis() -> crate::config::Genesis {
+    let mut genesis = dev_config().genesis;
+    genesis.staking = Some(engine_core::staking::StakingConfig {
+        liquidity_floor: engine_core::Fixed::from_int(1),
+        epoch_ms: 86_400_000,
+        start_ms: 4_102_444_800_000,
+        cooldown_ms: 3 * 86_400_000,
+    });
+    genesis
+}
+
+/// Writes a log as `held_genesis_log` does, whose genesis is `carrying_genesis` carrying the reference session's state.
+/// Returns the directory, the seq of the genesis's house capital credit, and the checkpoint the genesis carries from.
+pub(crate) fn held_carried_genesis_log(
+    name: &str,
+    ticks: usize,
+) -> (std::path::PathBuf, u64, engine_core::carry::CarrySource) {
+    let file = crate::carry::build(Path::new(CARRIED), None).expect("the reference session carries");
+    let (dir, credit) = held_log(name, ticks, |seq| seq.carried_genesis(&carrying_genesis(), &file.parts));
+    (dir, credit, file.source)
+}
+
+/// Writes the log `held_genesis_log` describes, its genesis queued by `genesis`.
+fn held_log(
+    name: &str,
+    ticks: usize,
+    genesis: impl FnOnce(&mut Sequencer) -> anyhow::Result<()>,
+) -> (std::path::PathBuf, u64) {
+    let dir = crate::test_support::scratch_dir(name);
+    let (work, _queued) = mpsc::channel(256);
+    let (withdrawals, _) = mpsc::unbounded_channel();
+    let (stream, _) = broadcast::channel(128);
+    let cfg = SequencerConfig {
+        checkpoints: Some(work),
+        inputs: crate::sequencer::InputHold::new(None),
+        ..sequencer_config(&dir, watch::channel(Manifest::default()).0)
+    };
+    let mut seq = Sequencer::recover(cfg, Arc::new(EnclaveKey::test_key()), stream, withdrawals).unwrap();
+    seq.activate_protocol().unwrap();
+    genesis(&mut seq).unwrap();
+    seq.trust(trusted_now()).unwrap();
+    let credit = seq.progress.genesis.credit_seq().expect("the genesis ran");
+    for _ in 0..ticks {
+        seq.sequence(Command::Tick).unwrap();
+    }
+    seq.seal_log_end().unwrap();
+    seq.flush().unwrap();
+    (dir, credit)
+}
+
 /// Signs fixture roots for tests of historical protocol replay; never used by node recovery.
 pub(crate) fn signed_fixture(path: &Path) -> Vec<LogEntry> {
     let key = EnclaveKey::test_key();

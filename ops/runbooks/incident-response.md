@@ -551,9 +551,12 @@ nothing and pauses nothing.
 
    When a member is promoted, it starts in process from its copy of the log. A strike retired a
    signing key, so the member cuts the copy back to the checkpoint that the promotion recorded, the
-   vault's latest checkpoint left. It drops every instruction after that checkpoint, and every
-   custody cursor past it. Its first instruction records `ResumeAfterRollback`. Every market reopens
-   through its pre-open window, and `GET /v1/notice` names the rollback.
+   vault's latest checkpoint left. When the strike left the vault no checkpoint, the member cuts the
+   copy back to the end of the log's genesis instead, as step 6 describes.
+
+   The member drops every instruction after that point, and every custody cursor past it. Its first
+   instruction records `ResumeAfterRollback`. Every market reopens through its pre-open window, and
+   `GET /v1/notice` names the rollback.
 
    Members whose standby key rests only on struck epochs, with no root vouch, raise
    `standby_key_excluded`. Restart each of them. The restart seals a new standby key. The member
@@ -572,21 +575,47 @@ nothing and pauses nothing.
    Withdrawals stay paused for that delay, so start it at once. Weigh it against
    [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
-6. **Recover with a new log, when the strike left no checkpoint.** A strike can leave the vault no
-   checkpoint. This happens when no checkpoint that the vault held was settled, as in the first hour
-   after launch. Check whether the vault holds one:
+6. **Recover when the strike left no checkpoint.** A strike can leave the vault no checkpoint. This
+   happens when no checkpoint that the vault held was settled, as in the first hour after launch.
+   Check whether the vault holds one:
 
    ```shell
    cast call $VAULT 'hasCheckpoint()(bool)' --rpc-url $RPC
    ```
 
-   The command prints `false` when the strike left none. No copy of the log can then be cut back to
-   a checkpoint. Each promoted member's start fails with `promotion_start_refused`. The next
-   enclave's start rejects the struck log with `takeover_without_checkpoint`.
+   The command prints `false` when the strike left none. With rotation on, the promoted member then
+   goes on from the end of the log's genesis. The member holds every instruction up to that point to
+   its configuration, except the operator that the genesis recorded. It checks that operator's chain
+   and vault only, because its configuration names its own admin key.
 
-   Recovery takes a new log under a new release. A new log cannot run the genesis again once its
-   start times have passed. The carried genesis rejects a `[genesis.staking]` start in the past. The
-   staking setup rejects a start behind the sequenced time.
+   The end of the genesis is a `pq` seal right after the genesis's house capital credit. The
+   trading server writes that seal as soon as its genesis ends. A copy that holds no such seal fails
+   the promoted start with `promotion_start_refused`. So does a copy with an instruction before the
+   seal that the trading server's start does not sequence.
+
+   The promoted member credits every deposit and staking event again from the vault and the staking
+   contract.
+
+   The cut also drops what the operator recorded after the genesis. A log without a carried genesis
+   records its emission schedule with `init-emissions` after the genesis. A log whose genesis has no
+   `[genesis.staking]` records its staking configuration with `init-staking` after the genesis. A
+   carried genesis holds both, as the launch log's does, and the cut keeps them.
+
+   Send each dropped instruction again, as steps 8 and 9 of
+   [First deployment](deploy-and-rollback.md#first-deployment) describe, with the same values. The
+   engine accepts `init-emissions` only while the emission schedule's start time is later than the
+   log's latest timestamp. It accepts `init-staking` only while the staking start time is.
+
+   The promoted member's first instruction already sets a new latest timestamp. When the emission
+   schedule's start time is earlier than that timestamp, the log's MONKEY emissions stop. They resume
+   only under a new minter, as [Deploy and rollback](deploy-and-rollback.md) describes. When the
+   staking start time is earlier than that timestamp, staking cannot start on this log.
+
+   With rotation off, or with no promotable member, the next enclave's start rejects the struck log
+   with `takeover_without_checkpoint`. Recovery then takes a new log under a new release. A new log
+   cannot run the genesis again once its start times have passed. The carried genesis rejects a
+   `[genesis.staking]` start in the past. The staking setup rejects a start earlier than the log's
+   latest timestamp.
 
    Build a release whose genesis names new start times. Have the timelock approve it and install the
    next enclave. Then start that enclave on an empty log directory. The start drops the custody
@@ -602,8 +631,8 @@ nothing and pauses nothing.
    paused and the exit period runs. Weigh it against
    [Checkpoints cannot resume](#checkpoints-cannot-resume).
 
-   Tell users that the trades made before the strike are lost. No payment was made against them,
-   because no checkpoint was settled.
+   In either recovery, tell users that the trades made before the strike are lost. No payment was
+   made against them, because no checkpoint was settled.
 
 7. **Wait for payments to resume by themselves.** Withdrawals, distribution claims and MONKEY mints
    stay paused until a checkpoint of a later signer epoch is settled. A settled checkpoint is past

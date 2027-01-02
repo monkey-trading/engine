@@ -1,13 +1,21 @@
 //! The log's journal entries as the sequencer writes them (`log::journal`). Every batch that wrote an entry ends
 //! with a `mac`, as does a segment before the command that starts the next, so no listed segment ends past one, and
 //! the entries before a checkpoint entry, so a read that goes on from the checkpoint, as a start from a snapshot of it
-//! does, knows from that `mac` the lines the next one binds, whatever segments before it the host holds. A
-//! `pq` seal over the last command follows a second or more after the last one was asked for, at the next second
-//! once the log goes quiet, before every checkpoint entry, and before a drain or stop ends the log, each after a
-//! `signer` entry carrying the key, the first time this sequencer seals in a segment. The seals are signed on a
-//! thread of their own (`signer`) and appended to the next batch, so a periodic seal may follow commands after the
-//! one it names; the sequencer's thread waits for one only at a checkpoint, whose seal is asked for beside its state
-//! root, and at the log's end. Nothing is sealed while sequencing is frozen or fenced (`Sequencer::stopped`).
+//! does, knows from that `mac` the lines the next one binds, whatever segments before it the host holds.
+//!
+//! A `pq` seal names the last command. The sequencer asks for one at these points:
+//!
+//! - a second or more after it asked for the last one;
+//! - at the next second once the log goes quiet;
+//! - before every checkpoint entry;
+//! - right after the genesis's house capital credit, before any later command;
+//! - before a drain or stop ends the log.
+//!
+//! The first time this sequencer seals in a segment, a `signer` entry carrying the key comes before the seal. The seals
+//! are signed on a thread of their own (`signer`) and appended to the next batch, so a periodic seal may follow
+//! commands after the one it names. The sequencer's thread waits for a seal only at a checkpoint, whose seal is asked
+//! for beside its state root, at the genesis's credit and at the log's end. Nothing is sealed while sequencing is
+//! frozen or fenced (`Sequencer::stopped`).
 //! A start appends no `mac` before an entry of its own, so the log's last seq stays as its writer left it: a follower's
 //! copy may end there in a segment it listed, as a handover's predecessor's own log does, and a listed segment takes no
 //! entry after it but a command. Nor is a seal due there: a handover's log and a takeover's cut end at a checkpoint
@@ -302,8 +310,10 @@ impl Sequencer {
         Ok(())
     }
 
-    /// Seals the log's last command and appends every seal asked for, waiting for them: before a drain or stop ends
-    /// the log, so nothing it acknowledged stays covered by ECDSA alone.
+    /// Seals the log's last command and appends every seal asked for, waiting for them. A drain or stop calls it before
+    /// it ends the log, so nothing the log acknowledged stays covered by ECDSA alone. The sequencer also calls it right
+    /// after the genesis's house capital credit, so the log holds a seal over the credit before any later command
+    /// (`Sequencer::sequence_queued`).
     /// Error cases:
     /// - a seal failed to sign, or the thread ended, or the log cannot be written
     pub(super) fn seal_log_end(&mut self) -> anyhow::Result<()> {
@@ -380,7 +390,8 @@ impl Sequencer {
         Ok(())
     }
 
-    /// Appends `seal`, the oldest asked for, after this signer's `signer` entry when the open segment lacks it.
+    /// Appends `seal`, the oldest asked for, after this signer's `signer` entry when the open segment lacks it. A seal
+    /// over the genesis credit with no command after it closes genesis (`GenesisProgress::sealed`).
     /// Error cases:
     /// - the log cannot be written
     fn append_seal(&mut self, seal: PqSeal) -> anyhow::Result<()> {
@@ -391,7 +402,9 @@ impl Sequencer {
             self.record_direct(LogEntry::Signer(SignerKey::of(seal.signer, self.key.pq_public_key())))?;
             self.journal.segment = segment;
         }
+        let seq = seal.seq;
         self.record_direct(LogEntry::Pq(seal))?;
+        self.progress.genesis.sealed(seq);
         // A head stands only where a seal follows its command with no command between, so a promotion that goes
         // on from it keeps every run end sealed (`Cover::clean`): a held seal, which the held entries follow, or one
         // over the last command.

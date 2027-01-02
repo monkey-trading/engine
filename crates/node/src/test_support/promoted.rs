@@ -16,6 +16,18 @@ impl TestSequencer {
     /// (`Follower::into_promoted_log`), under `key`, the standby key the promotion made the vault's signer, anchored at
     /// the vault's checkpoint `parent`: what it sequences goes on the copy past the outgoing signer's commands.
     pub fn promoted(dir: &Path, log: ReplayedLog, key: Arc<EnclaveKey>, parent: CheckpointParent) -> Self {
+        Self::promoted_resuming(dir, log, key, parent, None)
+    }
+
+    /// `promoted`, queuing first the record of `rollback`, the rollback the promotion's cut kept beside the copy, as a
+    /// promoted start does (`Sequencer::resume_kept_rollback`).
+    pub fn promoted_resuming(
+        dir: &Path,
+        log: ReplayedLog,
+        key: Arc<EnclaveKey>,
+        parent: CheckpointParent,
+        rollback: Option<engine_core::pre_open::Rollback>,
+    ) -> Self {
         let (stream, _) = broadcast::channel(1024);
         let (withdrawals_tx, withdrawals) = mpsc::unbounded_channel();
         let (manifest_tx, manifest) = watch::channel(Manifest::default());
@@ -24,6 +36,9 @@ impl TestSequencer {
             SequencerConfig { checkpoint_parent: parent, clock: clock.clone(), ..sequencer_config(dir, manifest_tx) };
         let metrics = cfg.metrics.clone();
         let mut seq = Sequencer::recover_from(log, cfg, key, stream.clone(), withdrawals_tx).expect("it recovers");
+        if let Some(rollback) = rollback {
+            seq.resume_kept_rollback(dir, rollback).expect("the rollback is recorded");
+        }
         let stats = stats();
         seq.track_stats(stats.clone());
         let (derived, history) = (seq.derived_rows(), seq.history());

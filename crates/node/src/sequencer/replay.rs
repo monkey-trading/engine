@@ -330,7 +330,10 @@ impl Replay {
                 self.commands += 1;
             }
             LogEntry::Withdrawal(w) => self.apply_withdrawal(w)?,
-            LogEntry::Pq(seal) => self.origin.pq(seal)?,
+            LogEntry::Pq(seal) => {
+                self.origin.pq(seal)?;
+                self.genesis.sealed(seal.seq);
+            }
             LogEntry::Signer(signer) => self.origin.signer_key(signer)?,
             // The enclave's own recovery checks its MACs before it replays (`log::journal::frontier`); a copy's are
             // its writer's, under a key no other node holds.

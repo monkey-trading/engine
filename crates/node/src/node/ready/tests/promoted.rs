@@ -53,7 +53,7 @@ async fn a_promoted_member_keeps_its_copy_and_extends_the_vaults_latest_under_it
     let store =
         KeyStore::create(&sealing.dir, &sealer, cfg.file_sha256, 9, KeySet::for_key(&standby).unwrap()).unwrap();
     let ready = Ready {
-        setup: Some(setup(&cfg, &data, &anchor, promoted)),
+        setup: Some(setup(&cfg, &data, Some(&anchor), promoted)),
         anchor: Some(anchor.clone()),
         minter_schedule: None,
         staking_terms: None,

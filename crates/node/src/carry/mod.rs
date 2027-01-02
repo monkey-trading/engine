@@ -26,6 +26,7 @@ use crate::log::{self, LogEntry, SegmentedLog};
 pub(crate) mod archive;
 pub(crate) mod boot;
 mod chain;
+pub(crate) use chain::source_accepted;
 mod replay;
 pub use replay::{CarriedFrom, check_carried};
 
@@ -283,7 +284,7 @@ fn source_staked(globals: &str) -> Option<u128> {
 }
 
 #[cfg(test)]
-mod chain_tests;
+pub(crate) mod chain_tests;
 #[cfg(test)]
 mod scale_tests;
 #[cfg(test)]

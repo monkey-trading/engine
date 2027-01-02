@@ -7105,10 +7105,23 @@ Known limits:
 - A strike of the current epoch while every key rests on it alone promotes no member. The alert
   `standby_keys_single_epoch` names that state.
 - A strike leaves the vault no checkpoint when no checkpoint that it held was settled, as in the
-  first hour after launch. The next signing key's trading server then rejects the struck log.
-- Recovery from such a strike needs a release with new genesis times and a new log, under the
-  timelock's delay. The trades made before the strike are lost, and no payment was made against
-  them.
+  first hour after launch. The trades made before the strike are then lost, and no payment was made
+  against them.
+- With rotation on, the member promoted after such a strike goes on from the end of the log's
+  genesis, which the configuration fixes. It needs the `pq` seal that the trading server writes
+  right after the genesis's house capital credit. It rejects a copy that holds no such seal.
+- The promoted member checks the operator that the genesis recorded only for its chain and vault.
+  The member's configuration names its own admin key, not the launch operator's. A key that wrote a
+  false genesis could therefore record another admin key on the configured chain and vault.
+- The operator records the emission schedule with `init-emissions`, and a genesis without
+  `[genesis.staking]` leaves the staking configuration to `init-staking`. A log without a carried
+  genesis records either after the genesis, and the promoted member's cut drops it.
+- The engine accepts either instruction again only while its start time is later than the log's
+  latest timestamp. Otherwise the log's MONKEY emissions stop until a new minter is deployed, or
+  its staking cannot start.
+- With rotation off, or with no promotable member, the next signing key's trading server rejects
+  the struck log. Recovery then needs a release with new genesis times and a new log, under the
+  timelock's delay.
 - A new log after such a strike keeps MONKEY emissions only if its genesis is carried, as the launch
   log's is. Without a carried genesis, the new log cannot record the minter's fixed emission
   schedule again. Emissions then stop until a new minter is deployed.
