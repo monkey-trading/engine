@@ -38,7 +38,9 @@ k256.workspace = true
 ml-dsa.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
-serde_json.workspace = true
+# The `raw_value` feature lets a witness's market store its next contract's quotes as their JSON. The step reads them
+# after it checks where the market's parts end (`witness::markets`).
+serde_json = { workspace = true, features = ["raw_value"] }
 # The log entry's digest a micro-step carries (`machine::digest`): SHA-256, resumable from its serialized state.
 sha2.workspace = true
 sha3.workspace = true

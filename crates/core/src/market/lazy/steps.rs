@@ -225,7 +225,7 @@ fn every_whole_decode_is_counted() {
     let h = crate::common::Harness::new();
     let spec = (*h.engine.markets[&BTC].spec).clone();
     let json = serde_json::to_string(&spec).expect("a spec encodes");
-    let encoded = || LazySpec::encoded(json.as_bytes().into(), 0..json.len(), spec.quote_currency);
+    let encoded = || LazySpec::encoded(json.as_bytes().to_vec().into(), 0..json.len(), spec.quote_currency);
     let counted = |read: &dyn Fn(&mut LazySpec)| {
         DECODED.with(|decoded| decoded.borrow_mut().clear());
         read(&mut encoded());
@@ -236,27 +236,22 @@ fn every_whole_decode_is_counted() {
     assert_eq!(counted(&|lazy| lazy.max_slippage_bps += 1), [BTC]);
     assert_eq!(counted(&|lazy| _ = format!("{lazy:?}")), [BTC]);
     assert_eq!(counted(&|lazy| _ = serde_json::to_string(&*lazy)), [BTC]);
-    // A source that maps a contract named `binary` puts that name where a binary would be. `is_binary` then decodes
-    // the whole spec.
-    let from = chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("a time");
-    let contracts: Vec<FuturesContract> =
-        ["A1", "binary"].map(|code| FuturesContract { contract: code.into(), from }).into();
-    let symbols = ["A1", "binary"].map(|code| (code.to_owned(), format!("X{code}"))).into();
-    let source = crate::market::ListedSource { name: "venue0".into(), product: "BTC".into(), contracts: symbols };
-    let mapped = MarketSpec { contracts, sources: vec![source], ..spec };
-    let json = serde_json::to_string(&mapped).expect("a spec encodes");
-    let lazy = LazySpec::encoded(json.as_bytes().into(), 0..json.len(), mapped.quote_currency);
+    // JSON that the pass over the members cannot walk, though it decodes, as JSON with a space in it would, leaves
+    // `is_binary` to decode the whole spec.
+    let spaced = json.replacen('{', "{ ", 1);
+    let lazy = LazySpec::encoded(spaced.as_bytes().to_vec().into(), 0..spaced.len(), spec.quote_currency);
     DECODED.with(|decoded| decoded.borrow_mut().clear());
     assert_eq!(lazy.is_binary(), Some(false));
     assert_eq!(DECODED.with(|decoded| decoded.take()), [BTC]);
 }
 
 #[test]
-fn a_lapse_decodes_and_changes_only_the_markets_it_writes() {
+fn a_lapse_changes_only_the_markets_it_writes_and_decodes_none() {
     // BTC and ETH each hold a restriction on their margin bands. ETH's restriction lapses now, and BTC's a second
     // later.
     let mut h = Harness::new();
     let now = h.engine.now;
+    let eth = serde_json::to_vec(&*h.engine.markets[&ETH].spec).expect("a spec encodes");
     let restricted = vec![Tier { up_to: None, bps: 5_000 }];
     for (proposal, id, expires_at) in [(1, BTC, now + 1_000), (2, ETH, now)] {
         let spec = &h.engine.markets[&id].spec;
@@ -280,11 +275,12 @@ fn a_lapse_decodes_and_changes_only_the_markets_it_writes() {
     h.engine.markets.take_touched();
     DECODED.with(|decoded| decoded.borrow_mut().clear());
     h.engine.lapse_restrictions(&mut Events::default());
-    // Only ETH's bands go back to its baseline. That decodes and changes ETH alone, and no market's stress level moves.
-    assert_eq!(DECODED.with(|decoded| decoded.take()), [ETH]);
+    // Only ETH's bands go back to its baseline. That changes ETH alone, and no market's stress level moves. The bands
+    // are written into ETH's JSON, which is then ETH's JSON before the restriction, so no spec is decoded.
+    assert_eq!(DECODED.with(|decoded| decoded.take()), Vec::<MarketId>::new());
     assert_eq!(h.engine.markets.take_touched(), [ETH].into());
     assert_eq!(h.engine.markets[&BTC].spec.margin_tiers(), &restricted[..]);
-    assert_ne!(h.engine.markets[&ETH].spec.margin_tiers(), &restricted[..]);
+    assert_eq!(h.engine.markets[&ETH].spec.json(), Some(&eth[..]));
 }
 
 /// Runs `run`'s commands on `h`, then runs every unit again from its witness. Panics if a unit decodes whole any spec

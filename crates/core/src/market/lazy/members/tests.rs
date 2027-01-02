@@ -7,102 +7,114 @@ use super::*;
 use crate::binary::BinarySpec;
 use crate::common::{BTC, Harness, guaranteed};
 use crate::futures::FuturesContract;
-use crate::guaranteed_stop::GuaranteedStopSpec;
 use crate::knock_out::{KnockOutDirection, KnockOutSpec};
 use crate::market::{LazySpec, ListedSource, MarketSpec};
 use crate::options::{OptionKind, OptionSpec};
 use crate::tracked::Missing;
 use crate::types::MarketId;
 
+/// The text that opens the quotes, which the market's JSON writes after the spec.
+const QUOTES: &[u8] = b",\"quotes\":";
+
 #[test]
-fn every_member_read_from_a_spec_s_json_is_the_spec_s() {
+fn the_pass_finds_every_member_that_decoding_finds_but_the_sources() {
     for spec in specs() {
         let json = serde_json::to_vec(&spec).expect("a spec encodes");
-        let anchor = super::anchor(&json).unwrap_or_else(|| panic!("{}: its JSON holds its anchor", spec.symbol));
-        assert!(alone(&json), "{}: its JSON is its alone", spec.symbol);
-        assert_eq!(first(&json, "schedule").as_ref(), Some(&spec.schedule), "{}", spec.symbol);
-        assert_eq!(first(&json, "margin_tiers").as_ref(), Some(&spec.margin_tiers), "{}", spec.symbol);
-        assert_eq!(first(&json, "house_cap_bps"), Some(spec.house_cap_bps), "{}", spec.symbol);
-        let floor = match last::<crate::Fixed>(&json, anchor, "house_cap_floor") {
-            Read::Found(floor) => floor,
-            Read::Absent(_) => crate::Fixed::ZERO,
-            Read::Unread => panic!("{}: its house cap floor reads", spec.symbol),
-        };
-        assert_eq!(floor, spec.house_cap_floor, "{}", spec.symbol);
-        assert_eq!(first(&json, "price_rules").as_ref(), Some(&spec.price_rules), "{}", spec.symbol);
-        assert_eq!(first(&json, "spread_tiers").as_ref(), Some(&spec.spread_tiers), "{}", spec.symbol);
-        assert_eq!(first(&json, "financing").as_ref(), Some(&spec.financing), "{}", spec.symbol);
-        let contracts = match last::<Vec<FuturesContract>>(&json, anchor, "contracts") {
-            Read::Found(contracts) => contracts,
-            Read::Absent(_) => Vec::new(),
-            Read::Unread => panic!("{}: its contracts read", spec.symbol),
-        };
-        assert_eq!(contracts, spec.contracts, "{}", spec.symbol);
-        let knock_out = last::<KnockOutSpec>(&json, anchor, "knock_out");
-        assert_eq!(
-            knock_out,
-            spec.knock_out.map_or_else(|| absent(&spec, "knock_out"), Read::Found),
-            "{}",
-            spec.symbol
-        );
-        let stop = last::<GuaranteedStopSpec>(&json, anchor, "guaranteed_stop");
-        let no_stop = || absent(&spec, "guaranteed_stop");
-        assert_eq!(stop, spec.guaranteed_stop.map_or_else(no_stop, Read::Found), "{}", spec.symbol);
-        let option = last::<IgnoredAny>(&json, anchor, "option");
-        assert_eq!(matches!(option, Read::Found(_)), spec.option.is_some(), "{}", spec.symbol);
-        let binary = binary_member(&json, anchor).map(<[u8]>::to_vec);
-        assert_eq!(binary, spec.binary.as_ref().map(|binary| serde_json::to_vec(binary).unwrap()), "{}", spec.symbol);
-        let underlying: Option<MarketId> = binary_member(&json, anchor).and_then(|binary| first(binary, "underlying"));
-        assert_eq!(underlying, spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
+        let index = Index::of(&json).unwrap_or_else(|| panic!("{}: the pass walks its JSON", spec.symbol));
+        let decoded: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&json).expect("an object");
+        let found: BTreeMap<String, serde_json::Value> = (index.members.iter())
+            .map(|(name, value)| {
+                let name = String::from_utf8(json[name.clone()].to_vec()).expect("a name");
+                (name, serde_json::from_slice(&json[value.clone()]).expect("a value"))
+            })
+            .collect();
+        let before_sources: BTreeMap<String, serde_json::Value> =
+            decoded.into_iter().filter(|(name, _)| name.as_bytes() != SOURCES).collect();
+        assert_eq!(found, before_sources, "{}", spec.symbol);
+        assert!(index.members.windows(2).all(|pair| pair[0].1.end < pair[1].0.start), "{}: in order", spec.symbol);
     }
 }
 
 #[test]
-fn the_last_members_are_market_spec_s_in_the_order_it_writes_them() {
-    let spec = every_member();
-    let json = serde_json::to_string(&spec).expect("a spec encodes");
-    let anchor = super::anchor(json.as_bytes()).expect("its JSON holds its anchor");
-    let tail = format!("{{{}", &json[anchor + 1..]);
-    let named: BTreeMap<String, IgnoredAny> = serde_json::from_str(&tail).expect("the last members are an object");
-    assert_eq!(named.len(), LAST.len(), "{tail}");
-    let at = |name: &str| tail.find(&format!("\"{name}\":")).unwrap_or_else(|| panic!("{name} is written"));
-    assert!(LAST.windows(2).all(|pair| at(pair[0]) < at(pair[1])), "{tail}");
-}
-
-#[test]
-fn a_read_from_the_anchor_stops_at_a_member_written_after_the_one_it_seeks() {
-    let specs = specs();
-    let binary = specs.iter().find(|spec| spec.binary.is_some()).expect("a binary");
-    let json = serde_json::to_vec(binary).expect("a spec encodes");
-    let anchor = super::anchor(&json).expect("its JSON holds its anchor");
-    assert_eq!(last::<KnockOutSpec>(&json, anchor, "knock_out"), Read::Absent(Some("binary")));
-    assert_eq!(last::<IgnoredAny>(&json, anchor, "option"), Read::Absent(Some("binary")));
-    let minimal = br#"{"a":1,"min_order_notional":"1"}"#;
-    let anchor = super::anchor(minimal).expect("it holds the anchor");
-    assert_eq!(last::<KnockOutSpec>(minimal, anchor, "knock_out"), Read::Absent(None));
-    // A member whose value has the wrong type reads as nothing. So does a member that no spec writes.
-    let not_one = br#"{"a":1,"min_order_notional":"1","knock_out":{"x":1}}"#;
-    assert_eq!(last::<KnockOutSpec>(not_one, super::anchor(not_one).unwrap(), "knock_out"), Read::Unread);
-    let unknown = br#"{"a":1,"min_order_notional":"1","b":2,"knock_out":{"direction":"bull","underlying":1}}"#;
-    assert_eq!(last::<KnockOutSpec>(unknown, super::anchor(unknown).unwrap(), "knock_out"), Read::Unread);
-}
-
-#[test]
-fn the_scans_of_a_spec_s_commas_find_what_a_scan_of_every_byte_finds() {
-    let every_byte = |json: &[u8], pattern: &[u8]| json.windows(pattern.len()).rposition(|window| window == pattern);
+fn every_member_read_through_the_pass_is_the_spec_s() {
     for spec in specs() {
-        let json = serde_json::to_string(&spec).expect("a spec encodes");
-        let run_on = format!(r#"{json},"quotes":{{"min_order_notional":{{"source":"v","mid":"1","ts":0}}"#);
-        for text in [json.as_str(), run_on.as_str(), "", ",", r#"{"a":",\"binary\":","b":1}"#] {
-            let bytes = text.as_bytes();
-            for pattern in [ANCHOR, QUOTES, BINARY_MEMBER] {
-                assert_eq!(rfind(bytes, pattern), every_byte(bytes, pattern), "{text}");
-            }
-            let first = bytes.windows(ANCHOR.len()).position(|window| window == ANCHOR);
-            assert_eq!(super::anchor(bytes), first.filter(|_| bytes.last() == Some(&b'}')), "{text}");
-            assert_eq!(alone(bytes), every_byte(bytes, QUOTES).is_none(), "{text}");
+        let json = serde_json::to_vec(&spec).expect("a spec encodes");
+        let index = Index::of(&json).expect("the pass walks the JSON");
+        let symbol = &spec.symbol;
+        assert_eq!(index.required(&json, "schedule").as_ref(), Some(&spec.schedule), "{symbol}");
+        assert_eq!(index.required(&json, "margin_tiers").as_ref(), Some(&spec.margin_tiers), "{symbol}");
+        assert_eq!(index.required(&json, "house_cap_bps"), Some(spec.house_cap_bps), "{symbol}");
+        let floor: Option<crate::Fixed> = index.decode(&json, "house_cap_floor").expect("decodes");
+        assert_eq!(floor.unwrap_or_default(), spec.house_cap_floor, "{symbol}");
+        assert_eq!(index.required(&json, "price_rules").as_ref(), Some(&spec.price_rules), "{symbol}");
+        assert_eq!(index.required(&json, "spread_tiers").as_ref(), Some(&spec.spread_tiers), "{symbol}");
+        assert_eq!(index.required(&json, "financing").as_ref(), Some(&spec.financing), "{symbol}");
+        let contracts: Option<Vec<FuturesContract>> = index.decode(&json, "contracts").expect("decodes");
+        assert_eq!(contracts.unwrap_or_default(), spec.contracts, "{symbol}");
+        assert_eq!(index.decode(&json, "knock_out"), Some(spec.knock_out), "{symbol}");
+        assert_eq!(index.decode(&json, "guaranteed_stop"), Some(spec.guaranteed_stop), "{symbol}");
+        assert_eq!(index.decode(&json, "option"), Some(spec.option.clone()), "{symbol}");
+        assert_eq!(index.decode(&json, "binary"), Some(spec.binary.clone()), "{symbol}");
+        assert_eq!(index.get(&json, "sources"), None, "{symbol}: the pass stops at the sources");
+    }
+}
+
+#[test]
+fn market_spec_writes_its_sources_last() {
+    // The pass stops at the sources, so every other member must come before them.
+    let spec = every_member();
+    let json = serde_json::to_vec(&spec).expect("a spec encodes");
+    let mut names = Vec::new();
+    let mut deserializer = serde_json::Deserializer::from_slice(&json);
+    serde::Deserializer::deserialize_map(&mut deserializer, Names(&mut names)).expect("an object");
+    assert_eq!(names.last().map(String::as_str), Some("sources"), "{names:?}");
+    let index = Index::of(&json).expect("the pass walks the JSON");
+    assert_eq!(index.members.len(), names.len() - 1, "the pass finds every member before the sources");
+}
+
+#[test]
+fn strings_that_hold_escapes_brackets_and_commas_end_where_decoding_ends_them() {
+    let btc = (*Harness::new().engine.markets[&BTC].spec).clone();
+    for symbol in [r#"a"b"#, r"a\", r#"a\"},{"x":["#, "a,\"b\":1}", "é\u{7}\n"] {
+        let spec = MarketSpec { symbol: symbol.into(), ..btc.clone() };
+        let json = serde_json::to_vec(&spec).expect("a spec encodes");
+        let index = Index::of(&json).expect("the pass walks the JSON");
+        assert_eq!(index.required::<String>(&json, "symbol").as_deref(), Some(symbol));
+        assert_eq!(index.required(&json, "schedule").as_ref(), Some(&spec.schedule), "{symbol}");
+        assert_eq!(index.required(&json, "financing").as_ref(), Some(&spec.financing), "{symbol}");
+    }
+}
+
+#[test]
+fn json_short_of_the_spec_s_sources_gives_no_index() {
+    // JSON that ends inside the sources gives the members before them, as the whole spec does, once it ends with a
+    // closing brace. JSON that ends before the sources gives none.
+    for spec in specs() {
+        let json = serde_json::to_vec(&spec).expect("a spec encodes");
+        let whole = Index::of(&json).expect("the pass walks the JSON");
+        let key = br#","sources":"#;
+        let sources = json.windows(key.len()).position(|window| window == key);
+        for cut in 0..json.len() {
+            let index = Index::of(&json[..cut]);
+            let in_sources = sources.is_some_and(|at| cut >= at + key.len()) && json[cut - 1] == b'}';
+            assert_eq!(index, in_sources.then(|| whole.clone()), "{} cut at {cut}", spec.symbol);
         }
     }
+}
+
+#[test]
+fn json_that_is_no_spec_s_gives_no_index_or_no_member() {
+    for json in [&b""[..], b"[]", b"{", b"}", br#"{"a"}"#, br#"{"a":}"#, br#"{"a":1,}"#, br#"{"a":1"b":2}"#] {
+        assert_eq!(Index::of(json), None, "{}", String::from_utf8_lossy(json));
+    }
+    assert_eq!(Index::of(b"{}"), Some(Index::default()));
+    let index = Index::of(br#"{"schedule":1}"#).expect("an object");
+    assert_eq!(index.required::<crate::session::Schedule>(br#"{"schedule":1}"#, "schedule"), None);
+    let scalars = br#"{"a":12345,"b":true,"c":null,"d":"x"}"#;
+    let index = Index::of(scalars).expect("an object");
+    let values: Vec<&[u8]> =
+        ["a", "b", "c", "d"].iter().map(|name| &scalars[index.get(scalars, name).unwrap()]).collect();
+    assert_eq!(values, [&b"12345"[..], b"true", b"null", br#""x""#]);
 }
 
 #[test]
@@ -126,162 +138,168 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
     for codes in [&named[..], &with_quotes[..]] {
         let spec = mapping(codes);
         let json = serde_json::to_vec(&spec).expect("a spec encodes");
-        // Each accessor returns the spec's own member. Where the JSON does not show the member, the accessor reads it
-        // from the whole spec.
+        // Each accessor returns the spec's own member. The pass stops at the sources, so it finds none of the codes.
         let lazy = LazySpec::encoded(json.clone().into(), 0..json.len(), spec.quote_currency);
         assert_eq!((lazy.schedule(), lazy.price_rules()), (&spec.schedule, &spec.price_rules));
         assert_eq!((lazy.margin_tiers(), lazy.house_cap_bps()), (&spec.margin_tiers[..], spec.house_cap_bps));
         assert_eq!(lazy.house_cap_floor(), spec.house_cap_floor);
         assert_eq!((lazy.contracts(), lazy.knock_out()), (spec.contracts.as_slice(), None));
         assert_eq!((lazy.derived_mark(), lazy.binary_underlying(), lazy.binary()), (false, None, None));
-        let Some(anchor) = super::anchor(&json).filter(|_| alone(&json)) else {
-            assert!(codes.contains(&"quotes"), "a spec mapping no contract named quotes is its alone");
-            // A witness may split the JSON at the source's `,"quotes":`. The JSON cut there is not the spec alone
-            // either. Every accessor then ends the step, in the same way that decoding the whole spec ends it.
-            let at = json.windows(QUOTES.len()).position(|window| window == QUOTES).expect("the source's quotes");
-            assert_eq!(super::anchor(&json[..at]), None, "the JSON cut there ends in a symbol");
-            let cut = || LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
-            let ends = |read: &dyn Fn(&LazySpec)| {
-                let lazy = cut();
-                let ended = catch_unwind(AssertUnwindSafe(|| read(&lazy))).expect_err("ends");
-                assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value));
-            };
-            ends(&|lazy| _ = lazy.schedule());
-            ends(&|lazy| _ = lazy.price_rules());
-            ends(&|lazy| _ = lazy.margin_tiers());
-            ends(&|lazy| _ = lazy.house_cap_bps());
-            ends(&|lazy| _ = lazy.house_cap_floor());
-            ends(&|lazy| _ = lazy.spread_tiers());
-            ends(&|lazy| _ = lazy.financing());
-            ends(&|lazy| _ = lazy.contracts());
-            ends(&|lazy| _ = lazy.knock_out());
-            ends(&|lazy| _ = lazy.guaranteed_stop());
-            ends(&|lazy| _ = lazy.option());
-            ends(&|lazy| _ = lazy.derived_mark());
-            ends(&|lazy| _ = lazy.binary_underlying());
-            ends(&|lazy| _ = lazy.binary());
+        assert_eq!(lazy.is_binary(), Some(false));
+        assert!(!lazy.is_decoded(), "no read decodes the whole spec");
+        let Some(at) = json.windows(QUOTES.len()).position(|window| window == QUOTES) else {
+            assert!(!codes.contains(&"quotes"), "a source maps a contract named quotes");
             continue;
         };
-        assert_eq!(&json[anchor..anchor + ANCHOR.len()], ANCHOR);
-        assert_eq!(last::<KnockOutSpec>(&json, anchor, "knock_out"), Read::Absent(Some("sources")));
-        assert_eq!(last::<IgnoredAny>(&json, anchor, "option"), Read::Absent(Some("sources")));
-        let contracts = last::<Vec<FuturesContract>>(&json, anchor, "contracts");
-        assert_eq!(contracts, Read::Found(spec.contracts.clone()));
-        // The contract named `binary` is found where a binary would be. Its symbol does not decode as a binary.
-        let binary = binary_member(&json, anchor).expect("the contract named binary");
-        assert_eq!(first::<MarketId>(binary, "underlying"), None);
-        assert!(serde_json::from_slice::<BinarySpec>(binary).is_err());
+        // A witness may split the JSON at the source's `,"quotes":`. The JSON cut there ends in a symbol, so the pass
+        // cannot walk it. Every accessor then ends the step, in the same way that decoding the whole spec ends it.
+        assert_eq!(Index::of(&json[..at]), None, "the JSON cut there ends in a symbol");
+        let cut = || LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
+        assert_eq!(cut().is_binary(), None, "JSON cut there is no spec");
+        let ends = |read: &dyn Fn(&LazySpec)| {
+            let lazy = cut();
+            let ended = catch_unwind(AssertUnwindSafe(|| read(&lazy))).expect_err("ends");
+            assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value));
+        };
+        ends(&|lazy| _ = lazy.schedule());
+        ends(&|lazy| _ = lazy.price_rules());
+        ends(&|lazy| _ = lazy.margin_tiers());
+        ends(&|lazy| _ = lazy.house_cap_bps());
+        ends(&|lazy| _ = lazy.house_cap_floor());
+        ends(&|lazy| _ = lazy.spread_tiers());
+        ends(&|lazy| _ = lazy.financing());
+        ends(&|lazy| _ = lazy.contracts());
+        ends(&|lazy| _ = lazy.knock_out());
+        ends(&|lazy| _ = lazy.guaranteed_stop());
+        ends(&|lazy| _ = lazy.option());
+        ends(&|lazy| _ = lazy.derived_mark());
+        ends(&|lazy| _ = lazy.binary_underlying());
+        ends(&|lazy| _ = lazy.binary());
     }
 }
 
 #[test]
-fn json_running_on_into_the_quotes_gives_the_spec_s_own_members_or_none() {
+fn json_running_on_into_the_quotes_gives_the_spec_s_own_members() {
     // A witness may split the market's JSON at a quotes source named `quotes` that comes after the spec. The spec's
-    // JSON then continues into the quotes up to that source. The market's checks cannot rule this out. Quotes sources
-    // named after members are not read as those members. A forward read stops before the quotes. A read of the binary,
-    // which starts from the JSON's end, ends the step.
+    // JSON then continues into the quotes up to that source. The market's checks cannot rule this out. The pass stops
+    // at the spec's sources or its closing brace, before the quotes, so quotes sources named after members are not
+    // read as those members.
     for spec in specs() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let quote = r#"{"source":"v","mid":"1","ts":0}"#;
         for source in ["venue", "financing", "knock_out", "option", "binary", "min_order_notional"] {
             let run_on = format!(r#"{json},"quotes":{{"{source}":{quote}"#);
             let bytes = run_on.as_bytes();
-            assert!(!alone(bytes), "{} past a source named {source}", spec.symbol);
-            let lazy = || LazySpec::encoded(bytes.to_vec().into(), 0..bytes.len(), spec.quote_currency);
-            let read = lazy();
+            let read = LazySpec::encoded(bytes.to_vec().into(), 0..bytes.len(), spec.quote_currency);
             assert_eq!((read.schedule(), read.price_rules()), (&spec.schedule, &spec.price_rules), "{}", spec.symbol);
             assert_eq!((read.spread_tiers(), read.financing()), (&spec.spread_tiers[..], &spec.financing));
             assert_eq!((read.margin_tiers(), read.house_cap_bps()), (&spec.margin_tiers[..], spec.house_cap_bps));
             assert_eq!((read.house_cap_floor(), read.contracts()), (spec.house_cap_floor, &spec.contracts[..]));
             assert_eq!((read.knock_out(), read.guaranteed_stop()), (spec.knock_out, spec.guaranteed_stop));
             assert_eq!((read.option(), read.derived_mark()), (spec.option.as_ref(), spec.derived_mark()));
-            let binary_reads: [fn(&LazySpec); 2] = [|lazy| _ = lazy.binary(), |lazy| _ = lazy.binary_underlying()];
-            for binary_read in binary_reads {
-                let lazy = lazy();
-                let ended = catch_unwind(AssertUnwindSafe(|| binary_read(&lazy))).expect_err("ends");
-                assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value), "{}", spec.symbol);
+            assert_eq!(read.binary(), spec.binary.as_ref(), "{}", spec.symbol);
+            let underlying = spec.binary.as_ref().map(|binary| binary.underlying);
+            assert_eq!((read.binary_underlying(), read.is_binary()), (underlying, Some(spec.binary.is_some())));
+            assert!(!read.is_decoded(), "{}: no read decodes the whole spec", spec.symbol);
+            // Decoding the whole spec from such JSON ends the step.
+            let ended = catch_unwind(AssertUnwindSafe(|| _ = read.symbol.len())).expect_err("ends");
+            assert_eq!(ended.downcast_ref::<Missing>(), Some(&Missing::Value), "{}", spec.symbol);
+        }
+    }
+}
+
+#[test]
+fn restricted_members_written_into_the_json_are_what_encoding_the_changed_spec_gives() {
+    let banded = |bps: &[i64]| -> Vec<crate::market::Tier> {
+        let last = bps.len() - 1;
+        let up_to = |n: usize| (n < last).then(|| crate::Fixed::from_int(1_000 * (n as i64 + 1)));
+        bps.iter().enumerate().map(|(n, bps)| crate::market::Tier { up_to: up_to(n), bps: *bps }).collect()
+    };
+    let floors = [crate::Fixed::ZERO, crate::Fixed::from_int(7), crate::Fixed::from_raw(1)];
+    let writes: Vec<(Vec<crate::market::Tier>, i64, crate::Fixed)> = floors
+        .iter()
+        .flat_map(|floor| [(banded(&[100]), 0, *floor), (banded(&[100, 200, 300]), 12_345, *floor)])
+        .collect();
+    let quote = r#"{"source":"v","mid":"1","ts":0}"#;
+    let mut written = 0;
+    for spec in
+        specs().into_iter().flat_map(|spec| floors.map(|floor| MarketSpec { house_cap_floor: floor, ..spec.clone() }))
+    {
+        let json = serde_json::to_string(&spec).expect("a spec encodes");
+        let run_on = format!(r#"{json},"quotes":{{"binary":{quote}"#);
+        for (tiers, cap, floor) in &writes {
+            let changed = MarketSpec {
+                margin_tiers: tiers.clone(),
+                house_cap_bps: *cap,
+                house_cap_floor: *floor,
+                ..spec.clone()
+            };
+            let expected = serde_json::to_string(&changed).expect("a spec encodes");
+            for (given, suffix) in [(&json, ""), (&run_on, &run_on[json.len()..])] {
+                let mut lazy = LazySpec::encoded(given.as_bytes().to_vec().into(), 0..given.len(), spec.quote_currency);
+                lazy.write_restricted(tiers, *cap, *floor);
+                assert!(!lazy.is_decoded(), "{}: the write decodes nothing", spec.symbol);
+                let out = String::from_utf8(lazy.json().expect("still encoded").to_vec()).expect("text");
+                assert_eq!(out, format!("{expected}{suffix}"), "{}", spec.symbol);
+                assert_eq!((lazy.margin_tiers(), lazy.house_cap_bps()), (&tiers[..], *cap), "{}", spec.symbol);
+                assert_eq!((lazy.house_cap_floor(), lazy.schedule()), (*floor, &spec.schedule), "{}", spec.symbol);
+                assert_eq!(lazy.knock_out(), spec.knock_out, "{}: the members after the write read", spec.symbol);
+                written += 1;
             }
         }
     }
+    assert!(written > 100, "{written} writes");
 }
 
 #[test]
-fn a_read_from_the_anchor_copies_twice_as_much_only_while_it_runs_past_the_copy() {
-    // Contracts that take more than the first copy put the knock-out link past it. Sources that map every contract
-    // follow the link.
-    let mut spec = every_member();
-    spec.contracts = (0..400).map(|n| contract(&format!("C{n:04}"), 1_700_000_000 + n * 86_400)).collect();
-    let symbols: BTreeMap<String, String> =
-        spec.contracts.iter().map(|contract| (contract.contract.clone(), format!("X{}", contract.contract))).collect();
-    let source = |n| ListedSource { name: format!("venue{n}"), product: "BTC".into(), contracts: symbols.clone() };
-    spec.sources = (0..4).map(source).collect();
+fn restricted_members_of_json_the_pass_cannot_walk_are_written_by_decoding() {
+    // JSON cut at a source's `,"quotes":` ends in a symbol. The write decodes it, which ends the step.
+    let spec = mapping(&["quotes"]);
     let json = serde_json::to_vec(&spec).expect("a spec encodes");
-    let anchor = super::anchor(&json).expect("its JSON holds its anchor");
-    let members = &json[anchor..];
-    // The house cap floor follows the anchor, so the first copy holds it.
-    let floor = copying::<crate::Fixed>(&json, anchor, "house_cap_floor");
-    assert_eq!(floor, (Read::Found(spec.house_cap_floor), FIRST_COPY));
-    // The read of the knock-out link parses up to the key after it. Its last copy holds that key, and half of that
-    // copy does not.
-    let next = br#","option""#;
-    let parsed = members.windows(next.len()).position(|window| window == next).expect("an option") + next.len();
-    assert!(parsed > 2 * FIRST_COPY, "the link lies past two copies");
-    let (link, copied) = copying::<KnockOutSpec>(&json, anchor, "knock_out");
-    assert_eq!(link, Read::Found(spec.knock_out.expect("a link")));
-    assert!(copied >= parsed && copied / 2 < parsed, "{copied} bytes copied to parse {parsed}");
-    assert!(copied < members.len(), "the copy leaves out part of the sources");
-    // JSON cut inside the contracts reads as nothing, however far the copies go.
-    let cut = &json[..anchor + FIRST_COPY + 10];
-    assert_eq!(last::<KnockOutSpec>(cut, anchor, "knock_out"), Read::Unread);
+    let at = json.windows(QUOTES.len()).position(|window| window == QUOTES).expect("the source's quotes");
+    let mut lazy = LazySpec::encoded(json[..at].to_vec().into(), 0..at, spec.quote_currency);
+    let ended = catch_unwind(AssertUnwindSafe(|| lazy.write_restricted(&spec.margin_tiers, 1, crate::Fixed::ZERO)));
+    assert_eq!(ended.expect_err("ends").downcast_ref::<Missing>(), Some(&Missing::Value));
+    // A decoded spec takes the write as a change.
+    let mut decoded = LazySpec::new(spec.clone());
+    decoded.write_restricted(&spec.margin_tiers, 1, crate::Fixed::from_int(2));
+    assert_eq!((decoded.house_cap_bps, decoded.house_cap_floor), (1, crate::Fixed::from_int(2)));
+    assert_eq!(decoded.json(), None);
 }
 
 #[test]
-fn a_number_cut_at_the_copy_s_end_is_read_whole() {
-    // A long contract name puts the first digit of a number at the first copy's last byte. That digit alone also
-    // parses as a number, so the read takes a value only once the key after it is in the copy too.
-    let mut spec = every_member();
-    spec.weekend_margin_bps = 12_345;
-    let key = br#""weekend_margin_bps":"#;
-    let digit = |spec: &MarketSpec| {
-        let json = serde_json::to_vec(spec).expect("a spec encodes");
-        let anchor = super::anchor(&json).expect("its JSON holds its anchor");
-        let at = json[anchor..].windows(key.len()).position(|window| window == key).expect("the key") + key.len();
-        (json, anchor, at)
-    };
-    let (_, _, at) = digit(&spec);
-    spec.contracts[0].contract.push_str(&"x".repeat(FIRST_COPY - 1 - at));
-    let (json, anchor, at) = digit(&spec);
-    assert_eq!((at, &json[anchor + at..anchor + at + 5]), (FIRST_COPY - 1, &b"12345"[..]));
-    let (read, copied) = copying::<i64>(&json, anchor, "weekend_margin_bps");
-    assert_eq!(read, Read::Found(12_345));
-    assert!(copied > FIRST_COPY, "the read copies again");
-}
-
-#[test]
-fn json_short_of_the_spec_s_end_gives_the_members_it_holds_whole_or_none() {
-    for spec in specs() {
-        let json = serde_json::to_vec(&spec).expect("a spec encodes");
-        let key = br#""schedule":"#;
-        let at = json.windows(key.len()).position(|window| window == key).expect("a schedule") + key.len();
-        let schedule_ends = at + serde_json::to_vec(&spec.schedule).expect("encodes").len();
-        for cut in (1..json.len()).step_by(7).chain([schedule_ends - 1, schedule_ends]) {
-            let schedule: Option<crate::session::Schedule> = first(&json[..cut], "schedule");
-            assert_eq!(schedule.is_some(), cut >= schedule_ends, "{} cut at {cut}", spec.symbol);
-            assert!(schedule.is_none_or(|read| read == spec.schedule), "{} cut at {cut}", spec.symbol);
-        }
-    }
-}
-
-#[test]
-fn json_that_is_no_spec_s_reads_no_member() {
-    for json in [&b""[..], b"[]", b"{}", br#"{"schedule":1}"#] {
-        let text = String::from_utf8_lossy(json);
-        assert_eq!(first::<crate::session::Schedule>(json, "schedule"), None, "{text}");
-        assert_eq!(super::anchor(json), None, "{text}: it holds no anchor");
-    }
+fn a_binary_s_underlying_reads_from_the_binary_s_own_members() {
+    let spec = MarketSpec { sources: Vec::new(), ..every_member() };
+    let json = serde_json::to_vec(&spec).expect("a spec encodes");
+    let lazy = LazySpec::encoded(json.clone().into(), 0..json.len(), spec.quote_currency);
+    assert_eq!(lazy.binary_underlying(), Some(BTC));
+    assert!(!lazy.is_decoded());
+    let index = Index::of(&json).expect("the pass walks the JSON");
+    let binary = &json[index.get(&json, "binary").expect("a binary")];
+    let members = Index::of(binary).expect("the binary is an object");
+    assert_eq!(members.required::<MarketId>(binary, "underlying"), Some(BTC));
 }
 
 // ── Helpers ──
+
+/// Collects the names of an object's members in the order its JSON writes them.
+struct Names<'a>(&'a mut Vec<String>);
+
+impl<'de> serde::de::Visitor<'de> for Names<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("an object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(name) = map.next_key::<String>()? {
+            self.0.push(name);
+            map.next_value::<serde::de::IgnoredAny>()?;
+        }
+        Ok(())
+    }
+}
 
 /// Returns the harness's specs and these variants of BTC:
 /// - a futures market, a knock-out market and an option series;
@@ -305,6 +323,7 @@ fn specs() -> Vec<MarketSpec> {
     specs.push(MarketSpec { id: 902, symbol: "BTC-B".into(), binary: Some(binary()), ..btc });
     // A binary's spec lists no sources, so its binary is its last member.
     specs.push(MarketSpec { sources: Vec::new(), ..every_member() });
+    specs.push(every_member());
     specs
 }
 
@@ -362,18 +381,4 @@ fn binary() -> BinarySpec {
         terms: Box::new(terms),
         model: 0,
     }
-}
-
-/// Returns what `last` gives for the member `name` when `spec` does not write it. `last` stops at the next member in
-/// `LAST` that the spec writes, or at the spec's end.
-fn absent<T>(spec: &MarketSpec, name: &str) -> Read<T> {
-    let written = [
-        ("knock_out", spec.knock_out.is_some()),
-        ("option", spec.option.is_some()),
-        ("binary", spec.binary.is_some()),
-        ("sources", !spec.sources.is_empty()),
-    ];
-    let rank = |member: &str| LAST.iter().position(|last| *last == member).expect("a last member");
-    let next = written.into_iter().find(|(member, written)| *written && rank(member) > rank(name));
-    Read::Absent(next.map(|(member, _)| member))
 }

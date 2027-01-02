@@ -390,11 +390,11 @@ fn a_witness_that_repeats_a_binary_underlyings_launch_terms_is_refused() {
 
 /// A market whose quotes are named `quotes` and `binary` puts `,"quotes":` and `,"binary":` inside its quotes too. A
 /// witness that moves the spec's end to the inner `,"quotes":`, keeping where the quotes end, splits the market's JSON
-/// into parts that decode as nothing, and a spec that is no spec's does not say whether a market is a binary's, so the
-/// step refuses it. Without the `binary` source the spec's end says it names none, and a unit that reads neither part
-/// reaches the honest claim.
+/// into a spec that runs on into the quotes and quotes that decode as nothing. The pass over the spec's members stops
+/// at the spec's own end, so it finds no binary in the quotes, and a unit that reads neither the whole spec nor the
+/// quotes reaches the honest claim.
 #[test]
-fn a_witness_that_splits_a_markets_spec_where_it_is_no_spec_is_refused() {
+fn a_witness_that_splits_a_markets_spec_inside_its_quotes_gives_the_honest_claim() {
     let split = |sources: &[&str]| {
         let (mut h, owner) = family_session(ProtocolVersion::LATEST);
         let quotes = sources.iter().map(|source| common::quote(source, "99500", h.ts)).collect();
@@ -410,10 +410,10 @@ fn a_witness_that_splits_a_markets_spec_where_it_is_no_spec_is_refused() {
         let forged = moved_to_inner_quotes(&markets, BTC);
         (joined(&header, &engine, &forged, &part).step(&input), outcome)
     };
-    let (refused, _) = split(&["alpha", "binary", "quotes"]);
-    assert!(matches!(refused.map(|_| ()), Err(WitnessError::Malformed(reason)) if reason.contains("no spec")));
-    let (undecided, outcome) = split(&["alpha", "quotes"]);
-    assert_eq!(undecided.expect("the unit reads neither part").claim, outcome.claim, "the honest claim");
+    for sources in [&["alpha", "binary", "quotes"][..], &["alpha", "quotes"]] {
+        let (split, outcome) = split(sources);
+        assert_eq!(split.expect("the unit reads neither part").claim, outcome.claim, "the honest claim: {sources:?}");
+    }
 }
 
 /// `part` with its first leaf's value changed.

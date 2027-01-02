@@ -70,6 +70,12 @@ impl MarketBaseline {
         spec.house_cap_bps = self.house_cap_bps;
         spec.house_cap_floor = self.house_cap_floor;
     }
+
+    /// Writes these fields into a listed market's spec (`LazySpec::write_restricted`). While the spec is encoded, it
+    /// writes them into the spec's JSON when the pass over the JSON can walk it. Otherwise it decodes the spec.
+    fn write_listed(&self, spec: &mut LazySpec) {
+        spec.write_restricted(&self.margin_tiers, self.house_cap_bps, self.house_cap_floor);
+    }
 }
 
 impl Engine {
@@ -279,7 +285,7 @@ impl Engine {
                 let baseline =
                     governance.market_baselines.remove(&id).expect("ids hold only baselines and held markets");
                 if MarketBaseline::read(&market.spec) != baseline {
-                    baseline.write(&mut markets.get_mut(&id).expect("listed").spec);
+                    baseline.write_listed(&mut markets.get_mut(&id).expect("listed").spec);
                 }
                 continue;
             }
@@ -300,7 +306,7 @@ impl Engine {
                 }
             }
             if MarketBaseline::read(&market.spec) != strict {
-                strict.write(&mut markets.get_mut(&id).expect("listed").spec);
+                strict.write_listed(&mut markets.get_mut(&id).expect("listed").spec);
             }
         }
     }

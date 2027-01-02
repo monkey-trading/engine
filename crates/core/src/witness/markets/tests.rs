@@ -181,13 +181,68 @@ fn a_split_at_a_quotes_source_named_quotes_leaves_a_spec_and_quotes_that_decode_
     let forged = &given.markets[&BTC];
     let value = |json: Option<&[u8]>| serde_json::from_slice::<serde_json::Value>(json.expect("encoded")).is_ok();
     assert!(!value(forged.spec.json()) && !value(forged.quotes.json()), "neither part is a JSON value");
-    assert_eq!(forged.spec.is_binary(), Some(false), "BTC's JSON holds no binary, so its end says it names none");
+    assert_eq!(forged.spec.is_binary(), Some(false), "BTC's spec, which the JSON opens with, holds no binary");
     let version = h.engine.protocol_version;
     assert_eq!(MarketLeaf::rest_json(forged, version).0, json, "the parts spliced back are the market's JSON");
     let read = |read: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).err();
     for ended in [read(&|| _ = forged.spec.symbol.len()), read(&|| _ = forged.quotes.len())] {
         let payload = ended.expect("a unit reading either part ends the step");
         assert_eq!(payload.downcast_ref::<crate::tracked::Missing>(), Some(&crate::tracked::Missing::Value));
+    }
+}
+
+#[test]
+fn a_witness_that_ends_a_spec_inside_its_sources_is_refused() {
+    // BTC's one source maps a contract coded `quotes` after another, which puts a `,"quotes":` inside BTC's sources.
+    // The witness ends BTC's spec there, and ends BTC's quotes where an honest witness ends them. The spec's JSON then
+    // ends inside the sources.
+    // The pass over its members cannot walk that JSON, and the JSON does not decode as a spec. The step must reject the
+    // witness, since it cannot tell whether the holder's position in BTC is a bet.
+    use crate::command::{Command, Sequenced};
+    use crate::machine::{CommandInput, Continuation};
+    use crate::witness::{Builder, Keep, Listed, WitnessError};
+    let mut h = trading();
+    let holder = crate::common::Client::new(1).account;
+    let contracts = [("A1", "XA1"), ("quotes", "XQ")].map(|(code, symbol)| (code.to_owned(), symbol.to_owned()));
+    let source =
+        crate::market::ListedSource { name: "venue".into(), product: "BTC".into(), contracts: contracts.into() };
+    h.engine.markets.get_mut(&BTC).expect("BTC").spec.sources = vec![source];
+    h.engine.state_root();
+    let seq = h.engine.last_seq().map_or(0, |seq| seq + 1);
+    let input = CommandInput::new(Sequenced { seq, ts: h.ts + 1_000, cmd: Command::Tick }, None);
+    let continuation = Continuation::init(seq, h.ts + 1_000, input.commitment(), false);
+    let keep = Keep { whole_accounts: [holder].into(), ..Keep::default() };
+    let lists = [vec![Listed::Account(holder)], Vec::new()];
+    let (honest, outcome) = Builder::new(&h.engine).prove(&continuation, &input, lists, keep).expect("a witness");
+    assert_eq!(honest.clone().step(&input).expect("the honest witness steps").claim, outcome.claim);
+    let mut forged = honest.clone();
+    forged.markets = Shared::from(ended_in_sources(&honest.markets, BTC));
+    let refused = forged.step(&input).expect_err("the step refuses the witness");
+    assert!(matches!(&refused, WitnessError::Malformed(reason) if reason.contains("no spec")), "{refused:?}");
+}
+
+#[test]
+fn a_futures_state_reads_from_the_tail_as_it_decodes() {
+    // The tail keeps the next contract's quotes as their JSON and reads them after. It takes exactly the futures states
+    // that decoding takes, each with the same value.
+    let quote = |source: &str, contract: &str| {
+        format!(r#"{{"source":"{source}","mid":"6040.25","ts":1700000000000,"contract":"{contract}"}}"#)
+    };
+    let quotes = format!(r#"{{"alpha":{},"beta":{}}}"#, quote("alpha", "ESH7"), quote("beta", "ESH7"));
+    let states = [
+        format!(r#"{{"contract":"ESZ6","adjustment":"0","next_quotes":{quotes}}}"#),
+        r#"{"contract":"ESZ6","adjustment":"-1.5","next_quotes":{},"gap":"2","front_unpriced_since":5}"#.to_owned(),
+        format!(r#"{{"contract":"ESZ6","adjustment":"0","next_quotes":{quotes},"other":1}}"#),
+        format!(r#"{{"contract":"ESZ6","adjustment":"0","next_quotes": {{ "alpha" : {} }} }}"#, quote("alpha", "X")),
+        r#"{"contract":"ESZ6","adjustment":"0","next_quotes":5}"#.to_owned(),
+        r#"{"contract":"ESZ6","adjustment":"0","next_quotes":{"alpha":{"mid":"1"}}}"#.to_owned(),
+        r#"{"contract":"ESZ6","adjustment":"0"}"#.to_owned(),
+        format!(r#"{{"contract":"ESZ6","adjustment":"0","next_quotes":{quotes},"next_quotes":{quotes}}}"#),
+    ];
+    for state in states {
+        let decoded = serde_json::from_str::<FuturesState>(&state).ok();
+        let read = serde_json::from_str::<Futures<'_>>(&state).ok().and_then(|futures| futures.state().ok());
+        assert_eq!(read, decoded, "{state}");
     }
 }
 
@@ -212,7 +267,34 @@ fn every(engine: &crate::engine::Engine) -> BTreeSet<MarketId> {
 
 /// The markets `bytes` give.
 fn decoded(bytes: &[u8]) -> Result<GivenMarkets, WitnessError> {
-    decode(&Arc::from(bytes))
+    decode(&Shared::from(bytes.to_vec()))
+}
+
+/// Returns the section `markets` with market `id`'s spec ended at the first `,"quotes":` inside the spec, where the
+/// market's quotes still end. Panics when the section gives no market `id` or its spec holds no `,"quotes":`.
+fn ended_in_sources(markets: &[u8], id: MarketId) -> Vec<u8> {
+    let spans = spans(markets).expect("spans");
+    let mut out = (spans.len() as u64).to_le_bytes().to_vec();
+    for (held, span) in spans {
+        let market = &markets[span];
+        if held != id {
+            out.extend_from_slice(market);
+            continue;
+        }
+        let (head, json) = parts(market);
+        let lengths = head.len() - 16;
+        let spec = u64::from_le_bytes(head[lengths..lengths + 8].try_into().expect("eight bytes")) as usize;
+        let quotes = u64::from_le_bytes(head[lengths + 8..].try_into().expect("eight bytes")) as usize;
+        let quotes_at = REST_OPENING.len() + spec + REST_QUOTES.len();
+        let inner = json[REST_OPENING.len()..].windows(REST_QUOTES.len()).position(|w| w == REST_QUOTES);
+        let inner = inner.expect("a `,\"quotes\":` inside the spec") + REST_OPENING.len();
+        assert!(inner < quotes_at - REST_QUOTES.len(), "the first `,\"quotes\":` is inside the spec");
+        out.extend_from_slice(&head[..lengths]);
+        out.extend_from_slice(&((inner - REST_OPENING.len()) as u64).to_le_bytes());
+        out.extend_from_slice(&((quotes_at + quotes - inner - REST_QUOTES.len()) as u64).to_le_bytes());
+        put(&mut out, json);
+    }
+    out
 }
 
 /// A market's bytes as the part before its JSON, its spec's length included, and the JSON.

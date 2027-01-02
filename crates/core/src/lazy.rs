@@ -9,13 +9,29 @@ use std::sync::{Arc, OnceLock};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+/// Reads a value from its canonical JSON without a JSON parser (`canonical`). It returns `None` for JSON of any other
+/// form, which serde then decodes.
+pub(crate) type Reader<T> = fn(&[u8]) -> Option<T>;
+
 /// A value, decoded or as its canonical JSON until a reader needs it. It reads as the value (`Deref`); a change decodes
 /// it first and drops the JSON, which then no longer encodes it (`json`). It encodes and decodes as the value. It has no
 /// `Clone`, so `lazy.clone()` clones the value; a copy that stays encoded is `duplicate`.
 pub struct Lazy<T> {
     decoded: OnceLock<T>,
     /// The value's canonical JSON while the value is unchanged since it was given so: a range of bytes others share.
-    json: Option<(Arc<[u8]>, Range<usize>)>,
+    json: Option<(Arc<Vec<u8>>, Range<usize>)>,
+    /// Reads the value from its canonical JSON without a JSON parser. When it is `None`, or returns `None`, serde decodes
+    /// the JSON.
+    read: Option<Reader<T>>,
+}
+
+/// Bytes that hold the JSON of the values a witness gives. They are a range of a buffer that those values share. In
+/// the replay dispute's guest, the buffer is the guest's input, so the markets' JSON stays where the guest reads it
+/// (`guest::run_owned`).
+#[derive(Clone, Debug)]
+pub(crate) struct Shared {
+    bytes: Arc<Vec<u8>>,
+    range: Range<usize>,
 }
 
 impl<T: DeserializeOwned> Deref for Lazy<T> {
@@ -27,7 +43,10 @@ impl<T: DeserializeOwned> Deref for Lazy<T> {
             let json = self.json().expect("a value is decoded or encoded");
             // A value's JSON a root commits decodes; a witness that splits a market's JSON elsewhere gives JSON that is
             // no value, and a unit reading it ends the step with no claim.
-            serde_json::from_slice(json).unwrap_or_else(|_| crate::tracked::missing(crate::tracked::Missing::Value))
+            self.read
+                .and_then(|read| read(json))
+                .or_else(|| serde_json::from_slice(json).ok())
+                .unwrap_or_else(|| crate::tracked::missing(crate::tracked::Missing::Value))
         })
     }
 }
@@ -74,18 +93,46 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Lazy<T> {
     }
 }
 
+impl From<Vec<u8>> for Shared {
+    fn from(bytes: Vec<u8>) -> Self {
+        let len = bytes.len();
+        Shared { bytes: Arc::new(bytes), range: 0..len }
+    }
+}
+
+impl Deref for Shared {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[self.range.clone()]
+    }
+}
+
+impl PartialEq for Shared {
+    /// Returns whether the two hold the same bytes, wherever their buffers hold them.
+    fn eq(&self, other: &Shared) -> bool {
+        **self == **other
+    }
+}
+
 impl<T> Lazy<T> {
     /// A decoded value.
     pub fn new(value: T) -> Self {
-        Self { decoded: OnceLock::from(value), json: None }
+        Self { decoded: OnceLock::from(value), json: None, read: None }
     }
 
     /// A value as its canonical JSON, which a root commits: the bytes `range` spans in `bytes`, which other values'
     /// JSON may share. It decodes when first read.
     /// Panics on a range outside the bytes, which no caller gives.
-    pub(crate) fn encoded(bytes: Arc<[u8]>, range: Range<usize>) -> Self {
+    pub(crate) fn encoded(bytes: Arc<Vec<u8>>, range: Range<usize>) -> Self {
         assert!(range.start <= range.end && range.end <= bytes.len(), "a value's JSON lies within its bytes");
-        Self { decoded: OnceLock::new(), json: Some((bytes, range)) }
+        Self { decoded: OnceLock::new(), json: Some((bytes, range)), read: None }
+    }
+
+    /// Returns a value as its canonical JSON, in the same way as `encoded`. When the value is first read, `read` reads it
+    /// from its JSON. Where `read` returns `None`, serde decodes the JSON.
+    pub(crate) fn encoded_read(bytes: Arc<Vec<u8>>, range: Range<usize>, read: Reader<T>) -> Self {
+        Self { read: Some(read), ..Self::encoded(bytes, range) }
     }
 
     /// The value's canonical JSON, while it is unchanged since it was given so.
@@ -108,7 +155,21 @@ impl<T> Lazy<T> {
 impl<T: Clone> Lazy<T> {
     /// A copy, still encoded while this one is.
     pub(crate) fn duplicate(&self) -> Self {
-        Self { decoded: self.decoded.clone(), json: self.json.clone() }
+        Self { decoded: self.decoded.clone(), json: self.json.clone(), read: self.read }
+    }
+}
+
+impl Shared {
+    /// Returns the bytes that `range` spans in `bytes`.
+    /// Panics on a range outside the bytes, which no caller gives.
+    pub(crate) fn new(bytes: Arc<Vec<u8>>, range: Range<usize>) -> Self {
+        assert!(range.start <= range.end && range.end <= bytes.len(), "the bytes lie within their buffer");
+        Shared { bytes, range }
+    }
+
+    /// Returns the buffer that the bytes lie in, and where in it they start.
+    pub(crate) fn buffer(&self) -> (&Arc<Vec<u8>>, usize) {
+        (&self.bytes, self.range.start)
     }
 }
 

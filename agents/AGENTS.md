@@ -535,7 +535,7 @@ an index: load only the rule whose hint matches the current action.
   `examples/reference_log/` and replayed to its roots by `tests/reference_logs.rs`;
   `tests/invariants/` holds the property tests.
 - **guest/** — the replay dispute's step as an SP1 6.10 program (#1878), apart from the workspace: `program/`
-  (`engine-guest`, for SP1's `riscv64im-succinct-zkvm-elf` target, a thin entry point over `engine_core::guest::run`
+  (`engine-guest`, for SP1's `riscv64im-succinct-zkvm-elf` target, a thin entry point over `engine_core::guest::run_owned`
   committing its statement, with SP1's `sha3` 0.10 and 0.11 patches so every keccak-256 runs on SP1's precompile, its
   own lockfile holding engine-core's dependencies at the workspace's versions, `scripts/check-guest-deps.sh`), built by
   `scripts/build-guest.sh` with SP1's toolchain pinned by SHA-256 and the image's pinned cargo, paths mapped so a
