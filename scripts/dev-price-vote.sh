@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# Runs the price vote scenario on an isolated Anvil chain. The vault names its holds and a PriceVote over a bond escrow
-# at the interim bonds, with commit and reveal periods of a minute each, the least the contract takes, which the scenario
-# warps past, and the deployment's quorum, slash and first rule set; the registry follows the vault and the vault names
-# the registry, whose staking contract weighs the votes. Three stakers stake MONKEY 50:30:20 and each runs the voter
-# `engine vote` runs, through the custody quorum, with its own key, the dev node's log as its copy and its own loopback
-# stand-in for Coinbase's published trades; the node posts its checkpoints there and its price vote watch reads the vote.
-# It checks: a challenge of an honest quote holds its checkpoint, the voter decodes it as opened and the node raises
-# price_challenged; every voter answers inside, a voter resolves it rejected, the hold ends and the voters claim the
-# forfeited bond pro rata and pay their USDC out of the escrow to their accounts, and the alert resolves; a challenge no
-# voter answers resolves inconclusive without a quorum, the doubled bond comes back less the inconclusive forfeit, which
-# the vault books as house capital, and no voter is paid; a challenge of a quote two stakers' stand-ins contradict is
-# upheld by their 80%, striking the checkpoint's epoch and retiring the signer, returning the bond, slashing the inside
-# voter 10% of its stake, which the node mirrors, and paying that to the two outside voters pro rata; and the node's log
-# replays to its roots.
+# Runs the price vote scenario on an isolated Anvil chain.
+#
+# The vault has its holds contract and a `PriceVote` contract over a bond escrow, at the interim bonds. The commit
+# and reveal periods are one minute each, which is the least that the contract accepts, and the scenario warps past
+# them. The scenario also uses the deployment's quorum, slash and first rule set. The registry follows the vault, and
+# the vault points to the registry, whose staking contract weighs the votes.
+#
+# Three stakers stake MONKEY 50:30:20. Each runs the voter that `engine vote` runs. Each voter uses the custody quorum,
+# its own key, the dev node's log as its copy, and its own loopback stand-in for the published trades of Coinbase. The
+# node posts its checkpoints to the vault, and its price vote watch reads the vote. The scenario checks the following:
+#
+# 1. A challenge of an honest quote holds its checkpoint. The voter decodes the challenge as opened, and the node raises
+#    `price_challenged`. Every voter answers inside, and a voter resolves the challenge as rejected. The hold ends. The
+#    voters claim the forfeited bond pro rata, and pay their USDC out of the escrow to their accounts. The alert
+#    resolves.
+# 2. A challenge that no voter answers resolves as inconclusive, without a quorum. The doubled bond comes back, less the
+#    inconclusive forfeit, which the vault books as house capital. No voter is paid.
+# 3. A challenge of a quote that the stand-ins of two stakers contradict is upheld by their 80%. It strikes the epoch of
+#    the checkpoint and retires the signer. The bond is returned. The inside voter is slashed 10% of its stake, which the
+#    node mirrors, and that amount is paid to the two outside voters pro rata.
+# 4. The node's log replays to its roots.
+#
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

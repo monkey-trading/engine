@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Runs the operator's share scenario against an isolated Anvil: the operator registry elects a
-# candidate that the custody watcher mirrors into the sequencer, a client's losses put the house
-# above the liquidity floor, and an epoch's close credits the candidate a fifth and stakers the rest.
-# The candidate and a staker each claim through the vault against the posted root, an epoch below the
-# floor pays neither, and the candidate's unclaimed leaf registers and pays through the vault's exit,
-# from the stopped node's public log. Then, on a fresh Anvil, a second election takes effect halfway
-# through a distribution epoch: the close credits the outgoing and incoming candidates about half the
-# operator's share each, by their time in office, both parts show in their accounts' histories, and
-# the vault pays each claim.
+# Runs the operator's share scenario against an isolated Anvil.
+#
+# The scenario checks the following:
+#
+# 1. The operator registry elects a candidate, and the custody watcher mirrors the election into the sequencer.
+# 2. A client's losses put the house above the liquidity floor. The close of an epoch credits the candidate a fifth
+#    and credits the stakers the rest.
+# 3. The candidate and a staker each claim through the vault, against the posted root.
+# 4. An epoch below the floor pays neither of them.
+# 5. The candidate's unclaimed leaf registers and pays through the vault's exit, from the stopped node's public log.
+#
+# Then, on a fresh Anvil, a second election takes effect halfway through a distribution epoch. The close of that epoch
+# credits the outgoing and the incoming candidates about half of the operator's share each, in proportion to their time in
+# office. Both parts show in the histories of their accounts, and the vault pays each claim.
+#
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

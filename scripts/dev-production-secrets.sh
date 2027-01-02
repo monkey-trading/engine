@@ -1,33 +1,38 @@
 #!/usr/bin/env bash
-# Delivering production secrets into the attested enclave, under the mock TEE (its quotes prove
-# nothing and its sealing is a clearly labelled public stand-in): every value here is an obviously
-# fake FAKE-… string. A node on config/anvil.toml's chain names three RPC provider keys and two alert
-# webhook URLs as delivered secrets, and a vendor key no bundle ever holds, with the environment
-# holding decoys for what the config no longer reads from it:
-#   1. with nothing sealed the node holds, serving only its delivery listener;
-#   2. a bundle for another release or config, one the operator did not sign, and one it signed with the ECDSA
-#      half of its key alone, as the config names its ML-DSA-65 key too, are refused;
-#   3. the bundle is encrypted to the node's attested one-time key and delivered; the node goes on
-#      starting, a deposit credits through the keyed providers, and the webhook is paged;
-#   4. a restart opens the sealed bundle with no delivery, and both are in use again;
-#   5. a rotation reaching the running node is sealed at once and says it needs a restart, what runs
-#      keeps its keys until then, and afterwards only the new key and webhook are used;
-#   6. a host's older sealed copy shows in the attested version and a new delivery repairs it, and a
-#      sealed file that no longer opens is an alert and a hold until the operator delivers again.
-# Passes when each of those holds, the log replays, and no value appears in the node's logs, its
-# public log, its other data, its metrics, or a page.
+# Runs the scenario that delivers production secrets into the attested enclave, under the mock TEE.
 #
-# Needs anvil, forge, cast, curl, jq, and python3, and the contract dependencies (`forge soldeer
-# install` in contracts/). Runs on private temporary data and its own free ports, with no real secret;
-# a synthetic signed access source clears the deposits, as the vault deposit scenario's does.
+# The mock TEE's quotes prove nothing, and its sealing is a public stand-in that is labelled as one. Every value in this
+# scenario is an obviously fake `FAKE-…` string. A node runs on the chain of `config/anvil.toml`. Its config sets three
+# RPC provider keys and two alert webhook URLs as delivered secrets. It also sets a vendor key that no bundle ever
+# holds. The environment holds decoys for values that the config does not read from the environment. The scenario checks
+# the following:
+#
+# 1. With nothing sealed, the node holds and serves only its delivery listener.
+# 2. Three kinds of delivery are rejected. The first bundle is for another release or config. The operator did not sign
+#    the second. The operator signed the third with the ECDSA half of its key alone, and the delivery is rejected because
+#    the config also contains the operator's ML-DSA-65 key.
+# 3. The bundle is encrypted to the node's attested one-time key and delivered. The node goes on starting. A deposit
+#    credits through the keyed providers, and the webhook receives a page.
+# 4. A restart opens the sealed bundle with no delivery. The keyed providers and the webhook are in use again.
+# 5. A rotation that reaches the running node is sealed at once, and the node says that it needs a restart. What runs
+#    keeps its keys until then. After the restart, only the new key and the new webhook are used.
+# 6. The attested version shows a host's older sealed copy, and a new delivery repairs it. A sealed file that
+#    cannot be opened raises an alert and holds the node until the operator delivers again.
+#
+# The scenario passes when each of those holds, the log replays, and no value appears in the node's logs, its public log,
+# its other data, its metrics or a page.
+#
+# Needs anvil, forge, cast, curl, jq, and python3, and the contract dependencies, which `forge soldeer install` in
+# `contracts/` installs. The scenario runs on private temporary data and its own free ports, with no real secret. A
+# synthetic signed access source clears the deposits, in the same way as in the vault deposit scenario.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
-# The environment's decoy for what the config no longer reads from it.
+# The decoy value that the environment holds for settings that the config does not read from it.
 decoy=FAKE-environment-decoy
 mkdir -p "$work/operator" "$work/stand-ins"
-# Anvil's default test mnemonic: account 0 deploys, 1 trades, 2 funds the timelock's deployment.
+# Anvil's default test mnemonic. Account 0 deploys, account 1 trades, and account 2 funds the timelock's deployment.
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
 deployer_key="$(key 0)"
@@ -72,7 +77,7 @@ fail() {
   exit 1
 }
 
-# Polls `$1` (a shell function name) until it prints `$2`, for up to 40 seconds.
+# Polls the shell function `$1` until it prints `$2`, for up to 40 seconds.
 wait_for() {
   local got=""
   for _ in $(seq 1 200); do
@@ -88,7 +93,8 @@ pending_deposits() { curl -sf "http://127.0.0.1:$metrics_port/metrics" | awk '$1
 secret_missing_alerts() { grep -c 'ERROR.*alert="secret_missing"' "$work/node.log" || true; }
 health() { curl -sk -o /dev/null -w '%{http_code}' "$api/v1/health" || true; }
 mine() { cast rpc anvil_mine "$(printf '0x%x' "$1")" --rpc-url "$rpc" >/dev/null; }
-# A mined receipt exits 0 whether the call took effect or reverted, so the status is what counts.
+# Sends a transaction with `cast send` and fails unless its status is 0x1. A mined receipt makes `cast` exit 0
+# whether the call took effect or reverted, so the script reads the status.
 send() {
   local out
   out="$(cast send "$@" --rpc-url "$rpc" --json)" || fail "cast send $1 $2 failed"
@@ -96,7 +102,7 @@ send() {
 }
 deposit() { send "$vault" "deposit(uint256)" $(($1 * usdc_units)) --private-key "$trader_key"; mine 3; }
 
-# The pages a path of the webhook stand-in received, as `<alert> <status>` lines.
+# Prints the pages that the webhook stand-in received at the path `/hooks/$1`, as `<alert> <status>` lines.
 pages() { jq -r --arg path "/hooks/$1" 'select(.path == $path) | "\(.body.alert) \(.body.status)"' "$work/stand-ins/pages.jsonl" 2>/dev/null || true; }
 paged() { pages "$hook_path" | grep -cx "$page" || true; }
 wait_for_page() {
@@ -108,9 +114,9 @@ wait_for_page() {
   fail "$1 was never paged $2: $(pages "$1" | tr '\n' ';')"
 }
 
-# Starts the node, `$@` its extra flags, without waiting for its API.
+# Starts the node in the background, with the flags `$@` added, and does not wait for its API.
 launch() {
-  # Decoys: the config reads none of these, and a value from them must never be used.
+  # These variables are decoys. The config reads none of them, so the node must never use a value from them.
   MASSIVE_API_KEY="$decoy" ENGINE_ALERTS_CRITICAL_URL="http://127.0.0.1:$hook_port/hooks/$decoy" \
     "$engine" run --config "$work/node.toml" --mock-launch-digest "$digest" "$@" >>"$work/node.log" 2>&1 &
   node_pid=$!
@@ -137,8 +143,9 @@ wait_listening() {
   fail "the delivery listener did not come up"
 }
 
-# `engine admin`, on `$config`, keeping what it prints, with no backtrace under the error it ends on: with both
-# halves of the dev operator's key, its ML-DSA-65 half from its published file, unless `$pq` is `no`.
+# Runs `engine admin` on `$config` and appends what it prints to the tool log. It sets no backtrace, so the last error
+# that the tool prints has none under it. It signs with both halves of the dev operator's key, and reads the
+# ML-DSA-65 half from its published file. It signs with the ECDSA half alone when `$pq` is `no`.
 admin() {
   local pq_flags=(--pq-key-file "$root/config/dev-operator-pq.json")
   [[ "${pq:-yes}" == no ]] && pq_flags=()
@@ -149,7 +156,7 @@ admin() {
 }
 deliver() { admin deliver-secrets --to "127.0.0.1:$listen_port" --release "${release:-$work/operator/release.toml}" --secrets-file "$1" --allow-mock; }
 status() { admin secrets-status --to "127.0.0.1:$listen_port" --release "$work/operator/release.toml" --allow-mock; }
-# Fails unless the last thing the tool printed holds `$1`.
+# Fails unless the last eight lines that the tool printed contain `$1`.
 tool_said() { tail -n 8 "$work/tool.log" | grep -q "$1" || fail "the tool did not say $1: $(tail -n 8 "$work/tool.log")"; }
 refused() {
   local why="$1"; shift
@@ -157,21 +164,22 @@ refused() {
   tool_said "$why"
 }
 
-# The tags of the bundles the scenario delivers, each version it rotates through, and the names of each bundle's
-# values.
+# The tags of the bundles that the scenario delivers, one for each version that it rotates through, and the name of each
+# value in a bundle.
 tags=(v1 v2 v3)
 names=(rpc-a rpc-b rpc-c critical warning)
-# Every value the scenario delivers or plants, one a line: each bundle's keys and webhook paths, and the environment's
-# decoy. The checks search for these whole: the bare prefix `FAKE` turns up by chance in random data, the public log's
-# base64 ML-DSA seals and signatures and the work directory's random name, while a whole value cannot.
+# Prints every value that the scenario delivers or plants, one on each line. These are the keys and webhook paths of
+# each bundle, and the environment's decoy. The checks search for each value whole. The bare prefix `FAKE` can turn up
+# by chance in random data. Examples are the base64 ML-DSA seals and signatures of the public log, and the random name
+# of the work directory. A whole value cannot turn up by chance.
 values() {
   local tag name
   for tag in "${tags[@]}"; do for name in "${names[@]}"; do echo "FAKE-$name-$tag"; done; done
   echo "$decoy"
 }
 
-# Writes a bundle at version `$1`, with keys and webhook paths tagged `$2`, and fails unless every value it holds is
-# one the checks search for (`values`).
+# Writes a bundle at version `$1`, with keys and webhook paths that carry the tag `$2`. It fails unless every value in
+# the bundle is one that `values` prints, because the checks search only for those.
 bundle() {
   local unsearched
   cat >"$work/operator/$2.toml" <<TOML
@@ -186,7 +194,7 @@ TOML
   unsearched="$(grep -ohE 'FAKE-[A-Za-z0-9-]+' "$work/operator/$2.toml" | grep -vxFf <(values) || true)"
   [[ -z "$unsearched" ]] || fail "bundle $2 holds values the checks do not search for: $unsearched"
 }
-# Lists the keys tagged `$@` as valid at each keyed provider, as a rotation's overlap does.
+# Sets the keys with the tags `$@` as the valid keys at each keyed provider, as the overlap of a rotation does.
 provider_keys() {
   local letter tag
   for letter in a b c; do
@@ -194,7 +202,7 @@ provider_keys() {
     for tag in "$@"; do echo "FAKE-rpc-$letter-$tag" >>"$work/stand-ins/keys-$letter"; done
   done
 }
-# The keys that have reached the providers since the last call, one line per distinct key.
+# Prints the keys that have reached the providers since `forget_keys_seen` last ran, one line for each distinct key.
 keys_seen() {
   local letter
   for letter in a b c; do
@@ -221,16 +229,17 @@ governance="$(forge create --rpc-url "$rpc" --private-key "$house_key" --broadca
   dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
   --constructor-args 1 "[$trader]" '[0x0000000000000000000000000000000000000000]' \
   0x0000000000000000000000000000000000000000 | jq -r '.deployedTo')"
-# The ML-DSA stack from a deployer of its own, so the vault and minter keep config/anvil.toml's addresses. The
-# trader stands in for the signer, which posts nothing here, under the placeholder PQ key id.
+# The ML-DSA stack deploys from a deployer of its own, so that the vault and the minter keep the addresses that
+# `config/anvil.toml` sets. The trader stands in for the signer, which posts nothing in this scenario. The signer's PQ
+# key id is the placeholder.
 source "$root/scripts/dev-pq-stack.sh"
 deploy_pq_stack "$(key 6)"
-# The blueprint the vault creates its exit verifier from.
+# This blueprint is the code from which the vault creates its exit verifier.
 deploy_exit_verifier_blueprint "$(key 6)"
 vault="$(create src/Vault.sol:Vault --constructor-args "$usdc" "$trader" "$(pq_placeholder_id)" "$pq_verifier" "$exit_verifier_blueprint" \
   "$governance" "$trader" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
-# The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
-# development values, not approved production parameters.
+# The MONKEY period budget is 1 MONKEY, and the emission schedule starts at the chain's current time. Both are
+# development values, and neither is a production parameter.
 minter="$(create src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$governance" 1000000000000000000 \
   "$(cast block latest --field timestamp --rpc-url "$rpc")")"
 cd "$root"
@@ -271,8 +280,8 @@ import re, sys
 from pathlib import Path
 source, work, rpc_a, rpc_b, rpc_c, api, metrics, listen, dev = sys.argv[1:]
 text = Path(source).read_text()
-# The dev operator's ML-DSA-65 key, which dev.toml names: the node activates the hybrid operator key's version, and
-# the operator signs each bundle with both halves.
+# The dev operator's ML-DSA-65 key, which `dev.toml` sets. With this key, the node activates the protocol version that
+# uses the hybrid operator key, and the operator signs each bundle with both halves.
 pq_line = next(line for line in Path(dev).read_text().splitlines() if line.startswith("pq_public_key = "))
 public_key = next(line for line in text.splitlines() if line.startswith("public_key = "))
 text = text.replace(public_key + "\n", public_key + "\n" + pq_line + "\n", 1)
@@ -288,7 +297,8 @@ for literal, replacement in {
     'use_published_mock_key = true # Public development identity; forbidden with real attestation.':
         'use_published_mock_key = false\n[tee.sealing]\ndir = "%s/keys"\n[tee.sealing.secrets]\nlisten = "127.0.0.1:%s"' % (work, listen),
     'provider = "mock"\ninterval': 'provider = "venues"\ninterval',
-    # BTC-USD's listing names the vendor connection below as a source, under the symbol it quotes.
+    # BTC-USD's listing includes the vendor connection below among its sources. The listing uses the symbol that the
+    # connection quotes.
     'sources = [{ name = "coinbase", product = "BTC-USD" }':
         'sources = [{ name = "massive", product = "C.EURUSD" }, { name = "coinbase", product = "BTC-USD" }',
 }.items():
@@ -359,7 +369,7 @@ config="$work/operator/other.toml" release="$work/operator/other-listed.toml" \
 printf '0x%s\n' "$(printf '77%.0s' $(seq 1 32))" >"$work/operator/stranger.key"
 key_file="$work/operator/stranger.key" admin_flags="--rotated" \
   refused "not the operator key in effect" deliver "$work/operator/v1.toml"
-# The operator's own ECDSA key, with no ML-DSA-65 half: the enclave holds the operator to both.
+# This command signs with the operator's ECDSA key and has no ML-DSA-65 half. The enclave requires both halves.
 pq=no admin_flags="--rotated" refused "carries no ML-DSA-65 signature" deliver "$work/operator/v1.toml"
 status
 tool_said "sealed version none"
@@ -388,7 +398,7 @@ step "A restart opens the sealed bundle with no delivery, and both are in use ag
 stop_node
 cp "$work"/keys/*.secrets.json "$work/operator/sealed-v1.json"
 sealed_file="$(ls "$work"/keys/*.secrets.json)"
-# A fresh outbox, so the alert that stays open pages again.
+# Removes the alert outbox, so that the alert that stays open pages again.
 rm -rf "$work/alerts"
 : >"$work/stand-ins/pages.jsonl"
 forget_keys_seen
@@ -468,11 +478,12 @@ step "The log replays"
 step "No value appears in the node's logs, its public log, its other data, its metrics, or a page"
 grep -q "sealed a delivered secrets bundle" "$work/node.log" || fail "the node log holds none of the delivery's lines"
 for path in "$work"/*; do
-  # The operator's own files and the stand-ins, which hold the values by design, are all it leaves out.
+  # The check skips only the operator's own files and the stand-ins, which hold the values by design.
   case "$(basename "$path")" in operator | stand-ins) continue ;; esac
   if grep -rqaFf <(values) "$path"; then fail "a value appears in $path: $(grep -rlaFf <(values) "$path" | head -n 3)"; fi
 done
-# `grep` reads every body, as `-q` would stop at a match and fail `jq`'s writes under pipefail.
+# This `grep` reads every body. With `-q`, it would stop at the first match, and `jq`'s writes would then fail under
+# `pipefail`.
 jq -r '.body | tostring' "$work/stand-ins/pages.jsonl" | grep -Ff <(values) >/dev/null && fail "a page's body holds a value"
 
 echo "PASS: delivered, sealed, restarted, rotated, restored, and repaired, with no value outside the enclave"

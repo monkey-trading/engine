@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Multi-leg orders (V101) on a dev node through the signed order route, the preview route and the public log, on
-# deterministic time with isolated temporary state. One test runs, on config/dev.toml's genesis with a BTC-USD/ETH-USD group,
-# 2.5% bands and the earned leverage scenario's tier floors set by the test:
-#  1. A, on about $20,000, is refused a lone $450k BTC-USD long for margin, and a BTC-USD/ETH-USD pair of $450k
-#     each fills as one order, on one nonce and one screening, in one group (`multi_order_accepted`'s `group`
-#     is the command's seq).
-#  2. An order whose ETH-USD leg slips, and one whose ETH-USD leg is past the house's capacity, are refused at
-#     that leg, naming its index and reason, and leave A's account and the house as they were, each having used
-#     its one nonce; an order over A's combined margin is refused as a whole, naming no leg.
-#  3. The preview route reads the pair's fills and the over-margin order's refusal as the order gives them.
-#  4. After the exchange closes, an order that adds an AAPL leg is refused at its index, leaving A as it was.
-#  5. A closes the pair in one reduce-only order sized past both positions, and holds nothing.
-#  6. The public log replays to the same state, and a restart recovers the root it replays to.
+# Runs the multi-leg order scenario on a dev node. This feature exists in protocol version `V101` and later.
+#
+# The scenario uses the signed order route, the preview route and the public log. It runs on deterministic time with
+# isolated temporary state. One test runs. It uses the genesis of `config/dev.toml` with a BTC-USD/ETH-USD group and
+# 2.5% bands. The test also sets the tier floors of the earned leverage scenario. The test checks the following:
+#
+# 1. Account A holds about $20,000. A lone $450k BTC-USD long is rejected for margin. A pair of a BTC-USD leg and an
+#    ETH-USD leg, each $450k, fills as one order, on one nonce and one screening, in one group. The `group` field of
+#    `multi_order_accepted` is the sequence number of the command.
+# 2. An order whose ETH-USD leg slips is rejected at that leg. So is an order whose ETH-USD leg is past the house's
+#    capacity. Each rejection names the leg's index and reason, and leaves A's account and the house unchanged. Each of
+#    these orders uses its one nonce. An order over A's combined margin is rejected as a whole, and names no leg.
+# 3. The preview route reads the fills of the pair, and the rejection of the order over the margin, as the order gives
+#    them.
+# 4. After the exchange closes, an order that adds an AAPL leg is rejected at that leg's index, and leaves A unchanged.
+# 5. A closes the pair in one reduce-only order that is larger than both positions, and then holds nothing.
+# 6. The public log replays to the same state, and a restart recovers the root that the replay reaches.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(
