@@ -25,7 +25,7 @@ TIERS = (0, 3)  # The two ends of the volume-tier range, which `research/launch-
 FLOWS = ("current", "target")
 DAYS = 90
 EPOCH_H = 24  # The staking epoch in hours, which is one day (`ops/runbooks/production-deployment.toml`).
-VARIANTS = {  # Each name maps to scenario changes. They are the sensitivities of `research/launch-caps/caps/house.py` except the target flow, which `flow_kind` selects, and two cases with more flow.
+VARIANTS = {  # Each name maps to scenario changes. They are the sensitivities of `research/launch-caps/caps/house.py` except the target flow, which `flow_kind` selects. They also include two cases with more flow.
     "baseline": {}, "flow x0.25": {"flow_scale": 0.25}, "no farming": {"hedged_scale": 0.0},
     "vol x2": {"vol_scale": 2.0}, "one client direction": {"common_direction": True},
     "flow x4": {"flow_scale": 4.0}, "flow x10": {"flow_scale": 10.0},
