@@ -3,7 +3,15 @@
 //! A build with the `short-turns` feature, for development stacks only, has five-minute turns: a
 //! boundary every five minutes, 22:30 UTC among them, a draw deadline a turn ahead, and one turn's
 //! notice of a set's keys (`SET_NOTICE_MS`). Its logs replay only under the same feature, and a
-//! `production` node build refuses it.
+//! `production` node build refuses it. The reference-log tests and the other turn tests assume
+//! day-long turns, so they fail in a `short-turns` build. In a build with the feature, CI's
+//! `dev-short-turns` job therefore runs only these tests:
+//!
+//! - engine-core's `tests/short_turns.rs`;
+//! - the engine-node library tests that the job's filter selects;
+//! - the short-turns dev scenario, `scripts/dev-short-turns.sh`.
+//!
+//! The job also lints the short-turns build, and checks that a production build rejects the feature.
 
 use crate::operator_bounds::NOTICE_MS;
 use crate::types::Millis;

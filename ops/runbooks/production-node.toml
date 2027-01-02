@@ -6,10 +6,12 @@
 # result and pins its SHA-256 in release.toml. The hash is part of the release the vault's timelock
 # names, so one changed byte, a comment included, is another release.
 #
-# Every value that is a placeholder or a decision still open carries a trailing marker comment. A
-# deployment sets the value in its own file and deletes the comment there; the release refuses a tag
-# while any marker is left. This template keeps its markers, and takes a value decided for every
-# deployment as well. ops/runbooks/deploy-and-rollback.md has the procedure.
+# Every value that is a placeholder or a decision still open carries a trailing marker comment. The
+# comment of a placeholder, such as an address, a domain or a key, starts with `REPLACE`. The
+# comment of a value whose decision is still open starts with `OWNER`. A deployment sets the
+# value in its own file and deletes the comment there; the release refuses a tag while any marker is
+# left. This template keeps its markers, and takes a value decided for every deployment as well.
+# ops/runbooks/deploy-and-rollback.md has the procedure.
 #
 # Secrets never appear in this file, so it can be published whole. It names them: `{name}` in an RPC
 # provider's or the screening source's URL, `api_key_secret`, an Alpaca

@@ -1,16 +1,21 @@
-//! An elected operator's enclave takes the keys from the incumbent's: A runs as the operator in
-//! effect with rotation on; A authorizes a withdrawal and it pays; an election names B and, past
-//! its effective time, B reads A's handover endpoint from the registry, fetches the published log,
-//! takes the keys and the final log segment, and continues at the seq after A's final checkpoint;
-//! A exits; A's stale sealed copy refuses to open; a re-election of A hands the keys back, and
-//! A's old sealed copy cannot reopen under the new release generation. A third member, C, follows
-//! from before B's election; with A back, an election names C, whose start sets its copy aside and
-//! takes the whole log from A, and a re-election hands it back to A the same way. Then A, the
-//! operator in effect, upgrades with rotation on: its candidacy cannot move to a release the timelock has not
-//! approved; once the timelock approves one, the move makes the vault name it at once, the
-//! upgrade takes the keys and the whole log from the running release, which exits, and continues
-//! past its final checkpoint under the same signer and signer epoch; the old release's sealed copy
-//! no longer opens.
+//! An elected operator's enclave takes the keys from the incumbent's. The scenario runs these steps:
+//!
+//! 1. A runs as the current operator, with rotation on. A authorizes a withdrawal, and it pays.
+//! 2. An election chooses B. Past the election's effective time, B reads A's handover endpoint from the
+//!    registry and fetches the published log. B takes the keys and the final log segment, and continues at
+//!    the seq after A's final checkpoint. A exits.
+//! 3. A restarts as a rotation-set member and follows B. A's stale sealed copy stays unopened.
+//! 4. A re-election of A hands the keys back, and B then follows A. A's old sealed copy cannot reopen under
+//!    the new release generation.
+//! 5. A third member, C, follows from before B's election. With A back, an election chooses C. C's start sets
+//!    its copy aside and takes the whole log from A. A re-election hands the keys and the log back to A in the
+//!    same way.
+//! 6. A, the current operator, upgrades with rotation on. A's candidacy cannot move to a release that the
+//!    timelock has not approved. Once the timelock approves one, the move makes that release the vault's current
+//!    release at once. The upgrade takes the keys and the whole log from the old release. The upgrade continues
+//!    past the old release's final checkpoint, under the same signer and signer epoch.
+//! 7. The old release hands its keys over and follows the upgrade. When the old release restarts, it follows the
+//!    upgrade again without opening its old sealed copy.
 //!
 //! The vault reads chain time while an authorization's 24-hour lifetime is issued at the engine's
 //! sequenced time; the election's seven-day notice is crossed by warping the chain alone, so the

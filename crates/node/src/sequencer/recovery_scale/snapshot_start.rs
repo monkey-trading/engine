@@ -8,6 +8,13 @@
 //! state was altered, is passed over with Warning `snapshot_start_refused`; and a replay of the whole log in ranges
 //! from the snapshots agrees with its whole replay, each snapshot's carried state checked against the fold of the
 //! range before it, and refuses the altered one.
+//!
+//! The test prints the newest snapshot's sizes on a `SNAPSHOT_SIZES` line. The line gives the file's bytes, and the
+//! bytes of its engine, its carried replay state and its history anchors, each as encoded JSON. The test prints the
+//! start's figures on a `SNAPSHOT_START` line. That line gives the entries the start read, and the entries in the
+//! whole log as the archive's copy holds it. It also gives the segments removed from the node's log, and the start's
+//! time in seconds. Two further `SNAPSHOT_START` lines report the rejected snapshots whose ML-DSA signature was
+//! altered or stripped.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;

@@ -7,9 +7,10 @@
 //! vault and its schedule deploy, and one timelock batch moves the registry's custody and MONKEY's minter to them.
 //! The launch node holds until the chain shows the move done, then sequences a genesis carrying every entitlement
 //! and award, each award unpaid, and mirrors the staking contract's events again until each stake is the alpha's.
-//! The trader claims the rest of its MONKEY against the launch vault, a member's new stake mirrors once past the
-//! carried frontier, and a close pays the carried award from its whole amount. The launch log replays and checks
-//! against the alpha's, and a carry file with an entitlement raised by one unit is refused.
+//! The launch node posts its own checkpoints to the launch vault. The trader claims the rest of its MONKEY against
+//! the launch vault, a member's new stake mirrors once past the carried frontier, and a close pays the carried award
+//! from its whole amount. The launch log replays and checks against the alpha's, and a carry file with an
+//! entitlement raised by one unit is refused.
 
 mod helpers;
 

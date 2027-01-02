@@ -1,6 +1,11 @@
 //! A latency guard's second chance (#1085) and its bar scaled to the runner's speed (#1119). On a
 //! runner whose figures are all several times their usual size a guard breaks on unchanged code; a
 //! real regression breaks it again, and breaks it past a bar scaled to that runner.
+//!
+//! A measurement panics when it breaks a bar. A benchmark that passes its measurement to `rerun_once`
+//! runs the measurement once more when the first run panics. The benchmark fails only if the second
+//! run panics too. Not every benchmark that CI's `dev-scenario-tests` job runs passes its
+//! measurement to `rerun_once`.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -14,8 +19,15 @@ use engine_core::types::{AccountId, Side};
 
 use super::{BTC, ETH, Harness, acct, f};
 
-/// Set to `1` by CI's benchmark job: only there are bars scaled. Locally and on the production host,
-/// #904's absolute bars apply as written.
+/// The environment variable that turns on the scaling of bars to the runner's speed. Scaling is on
+/// whenever the variable is set, whatever its value. CI sets it to `1` in these jobs:
+///
+/// - `dev-scenario-tests`, which runs the latency benchmarks;
+/// - `dev-load` and `dev-soak`;
+/// - `dev-daily-rotation`, whose scenario scales its switch budget by a copy of this scale that
+///   measures its own workload.
+///
+/// Locally and on the production host, #904's absolute bars apply as written.
 pub const SCALE_ENV: &str = "ENGINE_BENCH_SCALE_TO_RUNNER";
 /// What `reference_workload` took on a fast runner, in microseconds: the best of its `REPS` on an
 /// ubuntu-24.04 hosted runner of the kind that ran `portfolio_price_execution_latency` in 312 ms
