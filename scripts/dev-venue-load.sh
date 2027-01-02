@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# The venue load dev scenario: BTC-USD and ETH-USD priced from loopback Coinbase and Kraken stand-ins
-# at the production template's feed timings, with the node's monitor watching. The stand-ins send
-# what the venues send: Coinbase's full books (4 MB for BTC-USD, 2 MB for ETH-USD), both venues'
-# update rates, and pongs in stream order behind what was sent before. Links between the feeds and
-# the stand-ins inject each fault in turn: a stalled and a dropped Coinbase connection, a slow link,
-# ETH-USD going quiet, ETH-USD served ten minutes behind as on 16 November 2026, an outage of both
-# venues, and an outage of trusted time. The node alerts while a market is unpriced, and every market
-# is priced again within 10 s of its venues streaming again, or within reconnect_max more after an
-# outage of both venues or of trusted time. Then, with a second connection to each venue, each
-# connection is stalled and dropped in turn, and every market stays priced throughout. Needs only
-# Cargo: the venues are local stand-ins. About six minutes.
+# This script is the venue load dev scenario. It runs one `engine-node` library test, or with `--soak` the manual soak.
 #
-# With --soak [minutes] it runs the manual soak instead, before each release and never in CI: the
-# template's crypto markets, BTC-USD, ETH-USD and SOL-USD, from the live venues, over every connection
-# the production template opens for them, for 30 minutes unless given, dropping each connection alone
-# in turn, then all of them, every two minutes. No market is unpriced for longer than 10 s, through a
-# drop or between them, and each time one is the soak prints for how long. At the end it prints each
-# market's price commands a second, at the median second and in the busiest, the rate the node load
-# scenario's stand-ins replay (dev-load.sh). Needs Cargo and the venues' public feeds.
+# The load scenario prices BTC-USD and ETH-USD from loopback stand-ins for Coinbase and Kraken. It uses the feed
+# timings of the production template, and the node's monitor watches the result. The stand-ins send what the venues
+# send. They send Coinbase's full books, which are 4 MB for BTC-USD and 2 MB for ETH-USD. They send both venues'
+# update rates. They also send each pong in stream order, behind the data that was sent before it.
+#
+# Links between the feeds and the stand-ins inject these faults, one at a time:
+#   - a stalled Coinbase connection and a dropped Coinbase connection;
+#   - a slow link;
+#   - ETH-USD going quiet;
+#   - ETH-USD served ten minutes behind, as happened on 16 November 2026;
+#   - an outage of both venues;
+#   - an outage of trusted time.
+#
+# The node alerts while a market is unpriced. Every market must be priced again within 10 s after its venues stream
+# again. After an outage of both venues or of trusted time, the limit is 10 s plus `reconnect_max`. The scenario then
+# opens a second connection to each venue and stalls and drops each connection in turn. Every market must stay
+# priced throughout. The scenario needs only Cargo, because the venues are local stand-ins, and it takes about six
+# minutes.
+#
+# With `--soak [minutes]`, the script runs the manual soak instead. The soak is for use before each release and never
+# runs in CI. It prices the crypto markets of the production template, BTC-USD, ETH-USD and SOL-USD, from the live
+# venues. It uses every connection that the template opens for them, and it runs for 30 minutes unless another
+# duration is given. Every two minutes, it drops each connection alone in turn, and then all connections together. No
+# market may be unpriced for longer than 10 s, whether during a drop or between drops. Each time a market is
+# unpriced, the soak prints for how long. At the end, it prints each market's price commands for each second, at
+# the median second and in the busiest second. The stand-ins of the node load scenario (`dev-load.sh`) replay this
+# rate. The soak needs Cargo and the public feeds of the venues.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 test="feeds::tests::venue_load::dev_scenario_venue_load"

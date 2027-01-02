@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Trailing stops, from protocol V96, on a dev node through the signed order and levels routes, the account
-# read, the history, the public log's replay and a restart, on deterministic time with isolated temporary
-# state and BTC-USD's index starting at 100,000: a long opened naming a trail of 100 bps, and a trail under
-# BTC's 30 bp minimum distance or one whose first stop is inside it refused; the stop following the index to
-# 101,000 and 102,000 and holding on a pullback; one price whose closing price reaches the stop filling the
-# whole position at that closing price; a resting buy limit's trail attaching at its fill; a trail moved by
-# request, kept when named again and replaced by a stop loss; and the public log's replay and a restarted
-# node reporting the same stops, with a stop recovered by the restart following a new high and firing.
+# This script is the dev scenario of trailing stops, which apply in protocol version `V96` and later. It runs one
+# `engine-node` library test on a dev node. The test uses the signed order and levels routes, the account read, the
+# history, a replay of the public log and a restart. It runs on deterministic time with isolated temporary state. The
+# index of BTC-USD starts at 100,000.
+#
+# The test checks these results:
+#   1. A long position opens with a trail of 100 bps. A trail below BTC's minimum distance of 30 bps is rejected. A
+#      trail whose first stop is inside that distance is also rejected.
+#   2. The stop follows the index up to 101,000 and then 102,000. It holds when the index falls back.
+#   3. A price whose closing price reaches the stop fills the whole position at that closing price.
+#   4. A resting buy limit order names a trail, and the trail attaches when the order fills. A trail can be moved by
+#      a request. Naming the same trail again keeps it, and a stop loss replaces it.
+#   5. A replay of the public log and a restarted node report the same stops. A stop that the restart recovered
+#      follows a new high and then fires.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::levels_scenario::trailing_scenario::dev_scenario_trailing_stops_follow_the_index_and_close_at_the_closing_price

@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# Holds the watcher scenario's load checks (scripts/dev-watch-load.sh) to crafted load logs: every trader cancelling
-# and filling both kinds grows; a trader without a market fill, a trader absent, refusals alone and no log at all do
-# not. `scripts/dev-watch.sh` runs it first. Passes with `PASS: the load checks`.
+# This script tests the load checks of the watcher scenario, which are in `scripts/dev-watch-load.sh`. It runs the
+# checks on crafted load logs. `scripts/dev-watch.sh` runs it before its other steps.
+#
+# The load is judged to have grown when every trader has cancelled a resting order and has filled both a market
+# order and a limit order. The load is not judged to have grown in these cases:
+#   - a trader has no market fill;
+#   - a trader is absent from the log;
+#   - the log holds only rejections;
+#   - there is no log at all.
+#
+# The script ends with `PASS: the load checks`.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/dev-watch-load.sh

@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# The SP1 compressed proof verifier's dev scenario, on an isolated Anvil whose blocks hold 32 million gas, Arbitrum's
-# limit, so no transaction can use more:
-#   1. deploys the verifier and a stand-in for the dispute game, and records the fixture proof's program for its
-#      statement's release (`contracts/script/Sp1VerifierScenario.s.sol`);
-#   2. opens two sessions of the fixture's SP1 6.10 compressed proof and runs both at once, a transaction per part
-#      in turn; the second session checks its last queries first, verifies first and decides, and the first then
-#      verifies too and cannot decide;
-#   3. checks that the verifier refuses an unregistered program hash, a statement the proof does not commit, and an
-#      altered proof, each with the error it names.
-# It prints each transaction's gas and how many there were. Passes with
-# `PASS: the fixture proof verified across <n> transactions in each of two sessions at once`.
+# This script is the dev scenario of the SP1 compressed proof verifier. It runs the verifier on an isolated Anvil
+# chain and prints each transaction's gas and the number of transactions.
 #
-# Needs Anvil, Forge, Cast, jq, Python 3 and installed Soldeer dependencies (`forge soldeer install` in
-# contracts/). No external RPC or keys: it signs with Anvil's first published development key.
+# Anvil's blocks hold 32 million gas, which is Arbitrum's limit, so no transaction can use more than that. The
+# script runs three steps:
+#   1. It deploys the verifier and a stand-in for the dispute game. It then records the fixture proof's program for
+#      the release that the proof's statement names (`contracts/script/Sp1VerifierScenario.s.sol`).
+#   2. It opens two sessions of the fixture's SP1 6.10 compressed proof and runs both at once, one transaction for
+#      each part in turn. The first session leaves its last group of queries until after the second session has
+#      finished. The second session therefore verifies first and decides, and the first session verifies later and
+#      cannot decide.
+#   3. It checks that the verifier rejects an unregistered program hash, a statement that the proof does not commit,
+#      and an altered proof. Each rejection must carry the error that the script names.
+#
+# The script ends with `PASS: the fixture proof verified across <n> transactions in each of two sessions at once`.
+#
+# It needs Anvil, Forge, Cast, jq, Python 3 and installed Soldeer dependencies (`forge soldeer install` in
+# contracts/). It needs no external RPC endpoint and no keys. It signs with Anvil's first published development key.
+# The unit tests of the verifier are in `contracts/test/sp1/`.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/contracts"
@@ -26,12 +31,13 @@ trap cleanup EXIT
 
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 rpc="http://127.0.0.1:$port"
-# Anvil's first development account, published with Foundry (`config/test-keys.toml`).
+# Anvil's first development account. Its private key is published with Foundry and listed in `config/test-keys.toml`.
 key=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
 
 echo "==> 0. building the contracts and starting Anvil on port $port"
 forge build > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
-# A base fee of zero stays zero, so the run's full blocks do not price out the transactions the script signed ahead.
+# A base fee of zero stays zero however full the blocks are. The transactions that the script signed ahead of time
+# therefore cannot be priced out of a block.
 anvil --port "$port" --gas-limit 32000000 --base-fee 0 --silent &
 anvil_pid=$!
 for _ in $(seq 50); do cast block-number --rpc-url "$rpc" >/dev/null 2>&1 && break; sleep 0.2; done
@@ -46,7 +52,8 @@ verifier="$(logged verifier)"
 game="$(logged game)"
 read -r first second <<< "$(logged sessions)"
 [[ -n "$verifier" && -n "$game" && -n "$second" ]] || { cat "$work/script.log"; echo "the script logged no deployment" >&2; exit 1; }
-# Every transaction sent to the verifier, by its receipt: none may pass the block's 32 million.
+# This checks the receipt of every transaction sent to the verifier. Each must succeed, and none may use more than
+# the block's 32 million gas.
 calls="$(python3 -I - "broadcast/Sp1VerifierScenario.s.sol/31337/run-latest.json" "$verifier" <<'PY'
 import json, sys
 run = json.load(open(sys.argv[1]))
@@ -59,7 +66,8 @@ print(f"    verifier transactions {len(gas)}, most gas {max(gas)}, total gas {su
 print(len(gas))
 PY
 )"
-# The verifier answers each session's opener, here the game's stand-in.
+# The verifier answers only the opener of a session. Here the opener is the game's stand-in, so the calls use it as
+# the sender.
 [[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$first" --from "$game" --rpc-url "$rpc")" == true ]] || { echo "first session unverified" >&2; exit 1; }
 [[ "$(cast call "$verifier" 'verified(uint256)(bool)' "$second" --from "$game" --rpc-url "$rpc")" == true ]] || { echo "second session unverified" >&2; exit 1; }
 [[ "$(cast call "$game" 'decidedBy()(uint256)' --rpc-url "$rpc")" == "$second" ]] || { echo "the second session did not decide" >&2; exit 1; }
@@ -82,13 +90,15 @@ expect_revert() {
 }
 expect_revert "an unregistered program hash" "$(cast sig 'UnregisteredProgram(bytes32,bytes32)')" \
   "$verifier" 'open(bytes32,bytes)' "$other" "$statement"
-# A session opened for a statement the proof does not commit: another step, the fifth word.
+# This opens a session for a statement that the proof does not commit. The last byte of the statement's fifth word,
+# which names the step, is changed, so the statement is for another step.
 altered="$(python3 -c "s = bytes.fromhex('${statement#0x}'); s = s[:159] + bytes([s[159] ^ 1]) + s[160:]; print('0x' + s.hex())")"
 cast send "$verifier" 'open(bytes32,bytes)' "$program" "$altered" --private-key "$key" --rpc-url "$rpc" >/dev/null
 session="$(cast call "$verifier" 'sessionCount()(uint256)' --rpc-url "$rpc")"
 expect_revert "a statement the proof does not commit" "$(cast sig 'CommittedDigestMismatch()')" \
   "$verifier" 'advance(uint256,uint256,bytes,bytes)' "$session" 0 0x "$(hex "$proof/header.bin")"
-# The fixture's proof with a public value altered, which SP1's own verifier also refuses.
+# This advances a session with the fixture's proof after one public value has been altered. SP1's own verifier also
+# rejects such a proof.
 cast send "$verifier" 'open(bytes32,bytes)' "$program" "$statement" --private-key "$key" --rpc-url "$rpc" >/dev/null
 session="$(cast call "$verifier" 'sessionCount()(uint256)' --rpc-url "$rpc")"
 expect_revert "an altered proof" "$(cast sig 'PublicValuesDigestMismatch()')" \

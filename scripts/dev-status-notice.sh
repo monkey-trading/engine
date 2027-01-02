@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# Dev scenario for the operator's status notice (protocol V78), on a node with config/dev.toml's mocks:
-#   1. with no notice, GET /v1/notice answers `null`, and the answer verifies with `engine verify-response`;
-#   2. `engine admin set-notice` sets one and the signed answer carries its text and the time it was set;
-#   3. a signed stream opened with `notice=1` sends a frame at its start and on each change, set, replaced
-#      and cleared, and every frame verifies with `engine verify-frames` under the attested hybrid identity;
-#   4. text a notice may not hold (empty, over 280 characters, markup, a link) is refused before it is
-#      signed, and `clear-notice` with none in force is refused by the engine;
-#   5. a notice set again survives a restart of the node with the time it was set, and clears;
-#   6. the log replays.
-# Passes with `PASS: the notice is set, streamed, kept across a restart and cleared; every answer verifies`.
+# This script is the dev scenario for the operator's status notice, a rule of protocol version `V78` and later. It
+# runs a node with the mocks of `config/dev.toml` and checks the notice through the signed API, the signed stream,
+# `engine admin`, a restart and a replay of the log.
 #
-# Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
-# 18290 and 19590.
+# The script runs six checks:
+#   1. With no notice set, `GET /v1/notice` answers `null`, and the answer verifies with `engine verify-response`.
+#   2. `engine admin set-notice` sets a notice. The signed answer then carries the notice's text and the time at
+#      which it was set.
+#   3. A signed stream opened with `notice=1` sends a frame when it starts and another frame on each change. The
+#      changes are setting, replacing and clearing the notice. Every frame verifies with `engine verify-frames`
+#      under the attested hybrid identity.
+#   4. Text that a notice may not hold is rejected before it is signed. Such text is empty, longer than 280
+#      characters, or contains markup, a link or a line separator. Clearing a notice when none is set is rejected by
+#      the engine.
+#   5. A notice that is set again survives a restart of the node, with the time at which it was set, and can then be
+#      cleared.
+#   6. The log replays.
+#
+# The script ends with `PASS: the notice is set, streamed, kept across a restart and cleared; every answer verifies`.
+#
+# It needs curl, jq and python3, which reads the WebSocket stream. The variables API_PORT and METRICS_PORT replace
+# the default ports 18290 and 19590.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,9 +49,9 @@ fail() {
 # 32 random bytes as 64 hex characters.
 challenge() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
-# Appends each text message of the stream at `$1` (path and query) to `$2`, one a line, flushed as it
-# arrives, until `$3` of them are notice frames. The node's certificate is self-signed, so this skips
-# the CA check as `curl -k` does.
+# Reads the stream at `$1`, a path and query, and appends each text message to the file `$2`, one message on each
+# line, as soon as the message arrives. It stops after `$3` of the messages are notice frames. The node's
+# certificate is self-signed, so this function does not check the certificate, in the same way as `curl -k`.
 capture() {
   python3 -I - 127.0.0.1 "$api_port" "$@" <<'PY'
 import base64, json, os, socket, ssl, struct, sys
@@ -96,13 +105,13 @@ with open(out, "a") as file:
 PY
 }
 
-# The number of notice frames in `$1`.
+# Prints the number of notice frames in the file `$1`.
 notice_frames() {
   [[ -s "$1" ]] || { echo 0; return; }
   jq -s '[.[] | .msg | fromjson | select(.type == "notice")] | length' "$1"
 }
 
-# Waits until `$1` holds `$2` notice frames.
+# Waits until the file `$1` holds `$2` notice frames. It fails if the capture process ends or about 30 s pass first.
 wait_for_frames() {
   for _ in $(seq 1 150); do
     [[ "$(notice_frames "$1")" -ge "$2" ]] && return 0
@@ -129,14 +138,14 @@ done
 chain_id="$(awk -F' = ' '/^chain_id = / { print $2; exit }' "$work/node.toml")"
 vault="$(awk -F'"' '/^vault = / { print $2; exit }' "$work/node.toml")"
 
-# The first trusted time sample may wait max_drift for a slow Roughtime server; genesis follows it.
+# The first trusted time sample may wait up to `max_drift` for a slow Roughtime server, and the genesis commands
+# follow that sample.
 max_drift="$(awk -F'"' '/^max_drift = / { print $2 }' "$root/config/dev.toml")"
 [[ "$max_drift" =~ ^[0-9]+s$ ]] || fail "expected time.max_drift in whole seconds, got '$max_drift'"
 ready_within="$(( ${max_drift%s} + 15 ))"
 
-# Waits until the node signs an answer. A restarted node serves its recovered markets before its first
-# trusted time sample, and signs only once trusted time bounds the host clock, so an answer asked for
-# earlier is unsigned.
+# Waits until the node signs an answer. A restarted node serves its recovered markets before its first trusted time
+# sample. The node signs only once trusted time bounds the host clock, so an answer requested earlier is unsigned.
 wait_until_signed() {
   local started
   started="$(date +%s)"
@@ -148,7 +157,8 @@ wait_until_signed() {
   done
 }
 
-# Runs the node on the config and waits until it serves its markets and signs, then reads what a client pins.
+# Starts the node with the config and waits until it serves its markets and signs answers. It then reads the signer
+# address and the TLS key hash that a client pins.
 start_node() {
   "$engine" run --config "$work/node.toml" >> "$work/node.log" 2>&1 &
   node_pid=$!
@@ -164,7 +174,8 @@ start_node() {
   signer="$(jq -r .enclave_address "$work/attestation.json")"
   pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")"
   [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
-  # Answers and frames verify under both halves of the attested identity.
+  # These arguments make `engine verify-response` and `engine verify-frames` check both halves of the attested
+  # identity's signature.
   hybrid=(--signer "$signer" --chain-id "$chain_id" --vault "$vault" --attestation "$work/attestation.json")
 }
 
@@ -174,12 +185,13 @@ stop_node() {
   node_pid=""
 }
 
-# `engine admin` as the operator.
-# The dev config names the published ML-DSA-65 key, whose file and passphrase the repository publishes.
+# Runs `engine admin` as the operator. The dev config names the published ML-DSA-65 key. The repository publishes
+# the key's file and passphrase.
 operate() { OPERATOR_KEY="$operator_key" OPERATOR_PQ_KEY_FILE="$root/config/dev-operator-pq.json" \
   OPERATOR_PQ_PASSPHRASE="published dev passphrase" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@"; }
 
-# GET /v1/notice with a fresh challenge, checked with `engine verify-response`; prints the body.
+# Requests `GET /v1/notice` with a fresh challenge and checks the answer with `engine verify-response`. It then
+# prints the answer's body.
 read_notice() {
   local sent
   sent="$(challenge)"
@@ -242,7 +254,8 @@ for text in "" "$long" "<b>paused</b>" "see https://example.com" "$(printf 'two\
   if operate set-notice "$text" > "$work/refused" 2>&1; then
     fail "the notice '${text:0:30}' was signed"
   fi
-  # The client's own check names the text; an engine refusal would say it rejected the command.
+  # A rejection by the client's own check mentions the notice. A rejection by the engine says that the engine
+  # rejected the command.
   grep -q "the notice" "$work/refused" && ! grep -q "rejected the command" "$work/refused" \
     || fail "unexpected refusal of '${text:0:30}': $(cat "$work/refused")"
 done
