@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
-# Dev scenario for the House and MONKEY pages' data, on a node with config/dev.toml's mocks (static
-# mock mids), a synthetic signed access source, and `api.stats_interval = "1s"`:
-#   1. three accounts fund and declare, then trade both ways in two markets (BTC-USD and ETH-USD): a
-#      long and a short in each, and one account's round trip in BTC, which pays the spread twice (3.5 bps here, set by the config, a
-#      band whose launch close charge, 29 bps, fits under BTC's 30 bps close-spread ceiling);
-#   2. GET /v1/house carries the open interest, open margin, positions, and each market's long,
-#      short and net those positions give, and GET /v1/house/positions holds the same notional in
-#      its close-out and profit buckets and names no account;
-#   3. the operator records an emission schedule and a staking config, and one ten-minute MONKEY period
-#      closes: GET /v1/monkey/activity lists the losing account's allocation, GET /v1/monkey the
-#      totals, and GET /v1/stats/series the NAV, cash, long, short, volume and MONKEY-per-loss buckets;
-#   4. the daily rollover, set to fall a few minutes after the node starts and so while the four positions
-#      are open, charges them: GET /v1/stats/series?metric=financing gives each market's net charge in
-#      the rollover's bucket, which equals the `financing` events of the three accounts' histories;
-#   5. `engine verify-response` accepts every one of those answers;
-#   6. the node restarts on the same log, and the series, the activity and where each begins match.
-# The period is ten minutes of the engine's schedule, so the scenario runs about twelve.
+# Runs the dev scenario for the data behind the House and MONKEY pages.
 #
-# Needs python3, curl, and jq, and the public Roughtime servers config/dev.toml names. API_PORT,
-# METRICS_PORT and ACCESS_SOURCE_PORT override the free ports found at start; SCENARIO_ARTIFACTS
-# keeps the node log. Uses a private temporary directory.
+# The node uses the mocks of `config/dev.toml`, which have static mock mids. It also uses a synthetic signed access
+# source and sets `api.stats_interval = "1s"`. The scenario checks these outcomes:
+#   1. Three accounts fund and declare, and then trade both ways in two markets, BTC-USD and ETH-USD. Each market
+#      gets a long position and a short position. One account also makes a round trip in BTC, which pays the spread
+#      twice. The config sets that spread to 3.5 bps. The band's launch close charge, 29 bps, fits under BTC's 30 bps
+#      close-spread ceiling.
+#   2. `GET /v1/house` carries the open interest, the open margin, the positions, and each market's long, short and
+#      net values that those positions give. `GET /v1/house/positions` holds the same notional in its close-out and
+#      profit buckets, and it names no account.
+#   3. The operator records an emission schedule and a staking config, and one ten-minute MONKEY period closes.
+#      `GET /v1/monkey/activity` lists the losing account's allocation, `GET /v1/monkey` gives the totals, and
+#      `GET /v1/stats/series` gives the buckets for NAV, cash, long, short, volume and MONKEY per loss.
+#   4. The daily rollover is set to fall a few minutes after the node starts, so it falls while the four positions are
+#      open, and it charges them. `GET /v1/stats/series?metric=financing` gives each market's net charge in the
+#      rollover's bucket. That charge equals the `financing` events in the three accounts' histories.
+#   5. `engine verify-response` accepts every one of those answers.
+#   6. The node restarts on the same log. The series, the activity, and the point where each begins match what they
+#      were before the restart.
+#
+# The period is ten minutes of the engine's schedule, so the scenario runs for about twelve minutes.
+#
+# Needs python3, curl and jq, and the public Roughtime servers that `config/dev.toml` lists. `API_PORT`,
+# `METRICS_PORT` and `ACCESS_SOURCE_PORT` override the free ports that the script finds at start. `SCENARIO_ARTIFACTS`
+# names a directory that keeps the node's log. The script uses a private temporary directory.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -31,7 +36,7 @@ export ACCESS_SOURCE_PORT="${ACCESS_SOURCE_PORT:-$(free_port)}"
 api="https://127.0.0.1:$api_port"
 vault="0x0000000000000000000000000000000000000000"
 operator_key="4242424242424242424242424242424242424242424242424242424242424242"
-# Anvil's published accounts 1 to 3; the node's mock TEE accepts published keys.
+# These keys belong to Anvil's published accounts 1 to 3. The node's mock TEE accepts published keys.
 keys=(59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
   5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a
   7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6)
@@ -55,7 +60,7 @@ step() { echo "==> $*"; }
 fail() { echo "FAIL: $*" >&2; tail -n 40 "$work"/node.log >&2 || true; exit 1; }
 trap 'fail "the command at line $LINENO failed"' ERR
 expect() { [[ "$2" == "$3" ]] || fail "$1: expected '$3', got '$2'"; }
-# Whether |$1 - $2| <= $3, numbers in decimal.
+# Succeeds when the absolute difference of $1 and $2 is at most $3. The arguments are decimal numbers.
 near() { python3 -c 'import sys; a, b, t = map(float, sys.argv[1:]); sys.exit(0 if abs(a - b) <= t else 1)' "$1" "$2" "$3"; }
 expect_near() { near "$2" "$3" "$4" || fail "$1: expected $3 within $4, got $2"; }
 calc() { python3 -c "print($1)"; }
@@ -70,8 +75,8 @@ step "start the access source, which clears every client"
 start_access_fixture
 
 step "write the node config: a one-second account scan, an access source, the dev mocks, a rollover in six minutes"
-# The rollover falls at the whole minute five to six minutes from now, in UTC, after the four positions open and
-# before the MONKEY period closes about eleven minutes in.
+# The rollover time is a whole minute, in UTC, that falls five to six minutes from now. It falls after the four positions
+# open, and before the MONKEY period closes about eleven minutes in.
 read -r rollover_hour rollover_minute rollover_epoch < <(python3 -c 'import datetime; t = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=6)).replace(second=0, microsecond=0); print(t.hour, t.minute, int(t.timestamp()))')
 sed -e "s|127.0.0.1:8080|127.0.0.1:$api_port|" \
   -e "s|127.0.0.1:9464|127.0.0.1:$metrics_port|" \
@@ -99,7 +104,7 @@ for edit in ":$api_port\"" 'stats_interval = "1s"' "$work/log\"" 'spread_tiers =
 done
 [[ "$(awk '/^\[genesis.params.rollover\]$/ { on = 1; next } on { print } on && /^minute = / { exit }' "$work/node.toml" | tr '\n' ' ')" \
   == "tz = \"UTC\" hour = $rollover_hour minute = $rollover_minute " ]] || fail "the rollover edit missed"
-# Only BTC-USD's bands change.
+# The spread edit must change only BTC-USD's bands.
 [[ "$(grep -cF 'spread_tiers = [{ tenth_bps = 35 }]' "$work/node.toml")" == 1 ]] \
   || fail "the spread band edit reached a market other than BTC-USD"
 
@@ -107,9 +112,8 @@ max_drift="$(awk -F'"' '/^max_drift = / { print $2 }' "$root/config/dev.toml")"
 [[ "$max_drift" =~ ^[0-9]+s$ ]] || fail "expected time.max_drift in whole seconds, got '$max_drift'"
 sample_within="$(( ${max_drift%s} + 15 ))"
 
-# Waits until the node signs an answer. A restarted node serves its recovered markets before its first
-# trusted time sample, and signs only once trusted time bounds the host clock, so an answer asked for
-# earlier is unsigned.
+# Waits until the node signs an answer. A restarted node serves its recovered markets before its first trusted time
+# sample. It signs only once trusted time bounds the host clock, so an answer that is requested earlier is unsigned.
 wait_until_signed() {
   local started
   started="$(date +%s)"
@@ -121,7 +125,8 @@ wait_until_signed() {
   done
 }
 
-# Runs the node on the config and waits until it sequences, signs and every mock market is priced.
+# Starts the node on the config. It waits until the node sequences commands, signs answers and has a price for every
+# mock market.
 start_node() {
   : > "$work/node.log"
   "$engine" run --config "$work/node.toml" >> "$work/node.log" 2>&1 &
@@ -132,7 +137,7 @@ start_node() {
     sleep 0.2
   done
   grep -q 'first trusted time sample: sequencing started' "$work/node.log" || fail "the node never started sequencing"
-  # The mock feeds price the crypto markets whenever they run; the others wait for their hours.
+  # The mock feeds price the crypto markets whenever they run. The other markets wait for their trading hours.
   until [[ "$(curl -sk "$api/v1/markets" 2>/dev/null | jq '[.[]? | select((.id == 1 or .id == 2) and .mark != null)] | length' 2>/dev/null)" == 2 ]]; do
     kill -0 "$node_pid" 2>/dev/null || fail "the node exited"
     sleep 0.3
@@ -147,8 +152,8 @@ pin="$(jq -r '.tls_public_key_sha256 | ltrimstr("0x")' "$work/attestation.json")
 [[ "$signer" =~ ^0x[0-9a-f]{40}$ && "$pin" =~ ^[0-9a-f]{64}$ ]] || fail "no signer or pin in the attestation"
 answer=(--signer "$signer" --attestation "$work/attestation.json" --chain-id 31337 --vault "$vault")
 
-# GET $1 with a fresh challenge, check `engine verify-response` accepts the answer as received, and
-# print its body.
+# Requests the path $1 with a fresh challenge. It checks that `engine verify-response` accepts the answer as received,
+# and prints the answer's body.
 get() {
   local challenge
   challenge="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
@@ -159,7 +164,7 @@ get() {
   cat "$work/last.body"
 }
 mark() { curl -sfk "$api/v1/markets" | jq -er ".[] | select(.id == $1) | .mark"; }
-# Signs `$3`, the unsigned body of request kind `$2`, as account index `$1`.
+# Signs `$3`, which is the unsigned body of a request of kind `$2`, as the account at index `$1`.
 sign() {
   local nonce expires_at
   nonce="$(curl -sfk "$api/v1/accounts/${accounts[$1]}/nonce" | jq -er .next_nonce)"
@@ -167,10 +172,11 @@ sign() {
   SIGNER_KEY="${keys[$1]}" "$access_signer" 31337 "$vault" "$nonce" "$expires_at" "$2" "$3"
 }
 post() { curl -sfk --max-time 10 "$api$1" -H 'content-type: application/json' -d "$2"; }
-# The mock feeds drift a little between reads, so figures taken from a scan compare to the marks at
-# a relative tolerance, and a bucket's figures to the scan's own mark.
+# The mock feeds drift a little between reads. A figure that is taken from a scan is therefore compared with the marks
+# at a relative tolerance, and a bucket's figure is compared with the scan's own mark.
 rel() { calc "0.003 * $1"; }
-# Orders `$4` of market `$3` on side `$2` for account index `$1`, and checks it filled.
+# Places an order for the quantity `$4` in market `$3` on side `$2` for the account at index `$1`, and checks that the
+# order filled.
 trade() {
   local body events
   body="{\"account\":\"${accounts[$1]}\",\"client_id\":$RANDOM,\"market\":$3,\"side\":\"$2\",\"qty\":\"$4\",\"kind\":{\"kind\":\"market\",\"quoted\":\"$(mark "$3")\"}}"
@@ -195,7 +201,7 @@ done
 
 step "the operator records the emission schedule and the staking config"
 start_at="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=8)).strftime("%Y-%m-%dT%H:%M:%SZ"))')"
-# The dev config names the published ML-DSA-65 key, whose file and passphrase the repository publishes.
+# The dev config sets the published ML-DSA-65 key. The repository publishes the key's file and its passphrase.
 operate() { OPERATOR_KEY="$operator_key" OPERATOR_PQ_KEY_FILE="$root/config/dev-operator-pq.json" \
   OPERATOR_PQ_PASSPHRASE="published dev passphrase" "$engine" admin --config "$work/node.toml" --node "$api" --pin "$pin" "$@" > /dev/null; }
 operate init-emissions --start "$start_at" --period-budget 1000000000000000000000
@@ -234,7 +240,8 @@ expect_near "ETH short" "$(market 2 short)" "$short_eth" "$(rel "$short_eth")"
 expect_near "ETH net" "$(market 2 net)" "$(calc "$long_eth - $short_eth")" "$(rel "$long_eth")"
 total="$(calc "$long_btc + $short_btc + $long_eth + $short_eth")"
 expect_near "open interest" "$(jq -r .open_interest "$house")" "$total" "$(rel "$total")"
-# Margin is 1% of each position's notional in these markets (100x, the first two million), rounded up.
+# Margin is 1% of each position's notional in these markets, which allow 100x leverage on the first two million of
+# notional. The margin is rounded up.
 open_margin="$(calc "$total * 0.01")"
 expect_near "open margin" "$(jq -r .open_margin "$house")" "$open_margin" "$(rel "$open_margin")"
 jq -e '.cash and .nav and .gross_exposure and (.unrealised | tonumber | type == "number") and (.volume | tonumber) > 0' "$house" > /dev/null \
@@ -267,9 +274,9 @@ amount="$(jq -r '.entries[0].amount' <<< "$activity")"
 expect "activity begins at genesis" "$(jq -r .from_genesis <<< "$activity")" true
 
 step "GET /v1/monkey: the schedule, the totals, the distribution state"
-# The MONKEY period and a staking epoch end together. From V75 the epoch's close waits for the staking
-# frontier, which mock custody records within a second or so of the end, so the answer is read once no
-# close is pending.
+# The MONKEY period and a staking epoch end together. In protocol version `V75` and later, the epoch's close waits for
+# the staking frontier, which mock custody records within a second or so of the end. The script therefore reads the
+# answer once no close is pending.
 for _ in $(seq 1 15); do
   monkey="$(get /v1/monkey)"
   jq -e '.distribution.next_close_ms > .time_ms and .distribution.last_closed_epoch != null' <<< "$monkey" > /dev/null \
@@ -294,8 +301,8 @@ expect_near "BTC volume" "$btc_volume" "$(calc "5 * $btc")" "$(calc "0.02 * 5 * 
 all_volume="$(series "metric=volume&resolution=1m" | jq '[.entries[].value | tonumber] | add')"
 expect_near "total volume" "$all_volume" "$(calc "5 * $btc + 15 * $eth")" "$(calc "0.02 * (5 * $btc + 15 * $eth)")"
 long_series="$(series "metric=long&market=1&resolution=1m")"
-# The position follows the mark, which has drifted since the trades: the series' last level is two
-# BTC at a mark within the last minute's moves.
+# The position follows the mark, which has drifted since the trades. The series' last level is therefore two BTC at a
+# mark within the last minute's moves.
 now_btc="$(mark 1)"
 expect_near "BTC long series" "$(jq -r '.entries[-1].close' <<< "$long_series")" "$(calc "2 * $now_btc")" "$(rel "$(calc "2 * $now_btc")")"
 expect "level kind" "$(jq -r .kind <<< "$long_series")" level
@@ -309,8 +316,9 @@ expect "per-loss unit" "$(jq -r .unit <<< "$per_loss")" monkey_base_units_per_us
 expect "long without a market" "$(curl -sk -o /dev/null -w '%{http_code}' "$api/v1/stats/series?metric=long&resolution=1m")" 400
 
 step "GET /v1/stats/series: the rollover's financing, by market, against the accounts' own charges"
-# The rollover fell during the wait for the MONKEY period. Each market's series holds the net of what the accounts
-# were charged there: every account paid, since SOFR's 4% and the 5% markup leave a short a charge of 1% a year.
+# The rollover fell during the wait for the MONKEY period. Each market's series holds the net of what the accounts were
+# charged in that market. Every account paid, because SOFR's 4% and the 5% markup leave a short position a charge of 1%
+# a year.
 for market in 1 2; do
   for _ in $(seq 1 90); do
     [[ "$(series "metric=financing&market=$market&resolution=1m" | jq '.entries | length')" -ge 1 ]] && break
@@ -323,7 +331,7 @@ for market in 1 2; do
   expect "financing begins at genesis" "$(jq -r '.from_genesis and .begins_ms > 0' <<< "$financing")" true
   charged="$(jq -r '.entries[0].value' <<< "$financing")"
   [[ "$(calc "$charged > 0")" == True ]] || fail "market $market's clients paid nothing: $financing"
-  # The same charges as the accounts' histories list them.
+  # The same charges, summed from the accounts' histories.
   owed=0
   for i in 0 1 2; do
     part="$(get "/v1/accounts/${accounts[$i]}/history?kind=financing&limit=200" \
@@ -335,7 +343,7 @@ done
 expect "financing without a market" "$(curl -sk -o /dev/null -w '%{http_code}' "$api/v1/stats/series?metric=financing&resolution=1m")" 400
 
 step "restart the node on the same log and compare the series, the activity and where they begin"
-# Whole minutes at least two minutes old are final: no later command lands in them.
+# A whole minute that is at least two minutes old is final, because no later command lands in it.
 before_ms="$(python3 -c 'import time; print((int(time.time() * 1000) - 120000) // 60000 * 60000)')"
 compare=(
   "metric=nav&resolution=1m&to_ms=$before_ms" "metric=cash&resolution=1m&to_ms=$before_ms"

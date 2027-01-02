@@ -33,7 +33,10 @@ def merkle_leaf(cert_pem, kind, timestamp_ms):
     if kind != "x509":
         sys.exit("only x509 entries are built here")
     der = der_of(cert_pem)
-    # version 0, leaf type 0 (timestamped entry), timestamp, entry type 0 (x509), 24-bit length.
+    # The leaf starts with one byte of version, 0, and one byte of leaf type, 0, which is a timestamped entry. An
+    # eight-byte timestamp in milliseconds and a two-byte entry type follow, and the entry type 0 is an X.509
+    # certificate. A three-byte length and the DER certificate come next. The last two bytes are the length of the
+    # extensions, which is 0.
     return (
         struct.pack(">BBQH", 0, 0, timestamp_ms, 0)
         + len(der).to_bytes(3, "big")
@@ -61,7 +64,8 @@ def tree_head(leaves, key):
     signature = subprocess.run(
         ["openssl", "dgst", "-sha256", "-sign", key], input=message, check=True, capture_output=True
     ).stdout
-    # DigitallySigned: SHA-256, ECDSA, 16-bit length, the DER signature.
+    # A DigitallySigned structure holds one byte for the hash algorithm, 4 for SHA-256, and one byte for the signature
+    # algorithm, 3 for ECDSA. A two-byte length and the DER signature follow.
     signed = bytes([4, 3]) + struct.pack(">H", len(signature)) + signature
     return {
         "tree_size": len(leaves),

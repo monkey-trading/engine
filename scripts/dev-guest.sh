@@ -1,39 +1,49 @@
 #!/usr/bin/env bash
-# The replay dispute guest's dev scenario, on a dev node on deterministic time with isolated temporary state:
-#   1. builds the guest for SP1's target (`scripts/build-guest.sh`), its host (`guest/host`), and prints the guest's
-#      program hash;
-#   2. a dev node, its keys sealed for a release under the mock TEE, trades BTC, and every checkpoint its log holds
-#      binds that release;
-#   3. `engine guest-inputs` writes the guest's input for the first micro-step of each kind of the log, each beside its
-#      statement computed natively, and the guest runs on each in SP1's executor to that statement; the guest is
-#      refused under another release's program. `prove` rejects another release's program before any prover starts.
-#      It also rejects, before any prover starts, an input that specifies another release;
-#   4. the guest proves the three micro-steps the dev node names, an order's dispatch, a price's and the unit that
-#      halts the order, under the program hash and the release that the checkpoint binds. Each proof's statement file,
-#      which `prove` writes beside the proof, must equal the native statement. Each proof is then verified natively
-#      under the program hash and the release;
-#   5. a proof checked against another release's program, or against another release, is refused.
-# GUEST_PROOF_DIR keeps the proofs, each `<seq>-<unit>-<kind>.proof` beside its input and statement, with the ELF and
-# its program hash. With GUEST_PROVE=0 it runs the guest on every input but proves none (steps 4 and 5): a compressed
-# proof needs more memory than a small machine or a CI runner holds. SP1's prover reads its worker settings from the environment
-# (`SP1_WORKER_*`); the defaults below hold one worker of each kind and small buffers.
-# Passes with `PASS: the guest proved and verified three micro-steps of a dev node's log under its release's program`,
-# or with GUEST_PROVE=0 `PASS: the guest ran every kind of micro-step of a dev node's log to its native statement`.
+# Runs the replay dispute guest's dev scenario, on a dev node on deterministic time with isolated temporary state.
 #
-# On a GitHub runner, the scenario runs in a systemd scope that may hold all of the runner's memory but 3 GiB. A
-# scenario that needs more is slowed by swap, or loses the process that needs it, and the runner keeps the memory it
-# needs to report the step. Without the scope, a scenario that uses all of the runner's memory can cut the runner off
-# from GitHub, and the step's log is lost. A runner that cannot create the scope runs the scenario without a memory
-# limit, and the step warns.
+# The scenario has five steps:
+#   1. It builds the guest for SP1's target with `scripts/build-guest.sh`, and builds the guest's host in `guest/host`.
+#      It prints the guest's program hash.
+#   2. A dev node trades BTC. The node's keys are sealed for a release under the mock TEE, and every checkpoint in its
+#      log binds that release.
+#   3. `engine guest-inputs` writes the guest's input for the first micro-step of each kind in the log. It writes each
+#      input beside the statement that was computed natively. The guest runs on each input in SP1's executor and
+#      must reach that statement. The scenario also checks three rejections, all of which happen before any prover
+#      starts and need no proof:
+#      - `verify` rejects the program of another release.
+#      - `prove` rejects the program of another release.
+#      - `prove` rejects an input that specifies another release.
+#   4. The guest proves the three micro-steps that the dev node names, under the program hash and the release that the
+#      checkpoint binds. The steps are an order's dispatch, a price's dispatch and the unit that halts the order. The
+#      statement file that `prove` writes beside each proof must equal the native statement. Each proof is then
+#      verified natively under the program hash and the release.
+#   5. `verify` rejects a proof that is checked against another release's program or against another release.
 #
-# Every 30 seconds the scenario prints the machine's free memory, swap and disk. Inside the scope it also prints the
-# memory the scenario holds, split into its processes' own memory and the page cache of the files they read and write.
-# The kernel reclaims that cache before it kills a process. On every exit the scenario prints the most memory that it
-# and its processes' own memory held, the most swap it used, and how often it reached its limit or lost a process. On a
-# machine without `/proc/meminfo`, such as macOS, the report has only the free disk space.
+# `GUEST_PROOF_DIR` names a directory that keeps the proofs. Each proof is named `<seq>-<unit>-<kind>.proof` and sits
+# beside its input and statement, with the ELF and its program hash. With `GUEST_PROVE=0`, the scenario runs the guest
+# on every input but proves none, so it skips steps 4 and 5. A compressed proof needs more memory than a small machine
+# or a CI runner holds. SP1's prover reads its worker settings from the environment, in variables that start with
+# `SP1_WORKER_`. The defaults in step 4 give one worker of each kind and small buffers.
 #
-# GUEST_NODE_TESTS and GUEST_NODE_ENGINE name engine-node's library test binary and `engine`, built beforehand, which
-# the scenario then runs in place of building them; CI builds them in a job of its own.
+# The script prints `PASS: the guest proved and verified three micro-steps of a dev node's log under its release's
+# program`. With `GUEST_PROVE=0`, it prints `PASS: the guest ran every kind of micro-step of a dev node's log to its
+# native statement`.
+#
+# On a GitHub runner, the scenario runs in a systemd scope that may hold all of the runner's memory except 3 GiB. A
+# scenario that needs more memory is slowed by swap, or loses the process that needs the memory. The runner then keeps
+# the memory that it needs to report the step. Without the scope, a scenario that uses all of the runner's memory can
+# cut the runner off from GitHub, and the step's log is lost. A runner that cannot create the scope runs the scenario
+# without a memory limit, and the step warns.
+#
+# Every 30 seconds, the scenario prints the machine's available memory, the swap in use and the free disk space. Inside
+# the scope, it also prints the memory that the scenario holds. It splits that memory into its processes' own memory
+# and the page cache of the files that they read and write. The kernel reclaims that cache before it kills a process.
+# When a scenario in a scope exits, it prints the most memory that the scope held and the most that its processes' own
+# memory held. It also prints the most swap that the scope used, and how often the scope reached its limit or lost a
+# process. On a machine without `/proc/meminfo`, such as macOS, the 30-second line has only the free disk space.
+#
+# `GUEST_NODE_TESTS` and `GUEST_NODE_ENGINE` name engine-node's library test binary and the `engine` binary. Both must
+# be built beforehand, and the scenario then runs them instead of building them. CI builds them in a job of its own.
 #
 # Needs Cargo, curl and rustup with the image's pinned toolchain (`scripts/build-guest.sh`).
 set -euo pipefail
@@ -42,9 +52,9 @@ if [[ "${GITHUB_ACTIONS:-}" == true && -z "${GUEST_SCOPE_MIB:-}" && -r /proc/mem
   limit_mib=$(($(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) / 1024 - 3072))
   scope=(sudo -n --preserve-env systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)")
   scope+=(-p "MemoryMax=${limit_mib}M")
-  # Each scope is tried first, with a command that does nothing. In the first, a process that the kernel kills leaves
-  # the script running, so the script can report the kill. A systemd that lacks that setting for a scope gets the
-  # second.
+  # The script tries each scope setting in turn, and runs `true` under it as a probe. With `OOMPolicy=continue`, a
+  # process that the kernel kills leaves the script running, so the script can report the kill. A systemd that does not
+  # support that setting for a scope gets the scope without it.
   for tried in "-p OOMPolicy=continue" ""; do
     # shellcheck disable=SC2086 # `$tried` splits into `-p` and its setting, or is empty.
     if probe=$("${scope[@]}" $tried true 2>&1); then
@@ -61,8 +71,8 @@ root="$(pwd)"
 work="$(mktemp -d)"
 prove="${GUEST_PROVE:-1}"
 
-# `resources` and `report` read the scenario's memory from its scope's control group, `group`. Outside a scope, or on
-# a kernel without cgroup v2, they leave that memory out.
+# The functions `resources` and `report` read the scenario's memory from its scope's control group, `group`. Outside a
+# scope, or on a kernel without cgroup v2, they leave that memory out.
 group="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup 2> /dev/null || true)"
 scoped() { [[ -n "${GUEST_SCOPE_MIB:-}" && -r "$group/memory.stat" ]]; }
 mib() { echo "$(($1 / 1048576)) MiB"; }
@@ -83,8 +93,9 @@ resources() {
   fi
   echo "${line}$(df -Pm "$root" | awk 'NR == 2 { print $4 " MiB of disk free" }')"
 }
-# The most the scope held, page cache included, and its processes' own memory at its most as the reporter saw it. Then
-# the most swap it used, how often it reached its limit, and how many of its processes the kernel killed.
+# Prints the most memory that the scope held, including page cache, and the most that its processes' own memory reached
+# as the reporter saw it. It also prints the most swap that the scope used, how often the scope reached its limit, and
+# how many of its processes the kernel killed.
 report() {
   scoped || return 0
   resources > /dev/null
@@ -97,7 +108,7 @@ report() {
   echo "    the scenario's peak memory: $peak of the ${GUEST_SCOPE_MIB} MiB it may hold," \
     "$(mib "$(cat "$work/anon.peak")") of it its processes' own at most; $swap of swap at most; $events"
 }
-# The reporter stops its own wait when it is stopped, so no sleep outlives the script.
+# The reporter ends its current sleep when it receives the TERM signal, so no sleep outlives the script.
 (
   trap 'kill "$nap" 2> /dev/null; exit 0' TERM
   while true; do
@@ -119,10 +130,10 @@ elf="$work/guest/engine-guest"
 program="$("$host" program "$elf")"
 echo "    the guest's program hash: $program"
 
-# The node's test and `engine`. Compiling engine-node's tests takes about 17 GiB at its peak, while rustc checks the
-# crate, so in CI another job builds both on a runner of its own and the scenario runs what it built:
-# `GUEST_NODE_TESTS` names the library's test binary and `GUEST_NODE_ENGINE` the `engine` binary. Without them the
-# scenario builds both with Cargo.
+# The scenario runs the node's library test binary and the `engine` binary. Compiling engine-node's tests takes about
+# 17 GiB at its peak, while rustc checks the crate. In CI, another job therefore builds both binaries on a runner of its
+# own, and the scenario runs what that job built. `GUEST_NODE_TESTS` names the library's test binary, and
+# `GUEST_NODE_ENGINE` names the `engine` binary. Without them, the scenario builds both with Cargo.
 node_test() {
   if [[ -n "${GUEST_NODE_TESTS:-}" ]]; then
     # Cargo runs a crate's tests from the crate's directory, so the prebuilt binary runs from there too.
@@ -144,9 +155,9 @@ done
 
 echo "==> 2. a dev node's log, its checkpoints binding its release"
 test=api::access_tests::guest_scenario::dev_scenario_a_dev_nodes_log_whose_checkpoints_bind_its_release
-# The output goes to the log as it comes, so a step that stops part way shows where.
+# The test's output goes to the log as it is written, so a step that stops part way shows where.
 GUEST_SCENARIO_DIR="$work/node" node_test "$test" -- --exact --nocapture 2>&1 | tee "$work/node.out"
-# A renamed or moved test would otherwise pass by running nothing.
+# The test must report that it ran, because a renamed or moved test would otherwise pass by running nothing.
 if ! grep -q '^test result: ok. 1 passed' "$work/node.out"; then
   echo "the dev node's scenario test did not run" >&2
   exit 1
@@ -158,13 +169,14 @@ echo "==> 3. each kind's input, run in SP1's executor to its native statement"
 engine guest-inputs --log "$work/node/log" --each-kind --out "$work/inputs"
 "$host" execute "$elf" "$work"/inputs/*.input
 echo "    resources: $(resources)"
-# The program check runs before any proof is read, so it needs none.
+# The host checks the program before it reads any proof, so this call needs no proof file.
 other_program="0x$(printf '%064x' 1)"
 if "$host" verify "$elf" "$work/no.proof" --program "$other_program" 2> "$work/refused"; then
   echo "the guest verified under another release's program" >&2; exit 1
 fi
 grep -q "not $other_program, the one the release records" "$work/refused" || { cat "$work/refused"; exit 1; }
-# `prove` checks the program and the input's release before any prover starts, so its refusals need no proof either.
+# `prove` checks the program and the input's release before any prover starts, so these rejections need no proof
+# either.
 kinds=("$work"/inputs/*.input)
 if "$host" prove "$elf" "${kinds[0]}" "$work/no.proof" --program "$other_program" 2> "$work/refused"; then
   echo "the guest proved under another release's program" >&2; exit 1
@@ -203,7 +215,7 @@ for input in "${inputs[@]}"; do
   proved+=("$proof")
 done
 if [[ -n "${GUEST_PROOF_DIR:-}" ]]; then
-  # The proofs, each beside its input and statement, with the guest and its program hash, for a verifier's tests.
+  # Keeps the proofs, each beside its input and statement, with the guest and its program hash, for a verifier's tests.
   mkdir -p "$GUEST_PROOF_DIR"
   cp "$work"/named/* "$elf" "$GUEST_PROOF_DIR"/
   echo "$program" > "$GUEST_PROOF_DIR/engine-guest.program"

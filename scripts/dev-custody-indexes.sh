@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
-# The committed custody indexes dev scenario, in two legs with isolated temporary state:
-#   1. on a dev node on deterministic time, 5,000 deposits sit above the finalised frontier under V118, and the node
-#      restarts onto the latest version, whose activation builds the custody indexes over them one receipt a unit;
-#      a credit, a reversal and a replacement each read only their own receipts, by the read tracker's record; a
-#      frontier advance and a reorganisation apply; `engine replay --micro-steps` replays every command, the
-#      activation's units among them, to its events, digest and roots; `engine replay --micro-steps --witness` proves
-#      every unit after the activation from its witness; a restart and a whole replay reach the same root;
-#   2. on Anvil, a node whose config names the operator's ML-DSA-65 key, held at V118, takes the house's and a
-#      trader's deposits, restarts onto the latest version, whose activation builds the indexes over them, and takes a
-#      trade; its API's exit proof, whose exit terms the committed indexes give, verifies against the vault's
-#      `previewClaim` as a wallet checks it, and is the proof the public log gives.
-# Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds.
-# Passes with `PASS: the indexes build one receipt a unit, and custody commands read only their own receipts` and
-# `PASS: the API's exit proof from the committed custody indexes verifies against the vault's previewClaim`.
+# Runs the committed custody indexes dev scenario, in two legs with isolated temporary state.
+#
+#   1. The first leg runs on a dev node on deterministic time. In protocol version `V118`, 5,000 deposits sit above the
+#      finalised frontier. The node restarts onto the latest version. That version's activation builds the custody
+#      indexes over the deposits, one receipt in each unit. The leg then checks these outcomes:
+#      - A credit, a reversal and a replacement each read only their own receipts, according to the read tracker's
+#        record.
+#      - A frontier advance and a reorganisation apply.
+#      - `engine replay --micro-steps` replays every command, including the activation's units, and reaches the
+#        logged events, digest and roots.
+#      - `engine replay --micro-steps --witness` proves every unit after the activation from its witness.
+#      - A restart and a whole replay reach the same root.
+#   2. The second leg runs on Anvil. A node whose config sets the operator's ML-DSA-65 key runs on `V118`. It takes the
+#      house's deposits and a trader's deposits, and then restarts onto the latest version. That version's activation
+#      builds the indexes over the deposits. The node then takes a trade. The node's API serves an exit proof, whose
+#      exit terms come from the committed indexes. The leg checks that this proof verifies against the vault's
+#      `previewClaim`, as a wallet checks it, and that it is the proof that the public log gives.
+#
+# Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. It uses no external server or real funds.
+#
+# The script prints `PASS: the indexes build one receipt a unit, and custody commands read only their own receipts`
+# and `PASS: the API's exit proof from the committed custody indexes verifies against the vault's previewClaim`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,7 +40,7 @@ if ! cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib
   exit 1
 fi
 grep -E '^==>|^    |PASS:' "$SCENARIO_LOG_DIR/indexes.log"
-# A renamed or moved test would otherwise pass by running nothing.
+# The test must report that it ran, because a renamed or moved test would otherwise pass by running nothing.
 grep -q '^test result: ok. 1 passed' "$SCENARIO_LOG_DIR/indexes.log" || {
   echo "the custody indexes test did not run" >&2
   exit 1
