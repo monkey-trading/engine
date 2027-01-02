@@ -2,7 +2,7 @@
 
 The report presents the proposed coupon, tier boosts and cut notice, with the results that support them.
 
-This module does not run any stage or choose a value. `coupon/propose.py` applies the proposal's rules, and `run.py` runs the
+This module does not apply the proposal's rules. `coupon/propose.py` applies them, and `run.py` runs the
 stages and calls `write` for the `report` stage."""
 
 import json

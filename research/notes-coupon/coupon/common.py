@@ -31,7 +31,8 @@ YEAR_DAYS = 365  # The number of days that the study counts in a year.
 def use_launch_caps() -> None:
     """Puts `research/launch-caps` on the import path, so that its `caps` package can be imported.
 
-    The functions of `caps.common` then put the cap study's `model` and the spread study's `calib` on the path."""
+    The functions `use` and `use_spread` of `caps.common` put the cap study's `model` and the spread study's `calib` on the
+    path, when they are called."""
     if str(LAUNCH_CAPS) not in sys.path:
         sys.path.insert(0, str(LAUNCH_CAPS))
 

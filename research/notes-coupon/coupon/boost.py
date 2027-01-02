@@ -79,8 +79,8 @@ def max_boost_bps(volume: float, farming_bps: float, principal: float, coupon_bp
     """Returns the largest boost, in whole basis points of the coupon, that a holder cannot profit from earning by farming.
 
     The boost is the largest whose extra coupon on `principal` in a year is at most what holding the tier by farming
-    costs. It is rounded down. The function computes the year's extra coupon as a simple rate on the principal at its
-    start. It returns 0 when the principal or the coupon is not positive."""
+    costs. It is rounded down. The coupon compounds daily, so the function takes the year's extra coupon on the principal at its
+    start, as a simple rate. It returns 0 when the principal or the coupon is not positive."""
     if principal <= 0 or coupon_bps <= 0:
         return 0
     extra_rate = annual_cost(volume, farming_bps) / principal  # The most that the boost may add to the principal's rate.

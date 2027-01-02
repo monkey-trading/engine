@@ -2,8 +2,8 @@
 
 A change is worse for holders when it lowers the coupon or a boost, raises k, lengthens the redemption notice or
 shortens the cut notice. Such a change passes a vote and is logged. It is applied `VOTE_DELAY_DAYS` later
-(`ApplyProposal`). The change then waits for `cut_notice` more, and for no less time than the last queued redemption
-takes to fall due (`crates/core/src/notes/terms.rs`).
+(`ApplyProposal`). The change then waits for `cut_notice` more. It applies no earlier than the day on which the last queued
+redemption is due (`crates/core/src/notes/terms.rs`).
 
 A redemption is due its notice after the holder asks for it. A holder who is to be paid before the change applies must
 therefore ask no later than `VOTE_DELAY_DAYS + cut_notice - redemption_notice` days after the vote is logged. This is the

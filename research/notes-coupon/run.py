@@ -147,7 +147,7 @@ def stage_boost(args):
     costs = boost.farming_costs(g)
     cheapest = costs[0]["farming_bps"]
     volumes = [float(t["threshold"]) for t in g["params"]["volume_tiers"]]
-    tranche_cap = 3 * floor  # The claims that the notes hold at k = 3, which is the most that one holder can have at launch.
+    tranche_cap = 3 * floor  # The claims that the notes hold at k = 3 over the floor, which is the most that one holder can have at launch.
     owner_style = [0, 1000, 2500, 5000]  # The shape of the emissions boosts, for comparison.
     cap = bounds()["boost_bps"][1]
     guards = {"whole tranche": tranche_cap, "whole tranche at k = 5": 5 * floor, "a quarter": tranche_cap / 4, "a tenth": tranche_cap / 10, "$5M": 5e6, "$1M": 1e6}
