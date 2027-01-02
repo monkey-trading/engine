@@ -58,8 +58,8 @@ def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_
 def test_every_level_a_bound_must_hold_is_listed(index):
     lv = Q.bound_levels("BTC", SHORT)
     lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
-    # The highest level is the top index value, 56, times the weekly ratio, 0.75, at the day's root mean square factor
-    # of 1. No bet is quoted at 0.75 * 1.2.
+    # The highest level is the top index value, 56, times the weekly ratio, 0.75, at the factor of 1 that `bound_levels`
+    # assumes for a whole day. No bet is quoted at 0.75 * 1.2.
     assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75)
 
 

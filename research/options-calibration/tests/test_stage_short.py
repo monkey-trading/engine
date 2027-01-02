@@ -115,9 +115,9 @@ def test_a_timestamp_belongs_to_its_utc_calendar_year():
 
 
 def collected(hours_by_bucket_group):
-    """Returns what the stage collects from the estimates of one expiry.
+    """Returns the `near` and `unusable` rows that `SS.estimates` collects for one expiry.
 
-    The estimates come from near-the-money trades at the given hours of the day.
+    Each group in `hours_by_bucket_group` holds the hours of the day of the near-the-money trades of one bucket.
     """
     day = ms(2026, 11, 20)
     hours = [h for g in hours_by_bucket_group for h in g]

@@ -66,7 +66,7 @@ def test_fit_refuses_thin_or_one_sided_trades():
     strike, fwd, iv, t = synth(n=8)
     assert smile.fit(strike, fwd, iv, t) is None
     strike, fwd, iv, t = synth(n=300)
-    # Only trades far from the forward are kept.
+    # Only trades far from the forward are kept, so none is near it.
     far = np.abs(np.log(strike / fwd)) > 0.12
     assert smile.fit(strike[far], fwd[far], iv[far], t[far]) is None
     assert smile.fit(strike, fwd, np.full_like(iv, np.nan), t) is None
