@@ -1,13 +1,24 @@
-"""Stratifies the year's hours by volatility and draws the sample of hours whose trades are pulled.
+"""Stratifies the year's hours by volatility and draws the hours whose trades are pulled.
 
 Usage: python -I derive/sample.py <raw dir> <out sample.json>
 
-Each market's hours from `fetch/history.py`'s `START` to `END` are ranked by their Parkinson
-volatility, `ln(high / low) / sqrt(4 ln 2)`, from Coinbase's hourly candles, and split into the
-strata `STRATA` (shares of the hours, quietest first). Each stratum contributes `PER_STRATUM`
-hours drawn without replacement at seed `SEED`; the estimator in `model/stats.py` weighs each
-stratum by its share of the year's hours, so the busiest hours are sampled densely without
-overweighting them. The stress day's `STRESS_HOURS` most volatile hours are listed separately.
+The script samples each volatility stratum separately, and `model/stats.py` weights each stratum by its share of
+the year's hours. The busiest hours are therefore sampled densely without being over-weighted.
+
+For each market in `MARKETS`, the script reads the hourly Coinbase candles that `fetch/history.py` pulled, and takes the
+hours from `START` to `END`. It ranks them by Parkinson volatility, `ln(high / low) / sqrt(4 ln 2)`, and splits
+them by rank into the strata in `STRATA`, quietest first. Each entry of `STRATA` is the stratum's upper rank share
+and the number of hours to sample. Each stratum contributes that many hours, drawn without replacement with the
+random seed `SEED`.
+
+The script also lists, separately, the `STRESS_HOURS` most volatile hours of the stress day. The stress day lies
+outside the year. It is labelled `"stress"` in place of a stratum number.
+
+`<out sample.json>` holds the seed and the dates. For each market it holds the number of hours in the year and the
+number of hours that the candles lack. It also holds the strata, with their rank and volatility ranges, the number
+of hours in each and the sampled hours. Last, it holds the stress hours with their volatility. The file also holds
+the flat list of all sampled hours. The script does not pull the trades
+of the sampled hours, which `fetch/history.py` does.
 """
 
 import json
@@ -18,18 +29,24 @@ from pathlib import Path
 import numpy as np
 
 SEED = 549
-# (upper rank share, sampled hours): quietest half, then 50-80%, 80-95%, 95-99% and the top 1%.
+# Each stratum is its upper rank share and the number of hours to sample from it. The strata are the quietest
+# half of the hours, then the hours ranked 50% to 80%, 80% to 95% and 95% to 99%, and the most volatile 1%.
 STRATA = [(0.50, 10), (0.80, 10), (0.95, 10), (0.99, 10), (1.00, 12)]
 STRESS_HOURS = 4
 MARKETS = ["BTC-USD", "ETH-USD", "SOL-USD"]
 
 
 def parkinson(high, low):
+    """Returns the Parkinson volatility estimate, `ln(high / low) / sqrt(4 ln 2)`, of each hour's high and low."""
     return np.log(np.asarray(high) / np.asarray(low)) / math.sqrt(4 * math.log(2))
 
 
 def stratify(times, vol, strata, rng):
-    """Strata of `times` by `vol` rank: each stratum's bounds, its hours, and the sampled ones."""
+    """Splits the hours `times` by the rank of their volatility `vol` into the `strata`, and samples each one.
+
+    Returns one dictionary for each stratum. It holds the stratum's lower and upper rank share, its number of
+    hours, and its lowest and highest volatility. It also holds the sorted times of the hours drawn with `rng`. A
+    stratum with fewer hours than it is to sample contributes all of them."""
     order = np.argsort(vol, kind="stable")
     n = len(order)
     out, lo = [], 0
@@ -50,6 +67,7 @@ def stratify(times, vol, strata, rng):
 
 
 def main(raw: Path, out: Path):
+    """Writes the sample of each market in `MARKETS`, from the candles in `raw`, to `out` as JSON."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from fetch.history import END, START, STRESS_DAY
 

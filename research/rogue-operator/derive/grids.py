@@ -1,14 +1,25 @@
-"""Builds each sampled hour's price grid from its trades: the derived dataset the models read.
+"""Builds each sampled hour's price grids from its trades. The models read these grids as the derived dataset.
 
 Usage: python -I derive/grids.py <raw dir> <sample.json> <out grids.npz>
 
-For each sampled hour and venue, the last trade price at or before each `STEP_MS` step from
-`LEAD_S` before the hour to `TAIL_S` after it, in integer cents (every launch crypto pair trades
-in cents on both venues), forward filled, and back filled before the first trade. Coinbase's
-grid is the index proxy (`model/paths.py`); Kraken trades a tenth as often and is kept for the
-divergence check only. The grids are delta-encoded per row, so the long runs of unchanged prices
-compress well. A row records the longest stretch without a trade and the trade count, and the
-hour is flagged when a stretch passes `MAX_GAP_S`.
+The attack models need the price at every 50 ms step around each sampled hour, and the raw trades are irregular.
+This script turns each hour's trades into a grid, and stores the grids in a compact file.
+
+For each sampled hour in `sample.json` and for each of the two venues, the script reads the trades that
+`fetch/history.py` pulled into `<raw dir>`. The grid holds the price of the last trade at or before each
+`STEP_MS` step. It runs from `LEAD_S` before the hour to `TAIL_S` after it. Steps before the hour's first trade
+take the first trade's price. Prices are integer cents, because every launch crypto pair trades in cents on both
+venues.
+
+Coinbase's grid is the proxy for the engine's index (`model/paths.py`). Kraken trades about a tenth as often as
+Coinbase, so its grid is used only for the divergence check. Each row of a grid is stored as its first value
+followed by the step-to-step differences, which compress well because most differences are zero.
+
+For each grid, the script also records the number of trades and the longest time between two consecutive trades,
+counting the start and end of the grid as trades. It flags the hour when that time is longer than `MAX_GAP_S`.
+`<out grids.npz>` holds the grids, and a JSON file with the same name and the suffix `.json` holds these records
+together with a SHA-256 hash of each trade file. The script prints the flagged hours. It does not pull the trades,
+which `fetch/history.py` does, and it does not drop flagged hours.
 """
 
 import gzip
@@ -27,6 +38,8 @@ STEPS = (LEAD_S + 3600 + TAIL_S) * 1000 // STEP_MS
 
 
 def read_trades(path: Path):
+    """Returns the times in ms and the prices of the trades in a gzip file of `[ms, price, size]` lines, as two
+    arrays. Raises `ValueError` for a line that does not have three fields."""
     ms, price = [], []
     with gzip.open(path, "rt") as fh:
         for line in fh:
@@ -39,7 +52,8 @@ def read_trades(path: Path):
 
 
 def grid(ms: np.ndarray, price: np.ndarray, t0_ms: int):
-    """Cents at each step from `t0_ms`, the longest gap between trades in seconds, and the count."""
+    """Returns the price in cents at each of `STEPS` steps that start at `t0_ms`, the longest time between two
+    consecutive trades in seconds, and the number of trades. Raises `ValueError` when there are no trades."""
     if len(ms) == 0:
         raise ValueError("no trades")
     order = np.argsort(ms, kind="stable")
@@ -53,6 +67,8 @@ def grid(ms: np.ndarray, price: np.ndarray, t0_ms: int):
 
 
 def main(raw: Path, sample_path: Path, out: Path):
+    """Writes the grids and their records for every sampled hour. Raises `FileNotFoundError` when a trade file is
+    missing."""
     from datetime import datetime, timezone
 
     sample = json.loads(sample_path.read_text())

@@ -1,21 +1,32 @@
-"""Records the top of book and the trades of BTC, ETH and SOL against USD on Coinbase and Kraken.
-
-The engine's crypto index is the midpoint of the two venues' book mids (`crates/core/src/price.rs`,
-two fresh sources). Public trade histories go back years but carry no book, so this recording
-measures, over the same window, how the two-venue book-mid index moves against the Coinbase trade
-series the historical sample is built from (`derive/calibrate.py`).
+"""Records the best bid and ask and the trades of BTC, ETH and SOL against USD on Coinbase and Kraken.
 
 Usage: python -I fetch/record_books.py <out dir> <seconds>
 
-Writes one gzip file per venue and UTC hour, `<venue>-<YYYYmmddHH>.txt.gz`, closed at the hour, so
-every finished hour is readable while the recording runs. Lines:
+The engine prices each crypto market from the median of its fresh sources' mids (`crates/core/src/price.rs`).
+With Coinbase and Kraken as the two sources, that median is the midpoint of the two venues' book mids. Public
+trade histories go back years but carry no book. This script therefore records the books and the trades of both
+venues for `<seconds>` seconds. `derive/calibrate.py` then measures, over the same window, how the two-venue
+book-mid index moves against the Coinbase trade series that the historical sample is built from.
+
+The script connects to each venue's public WebSocket feed, and reconnects two seconds after a connection fails or
+a message does not arrive for 30 seconds. It maintains an order book for each symbol from the feed's snapshots and
+updates. It writes a line when the best bid and ask of a symbol change, and a line for each trade.
+
+It writes one gzip file for each venue and each UTC hour, named `<venue>-<YYYYmmddHH>.txt.gz`. The hour is the UTC
+hour of the wall clock when the script writes the line. The script closes a file when it writes the first line of
+the next hour, so every finished hour can be read while the recording runs. The lines are:
 
     B <symbol> <receive ns, wall clock> <venue ms> <best bid> <best ask>   top of book changed
     T <symbol> <receive ns, wall clock> <venue ms> <price> <size> <side>   a trade
     R <receive ns>                                                         connection (re)opened
 
-Messages are untrusted: anything that does not parse as the documented shape is skipped and
-counted, and a book that crosses (bid at or above ask) is not written.
+The symbol is `BTC`, `ETH` or `SOL`. The side is the first letter of the side that the venue reports, in the case
+that the venue uses.
+
+The messages are untrusted. The script skips and counts each message that does not have the expected fields or
+numbers. It writes no book line while the book is empty on either side or crosses, which means that the best bid
+is at or above the best ask. It prints the number of skipped messages of each venue when the recording ends. The
+script does not compare the two series, which `derive/calibrate.py` does.
 """
 
 import asyncio
@@ -58,17 +69,22 @@ class HourlyWriter:
 
 
 def iso_ms(text: str) -> int:
-    """Milliseconds since the epoch of an RFC 3339 UTC stamp with up to nanosecond digits."""
+    """Returns the time of an RFC 3339 UTC timestamp, with up to nine fractional digits, as milliseconds since the
+    epoch. Digits after the third fractional digit are dropped."""
     head, _, frac = text.rstrip("Z").partition(".")
     base = datetime.strptime(head, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     return int(base.timestamp()) * 1000 + int((frac + "000")[:3])
 
 
 class Book:
+    """The resting quantity at each price level of one symbol's book on one venue, for each side."""
+
     def __init__(self):
         self.bids, self.asks = {}, {}
 
     def top(self):
+        """Returns the best bid and the best ask as a pair, or `None` when either side is empty or the best bid is
+        at or above the best ask."""
         if not self.bids or not self.asks:
             return None
         bid, ask = max(self.bids), min(self.asks)
@@ -76,6 +92,9 @@ class Book:
 
 
 async def coinbase(out: Path, stop: float):
+    """Records Coinbase's `level2` and `market_trades` channels until the time `stop`, in seconds since the epoch,
+    and returns the number of messages that it skipped. The book of a symbol starts again from each snapshot. A
+    book that has more than `MAX_LEVELS` levels on a side counts as a skipped message."""
     writer = HourlyWriter(out, "coinbase")
     product = {v[0]: k for k, v in SYMBOLS.items()}
     while time.time() < stop:
@@ -127,6 +146,8 @@ async def coinbase(out: Path, stop: float):
 
 
 async def kraken(out: Path, stop: float):
+    """Records Kraken's `book` and `trade` channels until the time `stop`, in seconds since the epoch, and returns
+    the number of messages that it skipped. The book of a symbol starts again from each snapshot."""
     writer = HourlyWriter(out, "kraken")
     symbol = {v[1]: k for k, v in SYMBOLS.items()}
     while time.time() < stop:
@@ -156,7 +177,9 @@ async def kraken(out: Path, stop: float):
                                             side[price] = qty
                                         else:
                                             side.pop(price, None)
-                                # The subscription keeps the top ten a side: deeper levels drop out.
+                                # The subscription covers only the best `KRAKEN_DEPTH` levels of each side. A level
+                                # that moves outside them drops out of the book. The loop therefore removes the
+                                # worst level of a side while the side has more than `KRAKEN_DEPTH` levels.
                                 for side, best in ((book.bids, max), (book.asks, min)):
                                     while len(side) > KRAKEN_DEPTH:
                                         side.pop(min(side) if best is max else max(side))
@@ -179,6 +202,8 @@ async def kraken(out: Path, stop: float):
 
 
 async def main(out: Path, seconds: float):
+    """Records both venues for `seconds` seconds into `out`, and prints the number of messages that each venue
+    skipped."""
     out.mkdir(parents=True, exist_ok=True)
     stop = time.time() + seconds
     skipped = await asyncio.gather(coinbase(out, stop), kraken(out, stop))
