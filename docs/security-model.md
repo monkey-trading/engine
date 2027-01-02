@@ -3580,7 +3580,8 @@ checkpoint's instructions too slowly to hold them before a set time.
 
 Before it challenges, the watcher waits a grace, 5 minutes at launch. The grace counts from the
 checkpoint's posting, and from the poll that first found its copy short. The grace ends no later
-than 3 minutes and two poll intervals before the challenge window closes.
+than 3 minutes before the challenge window closes, less a poll interval and the longer of a poll interval and the
+last measured poll cycle.
 
 The set time comes before the challenge window closes by that grace, two poll intervals and 3
 minutes. At launch, with 5-second polls, that is 8 minutes and 10 seconds. Once the set time has
