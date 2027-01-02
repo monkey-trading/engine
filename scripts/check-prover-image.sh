@@ -53,7 +53,8 @@ done
 [[ -e "$inputs/${names[0]}" ]] || { echo "no input in $inputs" >&2; exit 1; }
 run --entrypoint engine-guest "$loaded" execute /prover/engine-guest "${names[@]}"
 
-# The statement holds the release in its fourth 32-byte word.
+# A statement contains the release in its fourth 32-byte word, at byte offset 96. The script reads it from the
+# statement of the input that step 5 proves, or from the first input when step 5 does not run.
 first=${PROVER_IMAGE_PROVE:-${names[0]}}
 [[ -f "$inputs/$first.statement" ]] || { echo "no input $first in $inputs" >&2; exit 1; }
 release=0x$(xxd -p -s 96 -l 32 -c 32 "$inputs/$first.statement")

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Dev scenario for batch orders (V44): a dev node with config/dev.toml's mocks and a synthetic signed
-# access source, on private temporary data. One account holds resting orders in two markets and a
-# position in each, and then, with curl:
-#   1. cancel-all cancels every resting order in one request: one `cancel_all` command in the log,
-#      one nonce, one order_cancelled per order, and a second cancel-all with nothing resting does
-#      nothing;
-#   2. a close-all whose ETH entry quotes a price the market has moved past closes BTC, names the
-#      slipped entry and the flat one by their list index, and leaves ETH open;
-#   3. a close-all for ETH then leaves the account with no orders and no positions;
-#   4. a market named twice is refused whole, each request used one nonce, and the public log replays
+# Runs the dev scenario for batch orders, which exist in protocol version `V44` and later. The scenario runs on a dev
+# node with the mocks of config/dev.toml and a synthetic signed access source, on private temporary data. One account
+# holds resting orders in two markets and a position in each. The script then checks these results with curl:
+#   1. Cancel-all cancels every resting order in one request. The log holds one `cancel_all` command. The request uses
+#      one nonce, and the node logs one order_cancelled for each order. A second cancel-all with nothing resting does
+#      nothing.
+#   2. A close-all whose ETH entry quotes a price that the market has moved past closes BTC. It names the slipped entry
+#      and the flat entry by their list index, and it leaves ETH open.
+#   3. A close-all for ETH then leaves the account with no orders and no positions.
+#   4. A request that names a market twice is rejected as a whole. Each request used one nonce. The public log replays
 #      to its roots.
 #
-# Needs python3, curl, jq, and the public Roughtime servers config/dev.toml names. API_PORT,
-# METRICS_PORT, and ACCESS_SOURCE_PORT override 18610, 19910, and 18860; SCENARIO_ARTIFACTS keeps
-# the logs.
+# The script needs python3, curl, jq and the public Roughtime servers that config/dev.toml names. The variables
+# API_PORT, METRICS_PORT and ACCESS_SOURCE_PORT override the default ports 18610, 19910 and 18860. SCENARIO_ARTIFACTS
+# keeps the logs.
 set -Eeuo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,7 @@ api_port="${API_PORT:-18610}"
 metrics_port="${METRICS_PORT:-19910}"
 source_port="${ACCESS_SOURCE_PORT:-18860}"
 vault="0x0000000000000000000000000000000000000000"
-# Anvil's published account 1; the node's mock TEE accepts published keys.
+# This is Anvil's published account 1. The node's mock TEE accepts published keys.
 trader_key="59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"
 trader="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
 node_pid=""
@@ -109,7 +109,8 @@ orders_held() { curl --max-time 5 -sk "$api/v1/accounts/$trader" | jq -r '(.orde
 positions_held() { curl --max-time 5 -sk "$api/v1/accounts/$trader" | jq -r '[(.positions // {}) | to_entries[] | select((.value.qty | tonumber) != 0) | .key] | sort | join(",")'; }
 next_nonce() { curl --max-time 5 -skf "$api/v1/accounts/$trader/nonce" | jq -er .next_nonce; }
 signed() { access_signed_body "$trader_key" "$1" "$2"; }
-# Posts `$2` to `$1` as the screened-API client and prints the answer; a refusal fails with its body.
+# Posts `$2` to `$1` as the screened-API client and prints the answer. A rejection fails the script and prints the
+# response body.
 post() {
   local out code
   out="$(curl --max-time 10 -sk -w '\n%{http_code}' "$api$1" -H 'content-type: application/json' \
@@ -118,7 +119,7 @@ post() {
   [[ "$code" == 200 ]] || fail "POST $1 answered $code: ${out%$'\n'*}"
   printf '%s\n' "${out%$'\n'*}"
 }
-# The public log's commands of one type, by their `type`.
+# Prints the number of commands of type `$1` in the public log.
 logged() { jq -s --arg type "$1" '[.[] | select(.entry == "command") | .cmd | select(.type == $type)] | length' "$work"/log/[0-9]*.jsonl; }
 
 step "fund and declare the account: the deposit waits for the signed declaration, then credits"
@@ -132,7 +133,7 @@ wait_for balance "" 100000
 
 step "open a BTC long and an ETH short, and rest two orders in each market"
 btc="$(mark_of 1)"; eth="$(mark_of 2)"
-# Posts a signed order of `$3` in market `$1` on `$2`, and prints the events; `$4` is its kind.
+# Posts a signed order in market `$1`, on side `$2`, for quantity `$3`. It prints the events. `$4` is the order's kind.
 place() {
   local body kind="$4"
   body="{\"account\":\"$trader\",\"client_id\":$RANDOM,\"market\":$1,\"side\":\"$2\",\"qty\":\"$3\",\"kind\":$kind}"

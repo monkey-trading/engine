@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# The attestation verifier's dev scenario: a stand-in vendor key-distribution service on loopback
-# issues a test certificate chain, and a test-signed SEV-SNP report verifies against a release
-# manifest and names the release; a mock quote, an unlisted configuration, an altered measurement,
-# and an unattested checkpoint signer fail. A hand-built log whose checkpoints and signed
-# withdrawal one enclave key signed also replays through `engine replay --attestation` without a
-# `--signer` pin, and the same command with a mismatched `--signer` fails, as does a v1 attestation,
-# which binds no ML-DSA key. The node relays the
-# stand-in's collateral at `/v1/attestation/collateral`; with the stand-in stopped,
-# `engine verify-attestation --collateral <the route>` and `--collateral <the route's response saved
-# to a file>` still verify, and a served VCEK for another chip or a stale revocation list fails,
-# each naming its reason. Needs only Cargo: no
-# hardware, vendor account, or network beyond loopback is involved.
+# Runs the dev scenario of the attestation verifier. The scenario needs only Cargo. It uses no hardware, no vendor
+# account and no network beyond loopback.
+#
+# A stand-in vendor key-distribution service on loopback issues a test certificate chain. The scenario then checks these
+# results:
+#   - A test-signed SEV-SNP report verifies against a release manifest, and the verifier names the release.
+#   - A mock quote, an unlisted configuration, an altered measurement and an unattested checkpoint signer all fail.
+#   - A hand-built log replays through `engine replay --attestation` without a `--signer` pin. One enclave key signed the
+#     log's checkpoints and its signed withdrawal. The same command with a mismatched `--signer` fails. A v1
+#     attestation, which binds no ML-DSA key, also fails.
+#   - The node relays the collateral of the stand-in at `/v1/attestation/collateral`. With the stand-in stopped,
+#     `engine verify-attestation` still verifies with `--collateral <the route>`, and with `--collateral <the route's
+#     response saved to a file>`.
+#   - A served VCEK for another chip fails, and so does a stale revocation list. Each failure names its reason.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root" && cargo build -p engine-node --locked --quiet)

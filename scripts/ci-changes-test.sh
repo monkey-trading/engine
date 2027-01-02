@@ -1,25 +1,35 @@
 #!/usr/bin/env bash
-# Checks ci.yaml's `changes` classifier, run as the workflow runs it with `git` stubbed, over the repository's table
-# (`.github/ci-areas.toml`) and crates: the areas each event and path sets, from test-only modules, scenario scripts,
-# contracts, the engine's parts, the node's module families and the shared foundations to the workflow itself, a failed
-# diff, and the events that run every job; the crates `clippy` and `test-rest` build; the lanes a `Cargo.lock` change
-# runs; the range each event diffs; and that every page the prose check lists runs it. It then checks the wiring of
-# every job: its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the
-# classifier sets. It checks how CI treats a draft pull request. It runs the step that reads whether a pull request is
-# a draft, with `gh` stubbed, and compares each job's whole `if` with the one its kind needs. It also runs ci-passed's
-# own step on the jobs of a draft run, a ready run, a merge group and a push. Last, it checks engine-core's test groups.
-# The `test-core` matrix must run each group that `scripts/test-core.sh` lists, and that script rejects a test binary
-# that is in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3.11 or
-# later, cargo and git.
+# Checks the `changes` job's classifier in `ci.yaml`. The script runs the classifier's step as the workflow runs it,
+# with `git` stubbed, against the repository's table, `.github/ci-areas.toml`, and its crates.
+#
+# The classifier decides which jobs a change runs. The script checks these things:
+#   1. The areas that each event and path sets. The paths range from test-only modules, scenario scripts, contracts,
+#      the engine's parts and the node's module families to the shared foundations and the workflow itself. The
+#      events include a failed diff and the events that run every job.
+#   2. The crates that the `clippy` and `test-rest` jobs build.
+#   3. The lanes that a `Cargo.lock` change runs.
+#   4. That every page the prose check lists runs the prose check.
+#   5. The range that each event diffs.
+#   6. The wiring of every job: its cancel companion, its place in the needs of ci-passed, its area entry, and an `if`
+#      on an area that the classifier sets.
+#   7. How CI treats a draft pull request. The script runs the step that reads whether a pull request is a draft, with
+#      `gh` stubbed. It compares each job's whole `if` with the one that its kind needs. It also runs the step of
+#      ci-passed on the jobs of a draft run, a ready run, a merge group and a push.
+#   8. engine-core's test groups. The `test-core` matrix must run each group that `scripts/test-core.sh` lists. That
+#      script rejects a test binary that is in no group or in two groups.
+#
+# The script prints one line for each case, and exits 1 when any case fails. It needs yq, jq, Python 3.11 or later,
+# cargo and git. It does not run the jobs that the classifier selects.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
-# Records the range `diff` was asked for and lists $FILES as the diff, or fails as a missing base would; names `fork`
-# as the merge base; and shows $BASE_LOCK as the lockfile at `fork`, failing when it is unset, and $HEAD_LOCK at any
-# other commit. For the comment-only checker, the stub shows any other file at a commit as
-# `$SHOW_DIR/<commit>:<path>` when that fixture file exists.
+# The stub `git` that the classifier's step runs. Its `diff` records the range that it was asked for in $RANGE_FILE and
+# prints $FILES as the diff. It fails when $DIFF_FAILS is set, as a missing base would. Its `merge-base` prints `fork`.
+# Its `show` prints $BASE_LOCK as the lockfile at `fork`, and fails when $BASE_LOCK is unset. It prints $HEAD_LOCK as
+# the lockfile at any other commit. For the comment-only checker, `show` prints any other file at a commit from
+# `$SHOW_DIR/<commit>:<path>`, when that fixture file exists.
 cat > "$tmp/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -45,28 +55,32 @@ prebuilt="metrics_alerts alert_outbox browser_origin dashboard_data proxy_protoc
   snapshot_restart signed_api production_secrets log_heads watch"
 node="$prebuilt $anvil $feeds scenario_tests attestation_verifier recovery_scale trace_horizon acme engine_build guest"
 api="signed_api browser_origin proxy_protocol batch_orders dashboard_data acme scenario_tests node_load soak sub_accounts engine_build"
-# The Rust areas: a change to engine-node's code, which no crate depends on; to engine-core's code, which engine-node
-# also builds; to engine-core's tests alone; and to a file outside the crates that engine-node's tests read.
+# The areas that a Rust change runs. These variables name the areas for four kinds of change:
+# - `node_code` is a change to engine-node's code, which no crate depends on.
+# - `core_code` is a change to engine-core's code, which engine-node also builds.
+# - `core_tests` is a change to engine-core's tests alone.
+# - `node_input` is a change to a file outside the crates that engine-node's tests read.
 node_code="rust_sources clippy test_rest engine_node"
 core_code="rust_sources clippy test_rest engine_core engine_node"
 core_tests="rust_sources clippy engine_core"
 node_input="clippy test_rest engine_node"
-# Every lane, and every area.
+# The variable `lanes` lists every lane, and the variable `every` lists every area.
 lanes="clippy test_rest engine_core engine_node"
 every="contracts image agent_scripts merge_approval ci_changes snp_host prose docs_site release rust_sources \
   reference_logs_frozen cargo_deny $node wasm_verifier stark_verifier papers $lanes"
 
 failed=0
 export RANGE_FILE="$tmp/range"
-# run <event> <file>...: the runner's shell, in the repository, with a pull request's base and head commits `base` and
-# `head`, and the group's or push's commit `group`; its outputs are left in $tmp/output.
+# run <event> <file>...: Runs the classifier's step in the runner's shell, in the repository. A pull request's base and
+# head commits are `base` and `head`, and the commit of a merge group or a push is `group`. The step's outputs are
+# left in $tmp/output.
 run() {
   local event=$1; shift
   : > "$tmp/output"; : > "$RANGE_FILE"
   (cd "$root" && FILES="$(printf '%s\n' "$@")" PATH="$tmp/bin:$PATH" EVENT=$event BASE=base HEAD=head SHA=group \
     RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null)
 }
-# case_ <event> <expected areas> <file>...
+# case_ <event> <expected areas> <file>...: Checks that the files together set exactly the expected areas.
 case_() {
   local event=$1 expected=$2 got want; shift 2
   run "$event" "$@"
@@ -78,12 +92,13 @@ case_() {
     echo "FAIL $event $*"; echo "     want: $want"; echo "     got:  $got"; failed=1
   fi
 }
-# each <event> <expected areas> <file>...: case_ for each file on its own, so no file's areas stand in for another's.
+# each <event> <expected areas> <file>...: Runs case_ for each file on its own, so that no file's areas stand in for
+# another file's areas.
 each() {
   local event=$1 expected=$2 file; shift 2
   for file in "$@"; do case_ "$event" "$expected" "$file"; done
 }
-# packages <event> <clippy's crates> <test-rest's crates> <file>...
+# packages <event> <clippy's crates> <test-rest's crates> <file>...: Checks the crates that the two jobs build.
 packages() {
   local event=$1 want="clippy_packages=$2 test_rest_packages=$3" got; shift 3
   run "$event" "$@"
@@ -95,7 +110,7 @@ packages() {
   fi
 }
 
-# workflow_case <name> <got> <want>
+# workflow_case <name> <got> <want>: Checks that a value of the workflow equals the value that the test expects.
 workflow_case() {
   local name=$1 got=$2 want=$3
   if [[ "$got" == "$want" ]]; then echo "ok   $name"; else echo "FAIL $name"; echo "     want: $want"; echo "     got:  $got"; failed=1; fi
@@ -108,7 +123,7 @@ each pull_request "prose" README.md docs/trading-rules.md docs/a-new-page.md SEC
 each pull_request "prose" research/zkvm-replay/README.md image/README.md crates/core/README.md crates/wire/README.md \
   crates/node/README.md crates/verify/README.md crates/verify-wasm/README.md crates/a-new-crate/README.md
 each pull_request "prose" ops/runbooks/alerts.md ops/runbooks/README.md
-# A change to the protocol papers' sources, their lock or their build script runs the papers' build. A change to their
+# A change to the protocol papers' sources, lock or build script runs the build of the papers. A change to their
 # README runs only the prose check.
 each pull_request "papers" papers/whitepaper/whitepaper.tex papers/shared/references.bib papers/bundle.lock \
   scripts/build-papers.sh scripts/check-papers-bundle.sh scripts/build-papers-test.sh
@@ -117,7 +132,7 @@ case_ pull_request "prose $node_input" ops/runbooks/deploy-and-rollback.md
 case_ pull_request "$every" crates/node/tests/fixtures/README.md
 case_ pull_request "contracts prose" contracts/README.md
 case_ pull_request "prose" scripts/check-prose-test.sh
-# The documentation site's pages run its build and the prose check, and its generator and lockfile run its build.
+# The documentation site's pages run its build and the prose check. Its generator and lockfile run its build only.
 case_ pull_request "docs_site prose" site/src/content/docs/introduction/faq.md
 each pull_request "docs_site" site/package-lock.json site/scripts/generate.mjs
 case_ pull_request "prose ci_changes docs_site" scripts/check-prose.py
@@ -148,13 +163,14 @@ for hybrid_tls in crates/node/src/standby/tls/archive_tests.rs crates/node/src/t
   crates/node/src/tls/tests/key_exchange.rs crates/node/src/feeds/venue/transport/tests.rs; do
   case_ pull_request "$node_code scenario_tests" "$hybrid_tls"
 done
-# A test module in engine-core's source builds into nothing engine-node runs, but runs engine-node's tests, since
-# the paths alone do not show it is one; its integration tests do not.
+# A test module in engine-core's source builds into nothing that engine-node runs. It still runs engine-node's tests,
+# because the path alone does not show that the file is a test module. Engine-core's integration tests do not run
+# them.
 case_ pull_request "$core_code" crates/core/src/volume_tier/tests.rs
 each pull_request "$core_tests" crates/core/tests/toxicity.rs crates/core/examples/verify_proof.rs
 packages pull_request "engine-core" "" crates/core/tests/toxicity.rs
 case_ pull_request "$node_code" crates/node/src/stats/tests/closeout_cost.rs
-# A test-only helper an ignored scenario test reaches runs that scenario.
+# A test-only helper that an ignored scenario test reaches runs that scenario.
 case_ pull_request "$node_code scenario_tests" crates/node/src/sequencer/resting_bench.rs
 case_ pull_request "$node_code daily_rotation scenario_tests vault_deposits attestation_verifier recovery_scale" \
   crates/node/src/api/serve_tests.rs
@@ -176,12 +192,12 @@ for foundation in crates/node/src/sequencer/pipeline.rs crates/node/src/config/m
   case_ pull_request "$node_code image $node wasm_verifier" "$foundation"
 done
 packages pull_request "engine-node" "engine-node" crates/node/src/sequencer/pipeline.rs
-# engine-wire, which every other crate but engine-core builds, does too.
+# The same holds for engine-wire, which every crate except engine-core builds.
 case_ pull_request "$node_code image $node wasm_verifier" crates/wire/src/lib.rs
 packages pull_request "engine-node engine-verify engine-verify-wasm engine-wire" \
   "engine-node engine-verify engine-verify-wasm engine-wire" crates/wire/src/lib.rs
-# The engine runs the scenarios on deterministic time, the recovery scenario and the image, and a part of it that a
-# scenario drives end to end runs that scenario too.
+# A change to the engine runs the scenarios on deterministic time, the recovery scenario and the image. A part of the
+# engine that a scenario drives end to end runs that scenario too.
 each pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/engine/mod.rs crates/core/src/pricing.rs
 packages pull_request "engine-core engine-node" "engine-node" crates/core/src/engine/mod.rs
 each pull_request "$core_code scenario_tests recovery_scale image guest vault_deposits sub_accounts" crates/core/src/staking.rs \
@@ -204,18 +220,19 @@ case_ pull_request "$core_code scenario_tests recovery_scale image guest $feeds"
 each pull_request "$core_code scenario_tests recovery_scale image guest rwa_feeds share_feeds cme_feeds" crates/core/src/session/mod.rs \
   crates/core/src/futures.rs
 case_ pull_request "$core_code scenario_tests recovery_scale image guest" crates/core/src/session_keys.rs
-# The manifests and the lockfile shape the crate graph this test's answers rest on, so they run it too.
+# The manifests and the lockfile determine the crate graph on which this test's answers rest, so they run this test
+# too.
 case_ pull_request "$core_code scenario_tests recovery_scale image guest short_turns trace_horizon cargo_deny ci_changes" \
   crates/core/Cargo.toml
 case_ pull_request "$node_code image $node wasm_verifier cargo_deny ci_changes" crates/node/Cargo.toml
-# The workspace's manifest runs every lane, and `fmt`, which formats to its edition.
+# The workspace's manifest runs every lane, and it runs `fmt`, which formats to the manifest's edition.
 case_ pull_request "$lanes rust_sources image $node wasm_verifier cargo_deny ci_changes" Cargo.toml
 each pull_request "rust_sources" rustfmt.toml scripts/check-file-loc.sh scripts/check-file-loc-test.sh
 case_ pull_request "cargo_deny" deny.toml
-# The guest's workspaces, which the cargo-deny job checks beside the guest's builds.
+# The guest's workspaces run the cargo-deny job, which checks them beside the guest's builds.
 each pull_request "guest cargo_deny" guest/deny.toml guest/program/Cargo.lock guest/host/Cargo.toml
 case_ pull_request "guest rust_sources" guest/host/src/main.rs
-# The example that writes the inputs the guest job runs.
+# The example that writes the inputs that the guest job runs.
 case_ pull_request "$core_tests guest" crates/core/examples/guest_inputs.rs
 case_ pull_request "reference_logs_frozen" scripts/check-reference-logs.sh
 case_ pull_request "$core_tests reference_logs_frozen engine_node test_rest guest" crates/core/tests/reference/v999.jsonl
@@ -224,7 +241,7 @@ case_ pull_request "rust_sources clippy test_rest engine_node wasm_verifier" cra
 packages pull_request "engine-node engine-verify-wasm engine-wire" "engine-node engine-verify-wasm engine-wire" \
   crates/wire/tests/vectors.json
 case_ pull_request "$node_code ct_watch scenario_tests engine_build" crates/node/src/ct_watch/mod.rs
-# The log watcher, whose proofs the daily rotation job's proof scenario drives.
+# The log watcher runs the proof scenario of the daily rotation job, which drives the watcher's proofs.
 each pull_request "$node_code watch scenario_tests daily_rotation engine_build" crates/node/src/watch/mod.rs \
   crates/node/src/watch/prove/mod.rs crates/node/src/watch/prove/send.rs
 each pull_request "$node_code scenario_tests soak" crates/node/src/archive/uploader.rs crates/node/src/archive/scenario.rs \
@@ -254,14 +271,15 @@ case_ pull_request \
 custody="vault_deposits sub_accounts scenario_tests production_secrets log_heads watch snapshot_restart recovery_scale"
 each pull_request "$node_code $custody engine_build" crates/node/src/custody/quorum.rs crates/node/src/checkpoints/mod.rs \
   crates/node/src/sequencer/payouts.rs
-# Family code an ignored scenario test calls from its own file runs that scenario too.
+# Family code that an ignored scenario test calls from its own file runs that scenario too.
 each pull_request "$node_code $custody daily_rotation engine_build" crates/node/src/exit/mod.rs crates/node/src/custody/mod.rs
 case_ pull_request "$node_code $custody attestation_verifier engine_build" crates/node/src/withdrawals.rs
 case_ pull_request "$node_code $custody short_turns daily_rotation engine_build" crates/node/src/checkpoints/store.rs
-# The log watcher's reads and transactions through the custody quorum, which only the watcher uses.
+# The log watcher's reads and transactions through the custody quorum run the watcher's scenarios. Only the watcher
+# uses this code.
 each pull_request "$node_code watch scenario_tests daily_rotation engine_build" crates/node/src/custody/watch_reader.rs \
   crates/node/src/custody/watch_reader/proofs.rs crates/node/src/custody/rpc/transactions.rs
-# A route a scenario requests, from its scripts or its ignored tests, runs that scenario.
+# A route that a scenario requests, from its scripts or its ignored tests, runs that scenario.
 case_ pull_request "$node_code $api daily_rotation loss_trigger production_secrets short_turns snapshot_restart toxicity \
   vault_deposits venue_load watch engine_build" crates/node/src/api/account.rs
 case_ pull_request "$node_code $api alert_outbox attestation_verifier daily_rotation log_heads production_secrets \
@@ -297,10 +315,11 @@ case_ pull_request "$node_code attestation_verifier $api ct_watch snapshot_resta
   crates/node/src/api/attestation.rs
 case_ pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
   crates/node/src/api/stream/mod.rs
-# The stream's modules run what its handler runs.
+# The stream's modules run the same jobs as the stream's handler.
 each pull_request "$node_code $api attestation_verifier daily_rotation recovery_scale short_turns vault_deposits" \
   crates/node/src/api/stream/backfill.rs crates/node/src/api/stream/start.rs crates/node/src/api/stream/quotes/mod.rs
-# The harness runs the short-turns job too, whose binary, run only under its feature, compiles and runs from it.
+# The shared test harness runs the short-turns job too. That job's binary runs only under its feature, and it compiles
+# the harness.
 each pull_request "rust_sources $lanes scenario_tests node_load soak recovery_scale short_turns" \
   crates/core/tests/common/mod.rs crates/core/tests/common/versions.rs crates/core/tests/common/launch_book/build.rs
 case_ pull_request "$node_code snapshot_restart recovery_scale soak engine_build" crates/node/src/snapshot/mod.rs
@@ -310,8 +329,8 @@ case_ pull_request \
   crates/node/src/verify/mod.rs
 case_ pull_request "rust_sources clippy test_rest engine_node image attestation_verifier wasm_verifier signed_api ct_watch \
   engine_build" crates/verify/src/lib.rs
-# Built alone, engine-verify keeps the feature engine-node's and engine-verify-wasm's tests turn on, so its example,
-# which requires it, is linted.
+# Built alone, engine-verify keeps the feature that the tests of engine-node and engine-verify-wasm turn on. Its
+# example requires that feature, so the example is linted.
 case_ pull_request "rust_sources clippy test_rest wasm_verifier" crates/verify/examples/verifier_fixtures.rs
 packages pull_request "engine-verify" "engine-verify" crates/verify/examples/verifier_fixtures.rs
 run pull_request crates/verify/examples/verifier_fixtures.rs
@@ -324,7 +343,7 @@ each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snaps
   engine_build" crates/node/src/stats/mod.rs crates/node/src/metrics/latency.rs crates/node/src/storage/watch.rs
 case_ pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
   venue_load engine_build" crates/node/src/monitor/mod.rs
-# A metric a scenario scrapes runs that scenario where it is registered and served.
+# A metric that a scenario scrapes runs that scenario, in the files that register and serve the metric.
 each pull_request "$node_code scenario_tests dashboard_data metrics_alerts snapshot_restart node_load soak recovery_scale \
   venue_load vault_deposits acme alert_outbox ct_watch production_secrets engine_build" crates/node/src/metrics/mod.rs \
   crates/node/src/metrics/listener.rs
@@ -337,7 +356,7 @@ case_ pull_request "$node_code $anvil $feeds scenario_tests attestation_verifier
 each pull_request "$node_code $anvil" crates/node/src/custody/tests/election_scenario.rs crates/node/src/log_check/tests.rs
 each pull_request "$node_code scenario_tests" crates/node/src/stats/launch_bench.rs \
   crates/node/src/sequencer/wait_bench/mass.rs crates/node/src/stats/bench.rs
-# The guest scenario's harness, which the guest job's dev node trades through.
+# The harness of the guest scenario runs that scenario. The guest job's dev node trades through the harness.
 case_ pull_request "$node_code scenario_tests guest" crates/node/src/api/access_tests/spreads.rs
 each pull_request "$core_tests scenario_tests" crates/core/tests/hot_path_benchmark.rs \
   crates/core/tests/launch_book_benchmark.rs crates/core/tests/launch_book_benchmark/cases.rs \
@@ -349,7 +368,7 @@ each pull_request "$node_code scenario_tests" crates/node/src/flow_report/mod.rs
   crates/node/src/api/access_tests/flow_report.rs
 case_ pull_request "scenario_tests" scripts/dev-flow-report.sh
 case_ pull_request "trace_horizon" scripts/dev-trace-horizon.sh
-# The files outside the crates that both engine-core's and engine-node's tests read run both lanes.
+# A file outside the crates that the tests of both engine-core and engine-node read runs both lanes.
 for launch_input in config/production-genesis.toml research/cap-calibration/data/derived/market_mix.csv; do
   # The documentation site generates its launch values page from the production genesis.
   site=""; [[ $launch_input != config/production-genesis.toml ]] || site=docs_site
@@ -367,11 +386,13 @@ case_ pull_request "$lanes vault_deposits scenario_tests node_load soak recovery
 each pull_request "$node_input" config/ct-watch.toml ops/grafana/engine-node.json ops/prometheus/engine-node-rules.yml
 case_ pull_request "$node_code attestation_verifier" crates/node/src/verify/tests/mod.rs
 case_ pull_request "$core_tests short_turns" crates/core/tests/short_turns.rs
-# A test binary whose ignored case a scenario script runs runs that scenario, with the files it takes by `#[path]`.
+# A test binary with an ignored test that a scenario script runs runs that scenario. The files that the binary takes
+# through `#[path]` run it too.
 each pull_request "$core_tests scenario_tests" crates/core/tests/micro_steps.rs crates/core/tests/micro_steps/mass.rs \
   crates/core/tests/withdrawals/setup.rs
-# The activation steps: the node test its scenario runs by name runs that scenario; engine-core's test binary of the
-# same name, which a `test-core` group runs, its lane alone; the migrations' benchmark the scenarios on deterministic time.
+# The activation steps have three cases. The node test that its scenario runs by name runs that scenario. The test
+# binary of engine-core with the same name runs only its own lane, because a `test-core` group runs it. The
+# benchmark of the migrations runs the scenarios on deterministic time.
 case_ pull_request "$node_code scenario_tests" crates/node/src/api/access_tests/micro_steps/activation_steps.rs
 case_ pull_request "$core_tests" crates/core/tests/activation_steps.rs
 case_ pull_request "$core_tests scenario_tests" crates/core/tests/mass_events_benchmark/migrations.rs
@@ -426,9 +447,9 @@ case_ pull_request "watch engine_build" scripts/dev-watch-load.sh
 case_ pull_request "watch engine_build" scripts/dev-watch-load-test.sh
 case_ pull_request "ct_watch engine_build" scripts/dev-ct-log.py
 case_ pull_request "contracts $anvil production_secrets log_heads watch engine_build" contracts/test/mocks/MockUSDC.sol
-# The SP1 proof verifier runs its own job, and the contracts' job for its contracts, fixtures and tests. The guest's
-# job builds the host tool over the verifier's library. The daily rotation job feeds the deployed verifier the fixture
-# proof, which the node's tests read.
+# The SP1 proof verifier runs its own job. Its contracts, fixtures and tests also run the contracts' job. The guest's
+# job builds the host tool over the verifier's library. The daily rotation job feeds the fixture proof to the deployed
+# verifier, and the node's tests read the fixture proof.
 case_ pull_request "stark_verifier guest rust_sources" contracts/sp1-vectors/src/main.rs
 each pull_request "stark_verifier guest cargo_deny" contracts/sp1-vectors/Cargo.lock contracts/sp1-vectors/deny.toml
 case_ pull_request "stark_verifier guest prose" contracts/sp1-vectors/README.md
@@ -452,7 +473,7 @@ case_ pull_request "$node_input" scripts/snp-node-config.py
 each pull_request "release" .github/workflows/release.yaml .github/workflows/release-build.yaml
 each pull_request "release" scripts/release-gate.sh scripts/release-test.sh
 case_ pull_request "release $node_input" scripts/release-files.py
-# The watcher image holds the release configurations, which its check in the image job reads.
+# The watcher image contains the release configurations, which its check in the image job reads.
 each pull_request "image $node_input" config/release/production.toml config/release/staging.toml
 case_ pull_request "$every" .github/actions/build-image/action.yaml
 case_ pull_request "$every" .github/actions/build-watcher-image/action.yaml
@@ -461,15 +482,15 @@ case_ pull_request "image guest" scripts/oci-image.sh
 case_ pull_request "$every" .github/actions/docker-mirror/action.yaml
 case_ pull_request "$every" .github/actions/node-test-swap/action.yaml
 each pull_request "" scripts/snp-local-chain.sh scripts/snp-bench-guest.sh
-# The classifier, its table and its unit tests run every job, as the workflow does.
+# The classifier, its table and its unit tests run every job, in the same way as a change to the workflow does.
 for classifier in .github/workflows/ci.yaml .github/ci-areas.toml scripts/ci-areas.py scripts/ci-areas-test.py; do
   case_ pull_request "$every" "$classifier"
 done
 case_ pull_request "$every" a-path-no-arm-names
 DIFF_FAILS=1 case_ pull_request "$every" README.md
-# A merge group runs what its diff against main needs, as a pull request does: a docs-only group runs only the prose
-# check, an engine-node-only group no engine-core job, a lockfile change the lanes of the crates its packages reach,
-# and a workflow change every job.
+# A merge group runs what its diff against main needs, in the same way as a pull request. A group that changes only
+# documentation runs only the prose check. A group that changes only engine-node runs no engine-core job. A lockfile
+# change runs the lanes of the crates that its packages reach. A workflow change runs every job.
 case_ merge_group "prose" README.md docs/api.md ops/runbooks/alerts.md research/zkvm-replay/README.md
 case_ merge_group "snp_host" scripts/snp-launch.sh
 case_ merge_group "$node_code $feeds scenario_tests recovery_scale" crates/node/src/feeds/tests/toxicity.rs
@@ -479,8 +500,8 @@ case_ merge_group "$every" README.md .github/workflows/ci.yaml
 case_ push "$every" README.md
 case_ schedule "$every" README.md
 case_ workflow_dispatch "$every" README.md
-# Lockfiles: main's, and main's with one package's entry changed, `rsa`, which only engine-verify depends on, and
-# `axum`, which only engine-node does.
+# The lockfiles are main's lockfile, and main's lockfile with the entry of one package changed. The changed packages are
+# `rsa`, which only engine-verify depends on, and `axum`, which only engine-node depends on.
 mkdir "$tmp/locks"
 export BASE_LOCK="$tmp/locks/base" HEAD_LOCK="$tmp/locks/head"
 cp "$root/Cargo.lock" "$BASE_LOCK"
@@ -505,11 +526,11 @@ case_ merge_group "cargo_deny ci_changes clippy test_rest engine_node image $nod
 packages merge_group "engine-node" "engine-node" Cargo.lock
 cp "$BASE_LOCK" "$HEAD_LOCK"
 case_ pull_request "cargo_deny image ci_changes" Cargo.lock
-# With no lockfile at the base, every package counts as changed.
+# When the base has no lockfile, every package counts as changed.
 cp "$BASE_LOCK" "$HEAD_LOCK"
 BASE_LOCK='' case_ pull_request "cargo_deny ci_changes $lanes image $node wasm_verifier" Cargo.lock
-# A classifier that fails, here on a lockfile whose dependency names no package, fails the step, so every job after
-# it skips and ci-passed fails at the classifier.
+# A classifier that fails fails the step. Here it fails on a lockfile with a dependency that names no package. Every job
+# after the step is skipped, and ci-passed fails at the classifier.
 printf '[[package]]\nname = "engine-core"\nversion = "0.1.0"\ndependencies = ["missing"]\n' > "$HEAD_LOCK"
 if (cd "$root" && FILES=Cargo.lock PATH="$tmp/bin:$PATH" EVENT=pull_request BASE=base HEAD=head SHA=group \
   RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/output" bash --noprofile --norc -eo pipefail -c "$script" > /dev/null 2>&1); then
@@ -518,14 +539,14 @@ else
   echo "ok   a classifier that fails fails the step"
 fi
 unset BASE_LOCK HEAD_LOCK
-# Every page the prose check lists runs it when a pull request changes the page.
+# Every page that the prose check lists runs the prose check when a pull request changes the page.
 pages=$(python3 -I "$root/scripts/check-prose.py" --list)
 [[ -n "$pages" ]] || { echo "FAIL the prose check lists no page"; failed=1; }
 while read -r page; do
   run pull_request "$page"
   if grep -qx "prose=true" "$tmp/output"; then echo "ok   $page runs prose"; else echo "FAIL $page does not run prose"; failed=1; fi
 done <<< "$pages"
-# range <event> <expected range, or nothing for no diff>
+# range <event> <expected range, or nothing for no diff>: Checks the range that the event diffs.
 range() {
   run "$1" a-path-no-arm-names
   if [[ "$(cat "$RANGE_FILE")" == "$2" ]]; then
@@ -537,9 +558,12 @@ range() {
 range pull_request base...head
 range merge_group origin/main...group
 range push ""
-# The wiring every job needs: a `cancel-` companion that watches it, a place in ci-passed's needs, an entry in its
-# area table, and an `if` on an area the `changes` job outputs, which are those the classifier prints; and the classify
-# step runs under `bash`, which the runner starts with `pipefail`, as `run` does.
+# Every job needs the following wiring:
+# - a `cancel-` companion job that watches it;
+# - a place in the needs of ci-passed;
+# - an entry in ci-passed's script that maps the job to an area;
+# - an `if` on an area that the `changes` job outputs, which are the areas that the classifier prints.
+# The classify step must also run under `bash`, which the runner starts with `pipefail`, as `run` does.
 wf="$root/.github/workflows/ci.yaml"
 for build in short-turns short-horizon; do
   workflow_case "clippy lints the $build build whenever it lints engine-core or engine-node" \
@@ -697,9 +721,13 @@ workflow_case "test-rest tests every crate but engine-core in a full run" \
   "clippy_packages=engine-core engine-node engine-verify engine-verify-wasm engine-wire test_rest_packages=engine-node engine-verify engine-verify-wasm engine-wire"
 workflow_case "the test-core matrix runs every group of scripts/test-core.sh" \
   "$(yq '.jobs."test-core".strategy.matrix.include[].group' "$wf" | xargs)" "$("$root/scripts/test-core.sh" groups)"
-# The groups' check, with cargo listing the test binaries named: one in each group passes, as does one two patterns of
-# one group name, and no binary, a binary no group's patterns name, a binary two groups' patterns name, or a group with
-# no binary fails, saying which.
+# The check of the groups, with a stub cargo that lists the test binaries that the case names. The check passes for one
+# binary in each group, and for one binary that two patterns of one group name. It fails, and says which case it is, in
+# four cases:
+# - no binary;
+# - a binary that no group's patterns name;
+# - a binary that two groups' patterns name;
+# - a group with no binary.
 mkdir "$tmp/cargo"
 cat > "$tmp/cargo/cargo" <<'EOF'
 #!/usr/bin/env bash
@@ -727,8 +755,8 @@ groups_case "a binary in two groups fails the groups' check" \
 groups_case "a group with no binary fails the groups' check" "launch_book_benchmark reference_logs pricing" 1 \
   "group custody names no engine-core test binary"
 groups_case "no binary fails the groups' check" "" 1 "cargo lists no engine-core test binary"
-# What each group runs: each binary once, under its group, and under state the library's unit and doc tests and the
-# examples.
+# What each group runs. Each binary runs once, under its own group. The `state` group also runs the library's unit
+# tests, its doc tests and the examples.
 export CARGO_LOG="$tmp/cargo.log"
 : > "$CARGO_LOG"
 for group in $("$root/scripts/test-core.sh" groups); do

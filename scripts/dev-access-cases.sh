@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Sourced after the ordinary Anvil deposit scenario; every refusal is checked in the public log. The node
-# reuses a decision for an account and its address while it is fresh, so a case that changes what the
-# source answers waits for the decisions made before it to run out.
+# Holds the access cases of the scenario in `scripts/dev-access-enforcement.sh`. The scenario sources this file after
+# the ordinary Anvil deposit scenario. Each rejection is also checked in the public log.
+#
+# The node reuses a decision for an account and its address while the decision is fresh. A case that changes what the
+# source answers must therefore wait for the decisions that the node made before it to run out.
 
-# Anvil mines only for transactions, and the waits for decisions to run out add up to over the custody
-# watchdog's 300 s with none, so each wait mines a block to keep the head advancing.
+# Anvil mines only for transactions. With no blocks, the waits for decisions to run out would add up to more than the
+# custody watchdog's 300 s. Each wait therefore mines a block to keep the chain's head advancing.
 access_tick() { mine 1; }
 
 access_expect_refusal() {
@@ -19,11 +21,15 @@ access_expect_refusal() {
   done
 }
 
-# Posts the trader's signed order on `side` and sets `order_took` to the seconds the POST took, failing
-# unless it filled; a second argument names the rejection reason expected instead. The order is a limit
-# through the book (see `access_order_body`), so it fills at the current price however long the source
-# keeps it waiting and the mock feed moves meanwhile. Call it directly, never in a command substitution:
-# a failure there would end only the substitution and leave the caller to read an empty time.
+# Posts the trader's signed order on `side` and sets `order_took` to the number of seconds that the POST took. The
+# function fails unless the order filled. A second argument names a rejection reason that the function expects instead
+# of a fill.
+#
+# The order is a limit order through the book, as `access_order_body` describes. It fills at the current price, however
+# long the source keeps it waiting and however far the mock feed moves meanwhile.
+#
+# Call this function directly and never in a command substitution. A failure inside a substitution would end only the
+# substitution, and the caller would read an empty time.
 access_timed_order() {
   local side="$1" expected="${2:-}" signed response events
   signed="$(ACCESS_ORDER_SIDE="$side" ACCESS_ORDER_THROUGH_BOOK=1 access_request "$trader_key" order)" \
@@ -41,13 +47,14 @@ access_timed_order() {
   fi
 }
 
-# Fails unless `seconds` is at least (`at_least`) or below (`below`) `bound`.
+# Fails unless the time `$1` in seconds is at least `$3` when `$2` is `at_least`, or below `$3` when `$2` is `below`.
 access_took() {
   python3 -c 'import sys; took, how, bound = float(sys.argv[1]), sys.argv[2], float(sys.argv[3]); sys.exit(0 if (took >= bound if how == "at_least" else took < bound) else 1)' "$1" "$2" "$3" \
     || fail "$4 took $1 s, not $2 $3 s"
 }
 
-# Sends the timed order on `side` (and its expected refusal, if any) and checks its time against `bound`.
+# Sends the timed order on `side`, with its expected rejection reason if there is one, and checks its time against
+# `bound`.
 access_timed() {
   local how="$1" bound="$2" label="$3"
   shift 3
@@ -78,7 +85,7 @@ for side in buy sell; do
 done
 
 step "A trader's first order waits on the source, its next orders reuse the decision, a refresh keeps a steady trader from waiting, a refusal is reused, and an expired decision is fetched again"
-# The source answers each call a second late, so an order that asks it shows in its time.
+# The source answers each call one second late, so the time of an order that asks the source shows the delay.
 ACCESS_SOURCE_DELAY_MS=1000 access_set_fixture clear
 access_decisions_run_out
 calls="$(access_calls "$trader")"
@@ -88,7 +95,8 @@ for side in sell buy sell; do
   access_timed below 0.5 "an order on a fresh decision" "$side"
 done
 [[ "$(access_calls "$trader")" == $((calls + 1)) ]] || fail "orders on a fresh decision asked the source"
-# An order every second for three bounds: none waits, and only the background refreshes ask.
+# Send one order every second for three freshness bounds. No order waits, and only the background refreshes ask the
+# source.
 bound="${ACCESS_MAX_AGE%s}"
 steady_until=$((SECONDS + 3 * bound))
 steady=0
@@ -99,7 +107,7 @@ while ((SECONDS < steady_until)); do
   steady=$((steady + 1))
   sleep 1
 done
-# The trader ends flat, so the house's NAV the later cases hold fixed does not move with the price.
+# The trader ends flat, so that the house's NAV, which the later cases hold fixed, does not move with the price.
 if ((steady % 2)); then
   access_timed below 0.5 "a steady trader's closing order" sell
   steady=$((steady + 1))
@@ -107,13 +115,15 @@ fi
 refreshes=$(($(access_calls "$trader") - calls - 1))
 ((refreshes >= 2)) || fail "a steady trader's $steady orders saw $refreshes refreshes"
 echo "a steady trader's $steady orders waited on no call; the source answered $refreshes refreshes"
-# Idle past twice the bound, the trader's decision runs out unrefreshed, and its next order asks again.
+# After the trader is idle for more than twice the bound, its decision runs out with no refresh, and its next order asks
+# the source again.
 access_sleep $((2 * bound + 2))
 calls="$(access_calls "$trader")"
 access_timed at_least 1 "the first order after an idle spell" buy
 [[ "$(access_calls "$trader")" == $((calls + 1)) ]] || fail "an expired decision was not fetched again"
 access_timed below 0.5 "the next order" sell
-# A sanctioned account's refusal is asked for once and reused for its next order and withdrawal.
+# The node asks the source once for a sanctioned account's rejection. It reuses the rejection for the account's next
+# order and withdrawal.
 ACCESS_SOURCE_DELAY_MS=1000 access_set_fixture clear "$trader"
 access_decisions_run_out
 calls="$(access_calls "$trader")"
@@ -223,7 +233,7 @@ access_expect_forbidden /v1/eligibility "$(access_signed_body "$fresh_key" eligi
 signed="$(access_signed_body "$fresh_key" session_key_registration "$(fresh_registration "$session_account")")"
 events="$(access_post /v1/session-keys "$signed")"
 jq -e 'length == 1 and .[0].type == "session_key_registered"' <<< "$events" >/dev/null || fail "the registration did not apply: $events"
-# Revocation is the wallet's too before its first deposit: a second key comes and goes.
+# A wallet may also revoke a session key before its first deposit. The test registers a second key and then revokes it.
 signed="$(access_signed_body "$fresh_key" session_key_registration "$(fresh_registration "$spare_account")")"
 events="$(access_post /v1/session-keys "$signed")"
 jq -e '.[0].type == "session_key_registered"' <<< "$events" >/dev/null || fail "the second registration did not apply: $events"
@@ -233,7 +243,8 @@ jq -e 'length == 1 and .[0].type == "session_key_revoked"' <<< "$events" >/dev/n
 access_expect_forbidden /v1/orders "$(access_request "$fresh_key" order)" "$never_credited"
 access_expect_forbidden /v1/orders "$(access_session_order "$session_key" "$fresh_account")" "$never_credited"
 [[ "$(session_nonce)" == 0 ]] || fail "a refused order used the session key's nonce"
-# What the console reads for a wallet with no account: its history and nonces answer, its account does not.
+# These are the reads that the console makes for a wallet with no account. The history and nonce endpoints answer, and
+# the account endpoint does not.
 fresh_history() { curl --max-time 2 -sk "$api/v1/accounts/$fresh_account/history" | jq -r '[.events[]?.type] | unique | join(",")'; }
 wait_for fresh_history "eligibility_attested,session_key_registered,session_key_revoked"
 [[ "$(fresh_balance)" == none ]] || fail "a wallet with no deposit has an account"
@@ -250,7 +261,8 @@ jq -e 'any(.[]; .type == "fill")' <<< "$events" >/dev/null || fail "the session 
 stop_node
 start_node
 [[ "$(curl --max-time 2 -sk "$api/v1/accounts/$fresh_account/eligibility" | jq -r .class)" == professional ]] || fail "the declaration did not survive the restart"
-# The feed needs a moment after a restart; a refused attempt uses a session nonce and no account signature.
+# The feed needs a moment after a restart. An attempt that the node rejects uses a session nonce and no account
+# signature.
 session_sell_fills() {
   local events
   events="$(access_post /v1/orders "$(ACCESS_ORDER_SIDE=sell access_session_order "$session_key" "$fresh_account")" || true)"
@@ -277,7 +289,7 @@ access_reference="$(access_funding_reference "$wallet" 'fund(address,uint256)' "
 access_hold payer_sanctioned
 [[ "$(trader_balance)" == "$expected_balance" ]] || fail "sanctioned payer changed trader balance"
 [[ "$(house_nav)" == "$expected_nav" ]] || fail "held collateral changed house NAV"
-# Counters are per process, so the held-deposit count is read before the restart below.
+# Counters belong to one process, so the test reads the held-deposit count before the restart below.
 metrics="$(curl --max-time 2 -sf "http://127.0.0.1:$metrics_port/metrics")"
 grep -Fq 'engine_rejections_total{event="deposit_held",reason="access"}' <<< "$metrics" || fail "held-deposit metric missing"
 
@@ -292,7 +304,8 @@ wait_for rescanned_deposits "$expected_deposits"
 [[ "$(house_nav)" == "$expected_nav" ]] || fail "restart changed held collateral accounting"
 grep -Fq 'alert="access_deposit_held"' "$work/node.log" || fail "held collateral has no operator alert"
 step "A client past its fresh-account share is told to retry later, traders are unaffected, a pending deposit declares past the empty share, and the refusal clears on refill"
-# A share of two requests, refilled one every ten seconds; the shared budget is the config's.
+# Each client has a share of two requests, which refills at one request every ten seconds. The shared budget comes from
+# the configuration.
 sed -E 's/^per_client = .*/per_client = { per_minute = 6, burst = 2 }/' "$work/anvil.toml" > "$work/anvil-budgets.toml"
 grep -Fq 'per_client = { per_minute = 6, burst = 2 }' "$work/anvil-budgets.toml" || fail "the low share was not written"
 stop_node
@@ -303,11 +316,12 @@ late_key="$(key 8)"
 late_account="$(cast wallet address --private-key "$late_key" | tr '[:upper:]' '[:lower:]')"
 paid_key="$(key 9)"
 paid_account="$(cast wallet address --private-key "$paid_key" | tr '[:upper:]' '[:lower:]')"
-# Only the key's address is registered, so it needs no private key.
+# The test registers only the key's address, so it needs no private key.
 setup_session=0x00000000000000000000000000000000000000a1
 late_nonce() { curl --max-time 2 -sk "$api/v1/accounts/$late_account/nonce" | jq -r .next_nonce; }
 paid_balance() { curl --max-time 2 -sk "$api/v1/accounts/$paid_account" | jq -r '.balance // "none"'; }
-# The status, Retry-After in seconds (0 if none) and error text of a POST, separated by `|`.
+# Prints three values of a POST, separated by `|`. They are the status, the Retry-After header in seconds, which is 0
+# when the header is absent, and the error text.
 budget_post() {
   local route="$1" body="$2" out
   out="$(curl --max-time 10 -sk -D "$work/budget.headers" -o "$work/budget.body" -w '%{http_code}' "$api$route" \
@@ -317,8 +331,9 @@ budget_post() {
 budget_code() { budget_post "$@" | cut -d'|' -f1; }
 late_declaration="{\"account\":\"$late_account\",\"class\":\"professional\"}"
 late_declares() { budget_code /v1/eligibility "$(access_signed_body "$late_key" eligibility "$late_declaration")"; }
-# Health answers before the node has trusted time, but a request is sequenced only after it: wait for
-# an order to fill, which spends none of the fresh-account budgets, before spending the share.
+# The health endpoint answers before the node has trusted time, but the node sequences a request only after it has
+# trusted time. The test therefore waits for an order to fill, which spends none of the fresh-account budgets, before it
+# spends the share.
 trader_fills() {
   local events
   events="$(access_post /v1/orders "$(ACCESS_ORDER_SIDE=buy access_request "$trader_key" order)" || true)"
@@ -326,16 +341,16 @@ trader_fills() {
 }
 wait_for trader_fills filled
 
-# A deposit for a wallet that has not declared waits pending: it has paid, and is not yet a setup.
+# A deposit for a wallet that has not declared waits as pending. The wallet has paid, but it is not yet set up.
 access_reference="$(access_funding_reference "$vault" 'depositFor(address,uint256)' "$paid_account" $((10 * usdc_units)) --private-key "$house_key")"
 mine 3
 wait_for access_pending_amount 10
 expected_deposits=$((expected_deposits + 1))
 paid_declaration="{\"account\":\"$paid_account\",\"class\":\"professional\"}"
 
-# Everything from here to the paid declaration takes about two seconds, inside the ten the share takes
-# to refill a token: every body is signed first, and nothing slow sits between the proof that the share
-# is empty and the paid wallet's post.
+# Everything from here to the paid declaration takes about two seconds. That is inside the ten seconds that the share
+# takes to refill a token. The test signs every body first, so that nothing slow sits between the proof that the share is
+# empty and the post of the paid wallet.
 paid_body="$(access_signed_body "$paid_key" eligibility "$paid_declaration")"
 late_body="$(access_signed_body "$late_key" eligibility "$late_declaration")"
 setup_declaration="{\"account\":\"$setup_account\",\"class\":\"professional\"}"
@@ -345,8 +360,8 @@ registration="{\"account\":\"$setup_account\",\"session_key\":\"$setup_session\"
 registration_body="$(access_signed_body "$setup_key" session_key_registration "$registration")"
 [[ "$(budget_code /v1/session-keys "$registration_body")" == 200 ]] || fail "a fresh wallet's registration was refused within the share"
 
-# The client's share is spent, so a second wallet is told when to try again; the wallet whose deposit
-# is pending has paid, so its declaration, posted right after, needs no token from the empty share.
+# The client's share is spent, so the node tells a second wallet when to try again. The wallet whose deposit is pending
+# has paid, so its declaration needs no token from the empty share. The test posts that declaration right after.
 IFS='|' read -r code retry message <<< "$(budget_post /v1/eligibility "$late_body")"
 paid_code="$(budget_code /v1/eligibility "$paid_body")"
 [[ "$code" == 429 && "$retry" -ge 1 && "$retry" -le 10 ]] || fail "a second wallet answered $code with Retry-After $retry"
@@ -356,7 +371,7 @@ paid_code="$(budget_code /v1/eligibility "$paid_body")"
 [[ "$(trader_fills)" == filled ]] || fail "the credited trader's order was affected by the exhausted share"
 wait_for paid_balance 10
 
-# The refusal clears when the share refills.
+# The rejection ends when the share refills.
 wait_for late_declares 200
 [[ "$(curl --max-time 2 -sk "$api/v1/accounts/$late_account/eligibility" | jq -r .class)" == professional ]] || fail "the refilled declaration was not recorded"
 

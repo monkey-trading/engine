@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
-"""Judges the alerts in a dev scenario's node log.
+"""Judges the alerts in the node log of a dev scenario.
 
 audit LOG [--allow A|B] [--transient C|D] [--window SECONDS] [--now ISO]
-  An alert named in --allow is ignored. One named in --transient is a Warning a retry clears,
-  such as an RPC provider that has not yet reached the common final block: it is tolerated and
-  reported when its `alert_resolved` follows within the window, and a violation when it persists
-  past the window or never resolves. `NAME=SECONDS` gives one alert its own window: a missed
-  Roughtime round warns `trusted_time_no_sample` until the next round, an interval and a query
-  timeout later, and the sequencer halts only past its 60 s grace. Any other alert is a violation. A wrong outcome is caught by
-  the scenario's own checks, so a blip that coincides with one still fails the run there.
-  Exit 0: fine. 1: violations. 2: a transient alert is open but younger than the window.
+  Reads the node log LOG and judges each alert in it.
+
+  - An alert named in --allow is ignored.
+  - An alert named in --transient is a Warning that a retry clears. An example is an RPC provider that has not yet
+    reached the common final block. The alert is tolerated, and the report lists it, when its `alert_resolved`
+    follows within the window. The alert is a violation when it persists past the window or never resolves.
+  - `NAME=SECONDS` gives one alert its own window. A missed Roughtime round warns `trusted_time_no_sample` until the
+    next round, which comes one interval and one query timeout later. The sequencer halts only after its 60 s grace.
+  - Any other alert is a violation.
+
+  The scenario's own checks catch a wrong outcome. A brief alert that coincides with a wrong outcome therefore still
+  fails the run there.
+
+  The exit status is 0 when the log is fine, and 1 when it has violations. The status is 2 when a transient alert is
+  open but younger than the window.
 selftest
-  Checks both cases on synthetic logs: a quick-clearing alert passes and a persisting one fails.
+  Checks both cases on synthetic logs. A quick-clearing alert passes, and a persisting alert fails.
 """
 import argparse
 import re
@@ -33,13 +40,17 @@ def field(line, name):
 
 
 def audit(lines, allow, transient, window, now):
-    """Returns (status, report lines). `transient` maps an alert to its window, or None for the default."""
+    """Returns (status, report lines).
+
+    `transient` maps an alert to its window in seconds. A value of `None` selects the default window.
+    """
     report, open_alerts, status = [], {}, 0
     for line in lines:
         found = LINE.match(line)
         if not found:
             if "first trusted time sample: sequencing started" in line:
-                # A restarted node samples afresh and never resolves its predecessor's open warning.
+                # A restarted node takes a new sample. It never resolves the open warning of the process that came before
+                # it.
                 for key in [k for k in open_alerts if k[0] == "trusted_time_no_sample"]:
                     del open_alerts[key]
             continue
@@ -105,16 +116,16 @@ def selftest():
     boot = '2026-01-01T00:00:30.000000Z  INFO engine_node::trusted_time::gate: first trusted time sample: sequencing started'
     got, report = audit([miss.format(s="10.000000"), boot], set(), slow, 5, now)
     assert got == 0, f"a restart after a missed round: exit {got}: {report}"
-    with tempfile.NamedTemporaryFile("w+") as log:  # the command line, end to end
+    with tempfile.NamedTemporaryFile("w+") as log:  # tests the command line, end to end
         log.write(warn.format(s="10.100000") + "\n" + clear.format(s="10.300000") + "\n")
         log.flush()
         assert run(["audit", log.name, "--transient", "custody_rpc_provider_failed"]) == 0
-    with tempfile.NamedTemporaryFile("w+") as log:  # a per-alert window on the command line
+    with tempfile.NamedTemporaryFile("w+") as log:  # tests a per-alert window on the command line
         log.write(miss.format(s="10.000000") + "\n" + back.format(s="22.000000") + "\n")
         log.flush()
         assert run(["audit", log.name, "--transient", "trusted_time_no_sample=30"]) == 0
         assert run(["audit", log.name, "--transient", "trusted_time_no_sample"]) == 1
-        try:  # an unexpanded shell variable must refuse, not pass
+        try:  # an unexpanded shell variable must be rejected, and must not pass
             run(["audit", log.name, "--transient", "trusted_time_no_sample=$time_clear_seconds"])
             raise AssertionError("a non-numeric window was accepted")
         except SystemExit as refused:
