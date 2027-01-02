@@ -1,6 +1,8 @@
 //! The sequencer's request loop: batches of requests, each written and synced before its replies go out, until every
 //! sender is gone or an admitted handover stop ends it, then the drain's final checkpoint.
 
+use std::time::Instant;
+
 use engine_core::command::Command;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -41,6 +43,15 @@ impl Sequencer {
                         sequenced |= events.is_some();
                         if let (Some(events), Some(reply)) = (events, reply) {
                             batch.replies.push((reply, events.to_vec()));
+                        }
+                    }
+                    Request::Traced { cmd, reply, trace } => {
+                        trace.picked(Instant::now());
+                        let events = self.sequence(cmd)?;
+                        sequenced |= events.is_some();
+                        if let Some(events) = events {
+                            batch.replies.push((reply, events.to_vec()));
+                            batch.traces.push(trace);
                         }
                     }
                     Request::Refuse { record, reply } => {

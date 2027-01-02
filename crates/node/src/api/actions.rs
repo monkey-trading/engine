@@ -1,6 +1,7 @@
 //! Authenticated client actions with sequenced access evidence.
 
 use std::net::{IpAddr, SocketAddr};
+use std::time::Instant;
 
 use axum::extract::{ConnectInfo, State};
 use axum::response::{IntoResponse, Response};
@@ -26,6 +27,7 @@ use crate::api::state::{Admitted, BeforeCredit};
 use crate::api::{AmountBody, ApiError, ApiResult, ApiState, SessionKeyRequest, SessionKeyRevocationRequest};
 use crate::clock::now_ms;
 use crate::metrics::latency::TimedMarketOrder;
+use crate::metrics::stages::Arrival;
 
 mod screen;
 pub(in crate::api) use screen::api_screen;
@@ -72,8 +74,10 @@ impl SlotFor {
 pub(super) async fn place_order(
     State(s): State<ApiState>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    arrival: Option<Extension<Arrival>>,
     Json(mut req): Json<OrderRequest>,
 ) -> Result<Response, ApiError> {
+    let arrived = arrival.map_or_else(Instant::now, |Extension(Arrival(at))| at);
     // A guaranteed trail is signed by no struct and can only be refused, so it is refused before it is admitted.
     if req.guaranteed_stop && req.trail_bps.is_some() {
         return Err(ApiError::BadRequest("a guaranteed stop needs a stop loss and no trail".into()));
@@ -100,11 +104,12 @@ pub(super) async fn place_order(
     } else {
         Command::PlaceOrder(req)
     };
-    let events = s.submit_as_trader(cmd).await?;
-    let timed = market && events.iter().any(|event| matches!(event, Event::Fill(_)));
+    let (events, stages) =
+        if market { s.submit_market_order(cmd, arrived).await? } else { (s.submit_as_trader(cmd).await?, None) };
     let mut reply = Json(events).into_response();
-    if timed {
+    if let Some(stages) = stages {
         reply.extensions_mut().insert(TimedMarketOrder);
+        reply.extensions_mut().insert(stages);
     }
     Ok(reply)
 }

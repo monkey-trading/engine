@@ -12,6 +12,8 @@ use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::registry::Registry;
 
+use crate::metrics::stages::{OrderStages, StageHistograms};
+
 /// The latency histograms' bucket bounds, in seconds: 50 µs to 5 s.
 pub const LATENCY_BUCKETS: [f64; 16] =
     [0.000_05, 0.000_1, 0.000_25, 0.000_5, 0.001, 0.002_5, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0];
@@ -33,6 +35,8 @@ pub struct LatencyMetrics {
     pub price_to_stamp: Histogram,
     pub request: Histogram,
     pub market_order: Histogram,
+    /// The stages of a market order that filled (`OrderStages`).
+    pub stages: StageHistograms,
     pub stream_lag: Histogram,
     pub sequencer_busy: Counter<f64, AtomicU64>,
 }
@@ -48,11 +52,16 @@ pub struct TimedMarketOrder;
 pub struct ReplyTimes {
     request: Histogram,
     market_order: Histogram,
+    stages: StageHistograms,
 }
 
 impl Default for ReplyTimes {
     fn default() -> Self {
-        Self { request: Histogram::new(LATENCY_BUCKETS), market_order: Histogram::new(MARKET_ORDER_BUCKETS) }
+        Self {
+            request: Histogram::new(LATENCY_BUCKETS),
+            market_order: Histogram::new(MARKET_ORDER_BUCKETS),
+            stages: StageHistograms::default(),
+        }
     }
 }
 
@@ -62,6 +71,9 @@ impl ReplyTimes {
         self.request.observe(took.as_secs_f64());
         if reply.extensions().get::<TimedMarketOrder>().is_some() {
             self.market_order.observe(took.as_secs_f64());
+            if let Some(stages) = reply.extensions().get::<OrderStages>() {
+                self.stages.observe(stages, took);
+            }
         }
     }
 }
@@ -72,6 +84,7 @@ impl Default for LatencyMetrics {
             price_to_stamp: Histogram::new(LATENCY_BUCKETS),
             request: Histogram::new(LATENCY_BUCKETS),
             market_order: Histogram::new(MARKET_ORDER_BUCKETS),
+            stages: StageHistograms::default(),
             stream_lag: Histogram::new(LATENCY_BUCKETS),
             sequencer_busy: Counter::default(),
         }
@@ -86,7 +99,11 @@ impl LatencyMetrics {
 
     /// The histograms a signed request's reply is timed into.
     pub fn reply_times(&self) -> ReplyTimes {
-        ReplyTimes { request: self.request.clone(), market_order: self.market_order.clone() }
+        ReplyTimes {
+            request: self.request.clone(),
+            market_order: self.market_order.clone(),
+            stages: self.stages.clone(),
+        }
     }
 
     /// Registers each metric under its `engine_` name.
@@ -107,6 +124,7 @@ impl LatencyMetrics {
             "Time from the API admitting a market order that filled to its reply, its screening included",
             self.market_order.clone(),
         );
+        self.stages.register(r);
         r.register(
             "stream_lag_seconds",
             "Time from a command's stamp to its send to a stream subscriber, for each subscriber sent it live; a \

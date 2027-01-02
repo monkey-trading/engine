@@ -376,7 +376,7 @@ fn on_its_own(block: &Block, storage: &Storage) -> bool {
 
 mod excuse;
 
-pub(super) use excuse::{Excuse, Rule, Slow, covered, decide, describe_decided, excuse};
+pub(super) use excuse::{Excuse, Rule, Slow, covered, decide, describe_decided, excuse, judge};
 
 #[cfg(test)]
 mod tests;

@@ -37,6 +37,7 @@ use tracing::error;
 use crate::benchmarks::BenchmarkSchedule;
 use crate::history::marks::Report;
 use crate::log::SyncJob;
+use crate::metrics::stages::OrderTrace;
 use crate::sequencer::checkpoints::publish::After;
 use crate::sequencer::house::HouseState;
 use crate::sequencer::{Request, Sequencer, StreamBody, StreamMsg};
@@ -58,6 +59,8 @@ pub(super) const BATCH_CHARGE: u64 = 512;
 #[derive(Default)]
 pub(super) struct Batch {
     pub replies: Vec<(oneshot::Sender<Vec<Event>>, Vec<Event>)>,
+    /// The traces of the market orders among `replies`, marked as the batch is staged, synced and released.
+    pub traces: Vec<Arc<OrderTrace>>,
     pub syncs: Vec<oneshot::Sender<Option<u64>>>,
     pub watches: Vec<oneshot::Sender<watch::Receiver<BenchmarkSchedule>>>,
     /// Answers read from state the batch changed, sent once it is durable.
@@ -220,11 +223,18 @@ fn run_syncs(queue: &Receiver<Arc<SyncJob>>, shared: &Arc<Shared>, sync: impl Fn
         // queued behind the one being synced, as they were written to the same file before it.
         let group: Vec<Arc<SyncJob>> = std::iter::once(first).chain(queue.try_iter()).collect();
         let mut result = Ok(());
+        let mut waiting = Vec::new();
         for (index, job) in group.iter().enumerate() {
-            result =
-                if group.get(index + 1).is_some_and(|next| job.covered_by(next)) { job.write() } else { sync(job) };
+            let covered = group.get(index + 1).is_some_and(|next| job.covered_by(next));
+            result = if covered { job.write() } else { sync(job) };
             if result.is_err() {
                 break;
+            }
+            // A job is durable when the sync that covers it is done, not when the whole group is.
+            waiting.push(job);
+            if !covered {
+                let done = Instant::now();
+                waiting.drain(..).for_each(|durable| durable.synced(done));
             }
         }
         // A failure covers the whole group: none of it may be released, and the first result stops
@@ -233,7 +243,9 @@ fn run_syncs(queue: &Receiver<Arc<SyncJob>>, shared: &Arc<Shared>, sync: impl Fn
             shared.push(result);
             return;
         }
-        for _ in &group {
+        let done = Instant::now();
+        for job in &group {
+            job.synced(done);
             shared.push(Ok(()));
         }
     }
@@ -246,6 +258,7 @@ impl Release {
         let Release { batch, outbox, marks, house, schedule, stats, after, charge, roots, .. } = other;
         self.charge += charge;
         self.batch.replies.extend(batch.replies);
+        self.batch.traces.extend(batch.traces);
         self.batch.watches.extend(batch.watches);
         self.batch.later.extend(batch.later);
         self.outbox.extend(outbox);
@@ -318,6 +331,8 @@ impl Sequencer {
     /// Error cases:
     /// - a checkpoint cannot be posted
     fn finish(&mut self, release: Release) -> anyhow::Result<()> {
+        // A release with nothing to sync is durable as it begins, so the release's own work is not counted as sync.
+        let synced = (!release.batch.traces.is_empty()).then(|| release.job.synced_at().unwrap_or_else(Instant::now));
         let Release {
             job,
             batch,
@@ -369,6 +384,13 @@ impl Sequencer {
         }
         for reply in batch.syncs {
             let _ = reply.send(last_seq);
+        }
+        if let Some(synced) = synced {
+            let replied = Instant::now();
+            for trace in &batch.traces {
+                trace.synced(synced);
+                trace.replied(replied);
+            }
         }
         for (reply, events) in batch.replies {
             let _ = reply.send(events);

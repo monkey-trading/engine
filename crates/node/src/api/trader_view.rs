@@ -16,13 +16,18 @@
 //!   signed after the turn, so their signatures cover the bytes a client reads.
 
 use std::collections::BTreeSet;
+use std::time::Instant;
 
+use engine_core::command::Command;
 use engine_core::event::Event;
 use engine_core::knock_out::KnockOutDirection;
 use engine_core::types::{MarketId, Side};
 use engine_core::{Engine, Fixed};
+use tokio::sync::oneshot;
 
 use crate::api::{ApiError, ApiState};
+use crate::metrics::stages::{OrderStages, OrderTrace};
+use crate::sequencer;
 
 /// The bear knock-out markets, the only ones whose view differs from the engine's.
 pub(crate) struct Bears(BTreeSet<MarketId>);
@@ -81,6 +86,37 @@ impl ApiState {
             bears.turn_all(&mut events);
         }
         Ok(events)
+    }
+
+    /// Sequences a market order as `submit_as_trader` does, and times each of its stages from `admitted`, when the limits
+    /// admitted the request (`metrics::stages`). The stages are `None` for an order that produced no fill, which is not
+    /// timed.
+    /// Error cases:
+    /// - the sequencer has stopped, or refused the command because sequencing is halted
+    pub(super) async fn submit_market_order(
+        &self,
+        cmd: Command,
+        admitted: Instant,
+    ) -> Result<(Vec<Event>, Option<OrderStages>), ApiError> {
+        let (reply, rx) = oneshot::channel();
+        let trace = OrderTrace::new();
+        let submitted = Instant::now();
+        self.tx
+            .send(sequencer::Request::Traced { cmd, reply, trace: trace.clone() })
+            .await
+            .map_err(|_| ApiError::Unavailable)?;
+        let mut events = rx.await.map_err(|_| ApiError::Unavailable)?;
+        let received = Instant::now();
+        if !events.iter().any(directional) {
+            return Ok((events, None));
+        }
+        let mut viewed = received;
+        let bears = self.read_then(Bears::of, || viewed = Instant::now()).await?;
+        let durable = Instant::now();
+        bears.turn_all(&mut events);
+        let filled = events.iter().any(|event| matches!(event, Event::Fill(_)));
+        let stages = OrderStages { admitted, submitted, trace, received, viewed, durable };
+        Ok((events, filled.then_some(stages)))
     }
 }
 

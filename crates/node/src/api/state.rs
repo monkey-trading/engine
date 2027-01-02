@@ -429,6 +429,18 @@ impl ApiState {
         &self,
         f: impl FnOnce(&Engine) -> T + Send + 'static,
     ) -> Result<T, ApiError> {
+        self.read_then(f, || ()).await
+    }
+
+    /// Reads as `read` does, and calls `viewed` once the view is read and before the wait for the log to hold it. A
+    /// market order's stages are timed at that split (`metrics::stages`).
+    /// Error cases:
+    /// - the sequencer has stopped
+    pub(super) async fn read_then<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&Engine) -> T + Send + 'static,
+        viewed: impl FnOnce(),
+    ) -> Result<T, ApiError> {
         let (reply, rx) = oneshot::channel();
         let view: sequencer::Query = Box::new(move |e: &Engine| {
             let _ = reply.send((f(e), e.last_seq()));
@@ -441,6 +453,7 @@ impl ApiState {
             self.tx.send(sequencer::Request::Query(view)).await.map_err(|_| ApiError::Unavailable)?;
         }
         let (view, seq) = rx.await.map_err(|_| ApiError::Unavailable)?;
+        viewed();
         self.durable(seq).await?;
         Ok(view)
     }

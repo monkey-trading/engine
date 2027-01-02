@@ -132,7 +132,7 @@ fn a_windows_order_figures_give_every_term_of_its_excuse() {
     let (order_to_fill_us, order_lateness_us, order_to_write_us) = (quantile(18_014), quantile(274), quantile(1_200));
     let figures = Figures { order_to_fill_us, order_lateness_us, order_to_write_us, ..Figures::default() };
     let (hold, lateness) = (Duration::from_micros(10_900), Duration::from_micros(274));
-    let slow = Slow { hold, lateness, node: window.market_order.clone() };
+    let slow = Slow { hold, lateness, node: window.market_order.clone(), ..Slow::default() };
     let bar = order_to_fill_bars()[0];
     assert_eq!(
         order_figures(&figures, &window, &slow),
@@ -217,4 +217,61 @@ fn a_loaded_runner_may_miss_a_tail_but_never_the_median() {
     assert_eq!(tolerate(&windows, 2).len(), 1);
     let windows = vec![vec![median], vec![], vec![], vec![], vec![]];
     assert_eq!(tolerate(&windows, 2).len(), 1, "a median over its bar in one window fails");
+}
+
+/// A window's figures give each stage's median and p99 and the time outside the disk's stages, and mark the stages
+/// a slow disk lengthens. Each of 8 orders spends 5 ms in every stage but the sync, which takes 3 ms. The orders take
+/// 38 ms in the API, so 30 ms of each is outside the sync and the wait for the log.
+#[test]
+fn a_windows_stages_print_each_stage_and_the_nodes_own_time() {
+    use crate::metrics::stages::{OrderStages, OrderTrace};
+    let metrics = Metrics::new();
+    let earlier = Snapshot::take(&metrics);
+    for _ in 0..8 {
+        let base = Instant::now();
+        let at = |ms| base + Duration::from_millis(ms);
+        let trace = OrderTrace::new();
+        trace.picked(at(10));
+        trace.staged(at(15));
+        trace.synced(at(18));
+        trace.replied(at(23));
+        let stages =
+            OrderStages { admitted: base, submitted: at(5), trace, received: at(28), viewed: at(33), durable: at(38) };
+        metrics.latency.stages.observe(&stages, Duration::from_millis(38));
+    }
+    let window = Snapshot::take(&metrics).since(&earlier);
+    assert_eq!(window.stages.len(), STAGES.len());
+    assert_eq!(window.own.count, 8);
+    assert_eq!(
+        stage_figures(&window),
+        "[p50/p99_us admission=4500/4990 queue=4500/4990 batch=4500/4990 sync*=2750/2995 release=4500/4990 \
+         deliver=4500/4990 view=4500/4990 durable*=4500/4990 own=29500/29990]"
+    );
+}
+
+/// A stage that takes tens of microseconds is read in a bucket of its own, not a half millisecond bucket.
+#[test]
+fn a_stage_of_microseconds_is_read_below_the_first_market_order_bucket() {
+    use crate::metrics::stages::{OrderStages, OrderTrace};
+    let metrics = Metrics::new();
+    let earlier = Snapshot::take(&metrics);
+    let base = Instant::now();
+    let us = Duration::from_micros;
+    let trace = OrderTrace::new();
+    trace.picked(base + us(40));
+    trace.staged(base + us(80));
+    trace.synced(base + us(120));
+    trace.replied(base + us(160));
+    let stages = OrderStages {
+        admitted: base,
+        submitted: base,
+        trace,
+        received: base + us(200),
+        viewed: base + us(240),
+        durable: base + us(240),
+    };
+    metrics.latency.stages.observe(&stages, us(250));
+    let window = Snapshot::take(&metrics).since(&earlier);
+    let queue = window.stages[1].quantile(0.5);
+    assert!(queue > 0.0 && queue <= 0.000_05, "40 µs reads in the 50 µs bucket, not a half millisecond: {queue}");
 }

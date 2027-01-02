@@ -17,6 +17,7 @@ use tokio::sync::{oneshot, watch};
 
 use crate::benchmarks::BenchmarkSchedule;
 use crate::log::{Checkpoint, CommandEntry, JournalMac, LogEntry, Offset, PqSeal, SignerKey};
+use crate::metrics::stages::OrderTrace;
 use crate::sequencer::ClaimAnswer;
 use crate::sequencer::house::HouseState;
 use crate::trusted_time::Sample;
@@ -73,6 +74,13 @@ pub enum Request {
     Submit {
         cmd: Command,
         reply: Option<oneshot::Sender<Vec<Event>>>,
+    },
+    /// Submits a market order whose time in each stage the API measures (`metrics::stages`). The sequencer marks `trace`
+    /// as the request passes each stage, and otherwise treats the request as a `Submit` with a reply.
+    Traced {
+        cmd: Command,
+        reply: oneshot::Sender<Vec<Event>>,
+        trace: Arc<OrderTrace>,
     },
     /// A compact refusal of a signed request. The answer goes out once the batch that decides it is synced.
     Refuse {

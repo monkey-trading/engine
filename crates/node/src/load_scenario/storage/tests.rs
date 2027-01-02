@@ -218,7 +218,7 @@ fn a_slow_pace_excuses_the_order_median_by_the_generators_lateness_or_the_nodes_
     let (breaches, storage, held) = degraded_window();
     let slow = |median_ms| {
         let node = node_times(&[12.0, 13.0, 14.0, 15.0, median_ms, 30.0, 40.0, 50.0, 60.0, 70.0]);
-        Slow { hold: held.median_any, lateness: Duration::ZERO, node }
+        Slow { hold: held.median_any, lateness: Duration::ZERO, node, ..Slow::default() }
     };
     let (within, past) = (slow(17.5), slow(17.6));
     assert_eq!(within.node_bound_us(6_840.0), 17_740.0);
@@ -301,7 +301,7 @@ fn a_slow_pace_in_a_stalled_window_excuses_an_order_tail_by_the_nodes_own_tail()
     let slow = |slowest_ms: f64| {
         let mut ms = vec![10.2; 120];
         ms.extend([30.0; 76].iter().chain(&[400.0, 400.0, 500.0, slowest_ms]));
-        Slow { hold: held.median_any, lateness: Duration::ZERO, node: node_times(&ms) }
+        Slow { hold: held.median_any, lateness: Duration::ZERO, node: node_times(&ms), ..Slow::default() }
     };
     let (within, past) = (slow(600.0), slow(700.0));
     assert_eq!(
@@ -521,4 +521,5 @@ fn a_threads_scheduled_time_is_its_time_on_a_cpu_and_waiting_for_one() {
     }
 }
 
+mod stages;
 mod sync;
