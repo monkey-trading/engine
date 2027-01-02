@@ -354,13 +354,11 @@ order is not screened again when it triggers. An order placed under protocol ver
 admitted under that version's rules, and is not screened again when it triggers either. Liquidation
 and client cancellation remain available.
 
-In answer to a withdrawal reissue request
-(`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`), the trading server signs a new
-authorization for an approved payout, without a command in the log. The trading server therefore
-judges the reissue request's screening decision at its trusted time, and does not record that
-decision in the log.
-
-Trusted time is the clock that the trading server checks against public time servers.
+A withdrawal reissue request (`POST /v1/accounts/{address}/withdrawals/{nonce}/reissue`) asks the
+trading server to sign a new authorization for an approved payout. The log records the request with
+its screening decision. The engine judges the decision at the request's timestamp, in the same way
+as a withdrawal's. The trading server signs the new authorization only once the engine accepts the
+request.
 
 A rejected reissue gets a `403` that carries the same screening reason that a withdrawal would get.
 The approved amount stays deducted from the account, and its payout stays unpaid and held. The

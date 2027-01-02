@@ -90,6 +90,7 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
         | Event::WithdrawalQueued { .. }
         | Event::NotesSubscribed(_)
         | Event::NotesRedemptionQueued(_)
+        | Event::ReissueQueued { .. }
         | Event::Deposited { .. }
         | Event::HouseCapitalMoved { .. } => Some(SourceHealth::Verified),
         // A receipt credited on screening; adoption moves no principal and screens nothing.
@@ -100,6 +101,8 @@ fn source_health(engine: &Engine, cmd: &Command, events: &[Event]) -> Option<Sou
         }
         Event::DepositHeld { chain_ref, .. } if inherited_hold(&replaced, chain_ref) => None,
         Event::DepositHeld { reason, .. } | Event::DepositPending { reason, .. } => source_result(*reason),
+        // A reissue's reasons before its screening say nothing of the source.
+        Event::ReissueRefused { reason: Some(Reject::Access { reason }), .. } => source_result(*reason),
         Event::EligibilityRejected { reason, .. }
         | Event::OrderRejected { reason, .. }
         | Event::MultiOrderRejected { reason, .. }
@@ -176,6 +179,7 @@ fn observed_at(cmd: &Command) -> Option<Millis> {
         | Command::AccessTransferFunds { evidence, .. }
         | Command::AccessSubscribeNotes { evidence, .. }
         | Command::AccessRedeemNotes { evidence, .. }
+        | Command::AccessReissue { evidence, .. }
         | Command::AccessWithdraw { evidence, .. }
         | Command::AccessDeposit { evidence, .. }
         | Command::AccessCustodyDeposit { evidence, .. }
@@ -239,6 +243,7 @@ pub(super) fn is_access_command(cmd: &Command) -> bool {
             | Command::AccessTransferFunds { .. }
             | Command::AccessSubscribeNotes { .. }
             | Command::AccessRedeemNotes { .. }
+            | Command::AccessReissue { .. }
             | Command::AccessWithdraw { .. }
             | Command::AccessDeposit { .. }
             | Command::AccessCustodyDeposit { .. }

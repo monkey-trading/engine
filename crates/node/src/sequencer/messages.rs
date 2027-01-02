@@ -6,10 +6,10 @@ use std::time::Instant;
 use engine_core::access::{AccessEvidence, AccessReject};
 use engine_core::command::Command;
 use engine_core::eip712::B256;
-use engine_core::event::Event;
+use engine_core::event::{Event, Reject};
 use engine_core::merkle::{AccountProof, DistributionProof, EntitlementProof, ExitProof};
-use engine_core::request_limits::RefusedRequest;
-use engine_core::types::AccountId;
+use engine_core::request_limits::{RefusedRequest, ReissueRequest};
+use engine_core::types::{AccountId, Millis};
 use engine_core::{Engine, Fixed};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -141,6 +141,21 @@ pub enum Request {
         screening: Option<ReissueScreening>,
         reply: oneshot::Sender<Reissue>,
     },
+    /// In protocol version `V128` and later, what the sequencer finds at `now` for a payout reissue request before the
+    /// request is screened (`Sequencer::reissue_view`).
+    ReissueView {
+        request: ReissueRequest,
+        now: Millis,
+        reply: oneshot::Sender<ReissueView>,
+    },
+    /// In protocol version `V128` and later, logs a payout reissue request: in full with its screening `evidence`, or as
+    /// a compact record with none (`Sequencer::log_reissue`). The answer goes out once the batch that logs the request
+    /// is synced.
+    LogReissue {
+        request: ReissueRequest,
+        evidence: Option<AccessEvidence>,
+        reply: oneshot::Sender<Reissue>,
+    },
     /// An account's unpaid payouts and their latest authorizations, from the gate's memory.
     AccountPayouts {
         account: AccountId,
@@ -197,7 +212,7 @@ pub struct ReissueScreening {
 }
 
 /// The sequencer's answer to a reissue request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Reissue {
     /// Queued behind earlier approvals; the new authorization arrives on the stream.
     Queued,
@@ -213,6 +228,36 @@ pub enum Reissue {
     Refused { reason: AccessReject },
     /// No checkpoint gate (mock custody), or no trusted time yet.
     Unavailable,
+    /// In protocol version `V128` and later, the sequencer logged the request, which produced these events.
+    Logged(Vec<Event>),
+    /// In protocol version `V128` and later, a compact record past the refusal allowance at its timestamp, which the
+    /// sequencer logged nothing for.
+    Past {
+        /// The milliseconds until a record for the account fits the allowance.
+        wait_ms: u64,
+        /// Whether the part of the allowance that accounts share turned the record away.
+        shared: bool,
+    },
+}
+
+/// What the sequencer finds for a payout reissue request before the request is screened, in protocol version `V128`
+/// and later (`Sequencer::reissue_view`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReissueView {
+    /// The log runs a protocol version up to `V127`, in which the sequencer decides a reissue with nothing logged
+    /// (`Request::ReissueWithdrawal`).
+    Unlogged,
+    /// The sequencer cannot act on a reissue: it has no checkpoint gate, as under mock custody.
+    Unavailable,
+    /// The engine holds the approval, and neither the gate nor its backlog holds it unpaid, because the vault has paid
+    /// it.
+    Unheld,
+    /// The log already queued a reissue that replaces the same authorization, and the node has not signed it yet.
+    Queued,
+    /// What the engine says of the request. `reason` is the engine's reason to reject it before screening
+    /// (`Engine::reissue_standing`), if it gives one. `refusal_wait_ms` is the wait until a compact record of the
+    /// request fits the refusal allowance, and `shared_wait_ms` the wait until it fits the part that accounts share.
+    Engine { reason: Option<Reject>, refusal_wait_ms: u64, shared_wait_ms: u64 },
 }
 
 /// One page of an account's unpaid payouts, oldest first (nonces rise with approval order).
@@ -249,7 +294,8 @@ pub struct PayoutView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<CheckWait>,
     /// The expiry of the latest authorization while it is usable as of the last command: of the latest
-    /// signer epoch and not yet expired. The API refuses a reissue of it before screening the request.
+    /// signer epoch and not yet expired. In protocol versions up to `V127`, the API refuses a reissue of it before
+    /// screening the request. In `V128` and later, the engine decides the request (`Engine::reissue_standing`).
     #[serde(skip)]
     pub usable_until: Option<u64>,
 }

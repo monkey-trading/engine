@@ -3,6 +3,8 @@
 //! spend the refusal allowance.
 
 mod common;
+#[path = "request_limits/reissues.rs"]
+mod reissues;
 
 use std::cell::RefCell;
 

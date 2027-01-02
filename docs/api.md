@@ -666,7 +666,7 @@ account is logged as a short record. Its answer depends on the reason that the e
 | Limit | What it counts | Setting |
 | --- | --- | --- |
 | Per client | Every request from one client address. | `api.per_ip` |
-| Per account | Every signed request for a credited account whose volume tier sets no rate. Every request of the operator, and every payout reissue. | `api.per_account` |
+| Per account | Every signed request for a credited account whose volume tier sets no rate. Every request of the operator. | `api.per_account` |
 | Per volume tier | Every signed request for a credited account, at its volume tier's rate. | The tier table in the trading settings, and `api.request_bursts` |
 | Per account's session keys | Every request that the account's session keys sign, together, at the same rate as the account. | As the account's |
 | New connections per client | Connections opened by one client, closed before the TLS handshake when over. | `api.per_ip_connections` |
@@ -765,6 +765,9 @@ Records take tokens from a refusal allowance:
 
 A request whose record would go past its allowance is rejected with 429 and `Retry-After`, and
 nothing is logged.
+
+Payout reissues are logged in the same way, with events of their own, as
+[Reissuing an expired authorisation](#reissuing-an-expired-authorisation) describes.
 
 ### Screening
 
@@ -1340,7 +1343,7 @@ younger than the retention holds no event before its first command, so its histo
 | Eligibility | `eligibility_attested`, `eligibility_rejected` |
 | Orders and positions | `order_accepted`, `order_rejected`, `multi_order_accepted`, `multi_order_rejected`, `order_cancelled`, `fill`, `position_levels_set`, `position_level_triggered`, `guaranteed_stop_filled`, `position_levels_removed`, `close_out`, `bad_debt`, `write_off_repaid` |
 | Financing and corporate actions | `financing`, `corporate_dividend`, `corporate_cash_in_lieu` |
-| Withdrawals | `withdrawal_queued`, `withdrawal_queue_updated`, `withdrawal_approved`, `withdrawal_rejected` |
+| Withdrawals | `withdrawal_queued`, `withdrawal_queue_updated`, `withdrawal_approved`, `withdrawal_rejected`, `reissue_queued`, `reissue_refused` |
 | Session keys | `session_key_registered`, `session_key_revoked`, `session_key_rejected` |
 | MONKEY and staking | `emission_allocated`, `staked`, `unstaked`, `staking_rejected`, `slashed`, `distribution_allocated`, `operator_share_allocated`, `operator_share_withheld` |
 | Bug bounty awards | `award_approved`, `award_paid` |
@@ -2311,23 +2314,71 @@ approval that was never signed. The signature is the account's EIP-712 signature
 domain, of `ReissueRequest(address account,uint64 payoutNonce,uint64 replacesExpiresAt)`. Because it
 names the authorisation that it replaces, one signature can be used only once.
 
-The server first checks three things: that it holds the approval unpaid, that the request names the
-latest authorisation, and that this authorisation can no longer be used. It refuses a request that
-fails any of these before screening it.
+The log records each reissue request, except those listed below, and the engine decides it. The
+engine reads the approvals that it stores, and the expiry of the approval's latest authorisation.
 
-The server then screens the request as it screens a withdrawal. It queues the approval for a new
-24-hour authorisation with the same nonce, in approval order. It answers
-`{"status": "queued", "resend_after_restart": true}`, and the new authorisation arrives on the
-stream and in the payouts route. The queue lives in memory, so after a server restart the client
-sends the same signed body again.
+The engine does not store authorisations. The server therefore puts that expiry into the logged
+request. The server reads the expiry from the authorisations in its log. A replay of the log,
+including `engine replay` and a watcher's copy, checks the expiry against them. The
+[security model](security-model.md#logged-refusals) lists the cases in which a replay checks less.
+
+The engine rejects a request for the first of these reasons that applies:
+
+| Reason | Meaning | Status |
+| --- | --- | --- |
+| `unknown_payout` | The account has no approval under the nonce. | 404 |
+| `reissue_stale` | The request replaces an authorisation other than the latest. `current` is the latest one's expiry, or 0 for an approval that was never signed. | 400 |
+| `authorization_usable` | The latest authorisation has not expired. `expires_at` is its expiry. | 400 |
+
+An authorisation signed in an earlier signer epoch counts as usable until it expires. The server
+signs each such authorisation again in the current signer epoch, with no request.
+
+A request that the engine rejects for one of these reasons is logged as a short record, in the same
+way as the refusals that [Logged refusals](#logged-refusals) describes. A request over the account's
+request limit is logged as a short record too. The engine rejects it as `rate_limited` while the
+account's bucket holds no token. Each short record takes a token from the refusal allowance.
+
+The server screens any other request in the same way as a withdrawal. It then logs the request in
+full, with its screening. The logged request contains every field that the signature covers, but
+not the signature. Anyone who holds the signed request can therefore find it in the log, and nobody
+can send it again from the public log.
+
+The engine queues the request when its screening passes. Otherwise it rejects the request with the
+access reason, and the server answers 403. A request logged in full takes a token from the
+account's bucket.
+
+The engine logs a queued request in a `reissue_queued` event, and a rejected one in a
+`reissue_refused` event, such as:
+
+```json
+{"type": "reissue_refused", "account": "0x…", "nonce": 3, "reason": {"kind": "reissue_stale", "current": 1792540800}}
+```
+
+For a queued request, the server queues the approval for a new 24-hour authorisation with the same
+nonce, in approval order. It answers `{"status": "queued", "resend_after_restart": true}`, and the
+new authorisation arrives on the stream and in the payouts route. The queue lives in memory, so
+after a server restart the client sends the same signed body again.
+
+The server answers these requests with nothing logged:
+
+- A request whose signature is not the account's is answered with 401.
+- A copy of a request that the log has queued is answered as queued while the server has not yet
+  signed the new authorisation. The log already holds the request.
+- A copy of a request that is still being screened is answered with 409.
+- A request for an approval that the vault has already paid is answered with 404. The vault's
+  `usedNonces` shows the payment.
+- A short record that would go past the refusal allowance is answered with 429.
+- A request that the server cannot act on, because it cannot sign withdrawals or has stopped, is
+  answered with 503.
 
 | Status | Meaning |
 | --- | --- |
-| 400 | The latest authorisation is still usable, or the request names an authorisation other than the latest. |
+| 400 | The latest authorisation is still usable, or the request replaces an authorisation other than the latest. |
 | 401 | The signature is not the account's. |
 | 403 | Screening refused the account, with the reason. The approval stays unpaid, and the account may ask again later. |
-| 404 | The server holds no unpaid approval under this nonce. The nonce is unknown, already paid, or not yet loaded after a restart. |
-| 429 | The account is over its request rate. |
+| 404 | The account has no approval under this nonce, or the vault has already paid the approval. |
+| 409 | The engine found no reason to reject the short record, for example because the account's bucket has refilled. The client may send the same request again. A copy of a request that is still being screened also gets 409. |
+| 429 | The account is over its request rate, or the short record would go past the refusal allowance. |
 | 503 | The server cannot sign withdrawals now. |
 
 ## MONKEY, distributions and the exit

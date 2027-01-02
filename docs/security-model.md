@@ -215,6 +215,20 @@ requests include an expired request on its next nonce and a request signed by a 
 session key. A request that found no screening slot is one too. It carries a failed screening, which
 the engine rejects.
 
+A payout reissue request is an account's signed request to sign its expired withdrawal
+authorization again. In protocol version `V128` and later, the log also records each such request.
+The engine decides it from the approvals that it stores and from the expiry of the approval's latest
+authorization.
+
+The engine does not store authorizations. The logged request therefore carries that expiry. The
+trading server reads the expiry from its log. The engine rejects a request naming no approval, one
+that replaces an authorization other than the latest, and one whose latest authorization has not
+expired. Each such refusal is a short record.
+
+The engine queues any other request once its screening passes, and the trading server then signs the
+approval again. A replay dispute settles a reissue refusal that the engine's rules do not give from
+the logged request.
+
 Known limits:
 
 - The trading server rejects some requests with nothing logged, and a replay cannot show those
@@ -243,6 +257,22 @@ Known limits:
   digest also lets anyone test a guess at the request's other fields, by hashing the guess. A
   request with few possible values, such as a declaration or a cancel, is therefore revealed in
   full.
+- A logged payout reissue request carries the expiry of its approval's latest authorization, which
+  the trading server supplies. A replay checks the expiry against the authorizations in the log,
+  which the enclave signed. This includes `engine replay` and the copies of standbys, members and
+  watchers, and a copy that finds a false expiry stops and raises an alert.
+- A replay dispute cannot check the expiry that a payout reissue request carries, so no strike
+  settles a false one.
+- A replay does not check that expiry when a gap in the log may hide an authorization of the
+  approval. The gap then holds the approval's command, or a command between it and the request.
+- A replay may start inside the log without the replay state of its start. Such a replay checks that
+  expiry only for an approval made after its start, or one for which it holds an authorization.
+- The trading server rejects a payout reissue request with nothing logged when the vault has already
+  paid the approval. The vault's `usedNonces` proves the payment, and a paid approval has nothing
+  left to withdraw.
+- An authorization signed under an earlier signer epoch counts as usable until it expires, so the
+  engine rejects a request to replace it. The trading server signs such an authorization again
+  under the current epoch with no request.
 
 ## Account screening
 

@@ -336,6 +336,21 @@ pub enum Event {
         nonce: u64,
         reason: Option<Reject>,
     },
+    /// A payout reissue request that the engine queued, in protocol version `V128` and later (`request_limits::reissue`).
+    /// The node then signs the approval of `account` under the payout nonce `nonce` again.
+    ReissueQueued {
+        account: AccountId,
+        nonce: u64,
+    },
+    /// A payout reissue request that the engine rejected (`request_limits::reissue`). `nonce` is the payout nonce of the
+    /// approval that the request names. `reason` is the refusal that the engine finds at the sequencer's timestamp. It
+    /// is `None` when the engine finds no reason for a compact record. The node answers such a record as a request to
+    /// send again. In protocol versions up to `V127`, `reason` is `None` for every reissue command.
+    ReissueRefused {
+        account: AccountId,
+        nonce: u64,
+        reason: Option<Reject>,
+    },
     /// From `V120`, a command undone and refused because its trace reached `horizon` micro-steps less those kept for
     /// its end (`machine::horizon`). `boundary` names the first boundary of a catch-up it could not defer past that
     /// boundary, which no later command passes either.

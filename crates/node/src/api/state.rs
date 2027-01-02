@@ -18,6 +18,7 @@ use crate::api::{ApiError, ApiState};
 use crate::sequencer;
 
 mod logged;
+pub(in crate::api) use logged::refusal;
 
 /// A request the API admits: the auth to sequence with it, and the account whose screening stands for it, the
 /// account's owner for a sub-account's (`Engine::standing_account`).
@@ -333,7 +334,7 @@ impl ApiState {
     /// (`read`): `None` before `V66` or where the tier names none.
     /// Error cases:
     /// - the sequencer has stopped
-    async fn request_limit(&self, account: AccountId) -> Result<Option<RequestLimit>, ApiError> {
+    pub(super) async fn request_limit(&self, account: AccountId) -> Result<Option<RequestLimit>, ApiError> {
         self.read(move |e| e.request_limit(account)).await
     }
 

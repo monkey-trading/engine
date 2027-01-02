@@ -29,10 +29,11 @@ impl Sequencer {
     /// A command whose canonical encoding could pass `MAX_COMMAND_BYTES` is refused the same way, under Warning
     /// `command_too_large`: the tools that build commands split or refuse one first, so only a fault in one reaches here.
     /// In protocol version `V126` and later, a compact refusal past the refusal allowance at `ts` is answered with no
-    /// events, and nothing is logged. The API checked the allowance before it sent the record, but records sent at the
-    /// same time may have spent it (`engine_core::request_limits`). The answer states the wait at `ts`. It also states
-    /// whether the allowance that accounts share turned the record away. The API raises its alert from that answer, so
-    /// a refill of the allowance after `ts` does not change the alert.
+    /// events, and nothing is logged. In `V128` and later, a compact record of a payout reissue is such a refusal too.
+    /// The API checked the allowance before it sent the record, but records sent at the same time may have spent it
+    /// (`engine_core::request_limits`). The answer states the wait at `ts`. It also states whether the allowance that
+    /// accounts share turned the record away. The API raises its alert from that answer, so a refill of the allowance
+    /// after `ts` does not change the alert.
     /// Error cases:
     /// - as `stamp_once`
     /// - the engine defers a command although the catch-up was drained, which means the engine's
@@ -59,11 +60,16 @@ impl Sequencer {
             // write, say): refuse the command itself, like an unadmitted stamp.
             return Ok(None);
         }
-        if let Command::RefusedRequest(record) = &cmd {
-            let wait_ms = self.engine.refusal_wait_ms(record.account, ts);
+        let compact = match &cmd {
+            Command::RefusedRequest(record) => Some(record.account),
+            Command::RefusedReissue { request, .. } => Some(request.account),
+            _ => None,
+        };
+        if let Some(account) = compact {
+            let wait_ms = self.engine.refusal_wait_ms(account, ts);
             if wait_ms > 0 {
-                let shared = self.engine.shared_refusal_wait_ms(record.account, ts) > 0;
-                debug!(account = %record.account, shared, "a compact refusal past the refusal allowance; rejected");
+                let shared = self.engine.shared_refusal_wait_ms(account, ts) > 0;
+                debug!(%account, shared, "a compact refusal past the refusal allowance; rejected");
                 return Ok(Some(Stamped::past(wait_ms, shared)));
             }
         }
@@ -146,6 +152,8 @@ fn carries_reply(cmd: &Command) -> bool {
             | Command::RegisterSessionKey { .. }
             | Command::RevokeSessionKey { .. }
             | Command::RefusedRequest(_)
+            | Command::AccessReissue { .. }
+            | Command::RefusedReissue { .. }
     )
 }
 

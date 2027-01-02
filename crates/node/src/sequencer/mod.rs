@@ -30,7 +30,7 @@ pub(crate) mod journal;
 mod messages;
 pub use messages::{
     AccountPayouts, CheckWait, HandoverRefused, PayoutView, Query, QuoteOrigin, Refused, Reissue, ReissueScreening,
-    Request, SignedWithdrawal, StreamBody, StreamMsg,
+    ReissueView, Request, SignedWithdrawal, StreamBody, StreamMsg,
 };
 mod access;
 mod benchmark_schedule;

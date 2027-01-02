@@ -6,7 +6,7 @@
 
 /// The `type` of every event that identifies an account, which is what the `kind` filter accepts. A kind's position
 /// in the list is its storage tag in the authenticated index. New kinds are therefore only ever appended.
-pub const KINDS: [&str; 53] = [
+pub const KINDS: [&str; 55] = [
     "deposited",
     "deposit_rejected",
     "withdrawal_approved",
@@ -60,4 +60,6 @@ pub const KINDS: [&str; 53] = [
     "binary_payout",
     "slashed",
     "request_refused",
+    "reissue_queued",
+    "reissue_refused",
 ];

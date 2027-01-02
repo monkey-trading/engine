@@ -129,7 +129,7 @@ impl Client {
         nonce: u64,
         replaces: u64,
     ) -> anyhow::Result<(u16, Value)> {
-        let hash = crate::api::reissue::reissue_hash(&self.domain, account, nonce, replaces);
+        let hash = engine_core::eip712::reissue_hash(&self.domain, account, nonce, replaces);
         let body =
             serde_json::json!({ "replaces_expires_at": replaces, "signature": eip712::sign(&signer.key, &hash) });
         let response = self

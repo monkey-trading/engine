@@ -76,7 +76,10 @@ const PAYER: AccountId = AccountId([0xab; 20]);
 /// `Deposit`, a `HouseCapital` and each kind of `AccessDeposit` are rejected, because each carries a reference of its
 /// own. In protocol version `request_limits::LOGGED_REFUSALS` and later, the log then records the client's compact
 /// record of an order (`v126::vault_refusal`). The record's nonce is one past the client's next nonce. The engine
-/// rejects it with `Reject::InvalidNonce`. A retry with clear evidence still credits the pending receipt.
+/// rejects it with `Reject::InvalidNonce`. In protocol version `request_limits::LOGGED_REISSUES` and later, the log
+/// then records the client's compact record of a payout reissue (`v128::vault_reissue`). The log holds no approval
+/// under the record's payout nonce, so the engine rejects it with `Reject::UnknownPayout`. A retry with clear evidence
+/// still credits the pending receipt.
 ///
 /// In protocol version `ProtocolVersion::NOTICE_LEAVES` and later, the log also leaves a notice of BTC's markup pending
 /// before the activation (`v127::vault_notice`). The activation moves the notice into a leaf of its own. Once the
@@ -138,6 +141,9 @@ pub(crate) fn vault(version: ProtocolVersion) -> Vec<Sequenced> {
 
     if version >= engine_core::request_limits::LOGGED_REFUSALS {
         crate::v126::vault_refusal(&mut h, &client);
+    }
+    if version >= engine_core::request_limits::LOGGED_REISSUES {
+        crate::v128::vault_reissue(&mut h, &client);
     }
     let retried = receipt_access_deposit(&pending, Some(PAYER));
     let evidence = screened(&h, &retried, SanctionsStatus::Clear);

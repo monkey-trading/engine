@@ -236,6 +236,20 @@ pub enum Reject {
     /// A never-credited account's session-key request before it has declared, in protocol version `V126` and later
     /// (`request_limits`).
     NotDeclared,
+    /// A payout reissue request naming an approval that the engine does not hold for its account, in protocol version
+    /// `V128` and later (`request_limits::reissue`).
+    UnknownPayout,
+    /// A payout reissue request that replaces an authorization other than the approval's latest, in protocol version
+    /// `V128` and later (`request_limits::reissue`). `current` is the latest authorization's expiry, in Unix seconds,
+    /// or zero for an approval that was never signed.
+    ReissueStale {
+        current: u64,
+    },
+    /// A payout reissue request whose approval's latest authorization has not expired, in protocol version `V128` and
+    /// later (`request_limits::reissue`). `expires_at` is that authorization's expiry, in Unix seconds.
+    AuthorizationUsable {
+        expires_at: u64,
+    },
 }
 
 /// Which cap a guaranteed stop would have passed.

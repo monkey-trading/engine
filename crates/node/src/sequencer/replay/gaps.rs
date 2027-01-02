@@ -99,6 +99,13 @@ impl Gaps {
         self.known.range_mut(..=seq).next_back().map(|(_, gap)| gap).filter(|gap| seq <= gap.last)
     }
 
+    /// Returns whether a gap holds a command from `from` to `to`, both included. The log lacks the withdrawal entries of
+    /// a gap's commands.
+    pub(super) fn holds_between(&self, from: u64, to: u64) -> bool {
+        // Gaps do not overlap. The last gap to start at or before `to` is therefore the last to end among those gaps.
+        self.known.range(..=to).next_back().is_some_and(|(_, gap)| gap.last >= from)
+    }
+
     /// Whether the command at `seq` is in a gap.
     pub(super) fn holds(&self, seq: u64) -> bool {
         self.known.range(..=seq).next_back().is_some_and(|(_, gap)| seq <= gap.last)

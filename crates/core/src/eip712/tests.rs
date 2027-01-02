@@ -28,3 +28,20 @@ fn the_domain_binds_the_chain_and_vault() {
     assert_ne!(base, domain(2, vault).separator());
     assert_ne!(base, domain(1, AccountId([8; 20])).separator());
 }
+
+/// The reissue digest is the EIP-712 digest of `ReissueRequest(address account,uint64 payoutNonce,uint64
+/// replacesExpiresAt)`, encoded word by word. Clients sign that digest, so the test fails if the typed struct changes it.
+#[test]
+fn a_reissue_digest_is_the_typed_encoding_that_clients_sign() {
+    let (domain, account) = (domain(42_161, AccountId([9; 20])), AccountId([3; 20]));
+    let keccak = |bytes: &[u8]| B256::from_slice(&Keccak256::digest(bytes));
+    let word = |value: u64| U256::from(value).to_be_bytes::<32>();
+    let mut encoded = keccak(b"ReissueRequest(address account,uint64 payoutNonce,uint64 replacesExpiresAt)").to_vec();
+    encoded.extend([0; 12]);
+    encoded.extend(account.0);
+    encoded.extend(word(7));
+    encoded.extend(word(1_792_540_800));
+    let signed = [&[0x19, 0x01][..], domain.separator().as_slice(), keccak(&encoded).as_slice()].concat();
+    assert_eq!(reissue_hash(&domain, account, 7, 1_792_540_800), keccak(&signed));
+    assert_ne!(reissue_hash(&domain, account, 7, 1_792_540_801), keccak(&signed), "the replaced expiry is signed");
+}

@@ -298,6 +298,19 @@ pub fn withdrawal_hash(
         .eip712_signing_hash(domain)
 }
 
+/// Returns the digest that an account signs to ask for its approval under `payout_nonce` to be signed again. The
+/// request replaces the authorization that expires at `replaces_expires_at`, in Unix seconds. Zero names an approval
+/// that was never signed. The digest carries no request nonce, so one signature is good for one reissue of one
+/// authorization.
+pub fn reissue_hash(domain: &Eip712Domain, account: AccountId, payout_nonce: u64, replaces_expires_at: u64) -> B256 {
+    typed::ReissueRequest {
+        account: Address::from(account.0),
+        payoutNonce: payout_nonce,
+        replacesExpiresAt: replaces_expires_at,
+    }
+    .eip712_signing_hash(domain)
+}
+
 /// The digest a client signs to subscribe `req.amount` to the senior notes with `nonce`, until `expires_at`.
 pub fn notes_subscription_hash(domain: &Eip712Domain, req: &NotesRequest, nonce: u64, expires_at: Millis) -> B256 {
     let NotesRequest { account, amount, .. } = req;

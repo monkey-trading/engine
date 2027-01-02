@@ -280,7 +280,7 @@ fn answer(refused: Refused) -> (ApiError, bool) {
 
 /// Returns the answer to a request that the engine rejected as a compact record for `reason`. With no reason, the
 /// engine found none at its timestamp, for example after a bucket refilled. The client may then send the request again.
-fn refusal(reason: Option<&Reject>) -> ApiError {
+pub(in crate::api) fn refusal(reason: Option<&Reject>) -> ApiError {
     debug!(?reason, "request refused in the log");
     match reason {
         Some(Reject::InvalidNonce { expected }) => ApiError::InvalidNonce { expected: *expected },

@@ -393,7 +393,7 @@ impl Node {
     /// replacing the authorization that expires at `replaces`.
     fn reissue_screening(&self, nonce: u64, replaces: u64) -> ReissueScreening {
         let domain = self.seq.engine.access_domain().unwrap();
-        let request_hash = crate::api::reissue::reissue_hash(&domain, trader(), nonce, replaces);
+        let request_hash = engine_core::eip712::reissue_hash(&domain, trader(), nonce, replaces);
         let evidence = access::proof(&self.seq.engine, request_hash, Some(trader()), None);
         ReissueScreening { request_hash, evidence }
     }

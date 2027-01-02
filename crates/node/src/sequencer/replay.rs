@@ -210,6 +210,7 @@ impl Replay {
     ///   engine accepts
     /// - logged events that differ from the replayed ones, or a command without logged events after
     ///   one with them
+    /// - a payout reissue command that carries another latest authorization than the log holds (`check_reissue`)
     /// - a withdrawal entry that does not match the next unmatched withdrawal its command approved
     /// - a withdrawal approved by a command logged with its events, with no withdrawal entry before
     ///   the next command or checkpoint
@@ -243,6 +244,7 @@ impl Replay {
                 if let Some(at) = self.origin.take_restarted() {
                     self.restarted_at(at)?;
                 }
+                self.check_reissue(seq, &c.sequenced.cmd)?;
                 let engine = &mut self.engine;
                 self.tip_link = self.origin.link;
                 match self.range.as_mut().filter(|range| range.start.is_some()) {
@@ -456,6 +458,8 @@ mod authorities;
 #[cfg(test)]
 mod back_tests;
 mod carried;
+#[cfg(test)]
+mod reissue_tests;
 pub(crate) use carried::Carried;
 mod checkpoint;
 #[cfg(test)]
