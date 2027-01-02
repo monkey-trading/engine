@@ -1,4 +1,4 @@
-"""This command runs the stages of the options calibration, one at a time, and writes their results into `results/`.
+"""This command runs the stages of the options calibration, one at a time, and writes their results into `results/`, the derived data directory or `vectors/`.
 
 The first group of stages is the options study. It covers the volatility source, the smile's limits, the house's risk
 budget, the settlement average and the maths reference. The second group is the binary options study.

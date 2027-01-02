@@ -1,9 +1,10 @@
 """This module is the `window` stage. It measures the settlement average of each expiry length, and what it costs to
 move the index.
 
-For the hourly, daily and weekly expiries, the stage measures how far the average of the last minutes lags the last
-print, how often it changes a bet's answer, and the range of a minute. It also sweeps the depth of both venues' order
-books. It writes `window_gap.csv`, `window_flip.csv`, `book_depth.csv` and `window.json` into `results/`.
+The stage works for the hourly, daily and weekly expiries. It measures how far the average of the last minutes lags the
+last print, how often the average changes a bet's answer, and the range of a minute. It also sweeps the depth of both
+venues' order books. It writes `window_gap.csv`, `window_flip.csv` and `window.json` into `results/`. It writes
+`book_depth.csv` when there are snapshots.
 
 This module does not compute the measures. `opts.window` does. It does not choose a window. `opts.stage_binrules` does.
 """

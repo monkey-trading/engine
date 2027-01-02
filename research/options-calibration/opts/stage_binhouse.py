@@ -39,7 +39,7 @@ FLOW_CASES = ("base", "flow leans harder (tilt Beta(2 2))", "no longshot habit",
 def widest_weekly_step(cur):
     """Returns the widest weekly strike step in dollars that the ladder lists for `cur`, over the levels that it tried.
 
-    The ladder used the proposal's spacing and length.
+    The rows are those at the proposal's spacing and length.
     """
     return max(r["step_usd"] for r in read_csv(RESULTS / "ladder.csv")
                if r["currency"] == cur and r["kind"] == "weekly" and r["alpha"] == ALPHA and r["half_width_sd"] == HALF_WIDTH_SD)
@@ -112,10 +112,10 @@ def size(results, ratio, budget=BUDGET, quantile=QUANTILE, weights=None):
 
 
 def measure(results, caps):
-    """Returns the loss quantiles, the gross volume, the spread income and how often the per-expiry cap binds, at the
-    caps.
+    """Returns the measures of the book at the caps.
 
-    The argument `caps` is `{key: (strike cap, expiry cap)}`.
+    The measures are the loss quantiles, the gross volume, the spread income and how often the per-expiry cap binds. The
+    argument `caps` is `{key: (strike cap, expiry cap)}`.
     """
     scaled = H.day_totals(results, caps)
     pnl = sum(scaled[key]["pnl"] for key in results)
@@ -132,12 +132,11 @@ def measure(results, caps):
 
 
 def choose_ratio(results, **kw):
-    """Returns the table row of the tightest per-strike cap that binds in at most `STRIKE_BINDS_MAX` of the series,
-    and the table.
+    """Returns the table row of the tightest strike cap that meets the limit, and the table.
 
-    The share counts the series of every market and kind. The per-expiry cap does the work, because a strike cap that is
-    tighter than that only throttles volume at the same risk. When no ratio qualifies, the function returns the row of
-    the smallest ratio.
+    A strike cap meets the limit when it binds in at most `STRIKE_BINDS_MAX` of the series of every market and kind. The
+    per-expiry cap does the work, because a strike cap that is tighter than that only throttles volume at the same risk.
+    When no ratio qualifies, the function returns the row of the smallest ratio.
     """
     table = [size(results, r, **kw) for r in RATIOS]
     ok = [t for t in table if all(1.0 - b <= STRIKE_BINDS_MAX for b in t["expiry_cap_binds"].values())]
@@ -145,9 +144,9 @@ def choose_ratio(results, **kw):
 
 
 def safe_caps(case_caps, ratio):
-    """Returns, for each key, the smallest per-expiry cap that any of the flow cases gives, and the per-strike cap
-    that goes with it.
+    """Returns the safe caps for each key, as `(strike cap, expiry cap)`.
 
+    The expiry cap of a key is the smallest that any of the flow cases gives. The strike cap is that cap over `ratio`.
     Under these caps, the day's loss at the quantile is within the budget whichever of the flows clients bring.
     """
     keys = case_caps[0].keys()

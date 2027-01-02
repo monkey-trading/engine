@@ -1,7 +1,7 @@
 """This module is the `shortvol` stage. It measures the daily series' ATM level by hours to expiry, its limits, and
 the tails of the index's move.
 
-The stage estimates the ATM level of each daily expiry in buckets of hours to expiry, from the trades of the last
+The stage estimates the ATM level of each daily expiry in buckets of hours to expiry, from the trades in the 24
 hours before 08:00 UTC. It relates those levels to the 30-day volatility index, pools the smile's shape, and measures
 the quote ages. It then measures the index's move over each horizon in standard deviations of the quoted volatility,
 and derives the price floors from those tails. It writes the `short_*.csv`, `jump_tails*.csv`, `quote_base.csv`,
@@ -203,11 +203,10 @@ def level_rows(cur, rows):
 
 
 def _weekly_ratio(cur):
-    """Returns the median of the weekly class's ATM level over the volatility index, and the number of days that it
-    uses.
+    """Returns the median weekly ATM level over the volatility index, and the number of days that it uses.
 
-    The level is the daily fit at 13:00 UTC, the hour of the daily window, for the fits from `SHORT_FIRST` that have an
-    error of at most 10 vol points.
+    The level is the weekly class's daily fit, for the fits from `SHORT_FIRST` that have an error of at most 10 vol
+    points. The function divides it by the volatility index at 13:00 UTC, the middle of the daily window.
     """
     p = io.RAW.parent / "derived" / f"daily_{cur}.csv"
     ts, op, _ = io.dvol(cur, 3600)
@@ -225,10 +224,10 @@ CORE = 0.6745  # The median of the absolute value of a standard normal variable.
 
 
 def hourly_implied(est):
-    """Returns the median ratio of the daily series' ATM level to the volatility index, by UTC hour, for the last
-    hours before 08:00.
+    """Returns the median ratio of the daily series' ATM level to the volatility index, by UTC hour.
 
-    The function uses only the estimates in the first five buckets, and only the hours with at least 20 estimates.
+    The ratio is for the last hours before 08:00. The function uses only the estimates in the first five buckets, and only
+    the hours with at least 20 estimates.
     """
     implied = {}
     for r in est:
@@ -295,10 +294,11 @@ def direct_tails(cur, rows, kappa, core_by_hour):
     """Returns `({bucket: z}, {bucket: log likelihoods})` for the daily series' last hours.
 
     The forecast is made from what was known when the last trade of the bucket was done. The move `z` is the index's
-    move from that trade to the 30-minute average at 08:00, over the level that the bucket's trades quoted, times
-    `kappa`, which is the core over the implied level. The argument `core_by_hour` is the core ratio of each hour. The
-    log likelihoods are those of each observation under two bases, as an array of two columns. The first base is that
-    level. The second base is the volatility index at that hour, times the core ratio of the hour.
+    move from that trade to the 30-minute average at 08:00, over the level that the bucket's trades quoted, times `kappa`.
+    The value `kappa` is the core over the implied level. The argument `core_by_hour` is the core ratio of each hour.
+
+    The log likelihoods are those of each observation under two bases, as an array of two columns. The first base is
+    that level. The second base is the volatility index at that hour, times the core ratio of the hour.
     """
     ts_s, hi, lo, close = io.index_minutes(f"{cur}-USD")
     look = dict(zip(ts_s.tolist(), close.tolist()))

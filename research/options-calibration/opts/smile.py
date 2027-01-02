@@ -1,8 +1,8 @@
 """This module defines the house's smile, and fits it to a venue's option trades.
 
 There is one smile for each expiry, with three parameters: `sigma(m) = atm + skew * m + curv * m^2`. The volatility
-`sigma` is in vol points. The moneyness is `m = ln(K / F) / (atm / 100 * sqrt(T))`, the strike's distance from the
-forward in standard deviations of the expiry's own ATM volatility, with `T` in years.
+`sigma` is in vol points. The moneyness is `m = ln(K / F) / (atm / 100 * sqrt(T))`, with `T` in years. It is the
+strike's distance from the forward in standard deviations of the expiry's own ATM volatility.
 
 A standardised moneyness makes the skew and the curvature comparable across tenors. The engine can compute it from
 the smile's own ATM level. The house prices with `m` clipped to plus or minus 3, so that the quadratic wing stops where

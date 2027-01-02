@@ -2,7 +2,7 @@
 
 They cover the ladder's rungs and steps, the order book sweep, the settlement window, the cut-off, the base spread, the
 payout ceilings, the proposal's format and the band of prices over which the rules hold. The rules are in
-`opts.stage_ladder`, `opts.stage_window`, `opts.binproposal` and `opts.stage_binrules`.
+`opts.stage_ladder`, `opts.stage_window`, `opts.binproposal`, `opts.stage_binrules` and `opts.binary`.
 """
 
 import math
@@ -58,8 +58,8 @@ def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue
     assert got["both_venues"] == pytest.approx(2 * 0.01 * 1.0 + 2 * 0.01 * 2.0)
     # Pushing one venue by 3 basis points reaches the same level, and the cost is the cheaper venue's contract.
     assert got["one_venue"] == pytest.approx(2 * 0.01 * 1.0) and got["cheapest"] == got["one_venue"]
-    # At 10 basis points, one venue is pushed past the second level, which costs the slippage of each level against
-    # the mid. One venue pushed by 12 basis points reaches both levels, at 1 and 11 basis points.
+    # A push of 12 basis points on one venue reaches both levels, at 1 and 11 basis points. It costs the slippage of each
+    # level against the mid.
     far = W.push_costs("BTC", 6.0, 25.0)
     assert far["one_venue"] == pytest.approx(2 * (0.01 * 1.0 + 0.11 * 10.0))
     # When twice the shift is past the divergence limit, the engine would stop pricing, so only both venues can make
@@ -73,8 +73,8 @@ def test_daily_and_weekly_windows_follow_the_option_series():
 
 
 def test_hourly_window_is_the_shortest_that_holds_a_bad_quote_to_a_quarter_rung():
-    # A bad quote moves the average by 12.5 basis points over the window. That must be at most a quarter of the spacing.
-    # A spacing of 25 basis points allows 6.25 basis points, so the window is 2 minutes.
+    # A bad quote moves the average by 12.5 basis points divided by the window in minutes. That must be at most a quarter
+    # of the spacing. A spacing of 25 basis points allows 6.25 basis points, so the window is 2 minutes.
     assert P.pick_window("hourly", 25.0) == 2
     # A spacing of 22 basis points allows 5.5. A window of 2 minutes gives 6.25, which is too much, and 5 minutes
     # gives 2.5.
@@ -213,7 +213,7 @@ def test_the_reference_index_is_the_one_given_else_the_last_candle(monkeypatch):
 
 def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top():
     from opts import stage_binrules as R
-    # $100 over $99,600 is 10.04 basis points. 12 basis points at 83,000 scale to 10.
+    # The rung at the band's top is 12 basis points times 83,000 over 99,600, which is 10.
     assert R.ceiling_spacing_bps(12.0, 83_000.0, 99_600.0) == pytest.approx(10.0)
     # A band that ends at the reference price changes nothing.
     assert R.ceiling_spacing_bps(12.0, 83_000.0, 83_000.0) == 12.0

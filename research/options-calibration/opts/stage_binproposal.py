@@ -4,8 +4,8 @@ often history met its limits.
 The stage reads the results of the earlier binary stages and writes `binary_hits.csv`, `binary_proposal.csv`,
 `binary_proposal.json` and `binary_proposal.toml` into `results/`. It runs last of the binary stages.
 
-This module does not hold the rounding rules or format the proposal. `opts.binproposal` does that. It also does not
-derive the figures that it rounds. The earlier binary stages do.
+This module does not hold the rules for the window, the cut-off, the spread and the ceilings, or format the proposal.
+`opts.binproposal` does that. It also does not derive the figures that it rounds. The earlier binary stages do.
 """
 
 import json
@@ -29,8 +29,8 @@ STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
 # cent.
 STALE_PRICE_ERROR = 0.01
 # A yes price moves by at most this much for each unit of relative change of the level. The price is `N(ln(S/K) / s)`,
-# so it moves by `phi(z) * z` for a relative change of `s`, at the strike `z` standard deviations out. That is
-# greatest at one standard deviation, where `phi(1) = 0.242`.
+# where `s` is the level scaled to the bet's life. The price moves by `phi(z) * z` for a relative change of `s`, at the
+# strike `z` standard deviations out. That is greatest at one standard deviation, where `phi(1) = 0.242`.
 MOST_PRICE_PER_RELATIVE_MOVE = 0.2420
 
 
@@ -55,13 +55,16 @@ def relative_changes(close, w, ts, ts_step):
 def bounds_for(cur, short):
     """Returns the limits on the quoted level, as the options' smile has them, for one currency.
 
-    The limits are the level's floor and ceiling, its step a minute and an hour, and the age at which a quote may
-    still be used. The quoted level is the volatility index times a ratio. The floor and the ceiling come from the
-    quoted levels that `bound_levels` gives, rounded down and up. Each step is the index's own step, times the largest
-    ratio, `ratio_max`. The step a minute uses the 99.99th percentile of the index's change in a minute. The step an
-    hour uses the 99.9th percentile of its change in an hour. The staleness is the longest candidate age whose 99.9th
-    percentile of the relative drift of the index is within `stale_drift_limit`. The drift of the index is the drift
-    of the level.
+    The limits are the level's floor and ceiling, its step a minute and an hour, and the age at which a quote may still be
+    used. The quoted level is the volatility index times a ratio. The floor and the ceiling come from the quoted levels
+    that `bound_levels` gives. The floor is the lowest level rounded down to 5 vol points. The ceiling is 1.1 times the
+    highest level, rounded up to 25 vol points.
+
+    Each step is the index's own step, times the largest ratio, `ratio_max`. The step a minute uses the 99.99th percentile
+    of the index's change in a minute. The step an hour uses the 99.9th percentile of its change in an hour.
+
+    The staleness is the longest candidate age whose 99.9th percentile of the relative drift of the index is within
+    `stale_drift_limit`. It is 1 minute when no candidate qualifies. The drift of the index is the drift of the level.
     """
     lv = bound_levels(cur, short)
     hi = max(all_ratios(short))

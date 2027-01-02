@@ -1,4 +1,7 @@
-"""These tests check the binary price, the tail floors, the strike ladder and the lag spread of `opts.binary`."""
+"""These tests check the binary maths of `opts.binary`.
+
+They cover the price, the effective life, the delta, the tail floors, the strike ladder and the lag spread.
+"""
 
 import math
 
@@ -93,7 +96,7 @@ def test_ladder_is_round_numbers_around_the_index():
 
 
 def test_lag_spread_is_twice_delta_times_lag():
-    # The spread is a width, and the client pays half of it on the way in.
+    # The spread is a width, and half of it is paid on the way in.
     assert float(B.lag_spread(0.04, 1.68)) == pytest.approx(2 * 0.0672)
 
 
@@ -129,7 +132,7 @@ def test_a_yes_price_never_rises_with_the_strike_across_a_floor():
     q = B.floored(p, z, floors)
     # No strike is dearer than a lower strike.
     assert np.all(np.diff(q) <= 1e-12)
-    # At the money, the normal price stands.
+    # At the money, the unfloored price stands.
     assert float(q[300]) == pytest.approx(0.5, abs=0.01)
 
 

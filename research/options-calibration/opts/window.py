@@ -4,8 +4,8 @@ bet's answer, and what it costs to move.
 It works on the index's one-minute candles and on snapshots of the venues' order books. The functions find the expiry
 minutes, compare the last print with the average of the last minutes, and price the sweep of a book.
 
-This module does not read the candles. `opts.io` does. It does not run a study or write a result. `opts.stage_window`
-does that.
+This module does not read the candles. `opts.io` does. It reads the order book snapshots itself. It does not run a
+study or write a result. `opts.stage_window` does that.
 """
 
 import csv

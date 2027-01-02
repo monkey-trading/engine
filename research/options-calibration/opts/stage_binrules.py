@@ -42,8 +42,9 @@ def lag_spread_at_the_money(cur, cutoff_min, window_min, atm):
 
 
 def q10_row(ladder_rows, cur, kind):
-    """Returns the `ladder.csv` row of the currency and kind at the 10th percentile level, the proposal's spacing and
-    length.
+    """Returns the `ladder.csv` row at the 10th percentile level.
+
+    The row is that of the currency and kind, at the proposal's spacing and length.
     """
     return [r for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
             and r["half_width_sd"] == HALF_WIDTH_SD][0]
@@ -78,10 +79,9 @@ def step_pairs(sds, spot):
 
 
 def q10_deviations(ladder_rows, cur, kind):
-    """Returns the deviation of the life of `kind`, and of a weekly bet's daily life, at the 10th percentile level
-    alone.
+    """Returns the deviations of the bet's life at the 10th percentile level alone.
 
-    The result has the shape that `tightest_step` reads.
+    For a weekly bet, the result also has the daily bet's deviation. It has the shape that `tightest_step` reads.
     """
     return {k: [q10_row(ladder_rows, cur, k)["sd_bps"] / 1e4] for k in ((kind, "daily") if kind == "weekly" else (kind,))}
 

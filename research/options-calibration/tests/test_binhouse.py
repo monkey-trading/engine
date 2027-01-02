@@ -1,7 +1,7 @@
 """These tests check the binary house model of `opts.binhouse`.
 
-They cover which series matter to a window, the quote's hour factors, the fair yes price, the booked profit and loss,
-the worst-case measures that the caps use, the spread limit and the strike grids of the proposal.
+They cover which series matter to a window, the quote's hour factors and the fair yes price. They also cover the booked
+profit and loss, the worst-case measures that the caps use, the spread limit and the strike grids of the proposal.
 """
 
 import numpy as np
@@ -16,9 +16,9 @@ TABLE = {"up": [(1.0, 0.0), (5.0, 0.0)], "down": [(1.0, 0.0), (5.0, 0.0)]}
 
 
 def market(n=24 * 500, vol=VOL, seed=0, start_hour=0):
-    """Returns a day of a random walk at the volatility `vol`, which starts `start_hour` hours after the epoch.
+    """Returns `n` hours of a random walk at the volatility `vol`, which starts `start_hour` hours after the epoch.
 
-    The epoch was a Thursday. The volatility index is constant at `vol`.
+    The epoch is a Thursday. The volatility index is constant at `vol`.
     """
     rng = np.random.default_rng(seed)
     hours = 3_600_000 * (start_hour + np.arange(n))
@@ -102,7 +102,7 @@ def test_a_miscalibrated_quote_is_priced_off_the_outcome_by_that_test():
 
 def test_one_sided_flow_at_fair_prices_leaves_the_house_no_edge_and_a_spread_with_one():
     day = market(n=24 * 8000, vol=VOL, seed=7)
-    # Clients buy yes on every bet, and then no on every bet. A quote that is wrong on one side would show in one of
+    # Almost all clients buy yes, and then almost all buy no. A quote that is wrong on one side would show in one of
     # these.
     for tilt in (0.97, 0.03):
         _, res = results(day, rules(), tilt=tilt, paths=8000)

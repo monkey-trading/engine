@@ -57,12 +57,11 @@ def weekly_step(step, daily_step):
 
 
 def ladder_step(kind, alpha, sd, spot, daily_step=None):
-    """Returns the strike step in dollars of a bet of `kind`, whose life has a deviation `sd` as a fraction of the
-    index.
+    """Returns the strike step in dollars of a bet of `kind`.
 
-    The index is `spot`. The step is the round number nearest `alpha` of the deviation. For a weekly bet, it is then
-    the whole number of daily steps nearest that step, where `daily_step` is the daily step that the week's days are
-    held at.
+    The argument `sd` is the deviation of the bet's life, as a fraction of the index `spot`. The step is the round number
+    nearest `alpha` of the deviation. For a weekly bet, it is then the whole number of daily steps nearest that step,
+    where `daily_step` is the daily step that the week's days are held at.
     """
     step = B.round_step(alpha * sd * spot)
     return weekly_step(step, daily_step) if kind == "weekly" else step
@@ -77,8 +76,9 @@ def price_step_at_the_money(alpha_eff):
 
 
 def outside_share(z, k):
-    """Returns the share of outcomes beyond plus or minus `k` standard deviations of the quoted volatility, on either
-    side.
+    """Returns the share of outcomes beyond plus or minus `k` standard deviations.
+
+    The deviations are of the quoted volatility, and both sides count.
     """
     z = np.asarray(z, float)
     return float(np.mean(np.abs(z) >= k))
@@ -170,8 +170,9 @@ def listing_levels(cur, short, kind, days=730):
 
 
 def level_quantiles(cur, short, kind, days=730):
-    """Returns the 10th, 50th and 90th percentiles of the level that a bet of `kind` is quoted at when it is listed,
-    in volatility points.
+    """Returns the 10th, 50th and 90th percentiles of a bet's listing level.
+
+    The level is the one that a bet of `kind` is quoted at when it is listed, in volatility points.
     """
     x = listing_levels(cur, short, kind, days)
     return {"q10": float(np.quantile(x, 0.1)), "q50": float(np.quantile(x, 0.5)), "q90": float(np.quantile(x, 0.9))}
