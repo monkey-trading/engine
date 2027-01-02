@@ -34,8 +34,8 @@ ARG VCPU_TYPE=EPYC-v4
 # measurement covers each VMSA's SEV_FEATURES, so a launch without Secure TSC has a different measurement.
 ARG GUEST_FEATURES=0x201
 # The `no-kvmclock` option is there because the host writes the memory that holds kvm-clock's scale. In addition,
-# kvm-clock outranks the TSC when the host hides the invariant TSC. The kernel has no ACPI processor driver (see kernel.config), so nothing
-# reads the host's C-states after boot to mark the TSC unstable.
+# kvm-clock outranks the TSC when the host hides the invariant TSC. The kernel has no ACPI processor driver
+# (see kernel.config), so nothing reads the host's C-states after boot to mark the TSC unstable.
 ARG CMDLINE="console=ttyS0 ip=dhcp panic=-1 no-kvmclock"
 # The SEV-SNP guest policy that a verifier requires: SMT allowed, debug and migration agent off. The
 # launch digest does not cover the policy, so a verifier checks the report's policy separately.
