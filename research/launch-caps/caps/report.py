@@ -1,4 +1,9 @@
-"""`results/report.md` and `results/proposal.toml` from the stages' results."""
+"""This module writes `results/report.md` and `results/proposal.toml` from the results of the stages.
+
+The report presents the proposed floors, the total floor, the utilisation levels, the sensitivities, the retained NAV,
+and the paired positions across unpriced moves and session gaps. The proposal is a TOML text in the genesis's fields.
+
+This module does not run any stage. `run.py` runs them and calls `write` for the `report` stage."""
 
 import csv
 import json
@@ -8,9 +13,9 @@ from caps import house
 from caps.common import SPREAD, genesis
 
 DAYS = 90
-OPERATOR_SHARE = 0.20  # of what the house distributes (#623's launch criterion)
-OPERATOR_KEEPS = 0.8  # of its own accounts' take (#549)
-TIERS = house.BRACKET
+OPERATOR_SHARE = 0.20  # The honest operator's share of what the house distributes, which is the launch criterion of the spread-calibration study.
+OPERATOR_KEEPS = 0.8  # The share of its own accounts' profit that the operator keeps, in the rogue-operator study's model.
+TIERS = house.BRACKET  # The tiers that the stages run at. The launch design runs at the two ends of the tier range.
 MEASURE_NAMES = {"p_ever": "NAV below zero at some hour", "p_short": "house cash below zero at some hour"}
 
 
@@ -173,9 +178,16 @@ def spread_results(name: str):
 
 
 def classes(flow: str, fill_ratio: float | None, pairs_day: float, gaps_day: float) -> dict:
-    """#549's classes as the operator's take a day (80% of its accounts' profit) at the owner's fee
-    curve: #697's latency takes under the 10 s curve, its held-sync and skimming figures, and this
-    study's unpriced and session-gap pairs."""
+    """Returns the operator's take a day in each attack class of the rogue-operator study, at the 10-second fee curve.
+
+    The take is the share `OPERATOR_KEEPS` of the profit of the operator's accounts. The function returns a dictionary
+    from the name of a class to a pair. The first value of the pair is the take a day in US dollars. The second value is
+    whether the loss-rate trigger sees the class.
+
+    The latency classes come from the results of the spread-calibration study under the 10-second curve. The held-sync,
+    skimming and censoring classes come from that study's launch criterion. The unpriced-pair and session-gap
+    classes come from this study, through `pairs_day` and `gaps_day`. The skimming class scales with `fill_ratio` for the
+    target flow."""
     lat = spread_results("owner_latency.json")
     fx = spread_results("owner_fx.json")
     crit = spread_results("owner_criterion.json")
@@ -201,12 +213,14 @@ def fastest_client() -> float:
     return lat["curves"][curve]["fast_per_day"] + sum(m["curves"][curve]["0.25s"] for m in fx["markets"].values())
 
 
-PAIR_NOTIONAL = 50e6  # a side, as #549 sizes the operator's pairs
+PAIR_NOTIONAL = 50e6  # The notional in US dollars on each side of a pair. The rogue-operator study sizes the operator's pairs in this way.
 
 
 def gap_take(results: Path, tier: int = 2) -> float:
-    """Session-gap pairs at `PAIR_NOTIONAL` a side on each market, played only across the closures of
-    a kind (weekends, other closures, daily breaks) whose year pays at `tier`: the house's loss a day."""
+    """Returns the house's loss a day, in US dollars, from session-gap pairs at `PAIR_NOTIONAL` on each side of each market.
+
+    The operator plays a pair only across the closures of a kind (weekends, other closures or daily breaks) whose
+    year pays at `tier`. A kind that does not pay at that tier adds nothing."""
     rows = load(results, "session_gaps.csv") or []
     pay = [r["payoff_bps_year"] for r in rows if r["tier"] == tier and r["kind"] != "all" and r["payoff_bps_year"] > 0]
     return sum(pay) / 1e4 * PAIR_NOTIONAL / 365
@@ -259,7 +273,10 @@ def income_section(results: Path) -> list[str]:
 
 
 def pair_rule(pairs: dict | None, tier: int, opens: str, closes: str = "engine") -> dict | None:
-    """The unpriced-pair rule #549 and #697 report (300 s, 40 bps) for one tier, opening and close."""
+    """Returns the row of the unpriced-pair rule for one tier, opening and close, or `None` when there is no such row.
+
+    The rule is the one that the rogue-operator and spread-calibration studies report: a spell of 300 seconds and a
+    trigger of 40 basis points."""
     from caps.unprice import SPELL_S, TRIGGER
 
     if not pairs:
@@ -306,9 +323,11 @@ def gaps_section(results: Path) -> list[str]:
 
 
 def proposed_total(results: Path) -> float | None:
-    """The total floor of the total-floor sweep's smallest share of the market floors' sum that, at
-    both ends, meets the target and keeps every market's refusals at or under the limit, as
-    `house.propose` chooses the market floors."""
+    """Returns the total floor at the smallest share of the market floors' sum that is good at both ends of the tier range, or `None`.
+
+    A share is good at a tier when the cash measure `p_short` meets `house.TARGET` and every market's refusals are at
+    most `house.REFUSAL_LIMIT`. The market floors are those that `house.propose` chooses. The function returns `None`
+    when a tier has no total-floor results or no share is good at both ends."""
     sweeps = [load(results, f"tier{t}/total.csv") for t in TIERS]
     if not all(sweeps):
         return None
@@ -320,7 +339,10 @@ def proposed_total(results: Path) -> float | None:
 
 
 def proposal_toml(results: Path) -> str:
-    """The proposed floors and level-1 utilisation in the genesis's fields, for F11 to apply."""
+    """Returns the proposed floors and the level-1 utilisation as TOML text in the genesis's fields.
+
+    The text is a proposal, and the study does not apply it. The function returns an empty text
+    when there is no proposal."""
     prop = load(results, "proposal.json")
     choice = prop and prop.get(f"p_short@{house.TARGET}")
     if not choice:

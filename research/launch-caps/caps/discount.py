@@ -1,5 +1,10 @@
-"""`results/discount/report.md`: #1589's tiers (tier 0 at each market's own bands, tiers 1 to 3 at a discount on them) against
-the house cap floors, the retained NAV and the level 2 loss trigger, from the stages' results and the loss-rate trigger study's."""
+"""This module writes `results/discount/report.md`, the report on the discount design's tiers.
+
+In the discount design, tier 0 trades at each market's own margin bands, and tiers 1 to 3 trade at a discount on those
+bands. The report compares the tiers against the house cap floors, the retained NAV and the level 2 loss trigger. It
+reads the results of the stages in this study and the results of the loss-rate trigger study (`research/loss-rate-trigger`).
+
+This module does not run any stage. `run.py` runs them and calls `write` for the `discount_report` stage."""
 
 import csv
 import json
@@ -10,18 +15,18 @@ from caps.report import OPERATOR_SHARE, DAYS, pct, table, usd
 
 TIERS = (0, 1, 2, 3)
 LOSS_RATE = RESEARCH / "loss-rate-trigger" / "results"
-TRIGGER = "a day, zero"
-ALTERNATIVE = "60 minutes, 22.5 bps of the total cap"
+TRIGGER = "a day, zero"  # The proposed trigger's name in the loss-rate trigger study's results: a window of a day and a threshold of zero.
+ALTERNATIVE = "60 minutes, 22.5 bps of the total cap"  # The alternative trigger's name in those results.
 GAP_MARKETS = ("EUR-USD", "US500", "US100", "JP225", "XAG-USD", "XAU-USD", "WTI")
 
 
 def pct_tag(share: float) -> str:
-    """A discount in per cent as its results directory spells it, exact: `0.05` is `5`, `0.101` is `10.1`."""
+    """Returns a discount in per cent as the name of its results directory spells it, rounded to six decimal places and formatted to at most six significant digits: `0.05` is `5`, and `0.101` is `10.1`."""
     return f"{round(100 * share, 6):g}"
 
 
 def label(share: float) -> str:
-    """A discount as a table spells it, exact."""
+    """Returns a discount as a table spells it, in per cent, with the same rounding as `pct_tag`."""
     return f"{pct_tag(share)}%"
 
 
@@ -107,7 +112,8 @@ def loss_rate(d: str, name: str) -> dict | None:
 
 
 def trigger_section(disc: dict) -> list[str]:
-    """One row per discount run, by discount: the trigger does not depend on the tier, only on the margin the flow posts."""
+    """Returns two tables, one for the proposed trigger and one for the alternative. Each has one row for each flow and discount.
+    The trigger depends only on the margin that the flow posts, and not on the tier."""
     body, alt = [], []
     shares = sorted({disc[t] for t in TIERS} | {d / 100 for d in CURVE})
     for flow in ("current", "target"):
@@ -133,8 +139,9 @@ CURVE = (0, 5, 10, 15, 20, 30)
 
 
 def curve_section() -> list[str]:
-    """2025-10-10's pairs opened ahead on BTC-USD and ETH-USD at each discount, under the proposed trigger and with none: the
-    pairs post margin at the first band less the discount (1% less)."""
+    """Returns the table of the pairs opened ahead on 2025-10-10 on BTC-USD and ETH-USD, at each discount, under the proposed trigger and with no trigger.
+
+    The pairs post margin at the first band less the discount. The first band is 1%."""
     body = []
     for d in CURVE:
         cells = [label(d / 100), pct(0.01 * (1 - d / 100), 2)]
@@ -154,10 +161,13 @@ BUDGETS = (15e6, 20e6, 25e6, 30e6)
 
 
 def carried(points: list[tuple[int, float]], budget: float, full: int, want: tuple[int, ...] | None = None) -> float | None:
-    """The discount, in per cent, at which a loss that rises with it first reaches `budget`, linear between the points run.
-    None unless the points start at no discount, run up to `full` per cent and, given `want`, are exactly those runs, so a
-    missing baseline or middle run is not interpolated over; 0 when the loss is over the budget with no discount; infinity
-    when it stays within the budget across them all."""
+    """Returns the discount, in per cent, at which a loss that rises with the discount first reaches `budget`.
+
+    The loss is interpolated linearly between the runs in `points`, which are pairs of a discount and a loss. The
+    function returns `None` in four cases. There are fewer than two runs. The first run is not at a discount of zero. The last run is below `full`
+    per cent. Or `want` is given and the discounts of the runs are not exactly `want`. The function therefore never
+    interpolates over a missing baseline run or a missing middle run. It returns 0 when the loss is over the budget
+    with no discount. It returns infinity when the loss stays within the budget across all the runs."""
     if len(points) < 2 or points[0][0] != 0 or points[-1][0] < full or (want is not None and tuple(d for d, _ in points) != want):
         return None
     if points[0][1] > budget:
@@ -169,7 +179,10 @@ def carried(points: list[tuple[int, float]], budget: float, full: int, want: tup
 
 
 def bracket(points: list[tuple[int, float]], budget: float) -> str:
-    """The runs either side of where the loss first passes the budget: the run before it and the first over it."""
+    """Returns a text that names the run before the loss first passes `budget`, and the first run over it.
+
+    When the first run is already over the budget, the text names that run as over. When no run passes the budget, it
+    names the last run as within."""
     if points[0][1] > budget:
         return f"{points[0][0]}% over"
     for (d0, _), (d1, l1) in zip(points, points[1:]):
@@ -179,7 +192,7 @@ def bracket(points: list[tuple[int, float]], budget: float) -> str:
 
 
 def budget_section() -> list[str]:
-    """The discount that 2025-10-10's pairs opened ahead, under the proposed trigger, can carry for a stress-day budget."""
+    """Returns the table of the discount that the pairs opened ahead on 2025-10-10 can carry under the proposed trigger, for each stress-day budget."""
     body = []
     for budget in BUDGETS:
         cells = [usd(budget)]
@@ -213,7 +226,7 @@ def gaps_section(results: Path) -> list[str]:
 
 
 def saved_discounts(results: Path) -> dict[int, float]:
-    """Each tier's margin discount as the run that wrote `results` set it (`discounts.json`); a directory with none is refused."""
+    """Returns each tier's margin discount as the run that wrote `results` set it, read from `discounts.json`. The function exits with an error when the directory has no such file."""
     saved = results / "discounts.json"
     if not saved.exists():
         raise SystemExit(f"{saved} is missing: the report reads the discounts its run set")
@@ -221,7 +234,7 @@ def saved_discounts(results: Path) -> dict[int, float]:
 
 
 def describe(disc: dict[int, float]) -> str:
-    """The discounts in a sentence, as the run set them."""
+    """Returns a sentence that states the margin discounts of tiers 1 to 3, as the run set them."""
     shares = ", ".join(label(disc[t]) for t in TIERS[1:-1]) + f" and {label(disc[TIERS[-1]])}"
     return f"Tiers 1 to 3 take {shares} off every band of the initial requirement"
 
