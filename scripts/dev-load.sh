@@ -47,8 +47,8 @@
 #
 # The scenario fails in two cases. In the first, either measured leg breaks the bar, with a loaded runner's
 # tolerance, also in the windows that the storage does not excuse. In the second, the run did not measure what it
-# claims. That covers a request that was refused, rejected or unanswered, a subscriber that took no frame, lost its
-# connection or had not taken the leg's last commands, and a run with no fill or no timestamped price.
+# claims. That covers a request that was rejected or unanswered. It also covers a subscriber that took no frame, lost
+# its connection or had not taken the leg's last commands. It also covers a run with no fill or no timestamped price.
 #
 # The 5 ms order-to-fill p50 bar is held on CI's Linux runners. On macOS, each batch's sync is a full flush of about
 # 3.5 ms, which puts a Mac's p50 near the bar.

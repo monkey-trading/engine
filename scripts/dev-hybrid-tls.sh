@@ -15,8 +15,11 @@
 #      - the reads that `engine ct-watch` makes of the node;
 #      - every link between trading servers, that is a follower's stream, its vouch client, and the archive and
 #        snapshot reads that one trading server makes from another. Each read site uses its own client.
-#   5. Reads from a mirror, from the bucket, from a trading server's redirect to the bucket, and from a URL on the
-#      command line offer the hybrid group first, and then offer classical groups.
+#   5. These reads offer the hybrid group first:
+#      - reads from a mirror;
+#      - reads from the bucket;
+#      - reads from a trading server's redirect to the bucket;
+#      - reads from a URL on the command line.
 #   6. Venue links offer the hybrid group first, and report the key exchange that they agreed on.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
