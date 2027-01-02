@@ -44,10 +44,10 @@ TAIL_S = 120
 AGENT = "monkeytrading-research/1.0"
 
 
+# Returns the JSON that `url` answers. The function waits `pause` seconds before each attempt, to stay inside the
+# venue's rate limit. After a network error, a timeout or an answer that is not JSON, it waits `min(60, 2 ** attempt)`
+# seconds and tries again. Raises `RuntimeError` after `tries` failed attempts.
 def get(url: str, pause: float, tries: int = 8):
-    """Returns the JSON that `url` answers. The function waits `pause` seconds before each attempt, to stay inside
-    the venue's rate limit. After a network error, a timeout or an answer that is not JSON, it waits
-    `min(60, 2 ** attempt)` seconds and tries again. Raises `RuntimeError` after `tries` failed attempts."""
     for attempt in range(tries):
         time.sleep(pause)
         try:
@@ -61,28 +61,28 @@ def get(url: str, pause: float, tries: int = 8):
     raise RuntimeError(f"giving up on {url}")
 
 
+# Returns `x` as a float. Raises `ValueError` when it is not finite or not above zero, so that a venue's bad price or
+# size stops the pull.
 def finite_positive(x) -> float:
-    """Returns `x` as a float. Raises `ValueError` when it is not finite or not above zero, so that a venue's
-    bad price or size stops the pull."""
     v = float(x)
     if not math.isfinite(v) or v <= 0:
         raise ValueError(f"not a positive finite number: {x!r}")
     return v
 
 
+# Returns the time of an RFC 3339 UTC timestamp, with or without fractional seconds, as milliseconds since the epoch.
+# Digits after the third fractional digit are dropped.
 def iso_ms(text: str) -> int:
-    """Returns the time of an RFC 3339 UTC timestamp, with or without fractional seconds, as milliseconds since the
-    epoch. Digits after the third fractional digit are dropped."""
     head, _, frac = text.rstrip("Z").partition(".")
     base = datetime.strptime(head, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     return int(base.timestamp()) * 1000 + int((frac + "000")[:3])
 
 
+# Pulls the hourly candles of each market in `MARKETS` for the stress day and for the year, and writes them to
+# `<raw>/candles/<market>.json` as sorted `[time, open, high, low, close, volume]` rows. The function requests at most
+# 300 hours at a time, the most that the venue gives in one answer. It keeps only the candles that start inside the two
+# periods. Raises `ValueError` when a candle's low or high lies outside its open and close.
 def candles(raw: Path):
-    """Pulls the hourly candles of each market in `MARKETS` for the stress day and for the year, and writes them to
-    `<raw>/candles/<market>.json` as sorted `[time, open, high, low, close, volume]` rows. The function requests at
-    most 300 hours at a time, the most that the venue gives in one answer. It keeps only the candles that start
-    inside the two periods. Raises `ValueError` when a candle's low or high lies outside its open and close."""
     out = raw / "candles"
     out.mkdir(parents=True, exist_ok=True)
     for market in MARKETS:
@@ -104,11 +104,11 @@ def candles(raw: Path):
         print(f"{market}: {len(rows)} hourly candles")
 
 
+# Returns up to `limit` of a market's trades from one page of the trades endpoint, as tuples of trade id, time in ms,
+# price and size, in the order that the venue gives them. The venue pages by trade id, and `coinbase_hour` relies on
+# each page following the page before it with lower ids. `after` is the id to page from, or `None` for the latest
+# trades.
 def coinbase_trade(market: str, after: int | None, limit: int):
-    """Returns up to `limit` of a market's trades from one page of the trades endpoint, as tuples of trade id,
-    time in ms, price and size, in the order that the venue gives them. The venue pages by trade id, and
-    `coinbase_hour` relies on each page following the page before it with lower ids. `after` is the id to page
-    from, or `None` for the latest trades."""
     q = {"limit": limit}
     if after is not None:
         q["after"] = after
@@ -120,12 +120,15 @@ def coinbase_trade(market: str, after: int | None, limit: int):
 KNOWN: dict[str, list[tuple[int, int]]] = {}
 
 
+# Returns a trade id whose trade is at or after `target_ms`, and that is at most 1,000 ids above a trade before
+# `target_ms`. The function starts from the closest trades seen so far on either side of `target_ms`. It guesses an id
+# by interpolating the id against the time, and it guesses the middle id on every other step, so that an interpolation
+# that keeps landing on one side cannot stall the search. Each trade that it fetches is added to `KNOWN`. Raises
+# `RuntimeError` after 80 steps without a result.
 def coinbase_id_at(market: str, target_ms: int) -> int:
-    """Returns a trade id whose trade is at or after `target_ms`, and that is at most 1,000 ids above a trade before
-    `target_ms`. The function starts from the closest trades seen so far on either side of `target_ms`. It
-    guesses an id by interpolating the id against the time, and it guesses the middle id on every other step, so
-    that an interpolation that keeps landing on one side cannot stall the search. Each trade that it fetches is
-    added to `KNOWN`. Raises `RuntimeError` after 80 steps without a result."""
+    """A trade id at or just after `target_ms`, by interpolation on id against time between the
+    closest trades seen so far, bisecting every other step so a one-sided interpolation cannot
+    stall."""
     known = KNOWN.setdefault(market, [])
     if not known:
         for tid, ms, _, _ in (coinbase_trade(market, None, 1)[0], coinbase_trade(market, 2, 1)[0]):
@@ -155,11 +158,11 @@ def coinbase_id_at(market: str, target_ms: int) -> int:
     raise RuntimeError(f"{market}: no trade id found near {target_ms}")
 
 
+# Returns the trades of `market` with a time from `t0_ms` up to but excluding `t1_ms`, oldest first, as tuples of time
+# in ms, price and size. The function starts at the trade id that `coinbase_id_at` finds for `t1_ms`, and pages back
+# 1,000 trades at a time until a page ends before `t0_ms`. Raises `ValueError` when the trade ids do not strictly
+# decrease.
 def coinbase_hour(market: str, t0_ms: int, t1_ms: int):
-    """Returns the trades of `market` with a time from `t0_ms` up to but excluding `t1_ms`, oldest first, as
-    tuples of time in ms, price and size. The function starts at the trade id that `coinbase_id_at` finds for
-    `t1_ms`, and pages back 1,000 trades at a time until a page ends before `t0_ms`. Raises `ValueError`
-    when the trade ids do not strictly decrease."""
     after = coinbase_id_at(market, t1_ms) + 1
     rows, last_id = [], None
     while True:
@@ -180,11 +183,11 @@ def coinbase_hour(market: str, t0_ms: int, t1_ms: int):
     return rows
 
 
+# Returns the trades of `pair` with a time from `t0_ms` up to but excluding `t1_ms`, oldest first, as tuples of time in
+# ms, price and size. The function pages forward by the venue's time cursor, 1,000 trades at a time, until a page is
+# empty, the cursor does not advance or a trade reaches `t1_ms`. Raises `RuntimeError` when the venue answers with an
+# error, and `ValueError` when the trade times decrease.
 def kraken_hour(pair: str, t0_ms: int, t1_ms: int):
-    """Returns the trades of `pair` with a time from `t0_ms` up to but excluding `t1_ms`, oldest first, as tuples
-    of time in ms, price and size. The function pages forward by the venue's time cursor, 1,000 trades at a time,
-    until a page is empty, the cursor does not advance or a trade reaches `t1_ms`. Raises `RuntimeError` when the
-    venue answers with an error, and `ValueError` when the trade times decrease."""
     since = t0_ms * 1_000_000
     rows = []
     while True:
@@ -209,9 +212,9 @@ def kraken_hour(pair: str, t0_ms: int, t1_ms: int):
     return rows
 
 
+# Writes each row of `rows` as a JSON line to the gzip file `path`. The function writes a temporary file first and
+# renames it, so an interrupted pull never leaves a partial file at `path`.
 def write_rows(path: Path, rows):
-    """Writes each row of `rows` as a JSON line to the gzip file `path`. The function writes a temporary file
-    first and renames it, so an interrupted pull never leaves a partial file at `path`."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
     with gzip.open(tmp, "wt") as fh:
@@ -220,10 +223,9 @@ def write_rows(path: Path, rows):
     tmp.rename(path)
 
 
+# Pulls the trades of every sampled hour on both venues, skipping a file that already exists. `only` limits the pull to
+# one market, `venue_only` to one venue, and an `order` of `"reverse"` starts from the last sampled hour.
 def trades(raw: Path, sample_path: Path, only: str | None = None, venue_only: str | None = None, order: str | None = None):
-    """Pulls the trades of every sampled hour on both venues, skipping a file that already exists. `only` limits the
-    pull to one market, `venue_only` to one venue, and an `order` of `"reverse"` starts from the last sampled
-    hour."""
     sample = json.loads(sample_path.read_text())
     hours = sample["hours"][::-1] if order == "reverse" else sample["hours"]
     for entry in hours:
