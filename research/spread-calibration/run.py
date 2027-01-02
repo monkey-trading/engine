@@ -857,7 +857,8 @@ def owner_curve(name: str) -> tuple:
 def owner_latency_takes(tier_fee, years: dict, markets: dict) -> dict:
     """Returns the results of `latency_takes` under a fee that depends on the tier, with each crypto market's own result.
 
-    The result maps each lag to a total and a map from each market to its best strategy.
+    The result maps `"0.25s"` and `"3.0s"` to a `total` and a `markets` map. Each market entry names the
+    better strategy and gives its results.
 
     For each crypto market, the result is the better of keeping a wallet and recycling wallets at tier 0. A
     kept wallet has the tier that its counted volume earns. The result covers an honest node's fastest client,
@@ -1074,8 +1075,7 @@ def stage_owner_fx(args):
 # The profit fees that a pair's winning leg can pay. The leg stands for longer than the curve before its spell,
 # so it pays the base less its tier's discount. A pair at 1% margin needs tier 2 or higher, so its best fee
 # is tier 3's, with a discount of 20%. A pair at 2% margin needs tier 1, which has no discount. The fees are
-# the base of 10% or 15% less tier 3's discount of 20%, which gives 0.08 and 0.12, or the base with no discount,
-# which gives 0.10 and 0.15.
+# 10% or 15% less tier 3's 20% discount, which gives 0.08 and 0.12. Without a discount, they are 0.10 and 0.15.
 OWNER_PAIR_FEES = (0.08, 0.10, 0.12, 0.15)
 
 
@@ -1145,8 +1145,8 @@ def stage_owner_income(args):
     first-tier spread comes from `owner_first_tiers`. The fee is `accounting.HoldFee` on the engine's table
     `fee.D3_POINTS`, with the run's base and the tier's discount. The fee is charged on realised PnL after
     both fills' spreads. Churn's fee is charged over its holds (`research/cap-calibration/model/holdfee.py`).
-    A run can resume, because a variant that `owner_income.json`
-    already holds is kept. `args.only` limits the run to the variants whose name contains it.
+    A run can resume, because a variant that
+    `owner_income.json` already holds is kept. `args.only` limits the run to the variants whose name contains it.
     """
     derived, bars, flow, markets = cap_inputs()
     from calib import fee, target
@@ -1194,7 +1194,7 @@ def stage_floors(args):
     grids and scales it from the hourly bars for the other markets. It also finds the share of honest accounts
     whose score reaches each tier at the floor, in the trailing case and in the at-the-floor case. It repeats
     that for each share of the year's markout spread in `floors.FLOOR_SHARES`, and it finds the latency
-    strategy's edge at each of those floors.
+    strategy's edge at each of those floors, for the crypto markets.
     """
     import numpy as np
 
