@@ -114,6 +114,7 @@ fn late_sequencer(delay: Duration) -> (mpsc::Sender<Request>, mpsc::UnboundedRec
                 Request::LogChecked { .. } => unreachable!("only the operator's log check gives one"),
                 Request::ReissueWithdrawal { .. } => unreachable!("only the API asks for a reissue"),
                 Request::Refuse { .. } => unreachable!("only the API sends a compact refusal"),
+                Request::Traced { .. } => unreachable!("only a market order to the API is traced"),
                 Request::AccountPayouts { .. }
                 | Request::AccountProof { .. }
                 | Request::ExitProof { .. }

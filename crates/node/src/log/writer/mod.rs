@@ -3,7 +3,8 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 
 use anyhow::Context;
 use tokio::sync::watch;
@@ -40,9 +41,22 @@ pub(crate) struct SyncJob {
     last: Option<Offset>,
     active: Option<ActivePrefix>,
     seals: Vec<SealWork>,
+    /// When the job's entries became durable, for the time a market order waits on the log's sync
+    /// (`metrics::stages`).
+    synced: OnceLock<Instant>,
 }
 
 impl SyncJob {
+    /// Records that the job's entries are durable as of `at`, unless a time is already recorded.
+    pub(crate) fn synced(&self, at: Instant) {
+        let _ = self.synced.set(at);
+    }
+
+    /// Returns when the job's entries became durable, if they have.
+    pub(crate) fn synced_at(&self) -> Option<Instant> {
+        self.synced.get().copied()
+    }
+
     /// Bytes of the entries the batch appended.
     pub(crate) fn appended_bytes(&self) -> u64 {
         self.appended_bytes
@@ -88,6 +102,7 @@ impl SyncJob {
         if let Some(dir) = &self.dir {
             dir.sync_all().context("syncing log directory")?;
         }
+        self.synced(Instant::now());
         Ok(())
     }
 }
@@ -292,7 +307,19 @@ impl LogWriter {
         let carried = !bytes.is_empty() || !seals.is_empty();
         self.handed += u64::from(carried);
         let (bytes, segment) = (Mutex::new(bytes), segment.map(|s| s.first_seq));
-        Ok(SyncJob { file, bytes, carried, dir, epoch: self.appended, appended_bytes, segment, last, active, seals })
+        Ok(SyncJob {
+            file,
+            bytes,
+            carried,
+            dir,
+            epoch: self.appended,
+            appended_bytes,
+            segment,
+            last,
+            active,
+            seals,
+            synced: OnceLock::new(),
+        })
     }
 
     /// Takes `job`, which has run, as done: its entries are durable, so the writer no longer counts

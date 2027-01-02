@@ -1352,7 +1352,8 @@ an index: load only the rule whose hint matches the current action.
   on an operator
   listener (with, in `metrics/latency.rs`, a venue quote's receipt to its stamp, a signed request's
   admission to its reply in `limits/`, and a filled market order's apart, its reply marked by `place_order`
-  (`TimedMarketOrder`, `engine_api_market_order_seconds`), a command's stamp to its send to each live stream
+  (`TimedMarketOrder`, `engine_api_market_order_seconds`, its stages in `metrics/stages.rs`), a command's stamp
+  to its send to each live stream
   subscriber in
   `api/stream/`, and the
   sequencer's busy time), the disk watcher (`storage/`: every `[alerts.storage] interval` each store's allocated bytes

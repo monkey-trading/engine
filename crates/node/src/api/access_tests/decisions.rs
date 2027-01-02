@@ -14,6 +14,7 @@ use super::*;
 use crate::access::screening_domain;
 use crate::clock::Clock;
 use crate::metrics::latency::TimedMarketOrder;
+use crate::metrics::stages::OrderStages;
 
 /// The test config's freshness bound, 1 s, less the tenth a decision keeps for a request's wait.
 const USABLE_MS: u64 = 900;
@@ -217,6 +218,9 @@ async fn timed(node: &Node, body: Value) -> (bool, bool) {
     let response = node.app.clone().oneshot(request.unwrap()).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let marked = response.extensions().get::<TimedMarketOrder>().is_some();
+    // A market order that filled carries every instant of its stages, in order, as `OrderStages::times` checks.
+    let stages = response.extensions().get::<OrderStages>().and_then(OrderStages::times);
+    assert_eq!(marked, stages.is_some(), "a market order that filled has its stages timed: {stages:?}");
     let events: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
     (marked, events.as_array().unwrap().iter().any(|event| event["type"] == "fill"))
 }

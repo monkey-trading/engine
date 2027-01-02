@@ -357,6 +357,93 @@ async fn each_signed_request_admitted_is_timed_to_its_reply_and_nothing_else_is(
     assert_eq!((observed(&seconds), observed(&market)), (3, 1));
 }
 
+/// A reply that carries the stages of a market order that filled is timed into the stage histograms. A reply with no
+/// stages is not timed. Neither is a reply whose stages the sequencer did not mark.
+#[tokio::test]
+async fn a_market_orders_stages_are_timed_through_its_reply() {
+    use std::time::{Duration, Instant};
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::middleware::from_fn_with_state;
+    use axum::routing::post;
+    use tower::ServiceExt;
+
+    use crate::metrics::latency::TimedMarketOrder;
+    use crate::metrics::stages::{OrderStages, OrderTrace};
+
+    let latency = crate::metrics::LatencyMetrics::default();
+    let limits = Arc::new(ApiLimits::new(&section(1, 16)).with_timing(&latency));
+    let stages = |marked: bool| {
+        let base = Instant::now();
+        let trace = OrderTrace::new();
+        if marked {
+            let at = |ms| base + Duration::from_millis(ms);
+            trace.picked(at(1));
+            trace.staged(at(2));
+            trace.synced(at(3));
+            trace.replied(at(4));
+        }
+        let (received, viewed) = (base + Duration::from_millis(5), base + Duration::from_millis(6));
+        OrderStages { admitted: base, submitted: base, trace, received, viewed, durable: viewed }
+    };
+    let whole = stages(true);
+    let unmarked = stages(false);
+    let app = Router::new()
+        .route("/whole", post(move || async move { (axum::Extension(TimedMarketOrder), axum::Extension(whole), "ok") }))
+        .route(
+            "/unmarked",
+            post(move || async move { (axum::Extension(TimedMarketOrder), axum::Extension(unmarked), "ok") }),
+        )
+        .route("/untimed", post(|| async { "ok" }))
+        .route("/nostages", post(|| async { (axum::Extension(TimedMarketOrder), "ok") }))
+        .layer(from_fn_with_state(limits, limit_client));
+    let send = |path: &str| {
+        let mut request = axum::http::Request::builder().method("POST").uri(path).body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 4_000))));
+        app.clone().oneshot(request)
+    };
+    send("/untimed").await.unwrap();
+    assert_eq!(latency.stages.counts(), (vec![0; 8], 0), "a reply not marked as a market order is not staged");
+    send("/nostages").await.unwrap();
+    assert_eq!(latency.stages.counts(), (vec![0; 8], 0), "a market order with no stages is not staged");
+    send("/unmarked").await.unwrap();
+    assert_eq!(latency.stages.counts(), (vec![0; 8], 0), "an order the sequencer never marked is not staged");
+    send("/whole").await.unwrap();
+    assert_eq!(latency.stages.counts(), (vec![1; 8], 1), "a whole order is timed in every stage and its own time");
+}
+
+/// A signed request, a POST or a DELETE, carries the instant the limits admitted it at, for a market order's handler to
+/// time its stages from (`metrics::stages::Arrival`); a read carries none.
+#[tokio::test]
+async fn a_signed_request_carries_its_admission_instant_and_a_read_does_not() {
+    use axum::Router;
+    use axum::body::Body;
+    use axum::middleware::from_fn_with_state;
+    use axum::routing::{delete, get, post};
+    use tower::ServiceExt;
+
+    use crate::metrics::stages::Arrival;
+
+    let limits = Arc::new(ApiLimits::new(&section(1, 4)));
+    let arrival =
+        |request: axum::extract::Request| async move { request.extensions().get::<Arrival>().is_some().to_string() };
+    let app = Router::new()
+        .route("/signed", post(arrival))
+        .route("/revoked", delete(arrival))
+        .route("/read", get(arrival))
+        .layer(from_fn_with_state(limits, limit_client));
+    for (method, path, carried) in
+        [("POST", "/signed", "true"), ("DELETE", "/revoked", "true"), ("GET", "/read", "false")]
+    {
+        let mut request = axum::http::Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 4_000))));
+        let response = app.clone().oneshot(request).await.unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 64).await.unwrap();
+        assert_eq!(body, carried, "{method} {path}");
+    }
+}
+
 // ── Helpers ──
 
 fn budget(per_minute: u32, burst: u32) -> Budget {

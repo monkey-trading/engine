@@ -29,6 +29,7 @@ use crate::sequencer::{Reissue, Request};
 use crate::test_support::{dev_config, sample_around, scratch_dir, sequencer_config};
 
 mod refused;
+mod stages;
 
 /// What a sync does when the test lets it.
 pub(super) enum Verdict {

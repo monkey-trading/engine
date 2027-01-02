@@ -2,6 +2,7 @@
 //! clean seal is signed, once the seal is appended before them (`journal::hold`).
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::{BATCH_CHARGE, Batch, Release};
 use crate::benchmarks::BenchmarkSchedule;
@@ -74,6 +75,10 @@ impl Sequencer {
     /// - the buffered write fails, or a file handle cannot be duplicated
     pub(in crate::sequencer) fn release_staged(&mut self, staged: Staged) -> anyhow::Result<Release> {
         let Staged { batch, last_seq, marks, house, schedule, stats, after, roots } = staged;
+        if !batch.traces.is_empty() {
+            let staged = Instant::now();
+            batch.traces.iter().for_each(|trace| trace.staged(staged));
+        }
         let withdrawals = self.outbox.iter().any(|msg| matches!(msg.body, StreamBody::Withdrawal(_)));
         let directory = withdrawals || !batch.syncs.is_empty() || !after.is_empty();
         let job = Arc::new(self.log.begin_sync(directory)?);

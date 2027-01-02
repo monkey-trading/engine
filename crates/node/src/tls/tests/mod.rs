@@ -330,8 +330,11 @@ impl TestNode {
         let (tx, mut rx) = mpsc::channel(64);
         let sequencer = tokio::spawn(async move {
             while let Some(req) = rx.recv().await {
-                if let Request::Submit { reply: Some(reply), .. } = req {
-                    let _ = reply.send(Vec::new());
+                match req {
+                    Request::Submit { reply: Some(reply), .. } | Request::Traced { reply, .. } => {
+                        let _ = reply.send(Vec::new());
+                    }
+                    _ => {}
                 }
             }
         });

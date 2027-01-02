@@ -75,7 +75,7 @@ use crate::common::launch_book::{Mix, NamedCounts, Origin, build};
 use crate::load_scenario::node::{Boot, Node};
 use crate::load_scenario::plan::{Leg, Line, Plan, Ramp};
 use crate::load_scenario::report::{
-    BUDGETS, Breach, Resident, Snapshot, judge, order_figures, print, unmeasured, window_figures,
+    BUDGETS, Breach, Resident, Snapshot, judge, order_figures, print, stage_figures, unmeasured, window_figures,
 };
 use crate::load_scenario::syncs::LogSyncs;
 use crate::load_scenario::venues::Moves;
@@ -359,11 +359,15 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 // the node's own time for its market orders, which includes the hold.
                 let pace = storage::Pace::of(reading, &delta);
                 let lateness = Duration::from_micros(figures.order_lateness_us.p50);
-                let slow = storage::Slow { hold: held.median_any, lateness, node: delta.market_order.clone() };
+                let slow = storage::Slow {
+                    hold: held.median_any,
+                    lateness,
+                    node: delta.market_order.clone(),
+                    own: delta.own.clone(),
+                };
                 let given = pace.slow().then_some(&slow);
                 let quiet = pace.quiet().then_some(&slow);
-                let decided = storage::decide(&breaches, reading, &held, given, quiet);
-                let excused = reading.and_then(|reading| storage::excuse(&breaches, reading, &held, given, quiet));
+                let (decided, excused) = storage::judge(&breaches, reading, &held, (given, quiet), &delta.own);
                 if reading.is_none() && !probe_off_said {
                     println!(
                         "LOAD storage probe off: the host counts no thread's time, names no disk or takes no direct \
@@ -377,11 +381,12 @@ async fn drive(plan: &Plan, node: &Node, log_syncs: &LogSyncs) -> Vec<Run> {
                 let probe = storage::describe(reading);
                 println!(
                     "LOAD leg={leg} window={index} breaches={breaches:?} {} probe={probe} pace={} log={} order={} \
-                     slow={} decided={} excused={:?}",
+                     stages={} slow={} decided={} excused={:?}",
                     window_figures(&delta),
                     storage::describe_pace(&pace),
                     syncs::describe(&held),
                     order_figures(&figures, &delta, &slow),
+                    stage_figures(&delta),
                     pace.slow(),
                     storage::describe_decided(&breaches, &decided),
                     excused.as_ref().map(|excuse| &excuse.reason)

@@ -35,7 +35,7 @@ fn windows_of_2027_01_01() -> [(&'static str, Tails, u64, f64); 3] {
 fn node_in(tail_ms: f64) -> Slow {
     let mut times = vec![3.0; 950];
     times.extend([tail_ms; 50]);
-    Slow { hold: Duration::from_micros(300), lateness: Duration::ZERO, node: node_times(&times) }
+    Slow { hold: Duration::from_micros(300), lateness: Duration::ZERO, node: node_times(&times), ..Slow::default() }
 }
 
 fn breaches_of(tails: &Tails) -> Vec<Breach> {

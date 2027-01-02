@@ -60,6 +60,25 @@ five:
 - `engine_sequencer_busy_seconds_total`, which grows by the time that the sequencer's thread spends
   working, so that its rate is the share of the time that the thread is busy.
 
+The server also times each market order that filled in eight stages. Each stage has a histogram
+named `engine_api_market_order_<stage>_seconds`. The sequencer records commands in batches, and
+the reply to an order waits until the log holds its batch on disk. The stages are listed in the
+sequence that an order passes through them, from admission to the reply:
+
+- `admission` is admitting the request and screening the account.
+- `queue` is the wait for the sequencer to take the command.
+- `batch` is the time the sequencer takes to prepare the order's batch for the log.
+- `sync` is the log writing the batch and syncing it to disk.
+- `release` is the sequencer sending the reply once the batch is on disk.
+- `deliver` is the reply reaching the API handler.
+- `view` is reading the trader's view of the fill.
+- `durable` is the wait for the log to hold every command that the view showed.
+
+The server also encodes and signs the reply, which no stage covers.
+`engine_api_market_order_own_seconds` is each order's time in `engine_api_market_order_seconds` less
+`sync` and `durable`, the two stages that a slow disk lengthens. It includes the encoding and
+signing.
+
 ## `engine replay`
 
 `engine replay` replays a published log, and checks every state root and checkpoint signature. A

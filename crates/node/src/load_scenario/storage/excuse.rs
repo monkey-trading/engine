@@ -1,7 +1,9 @@
-//! Which of a window's breaches the runner's storage explains (`decide`), and the windows it excuses (`excuse`) and
-//! covers (`covered`): by the stalls the probe saw it make on its own, through the log's holds, or, for the order
-//! median and tails alone, by the window's slow pace, through the node's own median and tails; or, for a tail, by the
-//! longest hold of any of the log's syncs in a window the node wrote no more in than a passing run.
+//! Decides which breaches of a window the runner's storage explains (`decide`), and which windows it excuses (`excuse`)
+//! and covers (`covered`). A stall that the probe saw the storage make explains a breach through the log's holds. For
+//! the order median and tails, a slow pace explains a breach through the node's own median and tails, and through the
+//! node's time outside the disk's stages (`metrics::stages`). For a tail, the longest hold of any of the log's syncs
+//! explains it in a window where the node wrote no more than a passing run. `judge` also holds the node's own time to the
+//! bar before it excuses an order median by any rule.
 
 use std::time::Duration;
 
@@ -35,6 +37,10 @@ const SYNC_NODE_BYTES_PER_COMMAND: f64 = 3_700.0;
 /// only raise the node's median, and a fresh trader's order that waited for the source counts in both. The node's own
 /// time is still held to the bar.
 ///
+/// The field `own` holds the time of the same orders outside the log's sync and the wait for the log, the two stages
+/// that a slow disk lengthens (`metrics::stages`). When `own` is within the bar, the time above the bar is time in those
+/// two stages. The window is never excused when `own` is over the bar, whichever rule would otherwise excuse it.
+///
 /// In a window whose storage also stalled on its own, the slow pace may excuse an order tail by the same rule: the
 /// node's own tail at the tail's quantile must stand within the bar and the longest hold of the log's syncs through the
 /// stalls, as the client's tail must for the stall alone to excuse it (`explained`). So the time outside the node is
@@ -44,6 +50,7 @@ pub(in crate::load_scenario) struct Slow {
     pub hold: Duration,
     pub lateness: Duration,
     pub node: Histogram,
+    pub own: Histogram,
 }
 
 /// Why the runner's storage excuses a window, and whether a stall it made on its own explains any of its breaches,
@@ -67,6 +74,9 @@ pub(in crate::load_scenario) enum Rule {
     /// The window's slow pace, through the node's own median (`Slow::node_bound_us`), or for an order tail in a window
     /// whose storage stalled, through the node's own tail (`Slow::node_tail_within`).
     Node,
+    /// The window's slow pace, through the time outside the disk's stages (`Slow::own_within`), which stands within the
+    /// bar while the node's whole median does not.
+    Stages,
     /// Neither.
     Unexplained,
 }
@@ -106,6 +116,12 @@ impl Slow {
         self.node.surely_within(0.5, self.node_bound_us(bar) / 1e6)
     }
 
+    /// Returns whether at least half the timed market orders spent no more than `bar` microseconds outside the disk's
+    /// stages. It reads the bucket bound at or below the bar, as `node_within` does, and is false with no order timed.
+    fn own_within(&self, bar: f64) -> bool {
+        self.own.surely_within(0.5, bar / 1e6)
+    }
+
     /// Whether at least the `share` of the node's timed market orders replied within a tail's `bar` and the log's
     /// `longest` hold through the storage's stalls, both in microseconds, read as `node_within` reads the median.
     fn node_tail_within(&self, share: f64, bar: f64, longest: Duration) -> bool {
@@ -121,16 +137,42 @@ impl Rule {
             Rule::Sync => "sync",
             Rule::Lateness => "lateness",
             Rule::Node => "node",
+            Rule::Stages => "stages",
             Rule::Unexplained => "none",
         }
     }
+}
+
+/// Returns the rules that explain each of `breaches` and why the storage excuses the window, if it does (`decide` and
+/// `excuse`). The window's own time, `own`, is the time of its market orders outside the disk's stages. When any order
+/// was timed and the median of that time stands over the bar, no rule excuses an order median, the stall's included,
+/// since the node's own work broke the bar.
+pub(in crate::load_scenario) fn judge(
+    breaches: &[Breach],
+    storage: Option<&Storage>,
+    held: &Held,
+    (slow, synced_by): (Option<&Slow>, Option<&Slow>),
+    own: &Histogram,
+) -> (Vec<Rule>, Option<Excuse>) {
+    let mut rules = decide(breaches, storage, held, slow, synced_by);
+    let median = |breach: &Breach| (breach.budget, breach.quantile) == ("order_to_fill_us", "p50");
+    let over = |breach: &Breach| own.count > 0 && !own.surely_within(0.5, breach.bar / 1e6);
+    let mut broke = false;
+    for (breach, rule) in breaches.iter().zip(&mut rules) {
+        if median(breach) && over(breach) {
+            (*rule, broke) = (Rule::Unexplained, true);
+        }
+    }
+    let excused = storage.filter(|_| !broke).and_then(|storage| excuse(breaches, storage, held, slow, synced_by));
+    (rules, excused)
 }
 
 /// What explains each of `breaches`: a stall the probe saw the storage make on its own, in `storage`, through which
 /// the log's syncs, `held` (`syncs::LogSyncs::take`), held a command at least `STALLED` (`explained`); else, for the
 /// order median and tails alone, the window's slow pace, `slow`, given only for a window whose pace is slow
 /// (`Pace::slow`): the median by the log's median hold and the generator's lateness, or else by the node's own median,
-/// and a tail, in a window with such a stall, by the node's own tail (`slowed`); else, for a tail in a window whose
+/// or else by the median time outside the disk's stages, and a tail, in a window with such a stall, by the node's own
+/// tail (`slowed`); else, for a tail in a window whose
 /// node was quiet (`Pace::quiet`, given as `synced_by`, the window's `Slow`), the longest hold of any sync of the log
 /// (`synced`); else nothing.
 pub(in crate::load_scenario) fn decide(
@@ -190,9 +232,11 @@ pub(in crate::load_scenario) fn excuse(
             ms(held.longest_any)
         ));
     }
-    if let Some(slow) = slow.filter(|_| rules.iter().any(|rule| matches!(rule, Rule::Lateness | Rule::Node))) {
+    if let Some(slow) =
+        slow.filter(|_| rules.iter().any(|rule| matches!(rule, Rule::Lateness | Rule::Node | Rule::Stages)))
+    {
         let mut within = Vec::new();
-        // A window has one order median, so one of the two explains it.
+        // A window has one order median, so one of the three explains it.
         if by(Rule::Lateness).next().is_some() {
             within.push(format!(
                 "the order median stood within its bar, the log's median hold of {:.1} ms and the generator's median \
@@ -204,6 +248,14 @@ pub(in crate::load_scenario) fn excuse(
             within.push(format!(
                 "the node's own median for its market orders that filled stood within the bar and the log's median \
                  hold of {:.1} ms",
+                ms(slow.hold)
+            ));
+        }
+        if by(Rule::Stages).next().is_some() {
+            within.push(format!(
+                "the node's own median for its market orders that filled was not shown within the bar and the log's \
+                 median hold of {:.1} ms, but its median time outside the log's sync and the wait for the log stood \
+                 within the bar",
                 ms(slow.hold)
             ));
         }
@@ -278,7 +330,9 @@ fn synced(breach: &Breach, held: &Held, slow: &Slow) -> bool {
 
 /// How a window's slow pace, `slow`, explains `breach`, if it does: an order-to-fill median within its bar, the log's
 /// median hold and the generator's lateness (`Slow::bound_us`), or else whose node's own median stands within the bar
-/// and the hold (`Slow::node_bound_us`). In a window whose storage stalled on its own, with `stalled` the longest hold
+/// and the hold (`Slow::node_bound_us`), or else whose time outside the disk's stages stands within the bar
+/// (`Slow::own_within`). When any stage was timed, the time outside the disk's stages must stand within the bar for
+/// any of the three. In a window whose storage stalled on its own, with `stalled` the longest hold
 /// of the log's syncs through those stalls, it also explains an order-to-fill tail whose node's own tail stands within
 /// the bar and that hold (`Slow::node_tail_within`).
 fn slowed(breach: &Breach, slow: &Slow, stalled: Option<Duration>) -> Option<Rule> {
@@ -286,7 +340,8 @@ fn slowed(breach: &Breach, slow: &Slow, stalled: Option<Duration>) -> Option<Rul
         ("order_to_fill_us", "p99") => 0.99,
         ("order_to_fill_us", "p999") => 0.999,
         ("order_to_fill_us", "p50") if breach.figure <= slow.bound_us(breach.bar) => return Some(Rule::Lateness),
-        ("order_to_fill_us", "p50") => return slow.node_within(breach.bar).then_some(Rule::Node),
+        ("order_to_fill_us", "p50") if slow.node_within(breach.bar) => return Some(Rule::Node),
+        ("order_to_fill_us", "p50") => return slow.own_within(breach.bar).then_some(Rule::Stages),
         _ => return None,
     };
     let longest = stalled?;

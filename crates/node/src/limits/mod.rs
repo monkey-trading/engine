@@ -37,6 +37,7 @@ use tracing::debug;
 use crate::api::ApiError;
 use crate::config::{ApiSection, Budget, RateLimit};
 use crate::metrics::latency::ReplyTimes;
+use crate::metrics::stages::Arrival;
 use crate::metrics::{LATENCY_BUCKETS, LatencyMetrics};
 
 mod setup;
@@ -387,13 +388,14 @@ impl ConnectionCaps {
 pub async fn limit_client(
     State(limits): State<Arc<ApiLimits>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Response {
     match limits.check_ip(peer.ip()) {
         // Every POST and DELETE carries a signature: the time to its reply is what a trader waits.
         Ok(()) if matches!(*req.method(), Method::POST | Method::DELETE) => {
             let admitted = Instant::now();
+            req.extensions_mut().insert(Arrival(admitted));
             let response = next.run(req).await;
             limits.request_seconds.observe(&response, admitted.elapsed());
             response

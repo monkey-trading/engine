@@ -15,11 +15,14 @@ use crate::load_scenario::plan::{
 };
 use crate::load_scenario::storage::Slow;
 use crate::metrics::Metrics;
+use crate::metrics::stages::STAGES;
 
 /// The histograms the report reads, by their exported names.
 const PRICE_TO_STAMP: &str = "engine_price_to_stamp_seconds";
 const REQUEST: &str = "engine_api_request_seconds";
 const MARKET_ORDER: &str = "engine_api_market_order_seconds";
+/// The histogram of a market order's time outside the stages that a slow disk lengthens.
+const OWN: &str = "engine_api_market_order_own_seconds";
 const STREAM_LAG: &str = "engine_stream_lag_seconds";
 const BATCH: &str = "engine_sequencer_batch_seconds";
 /// Every budget of the launch bar `judge` holds a leg to, by name and quantile.
@@ -65,6 +68,10 @@ pub(super) struct Delta {
     pub request: Histogram,
     /// The node's own time for each market order that filled (`metrics::latency::TimedMarketOrder`).
     pub market_order: Histogram,
+    /// The time of those orders in each stage, in the order of `STAGES`.
+    pub stages: Vec<Histogram>,
+    /// The time of those orders outside the stages that a slow disk lengthens.
+    pub own: Histogram,
     pub stream_lag: Histogram,
     pub batch: Histogram,
     pub busy_share: f64,
@@ -157,6 +164,11 @@ impl Snapshot {
             price_to_stamp: histogram(PRICE_TO_STAMP),
             request: histogram(REQUEST),
             market_order: histogram(MARKET_ORDER),
+            stages: STAGES
+                .iter()
+                .map(|stage| histogram(&format!("engine_api_market_order_{}_seconds", stage.name)))
+                .collect(),
+            own: histogram(OWN),
             stream_lag: histogram(STREAM_LAG),
             batch: histogram(BATCH),
             busy_share: counter(BUSY) / secs,
@@ -234,6 +246,22 @@ pub(super) fn window_figures(node: &Delta) -> String {
          busy_share={:.3} {}",
         node.busy_share, node.host
     )
+}
+
+/// Formats the median and p99 of a window's market orders in each stage, in microseconds. A `*` marks a stage that a
+/// slow disk lengthens. The `own` figures are the time outside those stages, which a slow pace holds to the bar before
+/// it excuses the client's median (`storage::Slow::own_within`).
+pub(super) fn stage_figures(node: &Delta) -> String {
+    let at = |histogram: &Histogram, q: f64| (histogram.quantile(q) * 1e6).round() as u64;
+    let each: Vec<String> = STAGES
+        .iter()
+        .zip(&node.stages)
+        .map(|(stage, histogram)| {
+            let mark = if stage.disk { "*" } else { "" };
+            format!("{}{mark}={}/{}", stage.name, at(histogram, 0.5), at(histogram, 0.99))
+        })
+        .collect();
+    format!("[p50/p99_us {} own={}/{}]", each.join(" "), at(&node.own, 0.5), at(&node.own, 0.99))
 }
 
 /// The client's order median in a window, excused or not: the median and its bar, the generator's median lateness in
@@ -450,6 +478,7 @@ pub(super) fn print(leg: &str, multiple: f64, figures: &Figures, node: &Delta, r
     println!("LOAD leg={leg} request_us(client) {}", us(&figures.request_us));
     println!("LOAD leg={leg} api_request_us(node) {}", node_us(&node.request));
     println!("LOAD leg={leg} api_market_order_us(node) {}", node_us(&node.market_order));
+    println!("LOAD leg={leg} api_market_order_stages(node) {}", stage_figures(node));
     let bar: Vec<u64> = PRICE_TO_STAMP_S.iter().map(|s| (s * 1e6) as u64).collect();
     println!("LOAD leg={leg} price_to_stamp_us {} bar={bar:?}", node_us(&node.price_to_stamp));
     println!(

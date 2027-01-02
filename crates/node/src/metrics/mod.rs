@@ -12,6 +12,7 @@ mod listener;
 mod reasons;
 mod roots;
 mod snapshot_archive;
+pub(crate) mod stages;
 mod storage;
 use crate::metrics::reasons::{REJECT_KINDS, prices_reject_reason, reject_kind};
 pub use archive::ArchiveMetrics;

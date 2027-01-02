@@ -43,6 +43,7 @@ pub(crate) fn refusing_sequencer(answer_syncs: bool, refusals: usize) -> mpsc::S
                 Request::LogChecked { .. } => unreachable!("only the operator's log check gives one"),
                 Request::ReissueWithdrawal { .. } => unreachable!("only the API asks for a reissue"),
                 Request::Refuse { .. } => unreachable!("only the API sends a compact refusal"),
+                Request::Traced { .. } => unreachable!("only a market order to the API is traced"),
                 Request::AccountPayouts { .. }
                 | Request::AccountProof { .. }
                 | Request::ExitProof { .. }
