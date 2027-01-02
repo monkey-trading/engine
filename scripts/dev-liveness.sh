@@ -24,8 +24,9 @@
 # that runs on true time. The turn in effect is drawn for A. The test runs these steps:
 #   1. A holds the turn, and posts heads at the seqs that B and C confirm. A takes a deposit, fills an order and
 #      authorizes a withdrawal. A is then killed.
-#   2. The callers promote the next member. Its node starts from its copy under its standby key, and fills an order
-#      within its start budget, which the test prints.
+#   2. The callers promote the next member. Its node starts from its copy under its standby key. Every market is in
+#      a pre-open window, so the order that the node takes waits. The node takes it within its start budget, which the
+#      test prints.
 #   3. The promoted member posts its first checkpoint once the promotion is final. The checkpoint carries both halves
 #      of the standby key pair that the promotion installed.
 #   4. The promoted member vouches for its replacement standby key pair with its own signer pair. Its candidate
@@ -42,7 +43,7 @@
 #   4. The third member, promoted in the strike, starts from its copy cut back to the checkpoint that the promotion
 #      fixed. Its notice shows the rollback, and every market is in its pre-open window.
 #   5. The first operator starts again as a member and confirms its log. The third member then posts its first
-#      checkpoint over the cut copy, and its log replays.
+#      checkpoint over the one that the promotion fixed, and its log replays.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

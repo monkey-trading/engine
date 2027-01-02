@@ -20,7 +20,7 @@
 #   6. A sale of half a position releases half of what was held back.
 #   7. A price of 110,000 fills the bear at its level with no spread, and charges the premium.
 #   8. A price of 90,000 fills the bull at its level through the gap.
-#   9. The public log's replay and a restart report the same accounts.
+#   9. The public log's replay reaches the same accounts, and a restarted node recovers the same state root.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::levels_scenario::knock_outs::dev_scenario_knock_outs_fill_at_their_level_charge_their_premium_and_release_what_a_sale_closes
