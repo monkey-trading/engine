@@ -53,8 +53,8 @@ def test_schedule_never_beats_the_bound_and_meets_it_for_one_order():
 
 def test_causal_waits_the_delay_and_looks_back_the_lag():
     x = np.array([0.0, 0.0, 9.0, 0.0, 0.0, 4.0, 2.0])
-    # A buy at step 1, with a delay of 4 and a lag of 2, executes at step 5 at the best index of steps 3 to 5, which is
-    # 4. It misses the 9 at step 2, which only hindsight could take.
+    # A buy at step 1, with a delay of 4 and a lag of 2, executes at step 5. It gets the best index of steps 3 to 5,
+    # which is 4. It misses the 9 at step 2, which only hindsight could take.
     assert skim.causal(x, np.array([1]), np.array([1.0]), lag=2, delay=4)[0] == pytest.approx(4.0)
     assert skim.bound(x, np.array([2]), np.array([1.0]), lag=1, delay=4)[0] == pytest.approx(0.0)
 

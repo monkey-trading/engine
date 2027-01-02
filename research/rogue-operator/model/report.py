@@ -175,8 +175,8 @@ def write_csv(path: Path, rows: list[dict]):
 
 def latency_tables(rows, y: Year):
     """Returns the latency arbitrage table and its sensitivity table. The first table has a row for each combination
-    of laundering, lag and extra spread, with the operator's take in bps of position and in USD a day at each
-    position. The second has the other decision intervals, the case without the stress spreads, and each market with
+    of laundering, lag and extra spread. A row gives the operator's take in bps of position, and in USD a day at
+    each position. The second has the other decision intervals, the case without the stress spreads, and each market with
     its number of positions a day and its share of winning positions."""
     lat = select(rows, attack="latency", decide_s=0.25, stress=True)
     table = []
@@ -230,8 +230,8 @@ def skim_tables(rows, y: Year, flows):
                     bps = y.ratio(sel, lambda r, m: r["usd"], lambda r, m: r["notional"])
                     # The number of fills that a one-sided test at 0.1% needs to catch the skimming nine times in ten.
                     # An honest node's fills also scatter by `HONEST_SD_BPS` around the venue reference. The figure
-                    # is the plain mean over the sampled hours whose mean gain is positive, with no weight for the
-                    # strata, so it is a rough guide and not a limit.
+                    # is the plain mean over the sampled hours whose mean gain is positive. It gives the strata no
+                    # weight, so it is a rough guide and not a limit.
                     detect = np.mean([((Z_ALPHA + Z_POWER) * np.hypot(r["sd_bps"], HONEST_SD_BPS) / r["mean_bps"]) ** 2
                                       for r in sel if r["mean_bps"] > 0])
                     table.append({"kind": kind, "lag_s": lag, "delay_s": delay, "flow": scale,

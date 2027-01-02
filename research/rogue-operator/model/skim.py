@@ -45,8 +45,8 @@ def arrivals(rng, rate_per_s: float, start: int, length: int, step_s: float):
 
 
 def bound(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int) -> np.ndarray:
-    """Returns the gain of each order in log terms, for each unit of its size, if it alone chose its moment in
-    `[a - lag, a + delay]`, where `a` is the order's arrival step."""
+    """Returns the gain of each order in log terms, for each unit of its size. The gain is for the case where the
+    order alone chooses its moment in `[a - lag, a + delay]`, and `a` is the order's arrival step."""
     w = lag + delay
     hi = window_max(x, w)[at - lag]
     lo = window_min(x, w)[at - lag]
@@ -54,8 +54,8 @@ def bound(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int)
 
 
 def causal(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int) -> np.ndarray:
-    """Returns the gain of each order in log terms, for each unit of its size, when the order executes at step
-    `a + delay` at the worst index of the `lag` steps up to and including that step."""
+    """Returns the gain of each order in log terms, for each unit of its size. The order executes at step
+    `a + delay`, at the worst index of the `lag` steps up to and including that step."""
     end = at + delay
     hi = window_max(x, lag)[end - lag]
     lo = window_min(x, lag)[end - lag]
