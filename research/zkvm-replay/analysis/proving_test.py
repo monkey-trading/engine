@@ -1,5 +1,8 @@
-"""Tests that `proving.py` counts only finished runs, averages runs at one cycle count, fits its line, and takes
-cycles from the book of the proof.
+"""Tests `proving.py`.
+
+The tests check four behaviours. Only runs that exited cleanly count. Runs at one cycle count average into one
+point. The fitted line runs through the smallest and the largest point. One distinct cycle count gives no line.
+A proof's cycles come from the book that the proof was made on.
 
     python -I analysis/proving_test.py
 """

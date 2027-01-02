@@ -3,7 +3,7 @@ fully unrolled in assembly.
 
     python -I gas/unrolled.py > gas/test/Unrolled.t.sol
 
-The generated code keeps the state at fixed memory slots, as a verifier tuned for gas would. It follows the
+The generated code stores the state at fixed memory slots, as a verifier tuned for gas would. It follows the
 rounds and the linear layers of Poseidon2 as Plonky3 builds them.
 
 - An external layer runs before the first round and after each full round. It multiplies each group of four
@@ -15,7 +15,8 @@ rounds and the linear layers of Poseidon2 as Plonky3 builds them.
 The round constants and the diagonal are arbitrary. The generated code therefore measures gas and bytecode
 size, and it is not a hash.
 
-The script does not run the test. `forge test -vv` in `gas/` does. `analysis/gas.py` holds the figures that it measures.
+The script does not run the test. `forge test -vv` in `gas/` does. `analysis/gas.py` holds only the RISC Zero permutation at width 24 and the
+SP1 permutation at width 16, as figures that the test measures.
 """
 
 FULL = 8

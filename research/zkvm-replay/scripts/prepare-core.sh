@@ -4,9 +4,10 @@
 # `patches/engine-core-witness.patch` applied. It has a manifest of its own, which copies the line of each
 # dependency from the repository's workspace manifest. The guests and the witness builder depend on it.
 # `build/core-tests/` holds engine-core's test harness and mass-event cases with the capture hooks added.
-# The script stops with an error when a dependency is missing from the workspace manifest, when the
-# dependencies of `crates/core/Cargo.toml` differ from the list below, or when a hook does not apply.
-# The script does not build anything with cargo.
+# The script stops with an error when any step fails. Four failures are checked by name. A dependency may be
+# missing from the workspace manifest. The dependencies of `crates/core/Cargo.toml` may differ from the list
+# below. The patch may not apply. A hook may not apply.
+# The script does not build the guests. `build-guests.sh` runs it first and then builds them.
 set -eu
 study="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$study/../.." && pwd)"

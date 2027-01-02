@@ -27,8 +27,8 @@ The script does not verify a proof. It only does arithmetic on the sizes that it
 import math
 import sys
 
-# Gas of one unrolled Poseidon2 permutation, as `forge test -vv` in `gas/` measures it: BabyBear at width 24 for
-# RISC Zero and KoalaBear at width 16 for SP1.
+# The gas of one unrolled Poseidon2 permutation, as `forge test -vv` in `gas/` measures it. The RISC Zero value
+# is for BabyBear at width 24. The SP1 value is for KoalaBear at width 16.
 PERMUTATION_GAS = {"risc0": 76_606, "sp1": 45_665}
 EXT_MUL_GAS = 1_120
 ARBITRUM_TX_GAS = 32_000_000

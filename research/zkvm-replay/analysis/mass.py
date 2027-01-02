@@ -4,8 +4,9 @@
 
 Each row gives the following columns:
 
-- the witness kind, which is `pruned` when the pruned witness's row is marked `ok` in the results and
-  `holders` otherwise;
+- the witness kind, which is the smallest witness whose step reproduces the captured post-state root. The
+  kind is `pruned` when the row of the pruned witness at the 1,000-account book is `ok`, which means that the
+  step's post-state root equals the captured root. Otherwise the kind is `holders`;
 - the accounts given in the witness at the 1,000-account and the 4,000-account book;
 - the events at 4,000 accounts;
 - the SP1 cycles at 1,000 and at 4,000 accounts;
@@ -16,7 +17,9 @@ Each row gives the following columns:
 The line at 100,000 accounts assumes that the accounts given grow in proportion to the book's accounts.
 
 A case is left out when its witness at 1,000 accounts is missing or is not `ok`. A cell is empty when the
-results do not hold its value.
+results do not hold its value. The per-account and 100,000-account cells are also empty in three cases. They
+are empty when either SP1 cycle count is missing. They are empty when the 4,000-account witness is missing.
+They are also empty when the two books give the same number of accounts.
 
 The script does not run the executions. `scripts/execute.sh` does.
 """

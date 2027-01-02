@@ -1,5 +1,8 @@
-"""Tests that the watchdog of `measure.py` rejects a host without the sampler's tools, stops and records a run
-whose sampler fails, and records no failure for a run that the sampler watched to the end.
+"""Tests the watchdog of `measure.py`.
+
+The tests check three cases. A host without the sampler's tools is rejected before the command starts. A run
+whose sampler fails is stopped, exits with 1 and is recorded as failed. A run that the sampler watched to
+the end records no failure.
 
     python -I scripts/measure_test.py
 """

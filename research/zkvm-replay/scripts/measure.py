@@ -103,7 +103,7 @@ def main():
     watcher.join()
     record = {
         "run": run,
-        # Each argument is recorded by its base name, so no local path reaches the results file.
+        # Each argument is recorded by its base name.
         "command": [os.path.basename(command[0])] + [os.path.basename(a) for a in command[1:]],
         "wall_s": round(wall, 1),
         "user_s": round(usage.ru_utime, 1),

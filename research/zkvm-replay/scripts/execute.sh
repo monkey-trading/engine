@@ -13,6 +13,8 @@
 # The script stops when <out> exists, so that a re-run never adds to a recorded file. APPEND=1 adds to an
 # existing file instead, for several runs into one file. CAP_MIB=<n> runs each execution under `capped.sh`
 # with that cap in MiB.
+# The script does not build the guests or the hosts. `build-guests.sh` builds the guests. The script executes
+# the guests and proves nothing. `measure.py` measures proofs.
 set -eu
 study="$(cd "$(dirname "$0")/.." && pwd)"
 target="$1"

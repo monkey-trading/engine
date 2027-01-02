@@ -12,9 +12,13 @@ plus the system time of every thread of the prover.
 
 Where a zkVM proved at two or more distinct cycle counts, the script estimates the CPU time as a line in
 the cycles. The line is fixed + per_cycle x cycles, and it passes through the smallest and the largest count.
-Runs at one count are averaged first. The CPU time of each command is the line's value at the command's
-cycles, whether or not those cycles lie between the two points. Outside the two points the line is an
+The cycles on the line are the cycles of an SP1 proof and the padded cycles of a RISC Zero proof. Runs at
+one count are averaged first. The CPU time of each command is the line's value at the command's cycles,
+whether or not those cycles lie between the two points. Outside the two points the line is an
 extrapolation. The README says wherever it uses the line that the line is an estimate.
+
+The script also prints, for each zkVM, how many accounts processed or binary payouts fit in the proof budget.
+It does so for the host and for 64 cores, as HTML comments.
 
 The script does not run a proof. `scripts/measure.py` does.
 """
@@ -78,8 +82,10 @@ def average(by_cycles):
 def fit(points):
     """Returns the line CPU seconds = fixed + per x cycles through the smallest and the largest point.
 
-    The result also holds `busy`, the mean number of hardware threads busy. It is the two end points' total CPU
-    seconds divided by their total wall seconds. Returns `None` when there are fewer than two points.
+    The result is a dict with the keys `fixed`, `per`, `busy`, `low` and `high`. The keys `low` and `high` are
+    the cycle counts of the two end points. The key `busy` is the mean number of hardware threads busy. It is
+    the two end points' total CPU seconds divided by their total wall seconds. The cycles are SP1 cycles or
+    RISC Zero padded cycles, as the points hold them. Returns `None` when there are fewer than two points.
     """
     if len(points) < 2:
         return None
@@ -91,7 +97,7 @@ def fit(points):
 def cycles_of(run, cycles):
     """Returns a run's `(cycles, padded cycles)`, or `None` when they are unknown.
 
-    A RISC Zero proof reports its own cycles, and has none when `user_cycles` is missing. An SP1 proof takes
+    A RISC Zero proof reports its own cycles, and has none when `user_cycles` is missing. An SP1 proof reads
     the cycles of its witness's step from `cycles`, which holds the 100,000-account executions. An SP1 proof
     of any other book, or of a program with no execution in `cycles`, has none.
 
@@ -124,7 +130,8 @@ def main():
             "stopped by the memory cap" if run.get("stopped_by_cap") else (
                 "stopped by the time limit" if run.get("stopped_by_timeout") else f"failed, exit {run.get('exit')}"))
         size = run.get("proof_bytes") or run.get("seal_bytes") or 0
-        peak = max(run["peak_footprint_mib"], run.get("maxrss_mib", 0))  # The higher of the sampled peak and the kernel's own peak.
+        # The peak is the higher of the sampled peak and the kernel's own peak.
+        peak = max(run["peak_footprint_mib"], run.get("maxrss_mib", 0))
         millions = lambda x: f"{x / 1e6:.1f}M" if x else "n/a"
         print(f"| {run['run']} | {millions(n)} | {millions(padded)} | {run['wall_s'] / 3600:.2f} h | {cpu / 3600:.1f} h | "
               f"{cpu / max(run['wall_s'], 1e-9):.1f} | {peak:,} MiB | {run['load_average_at_start']} | "
@@ -156,9 +163,10 @@ def main():
             cpu = fixed + per * x
             print(f"| {command} | {zkvm} | {x / 1e6:.1f}M | {cpu / 3600:.1f} | {cpu / busy / 3600:.2f} | "
                   f"{cpu / CORES_ESTIMATED / 3600:.2f} |")
-        # For each walked unit, the number that fits the proof budget after the `tick` step's own cycles. A RISC
-        # Zero unit's user cycles are scaled to padded cycles by the ratio seen on `order_open`. The host's CPU
-        # budget is the proof budget times its busy threads. The 64-core budget assumes all 64 cores busy.
+        # This loop computes how many of each walked unit fit in the proof budget after the `tick` step's own
+        # cycles. A RISC Zero unit's user cycles are scaled to padded cycles by the ratio seen on `order_open`.
+        # The host's CPU budget is the proof budget times its busy threads. The 64-core budget assumes that
+        # all 64 cores are busy.
         base_cycles = cycles[("tick", zkvm)]
         base = base_cycles[1] if zkvm == "risc0" else base_cycles[0]
         scale = cycles[("order_open", zkvm)][1] / cycles[("order_open", zkvm)][0] if zkvm == "risc0" else 1

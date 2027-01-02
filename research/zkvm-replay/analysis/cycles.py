@@ -39,7 +39,10 @@ def witnesses(root):
 
 
 def fit(points):
-    """Returns `(fixed, slope)` of the least-squares line of y on x, or `None` for fewer than two points or when every x is equal."""
+    """Returns `(fixed, slope)` of the least-squares line of y on x.
+
+    Returns `None` for fewer than two points, and also when every x is equal.
+    """
     n = len(points)
     if n < 2:
         return None

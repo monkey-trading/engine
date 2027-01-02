@@ -8,8 +8,8 @@ The directory holds each book's `witnesses-<book>.jsonl`, which the witness buil
 The first table has one row for each case, witness kind and book. It gives the cycles in each zkVM.
 
 The second table has one row for each case, witness kind and zkVM. It gives the cycles that each account
-given adds, and the value of the line at 100,000 accounts. The line passes through the smallest and the
-largest book with a witness size, and the `a100k` book is left out. A row needs at least two books with
+given adds, and the value of the line at 100,000 accounts. The line passes through the points with the
+fewest and the most accounts given, and the `a100k` book is left out. A row needs at least two books with
 different numbers of accounts given.
 
 The script does not run the executions. `scripts/execute.sh` does.

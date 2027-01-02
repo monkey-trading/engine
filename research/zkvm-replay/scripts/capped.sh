@@ -14,7 +14,7 @@ shift
 pid=$!
 peak=0
 while kill -0 "$pid" 2>/dev/null; do
-  # The processes to sum: the command, its children and its grandchildren, found by their parent PIDs.
+  # The processes to sum are the command, its children and its grandchildren, found by their parent PIDs.
   children="$(pgrep -P "$pid" | tr '\n' ' ')"
   grandchildren="$(for c in $children; do pgrep -P "$c"; done | tr '\n' ' ')"
   pids="$pid $children $grandchildren"
