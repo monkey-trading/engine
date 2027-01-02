@@ -8,7 +8,7 @@ An operator can hold a pair of positions. One account is long, and another accou
 That leaves the house's net exposure, and so its caps, untouched. The operator unprices the market as a fast move
 starts, and prices it again once the move has run. The pair's losing leg is then closed out at the new index, past
 its balance. The loss beyond the balance is the house's, because of negative balance protection. The winning leg
-closes for its gain, less the profit fee.
+closes for its profit, less the profit fee.
 
 Per unit of notional on one side, let `m` be the margin rate and `J` be the move at the repricing. The margin rate
 is 1% for BTC-USD and ETH-USD below $2M, and 10% for SOL-USD. The pair then pays

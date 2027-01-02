@@ -1,4 +1,4 @@
-"""Skimming client fills and censoring closes: the house's gain from choosing when each fill prices.
+"""Skimming client fills and censoring closes: the house's profit from choosing when each fill prices.
 
 The host holds the index up to `lag` behind the venues. It also decides when each client request reaches the
 sequencer, up to `delay` after the request arrived. A client order that arrives at `a` can therefore fill at the
@@ -6,14 +6,14 @@ index of any moment from `a - lag` to `a + delay`. The operator sees the venues 
 is worst for the client. That is the highest index in the window for a buy, and the lowest for a sell.
 
 The house is the counterparty of the client. The client's loss against the index at its arrival is therefore the
-house's gain. In protocol version `V47` and later, while operator rotation is on, the operator receives a fifth of
-the distributions, so the gain is the operator's gain too.
+house's profit. In protocol version `V47` and later, while operator rotation is on, the operator receives a fifth of
+the distributions, so the profit is the operator's profit too.
 
 There are three measures of what this is worth. Each is for one fill, in log terms, which for small moves is a
 fraction of the fill's notional. `model/hourly.py` reports them in bps. Each is measured against the index at the
 fill's arrival. That is what the fill gets from an honest node, give or take the node's delivery latency. The
 measures are:
-- `bound`: every order gets the worst index in its own window. This is an upper bound, because the index is one
+- `bound`: every order gets the worst index in its own window. This is an upper limit, because the index is one
   path, and moving it forward for one order moves it for the next.
 - `sequenced`: orders keep their arrival order, and the index only moves forward. Each order's moment is therefore
   at or after the moment of the order before it. The function `schedule` finds the best such assignment exactly,
@@ -45,7 +45,7 @@ def arrivals(rng, rate_per_s: float, start: int, length: int, step_s: float):
 
 
 def bound(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int) -> np.ndarray:
-    """Returns the gain of each order in log terms, for each unit of its size. The gain is for the case where the
+    """Returns the profit of each order in log terms, for each unit of its size. The profit is for the case where the
     order alone chooses its moment in `[a - lag, a + delay]`, and `a` is the order's arrival step."""
     w = lag + delay
     hi = window_max(x, w)[at - lag]
@@ -54,8 +54,9 @@ def bound(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int)
 
 
 def causal(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int) -> np.ndarray:
-    """Returns the gain of each order in log terms, for each unit of its size. The order executes at step
-    `a + delay`, at the worst index of the `lag` steps up to and including that step."""
+    """Returns the profit of each order in log terms, for each unit of its size. The order executes at step
+    `a + delay`, at the worst index of the window of `lag` steps before that step, including the window's first
+    and last step."""
     end = at + delay
     hi = window_max(x, lag)[end - lag]
     lo = window_min(x, lag)[end - lag]
@@ -63,9 +64,9 @@ def causal(x: np.ndarray, at: np.ndarray, side: np.ndarray, lag: int, delay: int
 
 
 def schedule(x: np.ndarray, at: np.ndarray, side: np.ndarray, size: np.ndarray, lag: int, delay: int) -> np.ndarray:
-    """Returns the gain of each order in log terms, for each unit of its size, under the best monotone schedule.
+    """Returns the profit of each order in log terms, for each unit of its size, under the best monotone schedule.
     Order `i` fills at the moment `u_i`, with `a_i - lag <= u_i <= a_i + delay` and `u_i >= u_{i-1}`. The schedule
-    maximises the total of the gains weighted by the order sizes `size`. The function returns an empty array when
+    maximises the total of the profits weighted by the order sizes `size`. The function returns an empty array when
     there are no orders."""
     n = len(at)
     if n == 0:

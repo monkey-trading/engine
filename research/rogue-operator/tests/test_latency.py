@@ -29,7 +29,7 @@ def test_without_spread_the_policy_takes_every_move():
     assert list(pos) == [1.0, -1.0, 1.0, -1.0, 1.0]
     out = latency.settle(pos, r, np.zeros(len(r)))
     assert out["gross"] == pytest.approx(np.abs(r).sum())
-    # Every position wins, so the fee is a tenth of the whole gain.
+    # Every position wins, so the fee is a tenth of the whole profit.
     assert out["pnl"] == pytest.approx(0.9 * np.abs(r).sum())
 
 
@@ -59,7 +59,7 @@ def test_settle_charges_spread_on_both_fills_and_fee_only_on_winners():
     pos = np.array([1.0, 0.0, 1.0, 0.0])
     c = np.full(4, 1e-4)
     out = latency.settle(pos, r, c)
-    # The first position gains 10 bps, less 2 bps of spread, which is 8 bps, and pays a fee of 0.8 bps. The second
+    # The first position makes 10 bps, less 2 bps of spread, which is 8 bps, and pays a fee of 0.8 bps. The second
     # position loses 5 bps and pays 2 bps of spread, so it loses 7 bps and pays no fee.
     assert out["spread"] == pytest.approx(4e-4)
     assert out["fee"] == pytest.approx(0.8e-4)

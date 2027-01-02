@@ -45,9 +45,9 @@ POSITIONS = {
 PAIR_NOTIONAL = 50e6
 # Detecting skimming uses a one-sided test at 0.1% with a power of 90%. The first two numbers are the normal
 # quantiles of those two levels. The third is the scatter in bps of an honest node's fills around a monitor's
-# reference. That scatter is about half the gap between the venues, which is 0.4 to 0.5 bps on the live recording.
+# reference. The scatter is about half the gap between the venues, which is 0.4 to 0.5 bps on the live recording.
 Z_ALPHA, Z_POWER, HONEST_SD_BPS = 3.09, 1.28, 0.5
-# The production values of the lag, the hold, the extra spread and the decision interval.
+# The lag, the hold, the extra spread and the decision interval of the study's baseline attack.
 PRODUCTION = {"lag_s": 3.0, "hold_s": 5.0, "extra_bps": 0.0, "decide_s": 0.25}
 
 # The columns of the hourly file that hold numbers. `load` converts their values to floats.
@@ -176,8 +176,8 @@ def write_csv(path: Path, rows: list[dict]):
 def latency_tables(rows, y: Year):
     """Returns the latency arbitrage table and its sensitivity table. The first table has a row for each combination
     of laundering, lag and extra spread. A row gives the operator's take in bps of position, and in USD a day at
-    each position. The second has the other decision intervals, the case without the stress spreads, and each market with
-    its number of positions a day and its share of winning positions."""
+    each position. The second has the decision intervals of 0.1, 0.25 and 1 s, and the case without the stress
+    spreads. It also has each market, with its number of positions a day and its share of winning positions."""
     lat = select(rows, attack="latency", decide_s=0.25, stress=True)
     table = []
     for launder in (True, False):
@@ -210,7 +210,7 @@ def latency_tables(rows, y: Year):
 
 
 def skim_tables(rows, y: Year, flows):
-    """Returns the skimming table, with a row for each measure, lag, delay and flow scale. A row gives the gain in bps of
+    """Returns the skimming table, with a row for each measure, lag, delay and flow scale. A row gives the profit in bps of
     notional and in USD a day, and the number of fills that a monitor needs to detect the skimming. The argument `flows`
     is not read."""
     sk = select(rows, attack="skim")
@@ -230,7 +230,7 @@ def skim_tables(rows, y: Year, flows):
                     bps = y.ratio(sel, lambda r, m: r["usd"], lambda r, m: r["notional"])
                     # The number of fills that a one-sided test at 0.1% needs to catch the skimming nine times in ten.
                     # An honest node's fills also scatter by `HONEST_SD_BPS` around the venue reference. The figure
-                    # is the plain mean over the sampled hours whose mean gain is positive. It gives the strata no
+                    # is the plain mean over the sampled hours whose mean profit is positive. It gives the strata no
                     # weight, so it is a rough guide and not a limit.
                     detect = np.mean([((Z_ALPHA + Z_POWER) * np.hypot(r["sd_bps"], HONEST_SD_BPS) / r["mean_bps"]) ** 2
                                       for r in sel if r["mean_bps"] > 0])
@@ -350,7 +350,7 @@ def held_per_day(rows, y: Year, market: str, kills: int, lag=3.0, hold_s=5.0) ->
 
 
 def headline(rows, y: Year, calibration: dict | None):
-    """Each attack at production values: the house's loss or gain a day, and the operator's take."""
+    """Each attack at production values: the house's loss or profit a day, and the operator's take."""
     from model.flow import opening_notional_by_class
 
     out = []
