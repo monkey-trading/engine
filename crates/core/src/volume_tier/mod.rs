@@ -436,7 +436,7 @@ impl Engine {
             .markets
             .iter()
             .filter_map(|(id, market)| {
-                AccountBands::new(&market.spec.spread_tiers, share).best_price_bound().map(|bound| (*id, bound))
+                AccountBands::new(market.spec.spread_tiers(), share).best_price_bound().map(|bound| (*id, bound))
             })
             .collect();
         Some(VolumeStanding {

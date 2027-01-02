@@ -7,7 +7,7 @@ use std::ops::Bound;
 use crate::Fixed;
 use crate::closeout_index::key::KeyedPosition;
 use crate::closeout_index::valuation::Valuation;
-use crate::market::{MarketSpec, QuoteCurrency, Tier};
+use crate::market::{LazySpec, QuoteCurrency, Tier};
 use crate::types::AccountId;
 
 const FIRST_ACCOUNT: AccountId = AccountId([0; 20]);
@@ -43,25 +43,25 @@ pub(super) struct MarketKeys {
 
 impl MarketRules {
     /// The rules of `spec`.
-    pub(super) fn of(spec: &MarketSpec) -> Self {
+    pub(super) fn of(spec: &LazySpec) -> Self {
         MarketRules {
-            margin_tiers: spec.margin_tiers.clone(),
-            quote_currency: spec.quote_currency,
-            weekend_margin_bps: spec.weekend_margin_bps,
+            margin_tiers: spec.margin_tiers().to_vec(),
+            quote_currency: spec.quote_currency(),
+            weekend_margin_bps: spec.weekend_margin_bps(),
         }
     }
 
     /// Whether the rules hold the same as `spec`'s.
-    pub(super) fn matches(&self, spec: &MarketSpec) -> bool {
-        self.margin_tiers == spec.margin_tiers
-            && self.quote_currency == spec.quote_currency
-            && self.weekend_margin_bps == spec.weekend_margin_bps
+    pub(super) fn matches(&self, spec: &LazySpec) -> bool {
+        self.margin_tiers == spec.margin_tiers()
+            && self.quote_currency == spec.quote_currency()
+            && self.weekend_margin_bps == spec.weekend_margin_bps()
     }
 }
 
 impl MarketKeys {
     /// An empty part for a market with `spec`, or one not listed.
-    pub(super) fn new(spec: Option<&MarketSpec>) -> Self {
+    pub(super) fn new(spec: Option<&LazySpec>) -> Self {
         MarketKeys { rules: spec.map(MarketRules::of), ..MarketKeys::default() }
     }
 

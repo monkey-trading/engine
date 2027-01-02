@@ -105,7 +105,7 @@ impl Engine {
             return false;
         }
         if market.spec.derived_mark() {
-            let kind = if market.spec.option.is_some() { "an option series" } else { "a binary" };
+            let kind = if market.spec.option().is_some() { "an option series" } else { "a binary" };
             events.push(Event::PricesRejected { market: market_id, reason: format!("{kind} takes no venue quotes") });
             return false;
         }

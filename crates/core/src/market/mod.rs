@@ -205,11 +205,7 @@ impl MarketSpec {
     /// The margin a volume tier's `margin` sets on this market's bands: none, floor or discount, on a knock-out
     /// market, whose position holds its maximum loss and premium instead, but for the weekend rate a band rises to.
     pub fn tier_margin_for(&self, margin: TierMargin) -> TierMargin {
-        if self.knock_out.is_some() {
-            TierMargin { weekend_bps: margin.weekend_bps, ..TierMargin::NONE }
-        } else {
-            margin
-        }
+        tier_margin(self.knock_out.is_some(), margin)
     }
 
     /// Margin required for a position of `notional` (either sign) with each band charging the rate `margin` sets
@@ -226,16 +222,7 @@ impl MarketSpec {
     /// and the last band's limit alone, so for a band end finer than the requirement's resolution
     /// ($0.00001) a position's own rounding can differ from it by up to one step of that resolution.
     pub fn max_leverage(&self, margin: TierMargin) -> Fixed {
-        // A validated listing has at least one band, the last unbounded, each at 1 bps or more, and
-        // positive band ends, so no margin here is zero; a discount never takes a band below 1 bp.
-        let last = margin.rate(self.margin_tiers.last().expect("a listing has a margin band").bps);
-        let limit = Fixed::from_int(10_000).div_rounded(Fixed::from_int(last), Rounding::Down);
-        let ends = self
-            .margin_tiers
-            .iter()
-            .filter_map(|tier| tier.up_to)
-            .map(|end| end.div_rounded(self.floored_margin_for(end, margin, Rounding::Up), Rounding::Down));
-        ends.fold(limit, Fixed::max)
+        max_leverage(&self.margin_tiers, margin)
     }
 
     /// Checks this listing's quote currency against the FX pairs, given the symbol of each market
@@ -385,6 +372,26 @@ pub(crate) fn validate_bounds(name: &str, up_tos: &[Option<Fixed>]) -> Result<()
         return Err(format!("{name}: bands must be positive and strictly increasing"));
     }
     Ok(())
+}
+
+/// Returns the margin that a volume tier's `margin` sets on a market's bands (`MarketSpec::tier_margin_for`). On a
+/// knock-out market, the result keeps only the weekend rate.
+pub(crate) fn tier_margin(knock_out: bool, margin: TierMargin) -> TierMargin {
+    if knock_out { TierMargin { weekend_bps: margin.weekend_bps, ..TierMargin::NONE } } else { margin }
+}
+
+/// Returns the maximum leverage that a position under margin bands `tiers` can take or approach, with each band charged
+/// as `margin` charges it, rounded down (`MarketSpec::max_leverage`).
+pub(crate) fn max_leverage(tiers: &[Tier], margin: TierMargin) -> Fixed {
+    // A validated listing has at least one band, the last unbounded, each at 1 bps or more, and
+    // positive band ends, so no margin here is zero; a discount never takes a band below 1 bp.
+    let last = margin.rate(tiers.last().expect("a listing has a margin band").bps);
+    let limit = Fixed::from_int(10_000).div_rounded(Fixed::from_int(last), Rounding::Down);
+    let ends = tiers
+        .iter()
+        .filter_map(|tier| tier.up_to)
+        .map(|end| end.div_rounded(floored_margin(tiers, end, margin, Rounding::Up), Rounding::Down));
+    ends.fold(limit, Fixed::max)
 }
 
 /// Margin required for a position of `notional` (either sign) under margin bands `tiers`, each band

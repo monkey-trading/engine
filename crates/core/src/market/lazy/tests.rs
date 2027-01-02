@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::{BTC, Harness};
+use crate::volume_tier::TierMargin;
 
 #[test]
 fn an_encoded_spec_reads_and_encodes_as_the_spec_and_decodes_once_read() {
@@ -122,7 +123,12 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
     let strike = crate::Fixed::from_int(100);
     let binary =
         BinarySpec { underlying: BTC, kind: terms.kind, strike, expiry_ms: 0, terms: Box::new(terms), model: 0 };
-    specs.push(MarketSpec { id: 901, binary: Some(binary), ..btc });
+    specs.push(MarketSpec { id: 901, binary: Some(binary), ..btc.clone() });
+    let (distance, floor) = (Some(30), Some(crate::Fixed::from_int(2)));
+    let weekend = 250;
+    let levels = MarketSpec { min_level_distance_bps: distance, markout_floor_bps: floor, ..btc.clone() };
+    specs.push(MarketSpec { id: 903, weekend_margin_bps: weekend, ..levels });
+    specs.push(MarketSpec { id: 904, min_level_distance_bps: None, markout_floor_bps: None, ..btc });
     for spec in specs {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let lazy = encoded(&json, spec.quote_currency);
@@ -137,6 +143,25 @@ fn an_encoded_spec_reads_the_members_units_take_of_every_market_without_decoding
         assert_eq!(lazy.option(), spec.option.as_ref(), "{}", spec.symbol);
         assert_eq!(lazy.binary_underlying(), spec.binary.as_ref().map(|binary| binary.underlying), "{}", spec.symbol);
         assert_eq!(lazy.binary(), spec.binary.as_ref(), "{}", spec.symbol);
+        assert_eq!(lazy.id(), spec.id, "{}", spec.symbol);
+        assert_eq!(lazy.asset_class(), spec.asset_class, "{}", spec.symbol);
+        assert_eq!(lazy.max_slippage_bps(), spec.max_slippage_bps, "{}", spec.symbol);
+        assert_eq!(lazy.min_order_notional(), spec.min_order_notional, "{}", spec.symbol);
+        assert_eq!(lazy.markout_floor_bps(), spec.markout_floor_bps, "{}", spec.symbol);
+        assert_eq!(lazy.weekend_margin_bps(), spec.weekend_margin_bps, "{}", spec.symbol);
+        assert_eq!(lazy.min_level_distance_bps(), spec.min_level_distance_bps, "{}", spec.symbol);
+        assert_eq!(lazy.is_plain(), spec.is_plain(), "{}", spec.symbol);
+        let tiers = [TierMargin::NONE, TierMargin { floor_bps: 150, discount_bps: 1_500, weekend_bps: 400 }];
+        for (margin, notional) in tiers.into_iter().flat_map(|margin| [1, 700_000, 90_000_000].map(|n| (margin, n))) {
+            let notional = crate::Fixed::from_int(notional);
+            let up = crate::fixed::Rounding::Up;
+            assert_eq!(lazy.margin_for(notional, up), spec.margin_for(notional, up), "{}", spec.symbol);
+            assert_eq!(lazy.tier_margin_for(margin), spec.tier_margin_for(margin), "{}", spec.symbol);
+            let floored =
+                (lazy.floored_margin_for(notional, margin, up), spec.floored_margin_for(notional, margin, up));
+            assert_eq!(floored.0, floored.1, "{}", spec.symbol);
+            assert_eq!(lazy.max_leverage(margin), spec.max_leverage(margin), "{}", spec.symbol);
+        }
         assert!(!lazy.is_decoded(), "{}: each member reads from its JSON alone", spec.symbol);
         // After a change, each accessor reads the changed spec's members.
         let mut changed = encoded(&json, spec.quote_currency);
@@ -177,6 +202,13 @@ fn json_that_is_not_a_spec_s_alone_gives_the_spec_s_own_members_or_ends_the_step
     assert_eq!((lazy.guaranteed_stop(), lazy.option()), (spec.guaranteed_stop, spec.option.as_ref()));
     assert_eq!(lazy.derived_mark(), spec.derived_mark());
     assert_eq!((lazy.binary_underlying(), lazy.binary()), (None, None));
+    assert_eq!((lazy.id(), lazy.asset_class(), lazy.is_plain()), (spec.id, spec.asset_class, spec.is_plain()));
+    assert_eq!((lazy.max_slippage_bps(), lazy.min_order_notional()), (spec.max_slippage_bps, spec.min_order_notional));
+    assert_eq!(
+        (lazy.markout_floor_bps(), lazy.weekend_margin_bps()),
+        (spec.markout_floor_bps, spec.weekend_margin_bps)
+    );
+    assert_eq!(lazy.min_level_distance_bps(), spec.min_level_distance_bps);
     assert!(!lazy.is_decoded(), "each member reads from its JSON alone");
     assert_eq!(caught(&run_on, &|lazy| _ = lazy.symbol.len()), Some(Missing::Value), "a whole decode ends the step");
 }

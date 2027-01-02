@@ -61,12 +61,15 @@ fn every_member_read_through_the_pass_is_the_spec_s() {
 
 #[test]
 fn market_spec_writes_its_sources_last() {
-    // The pass stops at the sources, so every other member must come before them.
-    let spec = every_member();
-    let json = serde_json::to_vec(&spec).expect("a spec encodes");
+    // The pass stops at the sources, so every other member must come before them. `every_member` sets every field to a
+    // value that the encoder writes, so its JSON must name every field that `MarketSpec` declares, in that order, and
+    // the sources last. A field added to `MarketSpec` after its sources, or one that `every_member` leaves unset, fails
+    // this test.
+    let json = serde_json::to_vec(&every_member()).expect("a spec encodes");
     let mut names = Vec::new();
     let mut deserializer = serde_json::Deserializer::from_slice(&json);
     serde::Deserializer::deserialize_map(&mut deserializer, Names(&mut names)).expect("an object");
+    assert_eq!(names, declared_fields(), "the JSON writes every field in order");
     assert_eq!(names.last().map(String::as_str), Some("sources"), "{names:?}");
     let index = Index::of(&json).expect("the pass walks the JSON");
     assert_eq!(index.members.len(), names.len() - 1, "the pass finds every member before the sources");
@@ -175,6 +178,14 @@ fn contracts_a_source_maps_by_a_member_s_name_stand_in_for_no_member() {
         ends(&|lazy| _ = lazy.derived_mark());
         ends(&|lazy| _ = lazy.binary_underlying());
         ends(&|lazy| _ = lazy.binary());
+        ends(&|lazy| _ = lazy.id());
+        ends(&|lazy| _ = lazy.asset_class());
+        ends(&|lazy| _ = lazy.max_slippage_bps());
+        ends(&|lazy| _ = lazy.min_order_notional());
+        ends(&|lazy| _ = lazy.markout_floor_bps());
+        ends(&|lazy| _ = lazy.weekend_margin_bps());
+        ends(&|lazy| _ = lazy.min_level_distance_bps());
+        ends(&|lazy| _ = lazy.is_plain());
     }
 }
 
@@ -187,7 +198,9 @@ fn json_running_on_into_the_quotes_gives_the_spec_s_own_members() {
     for spec in specs() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let quote = r#"{"source":"v","mid":"1","ts":0}"#;
-        for source in ["venue", "financing", "knock_out", "option", "binary", "min_order_notional"] {
+        let sources =
+            ["venue", "financing", "knock_out", "option", "binary", "min_order_notional", "weekend_margin_bps"];
+        for source in sources.into_iter().chain(["markout_floor_bps", "min_level_distance_bps", "asset_class"]) {
             let run_on = format!(r#"{json},"quotes":{{"{source}":{quote}"#);
             let bytes = run_on.as_bytes();
             let read = LazySpec::encoded(bytes.to_vec().into(), 0..bytes.len(), spec.quote_currency);
@@ -200,6 +213,16 @@ fn json_running_on_into_the_quotes_gives_the_spec_s_own_members() {
             assert_eq!(read.binary(), spec.binary.as_ref(), "{}", spec.symbol);
             let underlying = spec.binary.as_ref().map(|binary| binary.underlying);
             assert_eq!((read.binary_underlying(), read.is_binary()), (underlying, Some(spec.binary.is_some())));
+            assert_eq!((read.id(), read.asset_class(), read.is_plain()), (spec.id, spec.asset_class, spec.is_plain()));
+            assert_eq!(
+                (read.max_slippage_bps(), read.min_order_notional()),
+                (spec.max_slippage_bps, spec.min_order_notional)
+            );
+            assert_eq!(
+                (read.markout_floor_bps(), read.weekend_margin_bps()),
+                (spec.markout_floor_bps, spec.weekend_margin_bps)
+            );
+            assert_eq!(read.min_level_distance_bps(), spec.min_level_distance_bps, "{}", spec.symbol);
             assert!(!read.is_decoded(), "{}: no read decodes the whole spec", spec.symbol);
             // Decoding the whole spec from such JSON ends the step.
             let ended = catch_unwind(AssertUnwindSafe(|| _ = read.symbol.len())).expect_err("ends");
@@ -301,6 +324,37 @@ impl<'de> serde::de::Visitor<'de> for Names<'_> {
     }
 }
 
+/// Returns the fields that `MarketSpec` declares, in their order, as its derived `Deserialize` names them.
+fn declared_fields() -> Vec<String> {
+    use serde::de::value::Error as Failed;
+    use serde::de::{Error, Visitor};
+    /// Records the field names that a struct's `Deserialize` passes, and decodes nothing.
+    struct Fields(Vec<String>);
+    impl<'de> serde::Deserializer<'de> for &mut Fields {
+        type Error = Failed;
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Failed> {
+            self.0 = fields.iter().map(|field| (*field).to_owned()).collect();
+            Err(Failed::custom("the fields are recorded"))
+        }
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Failed> {
+            Err(Failed::custom("a struct is expected"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+            unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
+        }
+    }
+    let mut fields = Fields(Vec::new());
+    let _ = <MarketSpec as serde::Deserialize>::deserialize(&mut fields);
+    assert!(!fields.0.is_empty(), "MarketSpec decodes as a struct");
+    fields.0
+}
+
 /// Returns the harness's specs and these variants of BTC:
 /// - a futures market, a knock-out market and an option series;
 /// - a market that offers guaranteed stops;
@@ -327,12 +381,14 @@ fn specs() -> Vec<MarketSpec> {
     specs
 }
 
-/// Returns BTC with every member of its spec written, including sources, which a binary's spec never lists.
+/// Returns BTC with every member of its spec written, including a quote currency other than USD and sources, which a
+/// binary's spec never lists.
 fn every_member() -> MarketSpec {
     let h = Harness::new();
     let btc = (*h.engine.markets[&BTC].spec).clone();
     MarketSpec {
         id: 903,
+        quote_currency: crate::market::QuoteCurrency::Eur { fx_market: BTC },
         house_cap_floor: crate::Fixed::from_int(1),
         contracts: vec![contract("BTCZ6", 1_700_000_000)],
         markout_floor_bps: Some(crate::Fixed::from_int(1)),

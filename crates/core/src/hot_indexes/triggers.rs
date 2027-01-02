@@ -303,7 +303,7 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V74 {
             return 0;
         }
-        let least = self.markets[&market].spec.spread_tiers.iter().map(SpreadTier::tenth_bps).min().unwrap_or(0);
+        let least = self.markets[&market].spec.spread_tiers().iter().map(SpreadTier::tenth_bps).min().unwrap_or(0);
         self.close_spread_ceiling(market).map_or(least, |bps| least.min(bps.saturating_mul(10)))
     }
 }

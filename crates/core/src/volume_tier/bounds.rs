@@ -55,7 +55,7 @@ impl Engine {
         let crossing = version >= ProtocolVersion::V61 && self.protocol_version < ProtocolVersion::V52;
         self.markets.iter().try_for_each(|(id, market)| {
             if !crossing {
-                return self.check_tiered_against(*id, &market.spec.spread_tiers, table, &launch);
+                return self.check_tiered_against(*id, market.spec.spread_tiers(), table, &launch);
             }
             let mut spec = market.spec.clone();
             spec.convert_spread_tiers();

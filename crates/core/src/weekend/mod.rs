@@ -99,7 +99,7 @@ impl MarketState {
     /// When the market's weekend margin applies, for a market with one and a gap, not a frontier.
     pub fn weekend_window(&self) -> Option<WeekendWindow> {
         self.weekend.filter(|gap| !gap.is_frontier()).map(|gap| WeekendWindow {
-            weekend_margin_bps: self.spec.weekend_margin_bps,
+            weekend_margin_bps: self.spec.weekend_margin_bps(),
             from: gap.close - WEEKEND_LEAD_MS,
             close: gap.close,
             reopen: gap.reopen,
@@ -161,7 +161,7 @@ impl Engine {
                 let notional = pos.qty.abs().mul_rounded(price, charge);
                 let notional = market.spec.quote_currency().to_usd(notional, fx, Rounding::Up);
                 let tier_margin = market.spec.tier_margin_for(tier_margin);
-                let weekend = tier_margin.over(market.spec.weekend_margin_bps);
+                let weekend = tier_margin.over(market.spec.weekend_margin_bps());
                 market.spec.floored_margin_for(notional, weekend, charge)
                     - market.spec.floored_margin_for(notional, tier_margin, charge)
             })

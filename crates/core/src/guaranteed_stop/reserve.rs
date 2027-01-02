@@ -21,7 +21,7 @@ impl Engine {
         rate_tenth_bps: Option<i64>,
     ) -> Fixed {
         let state = &self.markets[&market];
-        let Some(spec) = state.spec.guaranteed_stop else { return Fixed::ZERO };
+        let Some(spec) = state.spec.guaranteed_stop() else { return Fixed::ZERO };
         let notional = state.usd_at_mark(qty.abs().mul_rounded(level, Rounding::Up), Rounding::Up);
         notional.mul_tenth_bps_rounded(rate_tenth_bps.unwrap_or(spec.premium_tenth_bps), Rounding::Up)
     }

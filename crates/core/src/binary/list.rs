@@ -85,7 +85,7 @@ impl Engine {
             let plain = self.markets.get(&terms.market).is_some_and(|market| {
                 market.spec.is_plain()
                     && market.spec.quote_currency().is_usd()
-                    && !matches!(market.spec.asset_class, AssetClass::Equity | AssetClass::Index)
+                    && !matches!(market.spec.asset_class(), AssetClass::Equity | AssetClass::Index)
             });
             if !plain {
                 continue;

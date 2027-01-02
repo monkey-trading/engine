@@ -161,7 +161,7 @@ fn a_moved_balance_level_or_band_gives_the_headroom_a_fresh_bound_gives() {
         let mut spec = engine.markets[&id].spec.clone();
         spec.margin_tiers = vec![crate::market::Tier { up_to: None, bps: 250 }];
         spec.weekend_margin_bps = 2_000;
-        let new = super::markets::MarketRules::of(&spec);
+        let new = super::markets::MarketRules::of(&crate::market::LazySpec::new(spec.clone()));
         engine.markets.insert(id, MarketState::new(spec));
         if key.reband(id, (&old, &new), level, charge).is_some() {
             prop_assert_eq!(engine.rebound(&key, level), Some(key.headroom));

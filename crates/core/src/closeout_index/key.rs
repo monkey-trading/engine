@@ -16,7 +16,7 @@ use crate::closeout_index::markets::MarketRules;
 use crate::closeout_index::valuation::{LIMIT, Valuations, abs, add, at_level, margin_of, position_value, sub};
 use crate::engine::Engine;
 use crate::fixed::Rounding;
-use crate::market::{MarketSpec, Tier};
+use crate::market::{LazySpec, Tier};
 use crate::types::MarketId;
 
 /// The least a range may reach on its loss side, as a share of the price or FX index: one bp.
@@ -73,7 +73,7 @@ pub(super) struct Key {
 struct Point<'a> {
     market: MarketId,
     position: Position,
-    spec: &'a MarketSpec,
+    spec: &'a LazySpec,
     price: Fixed,
     fx: Option<Fixed>,
     pnl: Fixed,
@@ -157,11 +157,11 @@ impl Engine {
         let (mut equity, mut margin) = (acct.balance, Fixed::ZERO);
         for (id, pos) in &acct.positions {
             let spec = &self.markets.get(id)?.spec;
-            let valuation = valuations.get(id).filter(|valuation| valuation.is_point(spec.quote_currency))?;
+            let valuation = valuations.get(id).filter(|valuation| valuation.is_point(spec.quote_currency()))?;
             let price = valuation.price?;
             let (pnl, notional) =
-                position_value(self.protocol_version, charge, spec.quote_currency, pos, price, valuation.fx)?;
-            let required = margin_of(&spec.margin_tiers, notional, 0, charge)?;
+                position_value(self.protocol_version, charge, spec.quote_currency(), pos, price, valuation.fx)?;
+            let required = margin_of(spec.margin_tiers(), notional, 0, charge)?;
             (equity, margin) = (add(equity, pnl)?, add(margin, required)?);
             let point =
                 Point { market: *id, position: *pos, spec, price, fx: valuation.fx, pnl, notional, margin: required };
@@ -211,7 +211,7 @@ impl Engine {
             let (worst, best, max_notional) =
                 corners.try_fold((None::<Fixed>, None::<Fixed>, Fixed::ZERO), |(worst, best, most), (at, fx)| {
                     let (pnl, notional) =
-                        position_value(version, charge, point.spec.quote_currency, &point.position, at, fx)?;
+                        position_value(version, charge, point.spec.quote_currency(), &point.position, at, fx)?;
                     Some((
                         Some(worst.map_or(pnl, |w| w.min(pnl))),
                         Some(best.map_or(pnl, |b| b.max(pnl))),
@@ -220,7 +220,7 @@ impl Engine {
                 })?;
             let (worst, best) = (worst?, best?);
             let (required, weekend) =
-                requirements(&point.spec.margin_tiers, point.spec.weekend_margin_bps, max_notional, charge)?;
+                requirements(point.spec.margin_tiers(), point.spec.weekend_margin_bps(), max_notional, charge)?;
             key.worst_pnl = add(key.worst_pnl, worst)?;
             key.pnl_span = add(key.pnl_span, abs(worst)?.max(abs(best)?))?;
             key.margin = add(key.margin, required)?;

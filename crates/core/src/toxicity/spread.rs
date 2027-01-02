@@ -213,7 +213,7 @@ impl Engine {
     /// its trailing hour counts, or its floor when that is higher or none are counted. `None` for an
     /// unknown market or one whose listing names no floor, as none does from `V54`.
     pub fn markout_spread_bps(&self, market: MarketId) -> Option<Fixed> {
-        let floor = self.markets.get(&market)?.spec.markout_floor_bps?;
+        let floor = self.markets.get(&market)?.spec.markout_floor_bps()?;
         let rms = self.markout_spreads.get(&market).and_then(|spread| spread.rms_bps(grid_at_or_after(self.now)));
         Some(rms.map_or(floor, |rms| rms.max(floor)))
     }

@@ -104,7 +104,7 @@ impl Engine {
             keyable &= valuation.is_point(currency);
             let (price, fx) = valuation.price_for(pos);
             let valued = position_value(self.protocol_version, charge, currency, pos, price, fx)
-                .and_then(|(pnl, held)| Some((pnl, held, margin_of(&market.spec.margin_tiers, held, 0, charge)?)));
+                .and_then(|(pnl, held)| Some((pnl, held, margin_of(market.spec.margin_tiers(), held, 0, charge)?)));
             let Some((pnl, held, required)) = valued else { return Assessment::Below };
             let Some(sums) = (|| Some((add(equity, pnl)?, add(margin, required)?, add(notional, held)?)))() else {
                 return Assessment::Below;

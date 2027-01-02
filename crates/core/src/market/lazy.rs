@@ -1,10 +1,14 @@
 //! Stores a listed market's spec as its state holds it (`Lazy`), and stores the spec's quote currency separately. A
 //! valuation reads every market's quote currency, so the valuation decodes no spec.
 //!
-//! The units that read every market read only some members of each spec. A witness's check reads whether each market
-//! that a given account has a position in is a binary. While the spec is encoded, each such member is read from the
-//! spec's JSON alone. One pass over the JSON finds where each member lies (`members`).
+//! The units that read every market read only some members of each spec. So do an order and its margin and house cap
+//! checks. So do the take-profit, stop-loss and guaranteed-stop levels that a price command fires, and a close-out. A
+//! witness's check reads whether each market that a given account has a position in is a binary. While the spec is
+//! encoded, each such member is read from the spec's JSON alone. One pass over the JSON finds where each member lies
+//! (`members`). Among these units, only a price command reads sources. It decodes the whole specs of its market and of
+//! that market's knock-outs to read them.
 
+mod margin;
 mod members;
 
 use std::fmt;
@@ -25,7 +29,7 @@ use crate::market::{FinancingSpec, MarketSpec, PriceRules, QuoteCurrency, Tier};
 use crate::options::OptionSpec;
 use crate::session::Schedule;
 use crate::spread_tier::SpreadTier;
-use crate::types::MarketId;
+use crate::types::{AssetClass, MarketId};
 
 #[cfg(test)]
 thread_local! {
@@ -51,6 +55,13 @@ pub struct LazySpec {
 #[derive(Clone, Default)]
 struct Members {
     index: OnceLock<Option<Index>>,
+    id: OnceLock<MarketId>,
+    asset_class: OnceLock<AssetClass>,
+    max_slippage_bps: OnceLock<i64>,
+    min_order_notional: OnceLock<Fixed>,
+    markout_floor_bps: OnceLock<Option<Fixed>>,
+    weekend_margin_bps: OnceLock<i64>,
+    min_level_distance_bps: OnceLock<Option<i64>>,
     schedule: OnceLock<Schedule>,
     margin_tiers: OnceLock<Vec<Tier>>,
     house_cap_bps: OnceLock<i64>,
@@ -183,6 +194,58 @@ impl LazySpec {
         }
     }
 
+    /// Returns the spec's market id (`MarketSpec::id`). While the spec is encoded, it reads that member alone.
+    pub fn id(&self) -> MarketId {
+        let read = |json: &[u8], index: &Index| index.required(json, "id");
+        self.member(&self.members.id, read).map_or_else(|| self.whole().id, |id| *id)
+    }
+
+    /// Returns the spec's asset class (`MarketSpec::asset_class`). While the spec is encoded, it reads that member
+    /// alone.
+    pub fn asset_class(&self) -> AssetClass {
+        let read = |json: &[u8], index: &Index| index.required(json, "asset_class");
+        self.member(&self.members.asset_class, read).map_or_else(|| self.whole().asset_class, |class| *class)
+    }
+
+    /// Returns the maximum slippage of a market order in the market, in basis points (`MarketSpec::max_slippage_bps`).
+    /// While the spec is encoded, it reads that member alone.
+    pub fn max_slippage_bps(&self) -> i64 {
+        let read = |json: &[u8], index: &Index| index.required(json, "max_slippage_bps");
+        self.member(&self.members.max_slippage_bps, read).map_or_else(|| self.whole().max_slippage_bps, |bps| *bps)
+    }
+
+    /// Returns the least notional of an order that adds risk in the market, in USD (`MarketSpec::min_order_notional`).
+    /// While the spec is encoded, it reads that member alone.
+    pub fn min_order_notional(&self) -> Fixed {
+        let read = |json: &[u8], index: &Index| index.required(json, "min_order_notional");
+        self.member(&self.members.min_order_notional, read)
+            .map_or_else(|| self.whole().min_order_notional, |notional| *notional)
+    }
+
+    /// Returns the least markout spread of the market, in basis points of the index (`MarketSpec::markout_floor_bps`).
+    /// Returns `None` for a spec that sets none. While the spec is encoded, it reads that member alone.
+    pub fn markout_floor_bps(&self) -> Option<Fixed> {
+        let read = |json: &[u8], index: &Index| index.decode(json, "markout_floor_bps");
+        self.member(&self.members.markout_floor_bps, read).map_or_else(|| self.whole().markout_floor_bps, |bps| *bps)
+    }
+
+    /// Returns the least rate each margin band charges over the market's weekend gap, in basis points
+    /// (`MarketSpec::weekend_margin_bps`). Returns zero when the spec writes none. While the spec is encoded, it reads
+    /// that member alone.
+    pub fn weekend_margin_bps(&self) -> i64 {
+        let read = |json: &[u8], index: &Index| index.decode(json, "weekend_margin_bps").map(Option::unwrap_or_default);
+        self.member(&self.members.weekend_margin_bps, read).map_or_else(|| self.whole().weekend_margin_bps, |bps| *bps)
+    }
+
+    /// Returns how far from its reference price a take profit or stop loss must be, in basis points
+    /// (`MarketSpec::min_level_distance_bps`). Returns `None` for a spec that sets none. While the spec is encoded, it
+    /// reads that member alone.
+    pub fn min_level_distance_bps(&self) -> Option<i64> {
+        let read = |json: &[u8], index: &Index| index.decode(json, "min_level_distance_bps");
+        self.member(&self.members.min_level_distance_bps, read)
+            .map_or_else(|| self.whole().min_level_distance_bps, |bps| *bps)
+    }
+
     /// Returns the spec's schedule (`MarketSpec::schedule`). While the spec is encoded, it reads that member alone. It
     /// reads the member without a JSON parser when the member has the form that the encoder writes (`canonical`).
     pub fn schedule(&self) -> &Schedule {
@@ -276,6 +339,12 @@ impl LazySpec {
             Some(index.get(json, "option").is_some() || index.get(json, "binary").is_some())
         };
         self.member(&self.members.derived_mark, read).map_or_else(|| self.whole().derived_mark(), |derived| *derived)
+    }
+
+    /// Returns whether the market is not an option series, a binary or a knock-out (`MarketSpec::is_plain`). While the
+    /// spec is encoded, it reads whether the JSON holds any of those members.
+    pub fn is_plain(&self) -> bool {
+        !self.derived_mark() && self.knock_out().is_none()
     }
 
     /// Returns the underlying of the spec's binary (`BinarySpec::underlying`). While the spec is encoded, it reads the

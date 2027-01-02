@@ -5,10 +5,11 @@ use chrono::{TimeZone, Utc};
 use super::*;
 use crate::binary::VolChange;
 use crate::close_spread::CloseSpreadCeiling;
+use crate::command::OrderKind;
 use crate::command::{AdminCommand, Command};
 use crate::common::close_spread::{ceilings, trade};
 use crate::common::knock_out::{BEAR, BULL, FUT, FUT_BULL, ROLL_AFTER_MS, funded};
-use crate::common::levels::{guaranteed, open_with};
+use crate::common::levels::{guaranteed, levels, open_with, order_with};
 use crate::common::session_keys::funded_at;
 use crate::common::spreads::tenths;
 use crate::common::witness::prove_log;
@@ -27,7 +28,7 @@ use crate::session::Schedule;
 use crate::types::{AssetClass, Side};
 
 #[test]
-fn units_that_read_every_market_decode_only_the_specs_of_those_they_act_on() {
+fn units_that_read_every_market_decode_only_the_specs_of_the_priced_markets() {
     // The book lists BTC with its bull and bear knock-outs, and a futures market with a bull knock-out. The futures
     // market and its knock-out roll together. The book also lists markets with no knock-outs.
     let (mut h, client) = funded();
@@ -51,17 +52,43 @@ fn units_that_read_every_market_decode_only_the_specs_of_those_they_act_on() {
         let bought = open_with(h, &client, BULL, Side::Buy, "1", "100500", guaranteed("90000"));
         assert!(bought.iter().any(|event| matches!(event, Event::Fill(_))), "{bought:?}");
     };
-    let either: BTreeSet<MarketId> = family.union(&futures).copied().collect();
     every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
-        Phase::StressMarkets => either.clone(),
-        // A futures price updates the resting-order index of the futures market and its knock-out, and rolls both.
-        _ if seq < from + 2 => futures.clone(),
+        // A price reads the sources of its market and of its market's knock-outs, which only the whole spec gives.
+        Phase::Prices if seq < from + 2 => futures.clone(),
         Phase::Prices if seq == from + 3 => family.clone(),
-        // The bull's buy reads the specs of BTC and its two knock-outs.
-        _ if seq == from + 4 => family.clone(),
         _ => BTreeSet::new(),
     });
     assert!(rolled, "the futures market rolls");
+}
+
+#[test]
+fn a_trade_with_levels_and_a_fall_decode_only_the_specs_of_the_priced_markets() {
+    // A client rests an ETH limit, opens a BTC long with a stop loss and buys a bull knock-out with a guaranteed stop.
+    // A `Tick` follows, then a fall in BTC that fires both stops, then an ETH price.
+    let (mut h, client) = funded();
+    h.price(ETH, "3000");
+    let from = h.log.len() as u64;
+    let run = |h: &mut Harness| {
+        let limit = OrderKind::Limit { price: f("2000") };
+        let rested = order_with(h, &client, ETH, Side::Buy, "1", limit, false, levels(None, None));
+        assert!(rested.iter().any(|event| matches!(event, Event::OrderAccepted { .. })), "{rested:?}");
+        let opened = open_with(h, &client, BTC, Side::Buy, "0.5", "100000", levels(None, Some("95000")));
+        assert!(opened.iter().any(|event| matches!(event, Event::Fill(_))), "{opened:?}");
+        let bought = open_with(h, &client, BULL, Side::Buy, "1", "100000", guaranteed("90000"));
+        assert!(bought.iter().any(|event| matches!(event, Event::Fill(_))), "{bought:?}");
+        h.cmd(Command::Tick);
+        let fell = h.price(BTC, "80000");
+        assert!(fell.iter().any(|event| matches!(event, Event::PositionLevelTriggered { .. })), "{fell:?}");
+        assert!(fell.iter().any(|event| matches!(event, Event::GuaranteedStopFilled(_))), "{fell:?}");
+        h.price(ETH, "1900");
+    };
+    let family: BTreeSet<MarketId> = [BTC, BULL, BEAR].into();
+    every_unit_decodes_within(&mut h, run, |seq, phase| match phase {
+        // A price reads the sources of its market and of its market's knock-outs, which only the whole spec gives.
+        Phase::Prices if seq == from + 4 => family.clone(),
+        Phase::Prices if seq == from + 5 => [ETH].into(),
+        _ => BTreeSet::new(),
+    });
 }
 
 #[test]

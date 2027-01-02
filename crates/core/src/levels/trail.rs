@@ -132,7 +132,7 @@ impl Engine {
         if self.protocol_version < ProtocolVersion::V96 {
             return Err(Reject::TrailsUnsupported);
         }
-        let Some(min_bps) = self.markets[&market].spec.min_level_distance_bps else {
+        let Some(min_bps) = self.markets[&market].spec.min_level_distance_bps() else {
             return Err(Reject::InvalidOrder { reason: "the market names no minimum level distance".into() });
         };
         if !(min_bps..=MAX_TRAIL_BPS).contains(&bps) {
