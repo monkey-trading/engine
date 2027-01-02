@@ -26,7 +26,12 @@
 //! mark, which a log reaches only where a check runs before the markets are brought to its time, as a deferred
 //! catch-up's does (#1084). From `V84` a group's later members are
 //! also scored at the volume tier its earlier fills leave, which count their volume at once: its best-price share and
-//! its fee discount (#1008). If any candidate leaves slack at or above zero, the one closing the least USD notional
+//! its fee discount (#1008). In protocol version `V105` and later, the rule also covers the stress level, on a price
+//! move. A group's later member is scored at the stress level that its market would read once the earlier members'
+//! positions are closed. That exposure subtracts the quantities that closing the earlier members removes. A market and
+//! its knock-out markets share one exposure. Closing a position in one member of that family therefore changes the
+//! utilisation that a later member's stress level reads (`Engine::projected_stress_level_after`).
+//! If any candidate leaves slack at or above zero, the one closing the least USD notional
 //! closes; otherwise the one gaining the most per dollar closed, compared exactly, even when every gain is negative;
 //! ties go to the lowest market id, a group's lowest member's. A group closes member by member in market order and
 //! finishes before the account is checked again; a fill that fails ends the account's close-out, as before `V81`. Each

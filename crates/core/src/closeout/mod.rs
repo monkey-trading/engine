@@ -8,12 +8,23 @@
 //! `V81`, each step closes the position with the lowest unrealised PnL in USD (`Engine::next_closeout`).
 //! A loss beyond the account's balance is written off against the house once the account is flat.
 //!
+//! In protocol version `V107` and later, an account can also hold binary bets, and the bets pay the account's debt
+//! before the house takes any loss. Once the account is flat and its balance is negative, a close-out sells its bets
+//! back at their quotes before it writes anything off. A micro-step sells back one bet in each unit (`account`). A bet
+//! past its cut-off, or with no quote, cannot be sold back. Nothing is written off while the account still holds a
+//! bet. A bet past its cut-off therefore pays the debt from its settlement (`binary::settle`).
+//!
 //! A price update checks the accounts holding its market, one account's close-out a unit of a micro-step, and within
 //! it one position or portfolio step a unit (`walk`, `account`). From `V6`, financing and parameter or
 //! listing changes check accounts too, only a market inside its trading session can trade, and a
 //! market that can trade counts at the index a close-out would fill it at. From `V12`, so does any
 //! change to a market's index without a price update, before the next command acts. From `V81`, while
 //! the parameters name an offset grid, the requirement is the portfolio requirement.
+//!
+//! Closing one leg of a hedge can leave an account below its close-out level. A price's check visits only the
+//! holders of the price's market, so it may not find that account. In protocol version `V81` and later, while the
+//! parameters set an offset grid, one more check therefore runs. Once a command's fills are done, every account that a
+//! fill touched is checked, once each, in account order (`walk`). Fills made by a close-out are not counted.
 
 mod account;
 pub(crate) use account::{CloseOut, Context};

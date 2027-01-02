@@ -2,7 +2,8 @@
 //! rests at once, in place of the parameters' cap, and its request rate is what the node admits the
 //! account's signed requests at (`Engine::request_limit`). A fresh wallet starts at tier 0's, so
 //! recycling wallets forfeits the higher tiers' limits. A limit never cancels: orders already resting
-//! when the tier falls stay, and only a new resting order past the limit is refused. A tier that names
+//! when the tier falls stay, and only a new resting order past the limit is refused. Such an order is rejected as
+//! `Reject::TierOrderLimit`, which states the account's tier and the tier's limit. A tier that names
 //! no limit leaves the parameters' cap and the node's configured rate. The limits move only with the
 //! table (`bounds`), never above launch's.
 

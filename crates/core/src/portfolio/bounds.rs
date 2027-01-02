@@ -1,7 +1,10 @@
 //! How the grid in force moves, from `V81` (#913, D11): its groups, their members and loadings, and
 //! each bound are fixed at the launch grid, the grid in force when parameters are first set under
 //! `V81` or when it activates over them; a seven-day notice or a passed vote moves only the residual
-//! shocks and the floor shares, each from its launch value up to its bound. A changed loading could
+//! shocks and the floor shares, each from its launch value up to its bound. A fast-path restriction may
+//! also raise a floor share at once, up to the group's maximum, `max_floor_share_bps` (`governance::restriction`).
+//! The raised share applies while the restriction lasts. A fast-path restriction never lowers a floor share and never
+//! moves a shock. A changed loading could
 //! make a book offset that did not before, so no bound on loadings alone would keep the grid from
 //! growing more generous than at launch. A log whose launch grid is empty keeps none.
 

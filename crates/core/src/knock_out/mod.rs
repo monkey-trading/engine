@@ -8,7 +8,11 @@
 //! - **Direction.** An order in a knock-out market is the trader's: a buy opens or adds, a sell only reduces. The
 //!   engine trades the underlying's direction, so a bear market's buy is a sell and its position a short
 //!   (`order`). Everything after that boundary, pricing, financing, house exposure, splits and the log, is the
-//!   underlying's.
+//!   underlying's. The order is turned right after its signature and its access screening pass, and the order
+//!   checks that follow read the turned order.
+//! - **Quotes.** A price command that stores the underlying's quotes also stores them for each of its knock-out
+//!   markets, in the same command (`margin`). The family's marks therefore move together, before any trigger or
+//!   close-out acts on them. A price command for a knock-out market itself is rejected.
 //! - **Level.** A buy names the position's guaranteed stop, within the guaranteed-stop minimum distance and at most
 //!   the distance at which the margin equals the notional; an add names the level held, and no request moves it.
 //!   Only the take profit can be set on the position afterwards (`order`, `levels`).

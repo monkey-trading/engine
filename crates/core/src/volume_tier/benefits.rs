@@ -7,7 +7,11 @@
 //! - **Financing discount.** At each rollover a position's markup falls by its account's discount, so a
 //!   long pays the benchmark plus the discounted markup and a short receives the benchmark less it
 //!   (`funds`). A negative markup is left as listed, since a discount never makes an account pay more.
-//!   The tier is read at the scheduled rollover, however late a command catches it up.
+//!   The tier is read at the scheduled rollover, however late a command catches it up. A fill of the account
+//!   earlier in the same catch-up brings the account's volume book up to the command's timestamp. The book can then
+//!   count volume whose time came after the rollover. In protocol version `V69` and later, the book records such
+//!   volume as an `EarlyCount`, which holds the time the volume was due to count, its day and its notional. The
+//!   rollover's tier leaves that volume out.
 //! - **Emissions boost.** An account's weight in a period, once the emission debt has taken its part
 //!   (`emissions`), grows by its tier's boost before the period's budget is shared; the boost is the
 //!   share added, so 2,500 bps weighs 1.25 times. The tier is read at the period's end, however late a

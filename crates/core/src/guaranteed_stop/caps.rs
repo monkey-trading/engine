@@ -1,4 +1,24 @@
 //! The caps on the worst-case shortfall of the house's guaranteed stops.
+//!
+//! A cap check reads one stored value for each market, `MarketState::guaranteed_notional`. That value is the sum, over
+//! the market's guaranteed stops, of each position's units times its stop's level, in the market's quote currency.
+//! Each position's part is rounded up. A market's worst-case shortfall is computed in three steps:
+//!
+//! 1. The stored notional is converted to USD at the FX mark of the market's quote currency, rounded up.
+//! 2. The result is multiplied by the market's gap budget, `gap_budget_bps`.
+//! 3. That product is rounded up again.
+//!
+//! The engine checks the caps when a fill or a levels request would add guaranteed notional. It rejects the fill or
+//! request as `Reject::GuaranteedStopCap` when the shortfall would pass either cap:
+//!
+//! - the market's cap, the share `cap_bps` of the market's house cap;
+//! - the total cap over every market, the share `guaranteed_stop_total_cap_bps` of the house's total cap.
+//!
+//! A levels request that moves a guaranteed stop further from the price is not checked against the caps, even when the
+//! move adds notional. Such a move leaves the house's exposure to a gap where it was.
+//!
+//! Both caps are computed from the house NAV at the time of the check. In protocol version `V103` and later, a market
+//! and its knock-out markets share the market's house cap. Their guaranteed stops therefore share one market cap.
 
 use crate::Fixed;
 use crate::engine::{Engine, MarketState};

@@ -1,5 +1,16 @@
 //! The two ends of a validated order: a market order filled at the live price, and an order rested on its
 //! market's book.
+//!
+//! A validated order runs as a task on the work stack, `Placing`. A market order's fill runs as a task of its own,
+//! `OrderFill`, which calls the fill's booking (`Booking`). A limit or stop order rests first. When the market has a
+//! live price to trigger at, a task, `OrderTrigger`, then checks that order against the price. When the market has no
+//! such price, the order rests unchecked. In protocol versions up to `V13`, a task of another kind, `RestingWalk`,
+//! checks the market's whole book instead.
+//!
+//! In protocol version `V112` and later, a market order placed while its market waits for its reopening price
+//! (`Engine::waits_for_reopening`) does not fill. It rests as an order of its own kind, takes a resting-order slot
+//! and fills at the reopening price (`pre_open`). A close-all entry does not wait in this way. It is priced at
+//! once, and is rejected while its market counts as closed, including during a pre-open window.
 
 use std::ops::Not;
 

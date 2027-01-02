@@ -1,6 +1,14 @@
 //! Test-only hooks on the close-out index, behind the `closeout-oracle` feature, which only this
 //! crate's own tests enable: today's full check in place of the index, the index checked against a
 //! full assessment at every refresh and check site, and counts of what it did.
+//!
+//! Under `CloseoutOracle::verify`, the hooks also check two other derived indexes against full scans of a market:
+//!
+//! - A level round is the pass, on a price, over the accounts whose take-profit or stop-loss levels the price may
+//!   reach. The accounts that the level index picks for a round are the round's candidates. Each round's candidates
+//!   are checked against every account with a level or a trailing stop in the market (`Engine::oracle_level_round`).
+//! - The trigger index finds the resting orders that a price triggers. The orders it finds are checked against every
+//!   resting order in the market (`Engine::oracle_triggers`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -1,14 +1,14 @@
 //! Batch closes, from `V44`: close whole positions on one signed request (cancel-all is in
 //! `cancel`).
 //!
-//! Each close is the single reduce-only market order of the account's whole position in its
-//! market (from `V45` at most `Fixed::MAX_INPUT` units of it, the rest left open), run through the
-//! same validation and execution as one sent alone, so spreads, the close-spread ceiling, the
-//! profit fee, the emissions weight, stress and the house caps are that order's. The entries run in list order, each seeing the state the one before left, and a
-//! refused entry does not stop the rest. Authorisation and access screening run once, for the
-//! whole request, which uses one nonce. A close-all is signed as `CloseAllRequest`, its list as
-//! `CloseEntry[]` in order, and a cancel-all as `CancelAllRequest`; before `V44` both are refused as
-//! `Reject::BatchUnsupported`, using no nonce.
+//! Each close is the single reduce-only market order of the account's whole position in its market (from `V45` at most
+//! `Fixed::MAX_INPUT` units of it, the rest left open), run through the same validation and execution as one sent
+//! alone, so spreads, the close-spread ceiling, the profit fee, the emissions weight, stress and the house caps are
+//! that order's. The entries run in list order, each seeing the state the one before left, and a refused entry does not
+//! stop the rest. The entries run as one task on the work stack, `CloseAllWalk`, and a micro-step ends its unit after
+//! each entry. Authorisation and access screening run once, for the whole request, which uses one nonce. A close-all is
+//! signed as `CloseAllRequest`, its list as `CloseEntry[]` in order, and a cancel-all as `CancelAllRequest`; before
+//! `V44` both are refused as `Reject::BatchUnsupported`, using no nonce.
 
 use std::collections::BTreeSet;
 
