@@ -39,6 +39,7 @@ the Monte Carlo.
   families. Every market with at least 1% of the flow must also have a fire rate of at most `UTIL_L1_MAX_TIME`.
 - The risk of one fire is the exposure at the fire times the market's p99 next-mark gap (`gap_tables`).
 """
+
 import math
 from dataclasses import replace
 
@@ -197,7 +198,7 @@ def move_tables(bars: np.ndarray, symbols: list[str], mix: np.ndarray, hours_per
         hours = np.nonzero(is_open[:, m])[0]
         take = hours[rng.integers(0, len(hours), size=min(hours_per_market, len(hours)))]
         sigma = sigma_sec[take, m]
-        # The engine's window persists across hours. Two window lengths of warm-up give every hour a full window
+        # The engine's window persists across hours. Warm-up of twice the longest window gives every hour a full window
         # from its first recorded second. The readings from the warm-up are discarded.
         draws = rng.standard_normal((len(take), warmup_s + 3600)) * sigma[:, None]
         mids = np.exp(np.cumsum(draws, axis=1))

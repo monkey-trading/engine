@@ -104,8 +104,8 @@ def test_accepted_share_fills_the_reducing_side_and_the_crowded_side_up_to_the_c
     assert accounting.accepted_share(0.0, 100.0, 50.0, 40.0) == (1.0, 1.0)
 
 
-# A hold-time fee schedule, given as the points of the engine's table. Each point is a hold in seconds and a share of
-# the base profit fee.
+# A hold-time fee schedule, given as the points of the engine's table. Each point is a hold in seconds and the fee at
+# that hold as a share of the gain.
 D3 = ((1.0, 1.0), (2.0, 0.9083), (4.0, 0.8166), (7.5, 0.7335), (15.0, 0.6418), (30.0, 0.55), (60.0, 0.4583),
       (120.0, 0.3666), (240.0, 0.2749), (450.0, 0.1918), (900.0, 0.10))
 

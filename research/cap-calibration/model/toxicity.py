@@ -36,6 +36,7 @@ The calibration runs for each market and in aggregate. It has these parts:
   house therefore recoups the edge of the marginal toxic account. The engine validates that tiers ascend and that
   spreads are in 0..=10000 basis points.
 """
+
 import numpy as np
 
 from model import prices

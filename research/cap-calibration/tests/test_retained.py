@@ -199,7 +199,7 @@ def test_a_schedule_with_the_same_first_tier_keeps_small_orders_and_shrinks_larg
     base = base.__class__(classes=classes, leverage={("directional", "capped", schedule_key(source)): np.array([25.0, 80.0, 100.0])}, daily_margin=base.daily_margin, sizes={("directional", "capped", schedule_key(source)): (bounds, np.array([0.25, 0.5, 0.75, 1.0]))}, long_share_ar1=0.0, long_share_resid_sd=0.0, long_share_slope=0.0)
     out = with_schedule(base, source, tiers)
     moved, shares = out.sizes[("directional", "capped", schedule_key(tiers))]
-    assert moved[0] == 1e5 and moved[1] == 1e6  # A size at or under the first band's upper limit is unchanged.
+    assert moved[0] == 1e5 and moved[1] == 1e6  # The first two sizes are unchanged.
     assert moved[2] == pytest.approx(1e6 + (20_000 - 10_000) / 0.2) and moved[3] < 1e7
     assert shares.tolist() == [0.25, 0.5, 0.75, 1.0]
     ratio = out.leverage[("directional", "capped", schedule_key(tiers))]

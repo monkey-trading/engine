@@ -16,6 +16,7 @@ lowest grid floor that meets two conditions, both at that floor and at every hig
   more is excluded because the caps would throttle the house into looking safe.
 - House cash is below zero in at most `TARGET` of the paths.
 """
+
 import csv
 from dataclasses import replace
 

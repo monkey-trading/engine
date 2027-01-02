@@ -28,6 +28,7 @@ For each hour and market, the simulation does the following, in this order:
    withdrawn. Idle balances also leave at a daily rate, which is faster while NAV is below zero. A withdrawal that
    the vault cannot pay waits in a first-in-first-out queue.
 """
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -983,7 +984,7 @@ def run_many(tasks: list[tuple], workers: int = 1) -> list[dict]:
     A task is a tuple of (scenario, markets, bars, flow, floors, total_floors) with an optional `capital`. The
     function splits each task into batches of paths. It runs every batch in one pool of `workers` processes, and
     in the calling process when `workers` is 1 or less. Each batch's seed is a function of the scenario's seed and the
-    batch's index. The merged result joins the batches along the path axis, except `identity_gap`, which takes the
+    batch's index. The merged result joins the batches along the leading axis, except `identity_gap`, which takes the
     maximum.
     """
     jobs, owner = [], []
