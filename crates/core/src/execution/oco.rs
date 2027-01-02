@@ -1,12 +1,24 @@
 //! One-cancels-other pairs, from `V99`: two resting limit or stop orders in one market on one signed
 //! request, one nonce and one screening, of which both rest or neither does.
 //!
+//! A pair is rejected whole, and neither leg rests, in each of these cases (`Engine::check_pair`):
+//!
+//! - A leg is in a knock-out market or a binary market. Those markets accept only single market orders.
+//! - A leg is a market order, not a limit or stop order.
+//! - The legs are in two markets.
+//! - A leg would be rejected as a single order of its own.
+//! - The account has fewer than two resting-order slots free.
+//!
 //! The legs rest as any limit or stop order does, each taking a slot of the account's resting-order limit
-//! and each storing the other's order id as its `link`. A leg never rests part filled, so a fill of either
-//! leg cancels the other, and a cancel of either, or any other way a leg leaves the book (a split that
-//! cancels it, an unfillable trigger), cancels both, the partner's `OrderCancelled` naming
-//! `CancelReason::Linked`; a cancel-all cancels each leg as `CancelReason::Client`. A pair is signed as
-//! `OcoRequest`; before `V99` it is refused as `Reject::OcoUnsupported`, using no nonce.
+//! and each storing the other's order id as its `link`. The link is part of the order's leaf, so the state root
+//! binds it. Both legs rest before either is checked against the live price. When the market has a live price to
+//! trigger at, a task, `OcoTriggers`, then checks each leg in leg order. A micro-step ends its unit after each leg.
+//! When the market has no such price, the legs rest unchecked.
+//!
+//! A leg never rests part filled, so a fill of either leg cancels the other, and a cancel of either, or any
+//! other way a leg leaves the book (a split that cancels it, an unfillable trigger), cancels both, the partner's
+//! `OrderCancelled` naming `CancelReason::Linked`; a cancel-all cancels each leg as `CancelReason::Client`. A
+//! pair is signed as `OcoRequest`; before `V99` it is refused as `Reject::OcoUnsupported`, using no nonce.
 
 use serde::{Deserialize, Serialize};
 

@@ -1,6 +1,28 @@
 //! The margin and house exposure checks a fill that adds risk must pass, and from `V84`, while a grid
 //! applies, the margin check a fill that only reduces passes when it leaves the initial requirement higher
 //! (#913, D7).
+//!
+//! The parameters may contain an offset grid. The grid gives an offset group a credit against the margin of its
+//! members' matched exposure (`portfolio`). In protocol version `V84` and later, while a grid applies, a fill that adds
+//! risk is held to the portfolio requirement at initial bands, not to the per-position requirement. The initial
+//! requirement gives a group no credit while a member that the account holds cannot trade.
+//!
+//! A fill that only reduces a position can still raise the portfolio requirement, because closing one leg of a hedge
+//! gives up the group's credit. Such a fill is checked only when it raises the requirement (`check_close`). That test
+//! keeps every group's credit, values a member that cannot trade at its last mark, and counts the premiums that the
+//! account's guaranteed stops hold back. When the fill raises that figure, the account's equity must meet the initial
+//! requirement after the fill, which credits no group with a member that cannot trade.
+//!
+//! The field `Exec::close_checked` records which fills that only reduce are checked in this way:
+//!
+//! - A client's market order is checked, including one that waited for its market's reopening.
+//! - A close-all entry, a resting order that a price triggers, a take-profit or stop-loss level that fires, and a
+//!   close-out are never checked.
+//! - A leg of a multi-leg order is not checked alone. The order's margin is checked once, on what all its legs
+//!   leave (`Engine::check_multi_margin`).
+//!
+//! This module does not check withdrawals. `Engine::withdrawable`, in `funds`, holds them to the same initial
+//! requirement, which `Engine::equity_and_initial_requirement_at` computes.
 
 use std::cell::OnceCell;
 

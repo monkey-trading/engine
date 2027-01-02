@@ -19,6 +19,9 @@
 //! From `V81`, while a grid applies, the exact check reads the portfolio requirement, which is never
 //! above the per-position one the keys bound, so every key stays sound; the refresh also takes up the
 //! grid in force and its markets' close-spread ceilings, which move the portfolio requirement alone.
+//! A raised shock or floor share can put an account below its level with no change to any price, close-out level or
+//! band. When the grid or a grouped market's close-spread ceiling changes, the refresh therefore re-values every
+//! unkeyed account.
 //!
 //! A weekend gap's close-out uses the same keys: a keyed account whose valuation at its marks lies
 //! inside its ranges, and whose key shows it meeting the requirement with every weekend margin, is

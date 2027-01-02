@@ -1,13 +1,29 @@
 //! Stress levels. Each market's automatic level rises at once when any reading meets a level's
 //! trigger and steps down only after the cooldown; its effective level is the highest of that and
 //! the operator's floors. From `V17`, a market's move window survives a halt: prices observed
-//! within the window before the market closed still count after it reopens. From `V46` an operator's
+//! within the window before the market closed still count after it reopens. In protocol version `V115` and later,
+//! a move window holds at most 12 buckets (`MAX_MOVE_BUCKETS`), even after a notice lengthens the window. Past that
+//! number, the window's oldest two buckets merge, keeping their lowest and highest mid. From `V46` an operator's
 //! floor is at most `MAX_OPERATOR_STRESS_FLOOR` and lapses to the automatic level
 //! `STRESS_FLOOR_LAPSE_MS` of sequenced time after it is set, so no floor reaches or holds the higher
 //! levels. A signed `SetParams` still rewrites the levels and their triggers at once, which `V46`
-//! does not bound. From `V56` a fast-path vote's stress floor (`governance`) sits beside the
-//! operator's, at any level, and the operator's own floor neither lowers nor clears it. From `V62`
-//! every market's readings include the house's marked loss over the trailing day (`house_loss`).
+//! does not bound. In protocol version `V49` and later, `SetParams` changes the stress parameters only as a
+//! seven-day notice specifies them, or by a passed vote (`operator_bounds`). From `V56` a fast-path vote's stress
+//! floor (`governance`) sits beside the operator's, at any level, and the operator's own floor neither lowers nor
+//! clears it. From `V62` every market's readings include the house's marked loss over the trailing day
+//! (`house_loss`).
+//!
+//! In protocol version `V13` and later, a market's level is re-evaluated before each fill priced at the market's
+//! live index (`Engine::price_checked`). A command that reaches its stress refresh also re-evaluates every market's
+//! level, all at one house NAV, in market order (`Engine::open_stress_refresh`). A command that ends before its stress
+//! refresh does not. Such commands are an activation, a catch-up that the engine defers, a turn taken and a resumption
+//! after a rollback. A micro-step re-evaluates one market in each unit
+//! (`machine::program`). A market that is closed, or has no index or no live FX index, keeps its level.
+//!
+//! In protocol version `V103` and later, a knock-out market and its underlying read the same utilisation. That is the
+//! combined use of the underlying's house cap by the underlying and all its knock-out markets. A knock-out market is
+//! also held to its underlying's operator floor and fast-path vote floor. The reverse does not hold. A floor set on
+//! the knock-out market alone raises only the knock-out market's level.
 
 use std::collections::VecDeque;
 

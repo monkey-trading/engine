@@ -8,6 +8,12 @@
 //! bands alone, so a falling tier closes nothing out, and a weekend gap's start reads the discount of the tier at the
 //! gap, the weekend rate undiscounted, as the lead window admitted it. Floors move only with the table (`bounds`), never below launch's, and
 //! discounts never above launch's or falling with the tier.
+//!
+//! The account's margin standing, `Engine::margin_standing`, gives the maximum leverage of each listed market other
+//! than binary strikes and option series. That leverage is read at the bands that the account's tier charges,
+//! including the tier's floor and discount. While a market's weekend margin applies, each band is raised to at least
+//! the weekend rate. A knock-out market's maximum leverage reads the tier's floor alone. An order's preview gives the
+//! initial requirement after the fill at the tier's bands.
 
 use crate::engine::Engine;
 use crate::protocol::ProtocolVersion;

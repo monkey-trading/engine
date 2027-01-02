@@ -67,7 +67,10 @@ pub struct PositionLevels {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub premium_tenth_bps: Option<i64>,
     /// From `V112`, the order id the levels took when last set: their place in sequence order among the orders
-    /// and closes a reopening fills (`pre_open`). Levels set before `V112` carry none and come first.
+    /// and closes a reopening fills (`pre_open`). Levels set before `V112` carry none and come first. The activation
+    /// of `V116` gives such levels the sequence 0, which a reopening reads in the same way as none. In protocol
+    /// version `V116` and later, every levels value therefore carries a sequence, which its leaf binds
+    /// (`merkle::levels`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sequence: Option<crate::types::OrderId>,
 }

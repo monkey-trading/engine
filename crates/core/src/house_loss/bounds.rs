@@ -1,6 +1,12 @@
 //! What bounds the loss trigger from `V62`: its activation, and the operator's and the votes'
 //! changes to the stress parameters. The window and its slots are constants, so only a protocol
 //! version changes them.
+//!
+//! The launch thresholds are the loss thresholds in the stress levels when parameters are first set under `V62`, or
+//! at `V62`'s activation over parameters already set. After that, a stress notice, the operator's parameters and a
+//! passed vote may set new stress levels only if they keep every launch threshold. A launch threshold is kept when
+//! some new level at or above its level has a loss threshold at most the launch value
+//! (`Engine::check_loss_triggers_kept`).
 
 use serde::{Deserialize, Serialize};
 

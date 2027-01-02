@@ -2,6 +2,10 @@
 //! average of its account's markouts, from a neutral prior over at most a memory of notional, each
 //! taken at an index valid when it is scored, end to end through `Engine::apply`. Each issue's
 //! scenario also runs under `V8`, which shows the rule it replaces.
+//!
+//! Two tests check the clamp of each account's toxicity history that a lowered memory causes in protocol versions
+//! `V16` to `V53`. One shows that the clamp changes the next markout's score. The other shows that a micro-step clamps
+//! one account in each unit, after the `SetParams` applies, and that rejected parameters clamp nothing.
 
 mod common;
 

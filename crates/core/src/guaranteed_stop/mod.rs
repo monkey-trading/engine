@@ -7,6 +7,10 @@
 //! market's premium on the position's notional at that level, only then. The house books the difference
 //! between the level and the closing price an ordinary stop would have paid.
 //!
+//! - **Firing order.** On each price, a market's guaranteed stops fire before its resting orders and its other
+//!   levels. In protocol version `V103` and later, the guaranteed stops of every market that a price command marks
+//!   fire before the resting orders of any of those markets (`marks`). A knock-out's level therefore fires before
+//!   any resting order in its underlying is checked.
 //! - **Premium.** `GuaranteedStopSpec::premium_tenth_bps` of the position's notional at the level, in USD,
 //!   rounded up, charged from the account's balance beside the fill (`fill`). A stop that never fires, is
 //!   removed, or is closed with its position any other way charges nothing.
@@ -23,7 +27,9 @@
 //!   ordinary minimum level distance (`request`). The multiple is the spec's `stress_multiples` at levels 1 and 2
 //!   from `V102`, the stress table's size-spread multiple where the spec names none. From `V102` a stop also lies at
 //!   most `max_distance_bps` from the closing price, where the spec names one: a stop is priced at one premium, so
-//!   a stop set far out costs the house more than it pays. A stop already set is checked against neither.
+//!   a stop set far out costs the house more than it pays. The maximum distance widens with the stress level by
+//!   the same multiple as the minimum distance, so a stop stays on offer under stress. A stop already set is
+//!   checked against neither distance.
 //! - **Shut or unpriced.** While its market cannot trade, a guaranteed stop may be moved further away, made an
 //!   ordinary stop, or removed, never set or moved nearer (`request`). From `V102`, where the spec names a maximum
 //!   distance, a stop moved further away stays within it of the position's last mark, and none moves while the
@@ -32,10 +38,11 @@
 //!   over a market is capped at a share of the market's house cap, and the sum over every market at a share of
 //!   the house's total cap (`caps`). A fill that would breach either is refused, so every fill that grows a
 //!   guaranteed position meets them, and stops already set stay.
-//! - **Bounds.** A listed market's spec moves only as a listing notice of at least seven days names it, or by a
-//!   passed normal vote: premium, distances, gap budget and stress multiples from their launch values to twice
-//!   them, the cap at most its launch value (`bounds`). The first maximum distance or stress multiples a market
-//!   names become its launch values.
+//! - **Bounds.** A listed market's spec changes only through a listing notice of at least seven days, or through a
+//!   passed normal vote (`bounds`). The premium, the distances, the gap budget, the stress multiples and the premium
+//!   slope may each change only between its launch value and twice that value. The cap may change only to at most its
+//!   launch value. The first maximum distance, stress multiples or premium slope that a market's listing sets become
+//!   its launch values.
 
 mod bounds;
 mod caps;

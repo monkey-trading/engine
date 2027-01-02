@@ -1,5 +1,38 @@
 //! Markouts: each fill queued, marked against the index once its horizon has passed, and folded
 //! into its account's toxicity score; from `V54` as `toxicity` scores them.
+//!
+//! # The queue
+//!
+//! In protocol version `V11` and later, a fill's markout joins the queue in due order, behind every markout due no
+//! later (`Engine::record_markout`). In protocol versions up to `V10`, a markout joins the back of the queue. In
+//! protocol versions `V11` to `V53`, the horizon is a parameter. After the horizon is shortened, a new markout can
+//! fall due before markouts already queued. The new markout then moves each of those later markouts back one place,
+//! and it moves them all in the unit that queues it. In protocol version `V54` and later, every markout falls due
+//! `HORIZON_MS` after its fill, and the activation of `V54` drops every queued markout. A new markout is then due no
+//! earlier than any queued one, so it joins the back.
+//!
+//! # The markout pass
+//!
+//! The markout pass is a phase of a command. It takes the markout at the front of the queue once it has fallen due, one
+//! markout in each unit, and scores it or drops it (`Engine::step_markouts`). In protocol version `V11` and later, the
+//! pass drops a markout unscored in these cases:
+//!
+//! - It fell due more than one horizon ago. In protocol versions `V11` to `V53`, the horizon is the parameters'
+//!   `horizon_ms`. In protocol version `V54` and later, it is `HORIZON_MS`.
+//! - In protocol version `V54` and later, none of its quantity is left unmatched by the account's opposite fills.
+//! - In protocol version `V54` and later, its market has no markout spread.
+//!
+//! Otherwise, in protocol version `V11` and later, a markout whose market has no index to score it at waits. The pass
+//! puts that markout behind the back of the queue and goes on. The pass ends at the first markout not yet due, or once
+//! only the waiting markouts are left. It then puts the waiting markouts back at the front, one in each unit, in due
+//! order, to be tried again at the next command.
+//!
+//! # The toxicity history clamp
+//!
+//! In protocol versions `V16` to `V53`, a `SetParams` that applies clamps each account's toxicity history to the
+//! parameters' toxicity memory (`Engine::clamp_toxicity_history`). Only a lowered memory changes any history. The
+//! clamp runs in a phase of its own, after the command's dispatch and before the markout pass. A micro-step clamps
+//! one account in each unit, and the phase's frame cursor stores the last account visited.
 
 use std::collections::BTreeMap;
 use std::ops::Not;
