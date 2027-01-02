@@ -10,7 +10,7 @@ import pytest
 from opts import quote as Q
 from opts import stage_binproposal as SP
 
-# This is the factor of each UTC hour.
+# PROFILE holds the factor of each UTC hour.
 PROFILE = [0.8] * 12 + [1.2] * 12
 SHORT = {"ratios": {"hourly": 0.5, "daily": 0.7, "weekly": 0.75}, "hour_profile": PROFILE}
 
@@ -38,7 +38,7 @@ def test_the_ratio_of_the_life_left_runs_smoothly_between_the_hourly_daily_and_w
     r = SHORT["ratios"]
     assert float(Q.ratio_at(r, 0.25)) == 0.5 and float(Q.ratio_at(r, 1.0)) == 0.5 and float(Q.ratio_at(r, 24.0)) == 0.7 and float(Q.ratio_at(r, 168.0)) == 0.75
     assert float(Q.ratio_at(r, 500.0)) == 0.75
-    # This is half way between an hour and a day in the logarithm.
+    # A life of the square root of 24 hours is half way between an hour and a day in the logarithm.
     assert float(Q.ratio_at(r, 24.0 ** 0.5)) == pytest.approx(0.6)
     life = np.linspace(1.0, 168.0, 400)
     assert np.all(np.diff(Q.ratio_at(r, life)) >= 0)
@@ -46,7 +46,7 @@ def test_the_ratio_of_the_life_left_runs_smoothly_between_the_hourly_daily_and_w
 
 def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_factor_of_its_hour(index):
     lv = Q.levels_at("BTC", SHORT, "hourly", 0.5)
-    # This is hour 13 of the day, with the index at 50 + 13 % 7.
+    # Hour 0 has the index 50, and hour 13 has the index 56, which is 50 + 13 % 7.
     assert lv[0] == pytest.approx(50.0 * 0.5 * 0.8) and lv[13] == pytest.approx(56.0 * 0.5 * 1.2)
     # A daily bet in its last hour ends in the hour from 07:00 to 08:00, which has the factor 0.8. It is quoted at the
     # hourly ratio.
@@ -58,7 +58,8 @@ def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_
 def test_every_level_a_bound_must_hold_is_listed(index):
     lv = Q.bound_levels("BTC", SHORT)
     lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
-    # This is the weekly ratio at the day's root mean square. No bet is quoted at 0.75 * 1.2.
+    # The highest level is the top index value, 56, times the weekly ratio, 0.75, at the day's root mean square factor
+    # of 1. No bet is quoted at 0.75 * 1.2.
     assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75)
 
 
@@ -80,7 +81,7 @@ def test_staleness_is_a_relative_drift_that_moves_a_price_a_cent(index):
     d = SP.relative_changes(close_m, 5, np.arange(len(close_m)) * 60_000, 60_000)
     assert d.max() == pytest.approx(np.log(50.2 / 50.0)) or d.max() <= np.log(50.2 / 50.0) + 1e-12
     v = SP.bounds_for("BTC", SHORT)
-    # The drift of this index is far under 4%, so the longest age tried applies.
+    # The drift of this index is under the limit of 4.1%, so the longest age tried applies.
     assert v["staleness_ms"] == 30 * 60_000
 
 
@@ -137,9 +138,10 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
 
 
 def test_the_weekly_net_is_taken_at_the_smallest_weekly_step_a_week_can_be_listed_with():
-    # At $35,000, a week listed at the 10th percentile level has a $600 weekly step over $200 days. A week listed 3%
-    # above has $500 over $250.
+    # At $35,000, a week listed at the 10th percentile level has a $600 weekly step and a $200 daily step. A week
+    # listed 3% above has a $500 weekly step and a $250 daily step.
     assert SP.net_pair([(600.0, 200.0), (500.0, 250.0), (1000.0, 250.0)]) == (500.0, 250.0)
     # Of the pairs at that step, the one whose push reaches the most daily strikes is taken. The push is a quarter of
-    # $2,000. The pair is $500 apart, with an offset of $250.
+    # $2,000. The pair has a $2,000 weekly step and a $500 daily step. The weekly strike sits half of the $500 daily
+    # rung, which is $250, off the daily grid.
     assert SP.net_pair([(2000.0, 1000.0), (2000.0, 500.0), (5000.0, 1000.0)]) == (2000.0, 500.0)

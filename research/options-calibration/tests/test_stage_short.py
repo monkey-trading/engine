@@ -1,7 +1,7 @@
 """These tests check the `shortvol` stage.
 
-They cover the trades of the daily series, the estimates of the ATM level, the tails, the calendar years and the gaps
-between near-the-money trades.
+They cover the trades of the daily series and the sample of trades that the stage loads. They also cover the estimates
+of the ATM level, the hourly implied ratios, the tails, the calendar years and the gaps between near-the-money trades.
 """
 
 import gzip
@@ -81,7 +81,7 @@ def test_hourly_implied_is_the_median_ratio_by_hour_with_enough_estimates():
     est = [{"bucket": 1, "dvol": 50.0, "atm": 40.0, "ts_ms": 5 * HOUR_MS + i * DAY_MS} for i in range(30)]
     # There are too few of these.
     est += [{"bucket": 1, "dvol": 50.0, "atm": 30.0, "ts_ms": 6 * HOUR_MS + i * DAY_MS} for i in range(5)]
-    # These are daily-class estimates.
+    # These 30 estimates are of the daily class.
     est += [{"bucket": 7, "dvol": 50.0, "atm": 30.0, "ts_ms": 7 * HOUR_MS + i * DAY_MS} for i in range(30)]
     assert SS.hourly_implied(est) == {5: pytest.approx(0.8)}
 
@@ -96,7 +96,7 @@ def test_tails_standardise_by_the_core_and_leave_the_excess_in_the_tails(tmp_pat
     monkeypatch.setattr(SS.io, "hour_series", lambda cur: (hours, ret, dvol))
     rows, ratios, info, by_year = SS.tails("BTC", tmp_path)
     h = [r for r in rows if r["horizon"] == "hourly"]
-    # The core is a normal's by construction, with half of the mass inside 0.6745.
+    # The core is a standard normal by construction, with half of the mass inside 0.6745.
     z = np.load(tmp_path / "z_BTC_hourly.npy")
     assert np.mean(np.abs(z) < 0.6745) == pytest.approx(0.5, abs=0.01)
     far = [r for r in h if r["k"] == 4.0][0]
@@ -109,7 +109,7 @@ def test_tails_standardise_by_the_core_and_leave_the_excess_in_the_tails(tmp_pat
 
 
 def test_a_timestamp_belongs_to_its_utc_calendar_year():
-    # These are the ends and the starts of 2023 and 2024.
+    # These timestamps are the ends and the starts of 2023 and 2024.
     ms = np.array([1672531199999, 1672531200000, 1704067199999, 1704067200000], np.int64)
     assert SS.utc_year(ms).tolist() == [2022, 2023, 2023, 2024]
 
@@ -130,14 +130,14 @@ def collected(hours_by_bucket_group):
 
 def test_a_gap_that_crosses_a_bucket_edge_is_counted():
     # 07:00 is an hour to expiry, which is the edge between the 1-2 hour bucket and the half hour to 1 hour one. The
-    # last trade before it is at 06:55, and the next is at 07:20, 25 minutes on. There are eight near-the-money trades
-    # in each bucket.
+    # last trade before it is at 06:55, and the next is at 07:20, 25 minutes on. There are at least eight near-the-money
+    # trades in each bucket.
     before = [6.1 + 0.08 * i for i in range(9)] + [6.0 + 55 / 60]
     after = [7.0 + 20 / 60 + 0.005 * i for i in range(8)]
     c = collected([before, after])
     gaps, unscored = SS.near_atm_gaps(c["near"], c.get("unusable", []))
     assert unscored == 0 and not c.get("unusable")
-    # 07:20 less 06:55 is 25 minutes, and the gap is in neither bucket.
+    # 07:20 less 06:55 is 25 minutes, and the gap spans the edge between the two buckets.
     assert 25 * 60.0 in [g for _, g in gaps]
     assert max(g for _, g in gaps) == 25 * 60.0
 
@@ -161,7 +161,7 @@ def test_a_bucket_with_too_few_trades_for_a_level_is_collected_as_unusable_and_i
     c = collected([[5.0 + 0.05 * i + 1 / 3 for i in range(8)], [6.0 + 1 / 6, 6.0 + 1 / 5, 6.0 + 1 / 4], [7.0 + 1 / 6 + 0.01 * i for i in range(8)]])
     assert [b for _, b in c["unusable"]] == [S.bucket_of(1.8)]
     gaps, unscored = SS.near_atm_gaps(c["near"], c["unusable"])
-    # This is the last near-the-money trade before the thin bucket, and the first one after it.
+    # The gap is from the last near-the-money trade before the thin bucket to the first one after it.
     assert unscored == 1
     # No gap across the thin bucket is counted as a gap.
     assert all(g < 600.0 for _, g in gaps)

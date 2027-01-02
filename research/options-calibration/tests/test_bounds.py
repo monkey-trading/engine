@@ -1,6 +1,7 @@
 """These tests check the statistics of `opts.bounds`.
 
-They cover quantiles, hit shares, rounding, changes over a window, step tables, gap tables and same-expiry changes.
+They cover quantiles, hit shares, rounding, changes over a window, step tables, the slope through the origin, gap tables
+and same-expiry changes.
 """
 
 import numpy as np

@@ -60,14 +60,14 @@ def test_hour_series_splices_candles_before_the_cap_hours_and_aligns_the_index(r
     assert ret[1] == pytest.approx(np.log(121.0 / 110.0))
     # The return is the close plus the gap, and the gap counts in the first hour only.
     assert ret[2:].tolist() == pytest.approx([0.015, 0.02, -0.03])
-    # This is the index at each hour's start, plus one past the end.
+    # The index array has one value for each hour's start, and one more past the end.
     assert d.tolist() == [50.0, 51.0, 52.0, 53.0, 54.0, 55.0]
     assert len(io.hour_series("BTC", only_cap_hours=True)[0]) == 3
 
 
 def test_a_missing_candle_leaves_a_missing_return(raw, tmp_path):
+    # Only the last candle is given, so there is no earlier close to compare with.
     write_gz(tmp_path / "raw" / "hours" / "BTC-USD.csv.gz", ["ts_s", "low", "high", "open", "close"],
-             # Only the last candle is given, so there is no earlier close to compare with.
              [[raw // 1000 - 3600, 0, 0, 0, 121.0]])
     assert np.isnan(io.hour_series("BTC")[1][:2]).all()
 

@@ -50,7 +50,8 @@ def tables(tmp_path, monkeypatch):
              for c in ("BTC", "ETH") for h in KINDS for k in (0.5, 1.0, 2.0)]
     write(tmp_path / "jump_tails.csv", tails)
 
-    # A push costs 10 dollars a basis point at each venue. One venue is moved twice as far.
+    # The stub costs a push of both venues at 20 dollars a basis point of the shift. It costs a push of one venue at 10
+    # times that. It gives no one-venue cost when twice the shift is over the divergence limit.
     def push(cur, shift_bps, divergence_bps):
         if 2.0 * shift_bps > divergence_bps:
             return {"one_venue": None, "both_venues": 20.0 * shift_bps, "cheapest": 20.0 * shift_bps}
@@ -75,10 +76,10 @@ def test_rules_pick_the_documented_windows_and_a_cutoff_no_shorter_than_them(tab
 
 def test_a_bad_quote_never_moves_the_hourly_average_by_more_than_a_quarter_rung(tables):
     k = SR.run()["BTC"]["kinds"]["hourly"]
-    # This is the rounded step at the 10th percentile level, in basis points of the index.
+    # The rounded step at the 10th percentile level is 10 basis points of the index.
     assert k["spacing_bps"] == pytest.approx(10.0)
     assert k["bad_quote_shift_bps"] <= 0.25 * k["spacing_bps"] + 1e-9
-    # The prices are set at the band's tightest rung.
+    # The push is a quarter of the band's tightest rung.
     assert k["ceiling_spacing_bps"] <= k["spacing_bps"] and k["shift_bps"] == pytest.approx(0.25 * k["ceiling_spacing_bps"])
 
 
@@ -114,8 +115,8 @@ def test_the_stage_writes_its_tables(tables):
 
 
 def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top_when_it_lies_above_the_index(tables):
-    # This is the fixture's index. It has a round step whose band reaches above it, unlike the table above, whose
-    # bands end at it.
+    # The fixture's index is 10,000. Its round step gives a band that reaches above the index, unlike the table above,
+    # whose bands end at it.
     spot = 10_000.0
     sd = {"hourly": 28.0, "daily": 150.0, "weekly": 430.0}
     steps = {"hourly": 10.0, "daily": 100.0, "weekly": 200.0}
@@ -124,7 +125,7 @@ def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top_when_it_lies_above
     # The loop leaves out the hourly kind, whose band's top is the index itself.
     for kind in ("daily", "weekly"):
         k = SR.run()["BTC"]["kinds"][kind]
-        # The step holds above the reference price.
+        # The band's top lies above the reference price.
         assert k["spot_band_high_usd"] > spot
         spacing = steps[kind] / spot * 1e4
         assert k["spacing_bps"] == pytest.approx(spacing)

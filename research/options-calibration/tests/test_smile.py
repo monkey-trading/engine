@@ -1,4 +1,5 @@
-"""These tests check the smile of `opts.smile`: the instrument names, the tenor classes, the moneyness and the fit.
+"""These tests check the functions of `opts.smile`: the instrument names, the tenor classes, the moneyness and the
+fit.
 """
 
 import numpy as np
@@ -20,19 +21,19 @@ def synth(atm=60.0, skew=-3.0, curv=4.0, t=7 / 365, n=300, noise=1.0, seed=1, ou
 def test_parse_instrument_names():
     exp, strike, call = smile.parse("BTC-15SEP20-9375-P")
     assert (strike, call) == (9375.0, False)
-    # This is 2020-09-15 at 08:00 UTC.
+    # The expiry is 2020-09-15 at 08:00 UTC.
     assert exp == 1600156800000
     assert smile.parse("ETH-3JAN25-3d5-C")[1] == 3.5
     assert smile.parse("BTC-PERPETUAL") is None
 
 
 def test_tenor_classes():
-    # This is a Friday, and the last Friday of December.
+    # The expiry is a Friday, and the last Friday of December.
     fri = smile.parse("BTC-25DEC26-90000-C")[0]
     assert smile.tenor_class(fri, fri - 5 * 86_400_000) == "weekly"
     assert smile.tenor_class(fri, fri - 1 * 86_400_000) is None
     assert smile.tenor_class(fri, fri - 30 * 86_400_000) == "monthly"
-    # This is a Friday that is not the month's last.
+    # The expiry is a Friday that is not the month's last.
     mid = smile.parse("BTC-4DEC26-90000-C")[0]
     assert smile.tenor_class(mid, mid - 30 * 86_400_000) is None
     thu = smile.parse("BTC-3DEC26-90000-C")[0]
@@ -65,7 +66,7 @@ def test_fit_refuses_thin_or_one_sided_trades():
     strike, fwd, iv, t = synth(n=8)
     assert smile.fit(strike, fwd, iv, t) is None
     strike, fwd, iv, t = synth(n=300)
-    # No trade is near the forward.
+    # Only trades far from the forward are kept.
     far = np.abs(np.log(strike / fwd)) > 0.12
     assert smile.fit(strike[far], fwd[far], iv[far], t[far]) is None
     assert smile.fit(strike, fwd, np.full_like(iv, np.nan), t) is None

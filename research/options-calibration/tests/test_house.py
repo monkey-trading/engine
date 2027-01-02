@@ -84,7 +84,7 @@ def test_windows_skip_gaps_and_sum_returns():
 
 def test_equal_loss_caps():
     d0, g0, v0 = H.size_caps(0.05, 20.0)
-    # This is delta's loss at the stress move.
+    # Delta's loss at the stress move is `d0 * 0.05`.
     assert d0 * 0.05 == pytest.approx(1 / 3)
     assert 0.5 * g0 * (100 * 0.05) ** 2 / 100 == pytest.approx(1 / 3)
     assert v0 * 20.0 == pytest.approx(1 / 3)

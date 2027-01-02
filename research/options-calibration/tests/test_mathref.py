@@ -1,6 +1,8 @@
 """These tests check the reference maths of `opts.mathref` and the vectors that `opts.vectors` builds from it.
 
-They cover known values, the inverse relations, put-call parity, rounding, the domain, and the committed vectors.
+They cover known values, the normal CDF against the integral of the density, the inverse relations, put-call parity,
+rounding and decimal strings. They also cover the domain, the built and committed vectors, and the scoring of an
+implementation.
 """
 
 import json
@@ -21,7 +23,7 @@ def test_known_values():
     assert float(ref.ln(2)) == pytest.approx(0.6931471805599453, rel=1e-15)
     assert float(ref.ncdf(0)) == 0.5
     assert float(ref.ncdf(1.96)) == pytest.approx(0.9750021048517795, rel=1e-14)
-    # The tail has all of its digits.
+    # The far tail keeps a relative accuracy of 1e-12.
     assert float(ref.ncdf(-8)) == pytest.approx(6.220960574271786e-16, rel=1e-12)
 
 
@@ -43,7 +45,7 @@ def test_black_scholes_parity_bounds_and_limits():
         assert abs((c - p) - (1 - k)) < mp.mpf(10) ** -50
         assert max(1 - k, 0) <= c <= 1 and max(k - 1, 0) <= p <= k
     atm = ref.call(1.0, 0.5, 1 / 365)
-    # This is `sigma sqrt(T) / sqrt(2 pi)` near the money.
+    # Near the money, the call price is `sigma sqrt(T) / sqrt(2 pi)`.
     assert float(atm) == pytest.approx(0.3989423 * 0.5 * (1 / 365) ** 0.5, rel=1e-3)
     assert ref.call(1.0, 0.5, 1e-12) < 1e-6
 

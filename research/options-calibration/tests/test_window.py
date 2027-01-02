@@ -1,5 +1,7 @@
-"""These tests check `opts.window`, which measures the settlement average of a binary bet and the cost of sweeping an
-order book.
+"""These tests check `opts.window`, which measures the settlement average of a binary bet.
+
+They cover the expiry indices, the lag of the average, how often it changes a bet's answer, and what it costs to sweep
+an order book.
 """
 
 import numpy as np
@@ -36,7 +38,7 @@ def test_gap_quantiles_zero_for_a_flat_series():
 
 def test_complete_windows_skip_gaps():
     ts = minutes(100)
-    # A minute is missing at 40.
+    # A minute is missing between indices 40 and 41.
     ts[41:] += 60
     assert list(W.complete_windows(ts, np.array([30, 50, 80]), 20)) == [30, 80]
 

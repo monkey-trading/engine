@@ -1,7 +1,8 @@
 """These tests check the `binhouse` stage, which sizes the payout caps of the binary book.
 
-They run the stage on small books of their own. They also check the order book sweeps and the window tables of
-`opts.stage_window`, which the binary stages use.
+They run the stage on small books of their own. They check the loss at the caps, the choice of ratio, the safe caps
+and the rules of a currency. They also check the order book sweeps and the window tables of `opts.stage_window`,
+which the binary stages use.
 """
 
 import gzip
@@ -47,7 +48,7 @@ def test_caps_scale_linearly_with_the_budget_and_keep_the_ratio(book):
 
 
 def test_each_key_alone_loses_the_same_at_the_quantile_before_the_joint_scaling(book):
-    # One joint scaling preserves what the equal shares gave.
+    # Each key's loss at the quantile starts as an equal share of the budget. One joint scaling leaves the losses equal.
     alone = list(SB.size(book, 2.0)["loss_q99.9_by_key"].values())
     assert max(alone) == pytest.approx(min(alone), rel=1e-6)
 
@@ -120,7 +121,7 @@ def test_the_house_day_takes_the_proposals_grids_at_the_reference_price(tmp_path
              for k in H.KINDS}
     short = {"ratios": {k: 0.7 for k in H.KINDS}, "hour_profile": [1.0] * 24}
     rl = SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short, 80_000.0)
-    # This is the widest weekly step, and half a daily rung of shift.
+    # The grid has the widest weekly step, and half a daily rung of shift.
     assert rl.grid == H.Grid(spot_usd=80_000.0, phase_usd=5000.0, weekly_shift=0.5)
     # With no price, there is no grid.
     assert SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short).grid is None
