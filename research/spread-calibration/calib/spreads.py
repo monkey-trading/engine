@@ -1,18 +1,22 @@
-"""Spread tiers for every launch market, from its own volatility.
+"""Proposes spread tiers for every launch market from the market's own volatility.
 
-A tier's spread is what a fill pays on top of the index. The best tier covers the mean move over
-the price-lag window in a busy hour (the market's 90th-percentile open hour, at #510's 3 s bound)
-plus the adverse selection of ordinary flow, rounded up to the whole basis points the engine
-stores. The 3 s move dominates: a spread that covers it also covers the move over an honest
-node's shorter lead. Larger size tiers double and quadruple the best tier, the widening the stress
-levels already apply, keeping the genesis's size bounds: a large order's adverse selection and the
-house's exposure to it grow with size, and this study has no measurement of how fast.
+A tier's spread is what a fill pays on top of the index. The best tier covers two costs, and it is rounded
+up to the whole basis points that the engine stores. The first cost is the mean move over the price-lag
+window in a busy hour, which is the market's 90th-percentile open hour, at a lag of 3 s. The second cost is
+the adverse selection of ordinary flow. The move over 3 s dominates. A spread that covers it also covers
+the move over an honest node's shorter lead.
 
-`NORMS` are the order of magnitude of published retail CFD minimum spreads for each asset class,
-as a check, not a calibration target: brokers publish typical spreads for small tickets on their
-own pages, change them often, and widen them for size and in fast markets.
+Larger size tiers double and quadruple the best tier. The stress levels already apply the same widening.
+The size tiers keep the genesis's size limits. A large order's adverse selection grows with its size, and
+so does the house's exposure to it. This study has no measurement of how fast they grow.
+
+`NORMS` gives the order of magnitude of published retail CFD minimum spreads for each asset class. The
+norms are a check and not a calibration target. Brokers publish typical spreads for small tickets on their
+own pages, change them often, and widen them for large sizes and in fast markets.
+
+This module does not measure the moves. `calib/volatility.py` measures them from the sampled hours, and
+`run.py` passes them to `calibrate`.
 """
-
 import json
 import math
 
@@ -21,10 +25,12 @@ from calib.common import STUDIES, genesis_markets
 LAG_S = 3.0
 QUANTILE = 90
 TIER_MULTIPLIERS = (1, 2, 4)
-# Ordinary flow's edge against the house: the #111 flow's directional raw profit over notional.
+# The key of the cap calibration's summary that gives ordinary flow's edge against the house. The value is
+# the flow's directional raw profit over notional, in basis points.
 ADVERSE_KEY = "raw_pnl_over_notional_bps_directional"
 
-# (low, high) bps, by asset class and for a few markets with their own conventions.
+# The (low, high) range in basis points of the published minimum spreads, by asset class and for the few
+# markets that have their own conventions.
 NORMS = {
     "crypto": (4.0, 50.0),
     "fx": (0.5, 1.5),
@@ -39,28 +45,40 @@ NORMS = {
 
 
 def adverse_bps() -> float:
+    """Returns ordinary flow's edge against the house in basis points, from the cap calibration's summary."""
     summary = json.loads((STUDIES["cap"] / "data" / "derived" / "papertrade_summary.json").read_text())
     return float(summary[ADVERSE_KEY])
 
 
 def norm_for(market: dict) -> tuple[float, float]:
+    """Returns the (low, high) range of published minimum spreads for `market` in basis points.
+
+    A range listed for the market's symbol takes precedence over one for its asset class. A market with neither
+    uses the range of `equity`.
+    """
     return NORMS.get(market["symbol"]) or NORMS.get(market["asset_class"]) or NORMS["equity"]
 
 
 def best_tier_bps(move_bps: float, adverse: float) -> int:
-    """Whole bps covering the lag move and ordinary flow's edge; at least 1."""
+    """Returns the whole number of basis points that covers the lag move and ordinary flow's edge, at least 1."""
     return max(1, math.ceil(move_bps + adverse - 1e-9))
 
 
 def best_tier_tenths(move_bps: float, adverse: float) -> float:
-    """Tenths of a bp covering the lag move and ordinary flow's edge, at least a tenth: the unit and
-    floor of FX and index spreads (#614, decision D6)."""
+    """Returns the spread in basis points, as a multiple of 0.1, that covers the lag move and ordinary flow's edge.
+
+    The result is at least 0.1. A tenth of a basis point is the unit and the floor of FX and index spreads.
+    """
     return max(1, math.ceil((move_bps + adverse) * 10 - 1e-9)) / 10
 
 
 def calibrate(moves: dict) -> list[dict]:
-    """A row per launch market: the move it covers, the proposed tiers, the genesis tiers, and the
-    check against published norms."""
+    """Returns one row for each launch market.
+
+    A row holds the move that the best tier covers, the proposed tiers, the genesis tiers, and the result of
+    the check against the published norms. `moves` gives each market's statistics of the move over the lag.
+    The move is the measured value when the market has one, and otherwise the scaled value.
+    """
     adverse = adverse_bps()
     rows = []
     for m in genesis_markets():
@@ -82,7 +100,7 @@ def calibrate(moves: dict) -> list[dict]:
 
 
 def toml_lines(rows: list[dict]) -> str:
-    """The proposed `spread_tiers` line for each market, as genesis would carry it."""
+    """Returns the proposed `spread_tiers` line for each market, in the form that the genesis carries."""
     out = []
     for r in rows:
         parts = [f'{{ up_to = "{t["up_to"]}", bps = {t["bps"]} }}' if t["up_to"] else f'{{ bps = {t["bps"]} }}' for t in r["tiers"]]

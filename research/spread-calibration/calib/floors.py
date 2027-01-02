@@ -1,82 +1,101 @@
-"""Each launch market's markout-spread floor, and how often an honest account reaches a tier at it.
+"""Sets each launch market's markout-spread floor, and measures how often an honest account reaches a tier at it.
 
-The score divides each fill's 5 s markout by its market's markout spread, the root mean square of
-the index's 5 s changes over the trailing hour, never below the market's floor (#690). The owner set
-the floor at the full year's markout spread (#614, 2026-11-13; #623 proposed half of it), which #623
-measured on the trade grids of BTC-USD, ETH-USD and SOL-USD. The other markets have hourly bars
-only, so their year's markout spread is scaled from the bars as `calib/volatility.py` scales the lag
-move: a Brownian path with each open hour's Parkinson volatility moves `sigma * sqrt(5 / 3600)` in
-root mean square over 5 s, and `RHO_5S` is the ratio the crypto markets give between their measured
-year's markout spread and that scaling of their own bars. The ratio is crypto's; applying it to FX,
-indices, commodities and shares is an assumption, which the owner accepted on the same date.
+The toxicity score divides each fill's 5 s markout by its market's markout spread. A market's markout
+spread is the root mean square of the index's 5 s changes over the trailing hour, and it is never below
+the market's floor. The floor is the full year's markout spread. The study measured the year's markout
+spread on the trade grids of BTC-USD, ETH-USD and SOL-USD. The other markets have hourly bars only, so
+their year's markout spread is scaled from the bars, as `calib/volatility.py` scales the lag move. A
+Brownian path with each open hour's Parkinson volatility `sigma` moves `sigma * sqrt(5 / 3600)` in
+root mean square over 5 s. `rho` gives, for each crypto market, the ratio of its measured year's markout
+spread to that scaling of its own bars, and `run.py` stores their mean as `rho_5s`. The ratio is crypto's.
+Applying it to FX, indices, commodities and shares is an assumption.
 
 The floor matters in two cases:
-- **trailing**: a fill's markout is scored in units of its hour's markout spread, or the floor when
-  that is lower: a quiet hour cannot inflate scores past the floor;
-- **at the floor**: every markout is scored in units of the floor, as when the host holds the index
-  still for the trailing hour and releases it, so fills see ordinary moves against a denominator
-  the held hour pushed down to the floor: an upper bound on what holding the index can do.
+- **trailing**: a fill's markout is scored in units of its hour's markout spread, or of the floor when
+  that is lower. A quiet hour therefore cannot inflate scores past the floor.
+- **at the floor**: every markout is scored in units of the floor. This is the case in which the host
+  holds the index still for the trailing hour and then releases it. Fills then see ordinary moves
+  against a denominator that the held hour pushed down to the floor. The case is an upper bound on what
+  holding the index can do.
 
-An honest account's markouts are the crypto hours' random fills in units of each hour's own markout
-spread, a fat-tailed shape (kurtosis 9 to 17), rescaled to each case: by `sigma_h / max(sigma_h,
-floor)` trailing and by `sigma_h / floor` at the floor, with `sigma_h` each open hour's scaled
-markout spread and fills spread evenly over open hours. `toxicity.honest_reach` then gives the share
-of edgeless accounts whose score reaches each tier within a window of fills.
+An honest account's markouts are the random fills of the crypto hours, in units of each hour's own
+markout spread. Their shape has fat tails, with a kurtosis of 9 to 17. The module rescales them for each
+case. The trailing case multiplies them by `sigma_h / max(sigma_h, floor)`. The at-the-floor case
+multiplies them by `sigma_h / floor`. Here `sigma_h` is each open hour's scaled markout spread, and the
+fills are spread evenly over the open hours. `toxicity.honest_reach` then gives the share of edgeless
+accounts whose score reaches each tier within a window of fills.
+
+This module does not measure the year's markout spread of the crypto markets. `run.py` reads it from
+`results/toxicity.json`.
 """
-
 import numpy as np
 
 from calib import toxicity
 
-FLOOR_SHARE = 1.0  # of the year's markout spread (#614, 2026-11-13)
-FLOOR_SHARES = (0.5, 0.75, 1.0, 1.5)  # the sweep: what each floor buys honest accounts and costs the stick
+FLOOR_SHARE = 1.0  # the floor as a share of the year's markout spread
+FLOOR_SHARES = (0.5, 0.75, 1.0, 1.5)  # the floors of the sweep, which shows what each floor gives honest accounts and costs the stick
 HORIZON_S = toxicity.HORIZON_S
 FILL_WINDOWS = (50, 200, 1000)
 
 
 def brownian_rms(sigma_hour, horizon_s: float = HORIZON_S):
-    """The root mean square move over `horizon_s` of a Brownian path with hourly volatility `sigma_hour`."""
+    """Returns the root mean square move over `horizon_s` of a Brownian path with hourly volatility `sigma_hour`."""
     return np.asarray(sigma_hour) * np.sqrt(horizon_s / 3600)
 
 
 def year_rms(sigma_hours: np.ndarray) -> float:
-    """The root mean square of the hours' volatilities: what a year's markout spread scales from."""
+    """Returns the root mean square of the hours' volatilities, which is the value that a year's markout spread scales from."""
     return float(np.sqrt(np.mean(np.square(sigma_hours))))
 
 
 def rho(measured_bps: dict[str, float], sigma: dict[str, np.ndarray]) -> dict[str, float]:
-    """Per measured market, its year's markout spread over the Brownian scaling of its bars."""
+    """Returns, for each measured market, its year's markout spread divided by the Brownian scaling of its bars.
+
+    `measured_bps` gives each market's measured year's markout spread in basis points. `sigma` gives each
+    market's hourly volatilities.
+    """
     return {m: v / 1e4 / brownian_rms(year_rms(sigma[m])) for m, v in measured_bps.items()}
 
 
 def year_spread_bps(sigma_hours: np.ndarray, ratio: float) -> float:
-    """A market's year's markout spread, bps, scaled from its open hours' volatilities."""
+    """Returns a market's year's markout spread in basis points, scaled from its open hours' volatilities by `ratio`."""
     return float(ratio * brownian_rms(year_rms(sigma_hours)) * 1e4)
 
 
 def floor_bps(year_bps: float, share: float = FLOOR_SHARE) -> float:
-    """The floor, `share` of the year's markout spread rounded up to the hundredth of a bp."""
+    """Returns the floor in basis points, which is `share` of the year's markout spread rounded up to the hundredth of a basis point."""
     return float(np.ceil(share * year_bps * 100 - 1e-9) / 100)
 
 
 def scales(sigma_hours: np.ndarray, ratio: float, floor: float) -> dict[str, np.ndarray]:
-    """Per open hour, the factor an honest markout in its own hour's units is multiplied by in each
-    case: `sigma_h / max(sigma_h, floor)` trailing, `sigma_h / floor` at the floor (`floor` in bps)."""
+    """Returns, for each open hour, the factor that multiplies an honest markout in its own hour's units.
+
+    The factor is `sigma_h / max(sigma_h, floor)` in the `trailing` case and `sigma_h / floor` in the
+    `at_floor` case. `floor` is in basis points, and `sigma_h` is the hour's scaled markout spread in
+    basis points.
+    """
     s = ratio * brownian_rms(sigma_hours) * 1e4
     return {"trailing": s / np.maximum(s, floor), "at_floor": s / floor}
 
 
 def honest_reach(z0: np.ndarray, factor: np.ndarray, rng, accounts: int = 4000, draws: int = 200_000, windows=FILL_WINDOWS) -> dict:
-    """The share of edgeless accounts reaching each tier within each of `windows` fills, their
-    markouts `z0` (in their hour's units) drawn with an open hour each, rescaled by its `factor`."""
+    """Returns the share of edgeless accounts whose score reaches each tier within each of `windows` fills.
+
+    The function draws `draws` markouts. Each markout is a random element of `z0`, which is in units of
+    its own hour, multiplied by a random element of `factor`, which is an open hour's rescaling. The accounts
+    then draw their markouts from those.
+    """
     z = rng.choice(z0, size=draws) * rng.choice(factor, size=draws)
     return {str(n): toxicity.honest_reach(z, n, rng, accounts=accounts) for n in windows}
 
 
 def latency_edge(hours: list[tuple], floor: float) -> dict:
-    """The latency strategy's mean edge a fill in score units with the hour's markout spread floored
-    at `floor` (log terms), weighted as `toxicity` weighs its fills, and the fills it takes to tier 1:
-    what a higher floor costs the stick in quiet hours."""
+    """Returns the latency strategy's mean edge for each fill in score units, and the fills it takes to reach tier 1.
+
+    Each hour's markout spread is floored at `floor`, in log terms. Each fill is weighted as `toxicity`
+    weights its fills. `hours` holds a weight, a markout spread and the markouts of each hour. The result
+    shows what a higher floor costs the stick in quiet hours.
+    """
     z = np.concatenate([a / max(s, floor) for _, s, a in hours])
     w = np.concatenate([np.full(len(a), wt) for wt, _, a in hours])
     edge = float((z * w).sum() / w.sum())
@@ -84,14 +103,16 @@ def latency_edge(hours: list[tuple], floor: float) -> dict:
 
 
 def toml_lines(rows: list[dict]) -> str:
-    """The floor each market would carry in genesis: a decimal of bps, as genesis writes its `Fixed`
-    values, under a field name #690 settles."""
+    """Returns the `markout_floor_bps` line for each market, as the genesis would carry it.
+
+    The floor is a decimal number of basis points in a string, in the same way as the genesis writes its `Fixed` values.
+    """
     return "\n".join(f'# {r["symbol"]} ({r["source"]}, year {r["year_bps"]:.2f} bps)\nmarkout_floor_bps = "{r["floor_bps"]:.2f}"'
                      for r in rows) + "\n"
 
 
 def report(out: dict) -> str:
-    """`results/markout_floors.md` from the stage's results."""
+    """Returns the text of `results/markout_floors.md`, built from the results of the stage `out`."""
     from calib.report import pct, table
 
     rows = out["markets"]

@@ -1,47 +1,51 @@
-"""Benefits earned with volume: what a toxic account forfeits by moving to a fresh wallet.
+"""Models the benefits that an account earns with volume, and what a toxic account forfeits by moving to a fresh wallet.
 
-The stick (`calib/toxicity.py`) widens a caught account's spread; a fresh wallet starts at the best
-price, so moving to one sheds it. The carrot makes that move cost something: five benefits grow
-with an account's counted volume over the last 30 days, and a fresh wallet starts without them.
+The stick (`calib/toxicity.py`) widens the spread of an account that it has caught. A fresh wallet starts
+at the best price, so moving to one sheds the stick. The carrot makes that move cost something. Five
+benefits grow with an account's counted volume over the last 30 days, and a fresh wallet starts without
+them.
 
-**Counted volume** is the notional of fills that change the account's position, but for:
-- a round trip (a fill opening and a fill closing the same quantity at the same index within the
-  score's horizon), which counts nothing, as it scores nothing;
-- the part of a position closed within `MIN_HOLD_S` of its open time (`calib/fee.py`'s clock),
-  which counts nothing on either fill, so churn and wash trades held for seconds earn no tier.
-In a house-counterparty venue every fill is against the house, so wash volume is an account
-trading with itself over time, or two accounts holding opposite positions: each pays both spreads,
-holds at least `MIN_HOLD_S`, and pays the holding-time fee on the side that wins
-(`farming_cost_bps`). Those edgeless fills also add to the score's weight, which costs many times
-the edge they hide (`toxicity.dilution_cost_share`).
+**Counted volume** is the notional of the fills that change the account's position, with two exceptions:
+- A round trip counts nothing, because it scores nothing. A round trip is a fill that opens a position and
+  a fill that closes the same quantity at the same index, within the score's horizon.
+- The part of a position that is closed within `MIN_HOLD_S` of its open time counts nothing on either
+  fill. The open time comes from the clock of `calib/fee.py`. Churn and wash trades that are held for
+  seconds therefore earn no tier.
 
-**Tiers** (`TIERS`) and the benefit at each:
-1. requests a second, from the fresh-account budget (#482) up to and past the production
-   per-account limit;
-2. the best-price size bound, as a share of the market's first spread tier's bound: fills above it
-   pay the second tier;
-3. maximum leverage, as a share of the market's: a fresh wallet gets a fifth, so a pair across an
-   unpriced move needs five times the move it needs at full leverage (#549, `run.py attacks`);
-4. a discount on the profit fee's 10% floor, and on the financing markup;
-5. a boost on MONKEY emissions.
+In a house-counterparty venue, every fill is against the house. Wash volume is therefore an account
+trading with itself over time, or two accounts that hold opposite positions. Each pays both spreads, holds
+for at least `MIN_HOLD_S`, and pays the holding-time fee on the side that wins (`farming_cost_bps`). The
+edgeless fills of wash volume also add to the score's weight, which costs many times the edge that they
+hide (`toxicity.dilution_cost_share`).
 
-A tier also needs time: a day's counted volume counts at most a `DAYS`-th of a tier's threshold
-toward it, so tier k takes counted volume on at least `DAYS[k]` days of the 30.
+**Tiers** (`TIERS`) give five benefits:
+1. The requests a second, from the budget of a fresh account up to and past the production per-account
+   limit.
+2. The best-price size limit, as a share of the limit of the market's first spread tier. Fills above the
+   limit pay the second tier.
+3. The maximum leverage, as a share of the market's maximum. A fresh wallet gets a fifth. A pair across
+   an unpriced move therefore needs five times the move that it needs at full leverage (`run.py attacks`).
+4. A discount on the profit fee's floor of 10%, and a discount on the financing markup.
+5. A boost on the MONKEY emissions.
 
-The thresholds: a wallet the stick catches has `toxicity.MIN_FILLS` fills of toxic life, under a
-day for any strategy that trades often enough to be caught, and a day counts at most a
-`DAYS[1]`-th of tier 1's threshold, so a recycled wallet stays at tier 0 whatever its fill size.
-Tier 1's $1M is a few days of an ordinary account's trading; above it, each threshold is set so
-that farming it with edgeless round trips costs more than a month of the tier's best-price benefit
-for an account trading at the threshold with fills at the tier's bound (`tests/test_carrot.py`).
+A tier also needs time. A day's counted volume counts at most a `DAYS`-th of a tier's threshold toward the
+tier. Tier k therefore needs counted volume on at least `DAYS[k]` days of the 30.
+
+The thresholds rest on two facts. A wallet that the stick catches has `toxicity.MIN_FILLS` fills of toxic
+life, which is under a day for any strategy that trades often enough to be caught. A day counts at most a
+`DAYS[1]`-th of tier 1's threshold. A recycled wallet therefore stays at tier 0, whatever its fill size.
+The $1M threshold of tier 1 is a few days of an ordinary account's trading. Above tier 1, each threshold
+is set so that farming it with edgeless round trips costs more than a month of the tier's best-price
+benefit. The comparison is for an account that trades at the threshold, with fills at the tier's limit
+(`tests/test_carrot.py`).
 """
 
 from dataclasses import dataclass
 
 MIN_HOLD_S = 60.0
-HALF_LIFE_RATE = 0.6931471805599453 / 7.0  # the score's decay a day (`toxicity.HALF_LIFE_DAYS`)
-CAPITAL_COST_PER_YEAR = 0.10
-WALLET_COST_USD = 10.0  # a deposit and a withdrawal on chain, and screening
+HALF_LIFE_RATE = 0.6931471805599453 / 7.0  # the score's decay rate a day, which is ln 2 over `toxicity.HALF_LIFE_DAYS`
+CAPITAL_COST_PER_YEAR = 0.10  # the yearly cost of capital as a share, which prices the extra margin that lower leverage needs
+WALLET_COST_USD = 10.0  # the cost of one wallet: a deposit and a withdrawal on chain, and screening
 
 
 @dataclass(frozen=True)
@@ -50,7 +54,7 @@ class Tier:
     requests_per_s: float
     best_price_share: float  # of the market's first spread tier's bound
     leverage_share: float  # of the market's maximum leverage
-    fee_floor: float  # the profit fee's floor, from 10%
+    fee_floor: float  # the profit fee's floor, which is 10% at launch and lower for the higher tiers
     financing_discount: float  # of the financing markup
     emissions_boost: float
 
@@ -65,20 +69,25 @@ TIERS = (
 
 
 def tier_for(volume: float, days: float = 30.0) -> int:
-    """The tier `volume` of counted volume earns when it is spread over `days` days."""
+    """Returns the highest tier that `volume` of counted volume earns when it is spread over `days` days."""
     return max(i for i, t in enumerate(TIERS) if volume >= t.volume and days >= DAYS[i])
 
 
 def toxic_life_volume(first_bound: float, min_fills: int) -> float:
-    """The most counted volume a fresh wallet's toxic life earns at tier 0's best-price bound."""
+    """Returns the most counted volume that a fresh wallet's toxic life earns at tier 0's best-price size limit.
+
+    A toxic life is `min_fills` fills. `first_bound` is the market's first spread tier's size limit.
+    """
     return min_fills * TIERS[0].best_price_share * first_bound
 
 
 def farming_cost_bps(spread_bps: float, sigma_1s_bps: float, fee: float, hold_s: float = MIN_HOLD_S) -> float:
-    """The expected cost, in bps of counted volume (both fills), of earning volume with edgeless
-    round trips held `hold_s`: a spread on each fill, and the fee on the winning side's expected
-    gain, `sigma * sqrt(hold) / sqrt(2 pi)`, against no refund on the losing side, shared over the
-    round trip's two fills."""
+    """Returns the expected cost, in basis points of counted volume from both fills, of earning volume with edgeless round trips.
+
+    The round trips are held for `hold_s`. The cost has two parts. The first is the spread on each fill. The
+    second is the fee on the winning side's expected gain, which is `sigma * sqrt(hold) / sqrt(2 pi)`. The
+    losing side gets no refund. The fee is shared over the round trip's two fills.
+    """
     from math import pi, sqrt
 
     return spread_bps + fee * sigma_1s_bps * sqrt(hold_s) / sqrt(2 * pi) / 2
@@ -86,9 +95,12 @@ def farming_cost_bps(spread_bps: float, sigma_1s_bps: float, fee: float, hold_s:
 
 @dataclass(frozen=True)
 class Trader:
-    """A toxic account the stick has caught: its counted volume a month, its fill size and hold, its
-    profit a month at holds where the fee is at its floor, its financing a month, and its gross
-    realised losses a month (what emissions are shared by)."""
+    """A toxic account that the stick has caught.
+
+    `volume` is its counted volume a month, and `fill` and `hold_s` are its fill size and hold. `floor_profit` is
+    its profit a month at the holds where the fee is at its floor. `financing` is its financing a month. `losses`
+    is its gross realised losses a month, by which the emissions are shared.
+    """
 
     name: str
     volume: float
@@ -100,13 +112,18 @@ class Trader:
 
 
 def benefit_values(trader: Trader, tier: Tier, market: dict, emissions_per_loss: float) -> dict:
-    """Each benefit's value a month at `tier` against tier 0, for `trader` in `market` (its first
-    spread tier's bound and the bps of its first two tiers, and its first margin rate):
-    - requests: none for these traders, whose fill rates sit far under tier 0's limit;
-    - best price: the second tier's step on the part of each fill between the two bounds;
-    - leverage: the capital cost of the extra margin tier 0's leverage needs on one position;
-    - fee and financing: the floor's discount on its floor-fee profits, and the financing discount;
-    - emissions: the boost on what its losses mint, valued at `emissions_per_loss` a dollar."""
+    """Returns the value of each benefit a month at `tier`, against tier 0, for `trader` in `market`.
+
+    `market` gives the first spread tier's size limit as `bound`, the spread of its first two tiers in basis
+    points as `s1_bps` and `s2_bps`, and its first margin rate as `margin`. The result has one entry for each
+    benefit, and a `total`:
+    - `requests` is zero for these traders, because their fill rates are far under tier 0's limit.
+    - `best_price` is the second tier's step, on the part of each fill between the two limits.
+    - `leverage` is the capital cost of the extra margin that tier 0's leverage needs on one position.
+    - `fee_and_financing` is the discount of the fee floor on the trader's floor-fee profits, plus the
+      financing discount.
+    - `emissions` is the boost on what the trader's losses mint, valued at `emissions_per_loss` for each dollar.
+    """
     base = TIERS[0]
     bound, s1, s2, margin = market["bound"], market["s1_bps"], market["s2_bps"], market["margin"]
     above0 = max(0.0, trader.fill - base.best_price_share * bound)
@@ -123,10 +140,14 @@ def benefit_values(trader: Trader, tier: Tier, market: dict, emissions_per_loss:
 
 
 def recycling(trader: Trader, add_on_bps: float, market: dict, min_fills: int, emissions_per_loss: float) -> dict:
-    """A month of recycling against keeping the wallet. The keeper pays the stick's add-on on its
-    volume and holds the tier its counted volume earns; the recycler moves to a fresh wallet every
-    `min_fills` fills, so it pays no add-on, holds the tier one toxic life earns, and pays for each
-    wallet. Gains the add-on; forfeits the difference in benefits and the wallets."""
+    """Returns a month of recycling, set against a month of keeping the wallet.
+
+    The keeper pays the stick's add-on on its volume, and has the tier that its counted volume earns. The
+    recycler moves to a fresh wallet every `min_fills` fills. It pays no add-on, has the tier that one toxic
+    life earns, and pays for each wallet. Recycling gains the add-on. It forfeits the difference in the
+    benefits and the cost of the wallets. `recycling_pays` says whether the gain is larger than what is
+    forfeited.
+    """
     keep = tier_for(trader.volume)
     life = min(trader.volume, min_fills * trader.fill)
     recycled = tier_for(life, days=1)  # a toxic life lasts under a day
@@ -141,16 +162,23 @@ def recycling(trader: Trader, add_on_bps: float, market: dict, min_fills: int, e
 
 
 def best_responses(year: dict, schedule: dict, market: dict, add_on_bps: float, min_fills: int, cap: float, tier_fee=None) -> dict:
-    """The latency strategy's best day for a trader that keeps its wallet against one that recycles,
-    over holds, thresholds and fill sizes up to `cap`. `year` maps (hold, theta) to year sums
-    (positive, negative, trades) per unit of size at the first tier's spread. A fill above the
-    tier's best-price bound pays the second tier on the excess and a caught keeper pays the stick's
-    add-on; both widen each trade's result by a cost `c`, which lowers the fee-adjusted result by at
-    least `(1 - fee) * c` (its slope is `1 - fee` on gains and one on losses), so the takes here
-    are upper bounds. The keeper's tier is the one its counted volume earns (holds of `MIN_HOLD_S`
-    or more, every day); the recycler's is tier 0, and it pays for a wallet every `min_fills` fills.
-    `tier_fee(hold, tier)`, when given, is the fee a tier pays at a hold (#614, decision D7), in place
-    of `schedule`'s, which every tier pays alike."""
+    """Returns the best day of the latency strategy, for a trader that keeps its wallet and for one that recycles.
+
+    The search runs over holds, thresholds and fill sizes up to `cap`. `year` maps (hold, theta) to year sums
+    (positive, negative, trades) per unit of size at the first tier's spread.
+
+    A fill above the tier's best-price size limit pays the second tier on the excess. A keeper that has been
+    caught also pays the stick's add-on. Both costs widen each trade's result by a cost `c`. The widening
+    lowers the fee-adjusted result by at least `(1 - fee) * c`, because the slope of the result is `1 - fee` on
+    gains and one on losses. The takes that this function returns are therefore upper bounds.
+
+    The keeper's tier is the one that its counted volume earns. Its counted volume comes from holds of
+    `MIN_HOLD_S` or more, on every day. The recycler's tier is tier 0, and the recycler pays for a wallet
+    every `min_fills` fills.
+
+    `tier_fee(hold, tier)`, when given, is the fee that a tier pays at a hold. It replaces `schedule`, whose
+    fee every tier pays alike.
+    """
     from calib import fee
 
     def fee_for(hold, tier):
@@ -171,7 +199,8 @@ def best_responses(year: dict, schedule: dict, market: dict, add_on_bps: float, 
                     continue
                 counted = 2 * size * n / 365 * 30 if hold >= MIN_HOLD_S else 0.0
                 tier = tier_for(counted) if who == "keeper" else 0
-                # The stick catches a keeper only once its decayed fill count reaches `min_fills`.
+                # The stick catches a keeper only when its decayed fill count reaches `min_fills`. The decayed
+                # count settles at the fills a day divided by the decay rate.
                 caught = 2 * n / 365 / HALF_LIFE_RATE >= min_fills
                 extra = add_on_bps / 1e4 if who == "keeper" and caught else 0.0
                 wallets = 2 * n / 365 / min_fills if who == "recycler" else 0.0
@@ -181,8 +210,9 @@ def best_responses(year: dict, schedule: dict, market: dict, add_on_bps: float, 
                     best = {"per_day": value, "hold_s": hold, "theta_bps": theta, "size": size, "tier": tier,
                             "trades_per_day": n / 365, "counted_per_month": counted}
         out[who] = best
-    # What recycling gains and forfeits at the recycler's best: the add-on it no longer pays, against
-    # the keeper's tier's best price, leverage and fee floor, and the wallets.
+    # At the recycler's best, compute what recycling gains and forfeits. It gains the add-on that it does not
+    # pay. It forfeits the best price, the leverage and the fee floor of the tier that the keeper would earn,
+    # and it pays for the wallets.
     r = out["recycler"]
     if r["per_day"] > 0:
         f = fee_for(r["hold_s"], 0)

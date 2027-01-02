@@ -1,21 +1,26 @@
-"""Latency arbitrage at a spread and a holding-time fee: what each hold length is worth.
+"""Measures latency arbitrage at a given spread and holding-time fee, and what each hold length is worth.
 
-A trader who sees the venues `lag` seconds before the engine prices knows the engine's next
-`lag` seconds. #549 found that at a zero spread it collects the index's whole variation; with a
-spread it trades only moves larger than the round trip, and with a profit fee that falls with
-holding time it must also choose how long to hold. This module measures, per sampled hour, a
-simple strategy: when the venues have moved at least `theta` from the engine's index, open a
-position at that index plus the spread in the venues' direction; hold it `hold` seconds; close at
-the best index the last `lag` seconds before then offer, less the spread. Positions do not overlap.
+A trader who sees the venues `lag` seconds before the engine prices knows the engine's next `lag`
+seconds. The rogue-operator study found that at a zero spread such a trader collects the index's whole
+variation. With a spread, the trader trades only moves that are larger than the round trip. With a
+profit fee that falls with the holding time, the trader must also choose how long to hold.
 
-What it knows is the move up to the moment it opens (and the window it closes in); what happens
-in between is noise to it. The recorded path also carries the sample's own drift after large moves,
-which is not the trader's edge, so each trade counts twice, with that later move as recorded and
-mirrored: a martingale's outcome. For each (lag, hold, theta) the hour gives the sums of the
-positive and negative results per unit of size, so any fee schedule can be applied afterwards: a
-schedule's take is `(1 - fee(hold)) * positive - negative`.
+This module measures a simple strategy on each sampled hour. When the venues have moved at least `theta`
+from the engine's index, the strategy opens a position at that index plus the spread, in the direction
+of the venues' move. It holds the position for `hold` seconds. It then closes at the best index that the
+last `lag` seconds before the close offer, less the spread. Positions do not overlap.
+
+The strategy knows the move up to the moment that it opens, and the window in which it closes. What
+happens in between is noise to it. The recorded path also carries the sample's own drift after large
+moves, which is not the trader's edge. Each trade therefore counts twice, once with the later move as
+recorded and once with the move mirrored, so that the outcome is that of a martingale.
+
+For each (lag, hold, theta), the hour gives the sums of the positive and negative results per unit of
+size. Any fee schedule can then be applied afterwards, because a schedule's take is
+`(1 - fee(hold)) * positive - negative`.
+
+This module does not choose a fee schedule. `calib/fee.py` calibrates the schedule from these sums.
 """
-
 import numpy as np
 
 DECIDE_S = 0.25
@@ -25,8 +30,11 @@ THETAS_BPS = (1, 2, 3, 5, 8, 12, 20, 40)
 
 
 def trades(t: np.ndarray, eligible: np.ndarray, hold: int) -> np.ndarray:
-    """Indices into `t` of the trades a strategy takes: each eligible moment once the previous
-    position has closed."""
+    """Returns the indices into `t` of the trades that the strategy takes.
+
+    The strategy takes each eligible moment, provided that the previous position has closed. A position
+    opened at `t[i]` closes `hold` seconds later.
+    """
     idx = np.flatnonzero(eligible)
     taken, free_at = [], -1
     k = 0
@@ -42,10 +50,16 @@ def trades(t: np.ndarray, eligible: np.ndarray, hold: int) -> np.ndarray:
 
 
 def hour_rows(h, spread: float, window_max, window_min, min_spread=None) -> list[dict]:
-    """Every (lag, hold, theta) on one hour: sums of positive and negative results per unit of
-    size, mirrored, and the trade count. `spread` is the tier's, a fraction of the mid; with
-    `min_spread` (the stress model's, from a path at 1 s steps) each fill also pays the stress
-    level's minimum at its moment, as the engine adds it."""
+    """Returns one row for each (lag, hold, theta) on the sampled hour `h`.
+
+    A row holds the sums of positive and negative results per unit of size, counted with each trade's
+    later move as recorded and mirrored, and the trade count. `covered` is the share of decision times whose
+    position closes inside the hour. `spread` is the size tier's spread, as a fraction of the mid price.
+    `window_max(x, width)[i]` is the highest index in `x[i : i + width + 1]`, and `window_min` gives the lowest.
+
+    When `min_spread` is given, each fill also pays the stress level's minimum spread at its moment, which
+    is how the engine adds it. `min_spread` is the stress model's function, and it reads a path at 1 s steps.
+    """
     rows = []
     span = h.analysis
     t = np.arange(span.start, span.stop, h.steps(DECIDE_S))
@@ -56,7 +70,8 @@ def hour_rows(h, spread: float, window_max, window_min, min_spread=None) -> list
         known = h.x[t] - h.x[t - lag]
         d = np.where(known >= 0, 1.0, -1.0)
         entry = h.x[t - lag]
-        # The engine's stress level when a fill is sequenced reads the index it then shows.
+        # The engine reads the stress level from the index it shows when it sequences the fill, which is
+        # the index at `t - lag`.
         open_cost = spread + stress[t - lag]
         hi_w, lo_w = window_max(h.x, lag), window_min(h.x, lag)
         for hold_s in HOLDS_S:
@@ -65,8 +80,9 @@ def hour_rows(h, spread: float, window_max, window_min, min_spread=None) -> list
             end = np.minimum(t + hold - lag, len(hi_w) - 1)
             close = np.where(d > 0, hi_w[end], lo_w[end])
             close_cost = spread + stress[end]
-            # Known when it opens (the venues' move, less both fills' costs) and when it closes (the
-            # best of its last window); between them, the move it could not see, which is mirrored.
+            # The trader knows two parts of the result. The first is the venues' move when it opens, less
+            # both fills' costs. The second is the best index of the last window when it closes. The move
+            # between the two is unseen to the trader, and the rows count it as recorded and mirrored.
             seen_from = np.maximum(end, t)
             known_part = d * known - open_cost - close_cost + d * (close - h.x[seen_from])
             unseen = d * (h.x[seen_from] - h.x[t])

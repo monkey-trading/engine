@@ -1,21 +1,27 @@
-"""A jump trigger: the stress level a sub-second move raises, beside the genesis fast-move trigger.
+"""Adds a jump trigger to the stress levels: the level that a move within one second raises.
 
-The genesis triggers read a move over a minute (75 and 200 bps), which a latency trader's few
-seconds never reach. This variant also raises the market to level 2 (a 10 bps minimum spread)
-whenever its index has moved `JUMP_BPS` within a second, held by the same 300 s cooldown, so the
-fill that closes a position opened on a jump the trader saw coming pays the level-2 spread, as does
-everyone's in a fast market.
+The genesis triggers read a move over one minute, at 75 and 200 bps. A latency trader's few seconds
+never reach those moves. This variant also raises the market to level 2, which has a minimum spread of
+10 bps, whenever the market's index has moved `JUMP_BPS` within one second. The same cooldown of 300 s
+holds the level. The fill that closes a position opened on a jump that the trader saw coming therefore
+pays the level-2 spread, as does every other fill in a fast market.
+
+This module does not decide the genesis levels. It only takes the higher of those levels and its own.
 """
-
 import numpy as np
 
 JUMP_BPS = 20
 COOLDOWN_S = 300.0
-MIN_SPREAD_BPS = (0, 2, 10)
+MIN_SPREAD_BPS = (0, 2, 10)  # the minimum spread in basis points at stress levels 0, 1 and 2
 
 
 def with_jump(genesis_levels, jump_bps: float = JUMP_BPS):
-    """A `min_spread(x, step_s)` that takes the higher of the genesis level and the jump trigger's."""
+    """Returns a function `min_spread(x, step_s)` that gives the higher of the genesis level and the jump trigger's.
+
+    `genesis_levels` is the function that gives the genesis levels' minimum spread. The returned function
+    gives the minimum spread as a fraction of the mid, for each point of the log-price path `x` at `step_s`
+    seconds a step.
+    """
 
     def min_spread(x: np.ndarray, step_s: float) -> np.ndarray:
         base = genesis_levels(x, step_s)

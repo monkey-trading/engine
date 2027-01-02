@@ -1,43 +1,56 @@
-"""Resting-order limits by volume tier (#614, decision D11; #700): what they are worth against wallet
-recycling, and what they cost the sequencer.
+"""Values the resting-order limits of the volume tiers against wallet recycling, and measures what they cost the sequencer.
 
-**Worth.** A toxic account the stick catches can move to a fresh wallet, which starts at tier 0's
-25 resting orders. The strategies #549 and #623 measured trade with market orders: latency
-arbitrage opens and closes at the live price, and unpriced pairs open before a spell and close
-after it. A resting order fills at the engine's price when the engine's price reaches it, which
-gives no lead over the venues, so none of them rests an order and none forfeits anything when its
-limit falls to 25. What recycling forfeits is the other carrots' value (`carrot.best_responses`,
+**Worth.** A toxic account that the stick catches can move to a fresh wallet. A fresh wallet starts at
+tier 0, which has a limit of 25 resting orders. The strategies that the rogue-operator study and this study measured
+trade with market orders. Latency arbitrage opens and closes at the live price. Unpriced pairs open before a spell
+and close after it. A resting order fills at the engine's price when the engine's price reaches it, which gives
+no lead over the venues. None of the strategies rests an order, so none of them forfeits anything when its limit
+falls to 25. What recycling forfeits is the value of the other benefits (`carrot.best_responses`,
 `at_recycler_best`).
 
-**Cost.** A price visits every resting order its mid has reached, and a limit that the spread keeps
-out of reach stays resting, so it is visited and priced again on every price.
-`crates/node/src/sequencer/resting_bench.rs` loads that many such limits into one market of a
-100k-account sequencer and times the price command's stamp, which every later price waits behind;
-`price_wait_budget` holds a batch's median wait to 1 ms. The per-account limits do not bound that
-work: a fresh wallet that has deposited holds 25, so the number of such orders in a market grows
-with the number of wallets, not with any one account's tier.
-"""
+**Cost.** A price visits every resting order that its mid has reached. In protocol versions up to `V73`, a
+limit is reached at its price. A limit that the spread keeps out of reach fails on slippage and stays resting,
+so it is visited and priced again on every price. In protocol version `V74` and later, a limit is reached only
+where its market's least fill rate lets it fill, so a price visits none of those limits.
+`crates/node/src/sequencer/resting_bench.rs` loads that many such limits into one market of a 100k-account
+sequencer. It times the price command's timestamp, which every later price waits behind. `price_wait_budget`
+holds a batch's median wait to 1 ms. The per-account limits do not bound that work. A fresh wallet that has
+deposited has 25 resting orders, so the number of such orders in a market grows with the number of wallets and
+not with any one account's tier.
 
+This module does not run the benchmark. It only reads the benchmark's recorded output.
+"""
 import re
 
 import numpy as np
 
-TIER_LIMITS = (25, 50, 100, 250)
-BUDGET_MEDIAN_US = 1_000
+TIER_LIMITS = (25, 50, 100, 250)  # the resting-order limit of tiers 0 to 3
+BUDGET_MEDIAN_US = 1_000  # the median wait, in microseconds, that `price_wait_budget` allows a batch
+# The two patterns match the lines recorded in `results/resting_bench.txt`. They do not match the names that
+# the benchmark in `resting_bench.rs` prints now (`_out_of_reach`), so a fresh run needs its lines renamed
+# before `parse_bench` reads them.
 LINE = re.compile(r"WAIT price_stamp_rechecking_(\d+)_resting_orders samples=(\d+) p50_us=(\d+) p99_us=(\d+) max_us=(\d+)")
 AWAY = re.compile(r"WAIT price_stamp_with_(\d+)_resting_orders_away samples=(\d+) p50_us=(\d+) p99_us=(\d+) max_us=(\d+)")
 
 
 def parse_bench(text: str, line: re.Pattern = LINE) -> list[dict]:
-    """The benchmark's rows: orders, samples, and the price stamp's p50, p99 and worst; out-of-reach
-    orders with `LINE`, orders away from the price with `AWAY`."""
+    """Returns one row for each line of `text` that `line` matches.
+
+    A row holds the number of orders, the number of samples, and the p50, p99 and worst times of the price
+    command's timestamp, in microseconds. `LINE` matches the out-of-reach orders' lines, and `AWAY` matches the
+    lines of orders away from the price.
+    """
     return [{"orders": int(m[1]), "samples": int(m[2]), "p50_us": int(m[3]), "p99_us": int(m[4]), "max_us": int(m[5])}
             for m in line.finditer(text)]
 
 
 def per_order_us(rows: list[dict]) -> tuple[float, float]:
-    """The median stamp with no orders, and the microseconds each order adds: the mean over the
-    other cases of their median less that, per order, so the largest loads do not set it alone."""
+    """Returns the median timestamp time with no orders, and the microseconds that each order adds.
+
+    Each case with orders gives its median less the median with no orders, divided by its orders. The
+    function returns the mean of those values over the cases, so that the largest loads do not set the
+    result alone. The rows must include a case with no orders.
+    """
     base = float(next(r["p50_us"] for r in rows if r["orders"] == 0))
     loaded = [r for r in rows if r["orders"] > 0]
     x = np.array([r["orders"] for r in loaded], dtype=float)
@@ -46,14 +59,17 @@ def per_order_us(rows: list[dict]) -> tuple[float, float]:
 
 
 def orders_within(base: float, slope: float, budget_us: float = BUDGET_MEDIAN_US) -> float:
-    """How many re-checked orders a price can visit before its own stamp reaches the median budget."""
+    """Returns how many re-checked orders a price can visit before its own timestamp time reaches the median budget.
+
+    The result is never negative.
+    """
     return max(0.0, (budget_us - base) / slope)
 
-ACCOUNTS = 100_000
+ACCOUNTS = 100_000  # the accounts of the benchmark's sequencer
 
 
 def report(out: dict) -> str:
-    """`results/order_limits.md` from the stage's results."""
+    """Returns the text of `results/order_limits.md`, built from the results of the stage `out`."""
     from calib.report import table, usd
 
     cost = out["cost"]

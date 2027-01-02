@@ -1,14 +1,23 @@
-"""`results/report.md` from the stages' results: every table the README cites."""
+"""Writes `results/report.md` from the results of the stages, with every table that the README cites.
+
+Each section function reads the JSON files that the stages of `run.py` leave in the results directory, and
+returns the section's lines. A section whose JSON file is missing returns no lines, except the retained NAV
+section, which says that the stage has not run. `write` joins the sections and saves the report.
+
+This module does not run any stage. It does not compute any figure beyond the shares and sums that it
+shows.
+"""
 
 import csv
 import json
 from pathlib import Path
 
 ROGUE_HEADLINE = Path(__file__).resolve().parents[2] / "rogue-operator" / "results" / "headline.csv"
-OPERATOR_KEEPS = 0.8
+OPERATOR_KEEPS = 0.8  # the share of what the operator's own accounts take that the operator keeps
 
 
 def usd(x) -> str:
+    """Returns `x` in dollars with a suffix of `k`, `M` or `B` from a thousand up, or `-` for `None`."""
     if x is None:
         return "-"
     a = abs(x)
@@ -23,26 +32,31 @@ def usd(x) -> str:
 
 
 def pct(x, digits=1) -> str:
+    """Returns the fraction `x` as a percentage with `digits` decimal places, or `-` for `None`."""
     return "-" if x is None else f"{x * 100:.{digits}f}%"
 
 
 def table(header, rows) -> list[str]:
+    """Returns the lines of a Markdown table with the given `header` and `rows`, followed by a blank line."""
     out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
     return out + [""]
 
 
 def load(results: Path, name: str):
+    """Returns the parsed JSON file `name` in `results`, or `None` when the file does not exist."""
     path = results / name
     return json.loads(path.read_text()) if path.exists() else None
 
 
 def rogue_headline() -> dict:
+    """Returns the rows of the rogue-operator study's headline table, keyed by attack and flow."""
     with ROGUE_HEADLINE.open() as fh:
         return {(r["attack"], r["flow"]): r for r in csv.DictReader(fh)}
 
 
 def shares(retained) -> dict:
+    """Returns the operator's honest share a day, for the genesis pricing and for each variant of `retained`."""
     out = {"#134, genesis pricing (before this study)": 76_058_460.83 / 90 * 0.20}
     if retained:
         for name, v in retained["variants"].items():
@@ -184,7 +198,7 @@ def toxicity_section(results: Path) -> list[str]:
 
 
 def part(n: int) -> str:
-    """One `n`th in words: a day's share of a tier's threshold."""
+    """Returns the fraction `1 / n` in words, which is a day's share of a tier's threshold."""
     return {2: "half", 3: "third", 4: "quarter", 5: "fifth", 10: "tenth"}.get(n, f"1/{n}")
 
 
