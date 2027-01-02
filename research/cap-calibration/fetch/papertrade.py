@@ -31,7 +31,7 @@ from pathlib import Path
 EXCHANGE = "0x6cd5661646289fb6e65ea5c032310fded797d0a2"
 # The block of the transaction that created the Exchange proxy, transaction 0x6f6c80fd...79ce.
 DEPLOY_BLOCK = 47_854_719
-# The number of blocks in one chunk, and in one `eth_getLogs` request. Every endpoint but one serves a range this wide.
+# The number of blocks in one chunk. Every endpoint but one serves a chunk in one `eth_getLogs` request.
 CHUNK = 1000
 # The number of blocks between the block timestamps that `block_times.csv` stores.
 ANCHOR_STEP = 10_000
@@ -63,7 +63,8 @@ def get_logs(url: str, start: int, size: int = CHUNK) -> list:
 
     Each row is `[block, tx_index, log_index, topics, data]`. A range wider than the endpoint serves is
     fetched in pieces. A range whose response the endpoint rejects as too big is fetched in two halves.
-    Raises `RuntimeError` when a log lies outside the filter or is malformed.
+    Raises `RuntimeError` when the endpoint returns an error or a result that is not a list, or when a
+    log lies outside the filter or is malformed.
     """
     limit = ENDPOINTS[url]
     if size > limit:
@@ -124,7 +125,7 @@ def worker(url: str, todo: list, pending: list, lock: threading.Lock, out: Path,
             with lock:
                 pending[0] -= 1
             backoff = PACE_S
-        except Exception as exc:  # rate limits and upstream errors: hand the chunk back and slow down
+        except Exception as exc:  # Rate limits and upstream errors land here. The chunk goes back on the list and the worker slows down.
             with lock:
                 todo.append(start)
                 failures[url] = failures.get(url, 0) + 1
@@ -174,7 +175,7 @@ def fetch(out: Path, to_block: int | None) -> None:
     manifest_path = out / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     to_block = to_block or manifest.get("to_block") or int(rpc(next(iter(ENDPOINTS)), "eth_blockNumber", []), 16)
-    last_start = to_block + 1 - (to_block + 1 - DEPLOY_BLOCK) % CHUNK  # whole chunks up to to_block
+    last_start = to_block + 1 - (to_block + 1 - DEPLOY_BLOCK) % CHUNK  # This covers the whole chunks up to `to_block`.
     starts = list(range(DEPLOY_BLOCK, last_start, CHUNK))
     todo = [s for s in starts if not chunk_path(out, s).exists()]
     print(f"{len(starts)} chunks to block {last_start - 1}, {len(todo)} missing", file=sys.stderr)

@@ -6,7 +6,7 @@ logs. `model/flow.py` reads the files that this module writes.
 The Exchange's source is not verified on the explorer, so the event layouts below are inferred from
 the logs. The derivation reports four checks in `papertrade_summary.json` and does not stop when one
 fails:
-- Every close and liquidation should match an earlier open. `unmatched_closes` counts those that do not.
+- Every close and liquidation should match an open event. `unmatched_closes` counts those that do not.
 - A close's fee should be 2% of its adjusted PnL, which is the documented win fee and the LP-side
   loss fee. `fee_over_adjusted_pnl_median` is the median ratio of fee to adjusted PnL.
 - BTC entry prices should sit on Binance's price of the same hour.
@@ -26,7 +26,7 @@ Each event's topic 0 selects its layout. The lists below give the indexed topics
 - DEPOSIT: user and deposit proxy, then the amount with 8 decimals.
 - WITHDRAWAL: user, then the amount with 18 decimals and the amount with 8 decimals. The layout is
   inferred from the conversion from 18 to 8 decimals on the way to HyperCore.
-Every data word is a signed integer, and so are the PnL words. Prices are Hyperliquid's integer prices,
+The module reads every data word as a signed integer. Prices are Hyperliquid's integer prices,
 with 1 decimal for BTC and 2 for ETH. Money words have 18 decimals.
 
 The derivation writes these files under `data/derived/`:
@@ -249,8 +249,8 @@ def hedges(pos: dict) -> np.ndarray:
         heapq.heappush(live, (ends[i], i))
     share = np.minimum(matched / np.maximum(pos["notional"], 1e-12), 1.0)
 
-    # Across accounts: positions of the same asset and the same notional to the cent, on opposite sides,
-    # that open and close together.
+    # Across accounts, this step finds positions of the same asset and the same notional to the cent. The
+    # positions are on opposite sides, and they open and close together.
     groups: dict = defaultdict(list)
     for i in range(n):
         groups[(pos["asset"][i], round(pos["notional"][i], 2))].append(i)
@@ -277,11 +277,11 @@ def hedges(pos: dict) -> np.ndarray:
 
 
 def netting(pos: dict, open_t: np.ndarray, close_t: np.ndarray) -> dict:
-    """Returns how much of the gross open notional, counted over time, is offset within each account and across each market.
+    """Returns how much of the gross open notional, counted over time, is offset within each account and across all accounts.
 
     The offset at any time is twice the smaller of the open long and short notional. The result is the
-    offset's integral over time divided by the integral of the gross notional. An account is taken
-    asset by asset. A position that never closes ends at the last close time.
+    offset's integral over time divided by the integral of the gross notional. Both offsets are taken
+    asset by asset, and an account's offset is taken for each of its assets. A position that never closes ends at the last close time.
     """
     end = np.where(np.isnan(close_t), np.nanmax(close_t), close_t)
 

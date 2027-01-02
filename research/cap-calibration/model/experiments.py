@@ -30,8 +30,7 @@ The joint run puts the floors of every level, for both measures, and uniform flo
 notional over the 90 days, out of the candidates whose measure meets the target. At the choice for
 `BASE_TARGET` in `run.py`, a second joint run sweeps the total floor below the sum.
 
-This module does not generate the paths or the flow. `model/simulate.py` simulates them, and `run.py`
-calls the functions here.
+This module does not simulate the house. `model/simulate.py` does, and `run.py` calls the functions here.
 """
 
 import csv

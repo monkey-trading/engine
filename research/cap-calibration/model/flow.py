@@ -32,7 +32,7 @@ PAPERTRADE_MAX_LEVERAGE = 1000
 
 @dataclass
 class FlowClass:
-    kind: str  # "directional" or "hedged"
+    kind: str  # The kind is "directional" or "hedged".
     hold_h: int  # The hold class in hours. 0 is churn, which is opened and closed within an hour.
     bucket: int  # The index of the papertrade leverage bin.
     margin_share: float  # The share of the margin in the flow profile.
@@ -122,7 +122,7 @@ def with_schedule(flow: Flow, source: list[dict], tiers: list[dict]) -> Flow:
         total = float((by_bin * ratio).sum())
         low = by_bin[0] * ratio[0]
         scale = (total * change - low) / (total - low) if total > low else 1.0
-        ratio[1:] = np.minimum(ratio[1:] * scale, 1e4 / tiers[0]["bps"])  # no more than the maximum leverage
+        ratio[1:] = np.minimum(ratio[1:] * scale, 1e4 / tiers[0]["bps"])  # The leverage is at most the maximum leverage.
         leverage[(kind, "capped", key)] = ratio
     return replace(flow, sizes=sizes, leverage=leverage)
 

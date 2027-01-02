@@ -14,7 +14,7 @@ are these:
 - `template` gives the clone the template's share.
 - `fixed_total` starts from the template's share, then rescales the shares of all markets so that
   their total equals the launch markets' total.
-- `tail` gives the clone the smallest launch share of its asset class.
+- `tail` gives the clone the smallest share among the listed launch markets of its asset class.
 
 The templates are the launch markets that are quoted in USD. The module draws them by asset class in
 the proportions of `class_weights`. Within a class they cycle in launch order, so a run of any length is
@@ -90,7 +90,7 @@ def expand(
 ) -> tuple[Markets, np.ndarray]:
     """Returns the launch markets plus clones up to `n_markets` markets, and the price bars for them.
 
-    `flow_scale` multiplies the clones' mix before `flow_mode` rescales it. The clones' bars are the
+    `flow_scale` multiplies the clones' mix share, whichever `flow_mode` sets it. The clones' bars are the
     template's columns repeated. Raises `ValueError` for an unknown `flow_mode` or for fewer markets than
     the launch markets.
     """
