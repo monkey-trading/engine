@@ -225,6 +225,20 @@ pub struct OperatorSection {
     /// The operator's ML-DSA-65 public key, standard base64 of its 1,952 bytes, the second half of the pair
     /// that signs from protocol `V108`, which the log records by its id. Without it the node activates no
     /// version from `V108` on and the operator signs with ECDSA alone.
+    ///
+    /// At each start, `ReplayedLog::validate_recovery` checks this key against the log. The operator's address in
+    /// these checks is the one that `public_key` gives. The function rejects a log that records the operator's
+    /// address with an ML-DSA-65 key id other than this key's. It also rejects a log whose pending rotation is to the
+    /// operator's address with another key id. Neither of those two checks rejects a log that records the operator's
+    /// address and this key as the current operator. Neither rejects a log in which one of these identifies the
+    /// operator's address and this key as the next operator:
+    ///
+    /// - the pending rotation;
+    /// - a daily turn or an election that has yet to take effect;
+    /// - an installation by the registry that the log's scan has not yet reached, on the same chain and vault.
+    ///
+    /// The function also rejects this key when the log runs daily turns. It does so only while the log's current
+    /// operator, at any address, has no ML-DSA-65 key id recorded.
     #[serde(default)]
     pub pq_public_key: Option<String>,
 }
@@ -339,8 +353,10 @@ impl NodeConfig {
     /// - `operator.public_key` or `custody.vault` does not parse
     /// - `genesis.knock_outs` names an underlying that cannot have knock-outs, or a knock-out market differs from its
     ///   underlying in a term it must share, or in the venue symbols that quote it (see `resolve_knock_outs`)
-    /// - genesis lists a market id, a market symbol, or a benchmark name twice
-    /// - the engine would reject a genesis command
+    /// - genesis lists a market id, a market symbol, or a benchmark name twice, or two close-spread ceilings for
+    ///   one market
+    /// - the engine would reject a genesis command at the protocol version that the node activates for the config's
+    ///   operator (see `check_genesis_commands_at`)
     /// - `[api.tls.acme]` fails validation (see `AcmeSection::validate`)
     /// - `[api.proxy_protocol]` or `api.fresh_accounts` fails validation
     /// - this is a production build and a TEE, custody, or feed provider is `mock`, an allowed

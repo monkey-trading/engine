@@ -73,6 +73,8 @@ use_published_mock_key = true # Public development identity; forbidden with real
 rotation_enabled = false
 # The public key of the local test key 0x4242…42 (32 bytes of 0x42), whose private key is public:
 # local nodes only, and listed in test-keys.toml. Recorded in the log on first start.
+# This file does not set `pq_public_key`, the operator's ML-DSA-65 public key. A node started on it
+# therefore activates no protocol version past `V107`. The operator then signs with ECDSA alone.
 public_key = "0x0424653eac434488002cc06bbfb7f10fe18991e35f9fe4302dbea6d2353dc0ab1c119fc5009a032aa9fe47f5e149bb8442f71f884ccb516590686d8ff6ab91c613"
 
 [custody]
@@ -186,12 +188,35 @@ stress_cooldown_ms = 300000
 # days (#614, D1): under $1M a quarter of the first bound, $1M over 2 days half,
 # $25M over 5 days all of it, and $250M over 10 days two and a half times it.
 # The table moves only after a seven-day notice, never more generously (D7).
+# This table sets no tier limits. Tier limits are a resting-order limit and
+# a request rate for each tier, in protocol version `V66` and later. A log
+# started from this file in `V66` or later therefore has no tier limits. On
+# such a log, the protocol parameter `max_resting_orders` limits an
+# account's resting orders. This file leaves `max_resting_orders` at its
+# default of 100. The node's `api.per_account` limits the account's
+# requests. A notice or a vote can set tier limits later. Each tier limit
+# then replaces the matching limit for a credited account. `api.per_account`
+# still limits the requests of accounts never credited, the operator's
+# requests and payout reissue requests.
+# This table also sets no tier benefits. Tier benefits are a fee discount, a
+# financing discount and an emissions boost for each tier, in protocol
+# version `V68` and later. A log started from this file in `V68` or later
+# has no tier benefits. No notice or vote can add one, because a benefit
+# never rises above its launch value.
+# Setting tier limits or benefits here would change the genesis. A log
+# already started from this file would then need a fresh start.
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500 },
   { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000 },
   { threshold = "25000000", day_divisor = 5, best_price_share_bps = 10000 },
   { threshold = "250000000", day_divisor = 10, best_price_share_bps = 25000 },
 ]
+
+# This file does not set `portfolio_grid`, the parameter that holds the
+# portfolio margin grid. Close-outs and the initial requirement therefore use
+# each position's own margin, with no credit for offsetting positions. A log
+# started from this file has an empty launch grid. No notice or vote can add a
+# grid to such a log later.
 
 [genesis.params.rollover]
 tz = "Europe/London"

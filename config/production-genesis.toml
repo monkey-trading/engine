@@ -106,6 +106,12 @@
 #   share of the market's house cap times that gap budget, rounded down. `guaranteed_stop_total_cap_bps` is the
 #   study's total cap in the same measure: its share of the total house cap times the launch mix's weighted
 #   gap budget, 0.204 x 1,591 bps.
+# - Options. Option series exist in protocol version `V104` and later. This
+#   genesis does not set `options`, the parameter that holds the limits on
+#   option series. No option series can be listed until the parameters set
+#   those limits. After genesis, only a seven-day notice or a passed vote can
+#   set them. The calibration study's proposed limits are in
+#   `research/options-calibration/results/proposal.toml`.
 # - house_capital is 0: the house starts with no capital and builds it from
 #   trader losses. Genesis records a zero house capital credit, which moves no
 #   cash and marks genesis done, so the vault holds only trader deposits.

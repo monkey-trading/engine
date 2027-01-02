@@ -357,6 +357,10 @@ pub(crate) fn check_carried_genesis_at(
 }
 
 /// `check_genesis_commands`, each command stamped `ts`, as a genesis sequenced then would be.
+/// The check first activates the protocol version that `latest_for` gives for `operator`. The sequencer activates the
+/// same version on a fresh log before it sequences the genesis. For an operator with no ML-DSA-65 key id, the check
+/// therefore runs under `V107`. The check then applies no rule of a later version to that genesis. One such rule is
+/// the limit of 256 listed markets that are not binary strikes, in protocol version `V113` and later.
 /// Error cases:
 /// - see `check_genesis_commands`
 pub(crate) fn check_genesis_commands_at(
