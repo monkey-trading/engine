@@ -9,7 +9,7 @@ venues for `<seconds>` seconds. `derive/calibrate.py` then measures, over the sa
 book-mid index moves against the Coinbase trade series that the historical sample is built from.
 
 The script connects to each venue's public WebSocket feed, and reconnects two seconds after a connection fails or
-a message does not arrive for 30 seconds. It keeps an order book for each symbol from the feed's snapshots and
+a message does not arrive for 30 seconds. It maintains an order book for each symbol from the feed's snapshots and
 updates. It writes a line when the best bid and ask of a symbol change, and a line for each trade.
 
 It writes one gzip file for each venue and each UTC hour, named `<venue>-<YYYYmmddHH>.txt.gz`. The hour is that
@@ -178,8 +178,8 @@ async def kraken(out: Path, stop: float):
                                         else:
                                             side.pop(price, None)
                                 # The subscription covers only the best `KRAKEN_DEPTH` levels of each side. A level
-                                # that moves outside them drops out of the book, so the loop removes the worst level
-                                # of a side while that side has more levels than the subscription covers.
+                                # that moves outside them drops out of the book. The loop therefore removes the
+                                # worst level of a side while the side has more than `KRAKEN_DEPTH` levels.
                                 for side, best in ((book.bids, max), (book.asks, min)):
                                     while len(side) > KRAKEN_DEPTH:
                                         side.pop(min(side) if best is max else max(side))

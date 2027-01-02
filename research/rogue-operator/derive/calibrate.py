@@ -15,15 +15,14 @@ index, which is the midpoint of the two mids. A series holds its last value betw
 
 For the index and for the proxy, the script reports:
 - the mean absolute move over each horizon in `HORIZONS_S`, in bps;
-- the total variation at 250 ms, in bps over the hour. This is what latency arbitrage collects when it pays no
-  spread;
+- the total variation at 250 ms, in bps over the hour. Latency arbitrage collects this when it pays no spread;
 - the mean, over every 3 s look-back window, of the average of two distances: from the window's last value to its
   highest value, and from its lowest value to its last value, in bps. This is what skimming collects from an
   order that arrives at the end of the window.
 
 For the index alone, the script also reports:
 - the half gap between the two venues' mids, in bps of the index, as a mean and as percentiles. Choosing one
-  venue instead of the midpoint moves the index by this amount;
+  venue in place of the midpoint moves the index by this amount;
 - the share of the hour in which the gap between the mids reaches each of 16 and 24 bps. These are about the
   gaps at which the level-1 and level-2 divergence triggers fire, on the crypto markets' divergence limit of
   25 bps.
@@ -49,8 +48,8 @@ TRIGGERS_BPS = (16, 24)
 
 def read(path: Path):
     """Returns the recording's book mids and trade prices as two dictionaries from symbol to a list of
-    `(venue time in ms, value)` pairs. A book update is kept only when its bid is positive and below its ask, and
-    its value is the midpoint. A trade is kept only when its price is positive. A line that does not have the
+    `(venue time in ms, value)` pairs. The function includes a book update only when its bid is positive and below its ask, and
+    the update's value is the midpoint. It includes a trade only when its price is positive. A line that does not have the
     documented shape of `fetch/record_books.py`, or whose numbers do not parse, is skipped."""
     books, trades = defaultdict(list), defaultdict(list)
     with gzip.open(path, "rt") as fh:
@@ -85,8 +84,8 @@ def on_grid(rows, t0: int, steps: int):
 
 
 def stats(x: np.ndarray) -> dict:
-    """Returns the figures that the module documentation lists for one log-price series `x` on the grid: the mean
-    absolute moves, the total variation at 250 ms and the 3 s look-back measure, each in bps."""
+    """Returns the figures for one log-price series `x` on the grid, each in bps. They are the mean absolute moves,
+    the total variation at 250 ms and the 3 s look-back measure of the module documentation."""
     out = {}
     for h in HORIZONS_S:
         k = int(round(h * 1000 / STEP_MS))
@@ -124,7 +123,7 @@ def main(live: Path, out: Path):
             if cb_mid is None or kr_mid is None or proxy is None:
                 continue
             # A recording that starts or stops inside the hour leaves the series flat at that edge. The hour is
-            # therefore kept only when each venue has a book update within its first minute and a book update
+            # therefore used only when each venue has a book update within its first minute and a book update
             # within its last minute.
             first = min(r[0] for r in cb_books[sym]), min(r[0] for r in kr_books[sym])
             last = max(r[0] for r in cb_books[sym]), max(r[0] for r in kr_books[sym])

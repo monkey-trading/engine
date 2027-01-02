@@ -1,6 +1,6 @@
 """What the operator risks by an attack: its share of distributions, its self-bond, and the time until it is removed.
 
-The attack models measure what an attack takes in a day. This module gives what the operator stands to lose
+The attack models measure what an attack takes. This module gives what the operator stands to lose
 against that: the income of its seat, and the number of days that it can keep attacking once someone acts. The
 module does not measure any attack. `model/report.py` combines these figures with the attack models' results.
 
@@ -16,22 +16,23 @@ In protocol version `V47` and later, while operator rotation is on, the operator
 Who bears an extraction:
 - The operator's own trades win from the house. Latency arbitrage, the held sync, unpriced pairs and altered
   quotes are such attacks. Every dollar that they take comes out of what stakers and the operator are later
-  distributed. The operator therefore keeps `(1 - share) * (1 - stake)` of it, where `stake` is the operator's
+  distributed. The operator therefore keeps `(1 - share) * (1 - stake)` of it. Here `stake` is the operator's
   share of the staked MONKEY.
 - Skimming clients, and censoring their closes, take money from clients and pay it to the house. The operator
   receives `share + (1 - share) * stake` of it, and the stakers receive the rest.
 
-Removal is measured in the days that the operator keeps operating after stakers, or governance, start to act on
-what it is doing:
+Removal is measured in days. The count is the days that the operator keeps operating after stakers, or
+governance, start to act on what it is doing. The cases are:
 - Under the current rules, the vote counts at the next election close. Election epochs are 14 days long, so the
   close is 7 days away on average. The election takes effect 7 days plus the 1-day finality margin after the
   close. The study also assumes that an operator inside its first 90 days cannot be voted out until they end.
-  `OperatorRegistry._winner` applies no minimum term, so that second case is longer than the contract gives.
+  `OperatorRegistry._winner` applies no minimum term. That second case is therefore longer than the contract
+  gives.
 - The guardian can retire the signer at once, after which the vault accepts no checkpoint. Once the 3-day
   liveness timeout has passed, anyone can promote a standby. The standby resumes from the last checkpoint that
   the vault accepted and drops everything after it. What the operator took before the guardian acted stands.
   The operating days are therefore the guardian's reaction time, taken as six hours. The commands of every
-  client during the three days of the timeout are dropped too.
+  client during the three days of the timeout are also dropped.
 - The timelock, with its delay of 3 days, can turn rotation off and install a fallback operator.
 - Under daily rotation, the operator role moves every day at 22:30 UTC, by a stake-weighted draw. A member whose
   `weight` is a share of the rotation's stake therefore runs that share of the days. Its seat is worth that share

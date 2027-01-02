@@ -3,7 +3,7 @@
 The node sends replies and stream entries only after the batch that holds them is durable. A host that stalls
 the batch's sync therefore holds a trade that nobody outside the node has seen. The host can let the sync finish,
 or it can kill the node. In the second case the restarted log never had the trade (`docs/security-model.md`). A
-hold of 5 s or less raises no alert. Once a batch's sync is held past 5 s, the node accepts no further request and
+hold of 5 s or less does not raise `log_sync_held`. Once a batch's sync is held past 5 s, the node accepts no further request and
 raises the Critical alert `log_sync_held`. While the hold lasts, every client sees its replies and the new stream
 entries stall. A kill is a restart.
 
@@ -13,7 +13,7 @@ which lags the venues by `lag`. It opens the position in the direction in which 
 `d = sign(x[t] - x[t - lag])`. A flat move counts as upward. The entry price is `x[t - lag]`. The operator then
 holds the sync for `hold`.
 
-When the sync is released, the position closes at the best index that the operator can show at that time, which
+When the sync is released, the position closes at the best index that the operator can show at that time. That
 is the most favourable value of `x[t + hold - lag .. t + hold]`. If that result is a loss, the operator kills the
 node instead, and the trade never happened. Without the option to kill, the same trade keeps its loss. What the
 hold adds is therefore the loss that it avoids, which is the mean of `max(-committed, 0)`.
@@ -39,7 +39,7 @@ def option(x: np.ndarray, starts: np.ndarray, lag: int, hold: int) -> dict:
     `x` is the log index on the grid. `starts`, `lag` and `hold` are in grid steps. The results are in log terms
     for one unit of size, after the profit fee. The entries are:
     - `held`: the result of the operator with the option to kill;
-    - `without`: the result of the same trade without that option, which keeps its loss;
+    - `without`: the result of the same trade without that option, which bears its loss;
     - `now`: the result if the operator closes at once, at the best index of the last `lag` steps, with no hold;
     - `kill`: whether the operator kills the node, which is when the committed trade loses."""
     entry = x[starts - lag]

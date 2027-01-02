@@ -61,8 +61,7 @@ def get(url: str, pause: float, tries: int = 8):
     raise RuntimeError(f"giving up on {url}")
 
 
-# Returns `x` as a float. Raises `ValueError` when it is not finite or not above zero, so that a venue's bad price or
-# size stops the pull.
+# Returns `x` as a float. Raises `ValueError` when it is not finite or not above zero.
 def finite_positive(x) -> float:
     v = float(x)
     if not math.isfinite(v) or v <= 0:
@@ -78,10 +77,10 @@ def iso_ms(text: str) -> int:
     return int(base.timestamp()) * 1000 + int((frac + "000")[:3])
 
 
-# Pulls the hourly candles of each market in `MARKETS` for the stress day and for the year, and writes them to
-# `<raw>/candles/<market>.json` as sorted `[time, open, high, low, close, volume]` rows. The function requests at most
-# 300 hours at a time, the most that the venue gives in one answer. It keeps only the candles that start inside the two
-# periods. Raises `ValueError` when a candle's low or high lies outside its open and close.
+# Pulls the hourly candles of each market in `MARKETS` for the stress day and for the year. The function requests at
+# most 300 hours at a time, the most that the venue gives in one answer. It stores only the candles that start inside
+# the two periods, in `<raw>/candles/<market>.json` as sorted `[time, open, high, low, close, volume]` rows. Raises
+# `ValueError` when a candle's low or high lies outside its open and close.
 def candles(raw: Path):
     out = raw / "candles"
     out.mkdir(parents=True, exist_ok=True)
@@ -104,10 +103,10 @@ def candles(raw: Path):
         print(f"{market}: {len(rows)} hourly candles")
 
 
-# Returns up to `limit` of a market's trades from one page of the trades endpoint, as tuples of trade id, time in ms,
-# price and size, in the order that the venue gives them. The venue pages by trade id, and `coinbase_hour` relies on
-# each page following the page before it with lower ids. `after` is the id to page from, or `None` for the latest
-# trades.
+# Returns up to `limit` of a market's trades from one page of the trades endpoint. Each trade is a tuple of trade id,
+# time in ms, price and size, and the trades are in the order that the venue gives them. The venue pages by trade id.
+# `coinbase_hour` relies on each page following the page before it with lower ids. `after` is the id to page from, or
+# `None` for the latest trades.
 def coinbase_trade(market: str, after: int | None, limit: int):
     q = {"limit": limit}
     if after is not None:
@@ -122,8 +121,8 @@ KNOWN: dict[str, list[tuple[int, int]]] = {}
 
 # Returns the id of a trade at or after `target_ms`. Some trade before `target_ms` has an id that is at most 1,000
 # lower. The search starts from the closest trades seen so far on either side of `target_ms`. Each step guesses an id,
-# by interpolation on one step and by the middle id on the next. It fetches the trade after that id, and adds it to
-# `KNOWN`. Raises `RuntimeError` after 80 steps without a result.
+# by interpolation on one step and by the middle id on the next. It fetches the newest trade at or below that id, and
+# adds the trade to `KNOWN`. Raises `RuntimeError` after 80 steps without a result.
 def coinbase_id_at(market: str, target_ms: int) -> int:
     """A trade id at or just after `target_ms`, by interpolation on id against time between the
     closest trades seen so far, bisecting every other step so a one-sided interpolation cannot

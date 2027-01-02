@@ -5,7 +5,7 @@ Usage: python -I derive/sample.py <raw dir> <out sample.json>
 The script samples each volatility stratum separately, and `model/stats.py` weights each stratum by its share of
 the year's hours. The busiest hours are therefore sampled densely without being over-weighted.
 
-For each market in `MARKETS`, the script reads the hourly candles that `fetch/history.py` pulled, and takes the
+For each market in `MARKETS`, the script reads the hourly Coinbase candles that `fetch/history.py` pulled, and takes the
 hours from `START` to `END`. It ranks them by Parkinson volatility, `ln(high / low) / sqrt(4 ln 2)`, and splits
 them by rank into the strata in `STRATA`, quietest first. Each entry of `STRATA` is the stratum's upper rank share
 and the number of hours to sample. Each stratum contributes that many hours, drawn without replacement with the
@@ -14,9 +14,10 @@ random seed `SEED`.
 The script also lists, separately, the `STRESS_HOURS` most volatile hours of the stress day. The stress day lies
 outside the year. It is labelled `"stress"` in place of a stratum number.
 
-`<out sample.json>` holds the seed and the dates. For each market it holds the number of hours in the year, the
-number of hours that the candles lack, the strata with their rank and volatility ranges, the hours in each and the
-sampled hours, and the stress hours with their volatility. It also holds the flat list of all sampled hours. The script does not pull the trades
+`<out sample.json>` holds the seed and the dates. For each market it holds the number of hours in the year and the
+number of hours that the candles lack. It also holds the strata, with their rank and volatility ranges, the number
+of hours in each and the sampled hours. Last, it holds the stress hours with their volatility. The file also holds
+the flat list of all sampled hours. The script does not pull the trades
 of the sampled hours, which `fetch/history.py` does.
 """
 
@@ -43,9 +44,9 @@ def parkinson(high, low):
 def stratify(times, vol, strata, rng):
     """Splits the hours `times` by the rank of their volatility `vol` into the `strata`, and samples each one.
 
-    Returns one dictionary for each stratum: its lower and upper rank share, its number of hours, its lowest and
-    highest volatility, and the sorted times of the hours drawn from it with `rng`. A stratum with fewer hours
-    than it is to sample contributes all of them."""
+    Returns one dictionary for each stratum. It holds the stratum's lower and upper rank share, its number of
+    hours, and its lowest and highest volatility. It also holds the sorted times of the hours drawn with `rng`. A
+    stratum with fewer hours than it is to sample contributes all of them."""
     order = np.argsort(vol, kind="stable")
     n = len(order)
     out, lo = [], 0

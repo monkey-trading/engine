@@ -1,7 +1,7 @@
 """Client flow at launch: the daily margin, the market mix, the leverage and the fill sizes that the attack models use.
 
 The skimming attack needs to know how many client fills arrive each second in a market, and how large they are.
-`research/cap-calibration` models this flow. It carries the recorded behaviour of a live house-counterparty venue
+`research/cap-calibration` models this flow. It carries the on-chain behaviour of a live house-counterparty venue
 over to the launch markets by margin. Each day, that venue's steady-state opened margin comes in. Each market
 takes its share of that margin from the study's market mix. Each position's notional is what its margin buys at
 the market's maximum leverage, under the market's margin bands.
@@ -92,9 +92,9 @@ def steady_daily_margin(derived: Path = CAP_STUDY) -> float:
 
 def opening_notional_by_class(scale: float = 1.0, derived: Path = CAP_STUDY) -> dict[str, float]:
     """Returns the opening notional a day in USD of the index, commodity and share markets as a group for each
-    class, at flow `scale` times the launch flow. The notional of a class is its share of the market mix of the
-    daily margin, multiplied by the ratio of notional to margin that the cap study records for the class's margin
-    schedule."""
+    class, at flow `scale` times the launch flow. A class's notional is its share of the daily margin, by the market
+    mix. The function multiplies that margin by the ratio of notional to margin that the cap study records for the
+    class's margin schedule."""
     margin = steady_daily_margin(derived) * scale
     with (derived / "market_mix.csv").open() as fh:
         mix = {r["symbol"]: float(r["share"]) for r in csv.DictReader(fh)}
@@ -140,7 +140,7 @@ def market_flows(scale: float = 1.0, derived: Path = CAP_STUDY) -> dict[str, Mar
             per_margin[kind] = sum(float(r["notional_usd"]) for r in sel) / sum(float(r["margin_usd"]) for r in sel)
         m = margin * mix[market]
         opening = sum(m * kind_share[k] / total * per_margin[k] for k in kind_share)
-        # Each bin's size is the geometric mean of its two bounds, and the first bin's size is its upper bound.
+        # Each bin's size is the geometric mean of its two limits, and the first bin's size is its upper bound.
         bounds, weights = None, 0
         for kind in kind_share:
             sel = [r for r in size_rows if r["kind"] == kind and r["mapping"] == "capped" and r["schedule"] == schedule]
