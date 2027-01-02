@@ -9,9 +9,10 @@ import {LivenessTest} from "./LivenessTest.sol";
 /// @notice A liveness deployment at the member limit, for the promotion a strike that pauses the vault asks for: every
 /// candidate the registry takes, each with the longest hostname and handover endpoint, in one rotation set with the
 /// named operator; a turn drawn and taken; a liveness promotion onto the vault's second signer epoch; every member's key
-/// keeping `KEPT_VOUCHES` vouches, the last the only one whose epoch no strike marked; and every member's key but the one
-/// a struck promotion's scan reaches last marked as one the vault once installed, so the scan reads every member in full
-/// before it promotes that one.
+/// keeping `KEPT_VOUCHES` vouches of epochs of its own, the last the only one whose epoch no strike marked; and every
+/// member's key but the one a struck promotion's scan reaches last marked as one the vault once installed, so the scan
+/// reads every member in full before it promotes that one. Every member's key has `StandbyLineage.MAX_DEPTH` keys of its
+/// own in its vouch chain, which the scan reads in full.
 abstract contract MemberLimitTest is LivenessTest {
     using stdStorage for StdStorage;
 
@@ -72,7 +73,8 @@ abstract contract MemberLimitTest is LivenessTest {
     }
 
     /// @dev Registers `candidate` with the longest hostname and handover endpoint the registry takes, delegating its own
-    /// stake to itself.
+    /// stake to itself. It then registers `StandbyLineage.MAX_DEPTH` further standby keys for the candidate, each vouched
+    /// for by the key before it, so the candidate's key has a chain of that many keys.
     function _longestCandidate(address candidate, uint256 stake, uint256 seed_) internal {
         _stake(candidate, stake);
         bytes memory authorization = _authorization(candidate);

@@ -17,10 +17,10 @@ import {MAX_INITCODE, MAX_RUNTIME} from "./helpers/CodeLimits.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
-/// The vault, the operator schedule and the replay dispute game deploy within EIP-170's runtime limit and EIP-3860's
-/// initcode limit, which Arbitrum enforces: the vault's initcode carries its checkpoint store's creation code, the
-/// schedule's its standby check's, which carries its lineage's, and the game's its INIT hasher's and its proofs
-/// contract's.
+/// These tests check that the vault, the operator schedule and the replay dispute game deploy within EIP-170's runtime
+/// limit and EIP-3860's initcode limit, which Arbitrum enforces. The vault's initcode carries its checkpoint store's
+/// creation code. The schedule's initcode carries its standby check's, which carries its lineage's. The game's initcode
+/// carries its INIT hasher's and its proofs contract's.
 contract ContractSizesTest is GovernanceTest {
     function test_theVaultFitsBothLimits() public {
         governance = _deployGovernance();
@@ -62,9 +62,9 @@ contract ContractSizesTest is GovernanceTest {
         assertLe(address(vault.checkpointStore()).code.length, MAX_RUNTIME, "the store's");
     }
 
-    /// @notice The schedule's initcode with its constructor's arguments, and the creation code of the standby check and
-    /// lineage it creates. `Skip.t.sol` holds the schedule's runtime code to EIP-170 (`test_TheScheduleFitsEip170`), and
-    /// `StandbyLineage.t.sol` the check's and the lineage's.
+    /// @notice Checks the schedule's initcode with its constructor's arguments, and the creation code of the standby
+    /// check and lineage that it creates. `Skip.t.sol` holds the schedule's runtime code to EIP-170
+    /// (`test_TheScheduleFitsEip170`). `StandbyLineage.t.sol` holds the check's and the lineage's.
     function test_theScheduleFitsEip3860() public pure {
         OperatorSchedule.Liveness memory liveness = OperatorSchedule.Liveness(140, 40, 3, 200);
         bytes memory args = abi.encode(

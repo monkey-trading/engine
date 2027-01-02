@@ -1,6 +1,6 @@
 //! What a vouch for a candidate's standby key depends on: the candidate's registration, its release's approval, the
-//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable. Also whether
-//! the schedule takes a registration's vouch from a given voucher (`may_vouch`).
+//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable. The module
+//! also reads whether the schedule takes a registration's vouch from a given voucher (`may_vouch`).
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
@@ -60,9 +60,10 @@ pub(crate) async fn vouch_view_at(
     Ok(VouchView { release, approved, signer: AccountId(signer.0.0), own_promotable })
 }
 
-/// Whether the schedule at `block` takes a registration's vouch from the pair `voucher`, as `StandbyCheck.check` checks
-/// it. That is the vault's signer pair, or a promotable standby key pair whose vouch chain holds fewer keys than the
-/// check's lineage allows (`lineage::below_cap`).
+/// Returns whether the schedule at `block` takes a registration's vouch from the pair `voucher`, as
+/// `StandbyCheck.check` checks it. The schedule takes one from the vault's signer pair. It also takes one from a
+/// promotable standby key pair, while that key's vouch chain holds fewer keys than the check's lineage allows
+/// (`lineage::below_cap`).
 /// Error cases:
 /// - a read fails
 pub(crate) async fn may_vouch(
@@ -84,6 +85,6 @@ pub(crate) async fn may_vouch(
     {
         return Ok(false);
     }
-    let check = super::vouches::check_address(block, domain).await?;
-    super::lineage::below_cap(block, check, voucher).await
+    let check = crate::standby_key::chain::vouches::check_address(block, domain).await?;
+    crate::standby_key::chain::lineage::below_cap(block, check, voucher).await
 }

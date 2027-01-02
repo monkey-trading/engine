@@ -90,17 +90,21 @@ interface IStandbyKeyStore {
 /// @notice The check stores the vouches that each standby key rests on, at most `KEPT_VOUCHES` of them (`vouchesOf`).
 /// A vouch by the vault's signer stores that signer's epoch. A vouch by a promotable standby key stores the epochs that
 /// key holds and no strike has marked. It does not pass on that key's root vouch. A key gains vouches at its
-/// registration, and by `addVouch`, which anyone may send with a vouch for a key the schedule lists as promotable. The
-/// vault's timelock may also give a key a root vouch (`rootVouch`). It is stored as epoch 0, which no strike marks.
-/// @notice The check records the voucher of each key it registers in its `lineage`, which keeps it for good. A
-/// registration whose key would have more than `StandbyLineage.MAX_DEPTH` standby keys in its vouch chain is refused
-/// (`StandbyLineage.ChainTooDeep`). A vouch added later (`addVouch`, `rootVouch`) changes no key's chain.
+/// registration. It also gains a vouch by `addVouch`, which anyone may send with the vault's current signer's vouch for
+/// a key the schedule lists as promotable. The vault's timelock may also give a key a root vouch (`rootVouch`). It is
+/// stored as epoch 0, which no strike marks.
+/// @notice The check records in its `lineage` the key that vouched for each registration, and the lineage stores it
+/// permanently. A registration is rejected when its key would have more than `StandbyLineage.MAX_DEPTH` standby keys
+/// in its vouch chain (`StandbyLineage.ChainTooDeep`). A vouch added later, by `addVouch` or `rootVouch`, changes no
+/// key's chain. Only a registration lets a standby key vouch, so every vouch by a standby key is in a chain.
 /// @notice The schedule promotes no key that was the vault's signer (`excluded`). Nor does it promote a key without a
 /// root vouch whose every stored epoch a strike marked (`CheckpointStore.epochStruck`). A struck key's vouches, and the
 /// vouches of the keys it vouched for, therefore install no signer unless another epoch or the timelock vouched for the
-/// same key. Nor, whatever vouches it holds, a key with a key in its vouch chain that was the signing key of a struck
-/// epoch (`StandbyLineage.struck`). So once a standby key becomes the signing key of a struck epoch, the schedule
-/// installs none of the keys that it vouched for while it was a standby key, nor any key below them.
+/// same key.
+/// @notice The schedule also promotes no key whose vouch chain holds the signing key of a struck epoch
+/// (`StandbyLineage.struck`). This holds whatever vouches the key holds, a root vouch included. Suppose that a standby
+/// key vouches for registrations and later becomes the signing key of a struck epoch. The schedule then installs none
+/// of the keys registered with its vouch, and none below them.
 /// @dev The schedule deploys it and asks it alone. It stores each key's vouches, and reads the schedule's registry,
 /// vault and standby records back from the schedule that deployed it. It deploys its lineage in its constructor. Not
 /// upgradeable.
@@ -118,7 +122,7 @@ contract StandbyCheck {
     IStandbyVault public immutable vault;
     /// @dev The vault's checkpoint store, which records the struck epochs.
     IStandbyStore private immutable store;
-    /// @notice The voucher of every key this check registered, which this check deployed (`StandbyLineage`).
+    /// @notice The lineage that this check deployed. It stores the voucher of every key that this check registered.
     StandbyLineage public immutable lineage;
 
     /// @dev Each standby key's vouches, in `KEPT_VOUCHES` 64-bit fields of one word. An empty field is zero. Any other
@@ -139,8 +143,9 @@ contract StandbyCheck {
     error VouchExpired(uint64 expiry);
     /// @notice The timelock has not approved the candidate's release for it.
     error ReleaseNotApproved(bytes32 release);
-    /// @notice The vouch's ECDSA half recovers no one, or no key that may vouch: neither the vault's current signer
-    /// nor a standby key the schedule lists as promotable.
+    /// @notice The vouch's ECDSA half recovers no one, or no key that may vouch. A registration's voucher must be the
+    /// vault's current signer or a standby key the schedule lists as promotable. An added vouch's voucher must be the
+    /// vault's current signer.
     error InvalidVouch(address voucher);
     /// @notice The vouch's ML-DSA-65 half is not the voucher's ML-DSA-65 key's signature over the digest.
     error InvalidPqVouch(address voucher);
@@ -203,13 +208,16 @@ contract StandbyCheck {
         _storeBlob(custody.pqVerifier(), pqPublicKey, vouch);
     }
 
-    /// @notice Adds a vouch for `candidate`'s standby key, which the schedule must list as promotable (`NotPromotable`
-    /// otherwise). Anyone may send it. The key then holds the epochs that the vouch rests on, as `check` stores a
-    /// registration's.
+    /// @notice Adds the vault's current signer's vouch for `candidate`'s standby key, which the schedule must list as
+    /// promotable (`NotPromotable` otherwise). Anyone may send it. The key then holds the signer's epoch, as `check`
+    /// stores it for a registration that the signer vouched for.
     /// @notice The vouch is the one a registration of the key would carry, with its nonce and an expiry that has not
     /// passed (`VouchExpired`). Its digest names the release and the PQ key id that the schedule records for the key,
-    /// and the code hashes that the key store records for its blob. Both halves of a vouching pair sign it, under the
-    /// voucher rules of `check` (`InvalidVouch`, `InvalidPqVouch`).
+    /// and the code hashes that the key store records for its blob. Both halves of the vault's current signer pair sign
+    /// it (`InvalidPqVouch` otherwise).
+    /// @notice A vouch by any other key, a promotable standby key included, is rejected (`InvalidVouch`). A standby
+    /// key's vouch would pass on the epochs that the standby key holds. The key's vouch chain would not record it, so a
+    /// strike of the standby key's later epoch would not exclude the key.
     function addVouch(
         address candidate,
         uint64 nonce,
@@ -218,7 +226,8 @@ contract StandbyCheck {
         bytes calldata pqSignature
     ) external {
         (StandbyVouch memory vouch, IStandbyVault custody) = _revouched(candidate, nonce, expiry);
-        (address voucher,,) = _vouchKept(custody, vouch, signature, pqSignature);
+        (address voucher,, bool signer) = _vouchKept(custody, vouch, signature, pqSignature);
+        if (!signer) revert InvalidVouch(voucher);
         emit StandbyVouched(candidate, vouch.key, voucher);
     }
 
@@ -239,7 +248,9 @@ contract StandbyCheck {
     }
 
     /// @notice Gives standby key `key` a root vouch, stored as epoch 0. No strike marks it, and no later vouch takes its
-    /// place. The key then stays promotable whatever is struck, until it becomes the vault's signer.
+    /// place. The key then stays promotable whatever epoch a strike marks, with two exceptions. It stops once it
+    /// becomes the vault's signer, and once its vouch chain holds the signing key of a struck epoch
+    /// (`StandbyLineage.struck`).
     /// @notice Only the vault's timelock calls it (`OnlyTimelock`), and the timelock can install a signer itself. The
     /// key may be one the schedule has yet to register, so the batch that approves a member's release can carry it. Its
     /// registration still needs a vouch that binds its ML-DSA-65 key. The zero address is refused (`InvalidStandbyKey`).
@@ -252,7 +263,7 @@ contract StandbyCheck {
 
     /// @notice Returns whether the schedule never promotes standby key `key`. It never does once the vault installed
     /// the key as a signer. Nor does it while the key has no root vouch and a strike marked the epoch of every vouch
-    /// the key holds. Nor does it once a key in the key's vouch chain was the signing key of a struck epoch
+    /// the key holds. Nor does it once the key's vouch chain holds the signing key of a struck epoch
     /// (`StandbyLineage.struck`), whatever vouches the key holds.
     function excluded(address key) external view returns (bool) {
         uint256 fields = kept[key];
@@ -310,7 +321,7 @@ contract StandbyCheck {
         _keepVouch(vouch.key, voucher, epoch, signer);
     }
 
-    /// @dev `_vouchKept` for a registration, which also records the voucher of `vouch`'s key in the lineage
+    /// @dev Runs `_vouchKept` for a registration, and records the voucher of `vouch`'s key in the lineage
     /// (`StandbyLineage.record`). Returns the voucher and the epoch that `check` returns.
     function _vouchRecorded(
         IStandbyVault custody,

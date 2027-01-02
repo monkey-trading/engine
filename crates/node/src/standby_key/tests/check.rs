@@ -24,12 +24,12 @@ pub(super) struct LineageState {
     pub chains: BTreeMap<Address, Vec<Address>>,
 }
 
-/// The fake chain's answer to a read of the standby check or its lineage, `None` for another call.
+/// Returns the fake chain's answer to a read of the standby check or its lineage, and `None` for another call.
 pub(super) fn answer(chain: &ChainState, to: Address, data: &[u8]) -> Option<anyhow::Result<Vec<u8>>> {
     answered(chain, to, data).transpose()
 }
 
-/// `answer`, with a call it does not answer as `Ok(None)`.
+/// Returns `answer`'s result, with a call that it does not answer as `Ok(None)`.
 /// Error cases:
 /// - the call does not decode, or it reads a check deployed before kept vouches, or `lineage` from a check deployed
 ///   before lineages, which revert

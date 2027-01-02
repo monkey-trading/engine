@@ -76,9 +76,9 @@ pub(super) const HEAD_V2: u8 = 2;
 pub(super) const SEAL: u8 = 3;
 
 /// A transaction's gas: room for a strike's slash and the promotion it runs, which a gas estimate would leave out, as
-/// the promotion's failure inside its try does not revert the strike. The strike keeps `FaultProof.PROMOTION_GAS`, 10M,
+/// the promotion's failure inside its try does not revert the strike. The strike keeps `FaultProof.PROMOTION_GAS`, 12M,
 /// for the promotion after its two ML-DSA-65 verifications of about 1.6M gas each.
-const STRIKE_GAS: u64 = 19_000_000;
+const STRIKE_GAS: u64 = 21_000_000;
 
 /// The node's own commitment at one seq of its log: the seq, the cumulative command prefix after it, its command's
 /// stamp, and its v2 seal with the seal chain's link it signs.

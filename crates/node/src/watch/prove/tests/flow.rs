@@ -422,5 +422,5 @@ async fn a_strike_signed_with_no_agreed_estimate_takes_the_gas_floor_that_leaves
     prover.advance(&chain, &chain.now()).await.unwrap();
     let sent = chain.sent();
     let strike = sent.iter().find(|tx| strikeCall::abi_decode(&tx.input).is_ok()).expect("the strike is sent");
-    assert!(strike.gas >= 22_000_000, "the floor keeps the promotion's 10M and room for a data charge: {}", strike.gas);
+    assert!(strike.gas >= 24_000_000, "the floor keeps the promotion's 12M and room for a data charge: {}", strike.gas);
 }

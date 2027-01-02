@@ -423,8 +423,8 @@ revert is tried again 30 seconds later.
 
 A proof that pays nothing took between about 164,000 and 176,000 gas in the dev scenario. In the
 contract's tests, a proof that slashes a self-bond and asks the schedule to promote takes up to
-about 1.1 million gas. The watcher signs each proof with a gas limit of at least 13 million. A strike
-that pauses withdrawals keeps 10 million of it to promote a standby key.
+about 1.1 million gas. The watcher signs each proof with a gas limit of at least 15 million. A strike
+that pauses withdrawals keeps 12 million of it to promote a standby key.
 
 ### Set it up
 
@@ -457,7 +457,7 @@ that pauses withdrawals keeps 10 million of it to promote a standby key.
    gas. On Arbitrum each also pays a charge for its data on Ethereum.
 
    A provider takes a transaction only while the account holds its gas limit at its fee cap, and a
-   strike's gas limit is at least 22 million. Fund the account for at least two strikes at that
+   strike's gas limit is at least 24 million. Fund the account for at least two strikes at that
    limit, at twice the chain's usual gas price.
 
 3. Add the `[prove]` section to the config:

@@ -1146,6 +1146,7 @@ contract OperatorScheduleTest is ScheduleTest {
         vm.cool(address(schedule));
         vm.cool(check);
         vm.cool(address(schedule.standbyCheck().lineage()));
+        vm.cool(address(vault.checkpointStore()));
         vm.cool(address(receiver));
         vm.cool(address(vault));
     }

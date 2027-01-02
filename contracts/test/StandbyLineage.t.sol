@@ -7,11 +7,11 @@ import {StandbyLineage} from "../src/StandbyLineage.sol";
 import {MAX_RUNTIME} from "./helpers/CodeLimits.sol";
 import {StrikeTest} from "./helpers/StrikeTest.sol";
 
-/// A standby key's vouch chain, the standby keys that vouched for its registration one after another up to a key the
-/// vault's signer vouched for, is kept for good in the standby check's lineage. Once a strike marks an epoch, the
-/// schedule promotes no key whose chain holds that epoch's signing key, whatever vouches the key holds, and a key whose
-/// chain holds no such key stays promotable. A registration that would put more than `MAX_DEPTH` keys in a chain is
-/// refused.
+/// These tests check the standby check's lineage. It stores each standby key's vouch chain permanently. The chain lists
+/// the standby keys that vouched for the key's registration, one after another, up to a key that the vault's signer
+/// vouched for. Once a strike marks an epoch, the schedule promotes no key whose chain holds that epoch's signing key.
+/// That holds whatever vouches the key holds. A key whose chain holds no such key stays promotable. A registration is
+/// rejected when it would put more than `MAX_DEPTH` keys in a chain. Only the vault's signer adds a vouch to a key.
 contract StandbyLineageTest is StrikeTest {
     StandbyCheck internal check;
     StandbyLineage internal lineage;
@@ -89,14 +89,12 @@ contract StandbyLineageTest is StrikeTest {
         assertEq(chain[1], carolKey);
     }
 
-    /// @notice A vouch added to a key, by the vault's signer or by a standby key, and a root vouch leave its chain as
-    /// its registration recorded it.
+    /// @notice A vouch that the vault's signer adds to a key, and a root vouch, leave the key's chain as its
+    /// registration recorded it.
     function test_anAddedOrRootVouchChangesNoChain() public {
         address key = _registerChain(carol, 2);
         address[] memory before = lineage.chainOf(key);
-        (address bobKey,,,,) = schedule.standbyOf(bob);
         _addVouch(carol, _signerKey());
-        _addVouch(carol, privateKeyOf[bobKey]);
         vm.prank(address(governance));
         check.rootVouch(key);
         address[] memory afterwards = lineage.chainOf(key);
@@ -106,10 +104,62 @@ contract StandbyLineageTest is StrikeTest {
         }
     }
 
+    // ── Added vouches ──
+
+    /// @notice Only the vault's current signer adds a vouch. A promotable standby key's vouch is rejected, and the key
+    /// it names keeps its vouches.
+    function test_aStandbyKeyAddsNoVouch() public {
+        (address bobKey,,,,) = schedule.standbyOf(bob);
+        (address carolKey,,,,) = schedule.standbyOf(carol);
+        assertEq(schedule.promotable(bob), bobKey, "bob's key may vouch for a registration");
+        (, uint64[] memory before) = check.vouchesOf(carolKey);
+        uint64 expiry = uint64(block.timestamp + 1 days);
+        Vouch memory vouch =
+            _vouch(privateKeyOf[bobKey], carol, carolKey, registry.candidateOf(carol).release, 2, expiry);
+        vm.expectRevert(abi.encodeWithSelector(StandbyCheck.InvalidVouch.selector, bobKey));
+        check.addVouch(carol, 2, expiry, vouch.signature, vouch.pqSignature);
+        (, uint64[] memory afterwards) = check.vouchesOf(carolKey);
+        assertEq(afterwards.length, before.length);
+    }
+
+    /// @notice A stolen standby key cannot pass its epochs, through a key it vouched for, to a key that the vault's
+    /// signer registered. The thief's key below the stolen key is passed over. The key that the stolen key registered
+    /// as the signer rests on the struck epoch alone, so the strike promotes neither of them.
+    function test_aStolenKeysEpochsReachNoKeyOutsideItsChain() public {
+        _post(30, "past 30");
+        vm.warp(block.timestamp + 1 hours);
+        (, address promoted) = _expectedPromotion();
+        address stolen = schedule.promotable(promoted);
+        (address below, address registered) = _twoOthers(promoted);
+        // The stolen key, still a standby key, vouches for the registration of a key below it.
+        address thiefKey = _freshStandbyKey();
+        _registerStandby(below, thiefKey, privateKeyOf[stolen]);
+        _lapse();
+        schedule.promote();
+        assertEq(vault.checkpointSigner(), stolen, "the stolen key is epoch 2's signer");
+        // As the signer, it registers another key, which rests on epoch 2 alone.
+        address signerKey = _freshStandbyKey();
+        _registerStandby(registered, signerKey, privateKeyOf[stolen]);
+        // The key below it cannot add its epoch 1 to that key.
+        uint64 expiry = uint64(block.timestamp + 1 days);
+        Vouch memory vouch =
+            _vouch(privateKeyOf[thiefKey], registered, signerKey, registry.candidateOf(registered).release, 2, expiry);
+        vm.expectRevert(abi.encodeWithSelector(StandbyCheck.InvalidVouch.selector, thiefKey));
+        check.addVouch(registered, 2, expiry, vouch.signature, vouch.pqSignature);
+
+        _strikeInForce();
+        assertTrue(store.keyStruck(stolen));
+        assertTrue(check.excluded(thiefKey), "below the stolen key");
+        assertTrue(check.excluded(signerKey), "resting on the struck epoch alone");
+        assertEq(schedule.promotable(below), address(0));
+        assertEq(schedule.promotable(registered), address(0));
+        assertEq(vault.signerEpoch(), 2, "no key qualified");
+    }
+
     // ── The cap ──
 
-    /// @notice A key at `MAX_DEPTH` vouches for no registration, and the refusal changes nothing. It may still add a
-    /// vouch to a key, and the vault's signer still vouches for a registration at depth 0.
+    /// @notice A key at `MAX_DEPTH` vouches for no registration, and the rejection changes nothing. The vault's signer
+    /// still vouches for a registration at depth 0.
     function test_aRegistrationPastTheCapIsRefused() public {
         assertEq(lineage.MAX_DEPTH(), 4, "the cap that the deployment's inputs record");
         address deepest = _registerChain(carol, lineage.MAX_DEPTH());
@@ -133,8 +183,6 @@ contract StandbyLineageTest is StrikeTest {
         (, depth) = lineage.linkOf(penultimate);
         assertEq(depth, lineage.MAX_DEPTH() - 1);
 
-        _addVouch(dave, privateKeyOf[deepest]);
-        assertEq(lineage.chainOf(daveKey).length, 0, "an added vouch by the deepest key moves no chain");
         address fresh = _freshStandbyKey();
         _registerStandby(dave, fresh, _signerKey());
         (, depth) = lineage.linkOf(fresh);

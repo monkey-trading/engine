@@ -9,10 +9,10 @@ use anyhow::Context;
 use engine_core::types::AccountId;
 use futures_util::{StreamExt, TryStreamExt, stream};
 
-use super::lineage::{chain_of, lineage_of};
-use super::vouches::{KEY_READS, check_address, rest_beyond, vouches};
-use super::{AgreedBlock, StandbyDomain, call, signerAtEpochCall};
 use crate::liveness::chain::{LivenessDomain, turn_set};
+use crate::standby_key::chain::lineage::{chain_of, lineage_of};
+use crate::standby_key::chain::vouches::{KEY_READS, check_address, rest_beyond, vouches};
+use crate::standby_key::chain::{AgreedBlock, StandbyDomain, call, signerAtEpochCall};
 
 // As the schedule and the registry declare them.
 sol! {

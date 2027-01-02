@@ -751,12 +751,13 @@ contract FaultProofStrikeTest is StrikeTest {
         assertTrue(store.epochStruck(1));
     }
 
-    /// @notice A strike's promotion completes within its reserve at the member limit, every member registered with the
-    /// longest hostname and endpoint the registry takes and the one qualifying standby key the last the scan reaches,
-    /// every key before it refused at the dearest check: each key keeps `KEPT_VOUCHES` vouches, the last the only one
-    /// whose epoch no strike marked, has `StandbyLineage.MAX_DEPTH` keys of its own in its vouch chain, none of them
-    /// struck, and every key but that member's reads as one the vault once installed. The promotion alone stays under
-    /// the reserve, and given the least gas that passes the reserve check, the strike promotes that member.
+    /// @notice A strike's promotion completes within its reserve at the member limit. Every member is registered with
+    /// the longest hostname and endpoint the registry takes. The one qualifying standby key is the last the scan
+    /// reaches, and every key before it is rejected at the dearest check. Each key keeps `KEPT_VOUCHES` vouches of
+    /// epochs of its own, the last the only one whose epoch no strike marked. Each key has `StandbyLineage.MAX_DEPTH`
+    /// keys of its own in its vouch chain, none of them struck. Every key but that member's reads as one the vault once
+    /// installed. The promotion alone stays under four fifths of the reserve. Given the least gas that passes the reserve
+    /// check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
         _deployLiveness();
         store = vault.checkpointStore();
@@ -811,9 +812,9 @@ contract FaultProofStrikeTest is StrikeTest {
         uint256 promoteGas = vm.lastCallGas().gasTotalUsed;
         emit log_named_uint("a struck promotion at the member limit, gas", promoteGas);
         assertEq(schedule.turnOf(turn).candidate, late);
-        // The promotion receives 63/64 of what the strike keeps, less a few reads, so a tenth of the reserve to spare
+        // The promotion receives 63/64 of what the strike keeps, less a few reads. A fifth of the reserve to spare
         // covers those with room.
-        assertLt(promoteGas, faultProof.PROMOTION_GAS() * 9 / 10);
+        assertLt(promoteGas, faultProof.PROMOTION_GAS() * 4 / 5);
         vm.revertToState(snapshot);
 
         (uint256 low, uint256 high) = (faultProof.PROMOTION_GAS(), 30_000_000);
@@ -898,7 +899,8 @@ contract FaultProofStrikeTest is StrikeTest {
     }
 
     /// @dev Registers `candidate` as `_candidate` does, with the longest hostname and handover endpoint the registry
-    /// takes, delegating its own stake to itself.
+    /// takes, delegating its own stake to itself. It then registers `StandbyLineage.MAX_DEPTH` further standby keys for
+    /// the candidate, each vouched for by the key before it, so the candidate's key has a chain of that many keys.
     function _longestCandidate(address candidate, uint256 stake, uint256 seed) internal {
         _stake(candidate, stake);
         bytes memory authorization = _authorization(candidate);

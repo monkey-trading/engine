@@ -136,10 +136,10 @@ abstract contract ReplayDisputeState is BondHoldStore {
 
     /// @notice The defences a challenge takes besides the reserved one.
     uint256 public constant OPEN_DEFENCES = 3;
-    /// @notice The gas a strike that paused the vault keeps for the promotion it asks for, as `FaultProof` and
-    /// `Availability` keep: the schedule's scan of a turn's positions at the member limit, about 8.1M gas, with room to
-    /// spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 10_000_000;
+    /// @notice The gas that a strike keeps for the promotion it asks for, when the strike paused the vault, as
+    /// `FaultProof` and `Availability` keep. At the member limit, the promotion takes about 8.9M gas. The reserve leaves
+    /// room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
+    uint256 public constant PROMOTION_GAS = 12_000_000;
     /// @notice The most rounds of 16 a command's micro-steps may take: 16^15 steps.
     uint8 public constant MAX_HORIZON_LEVELS = 15;
     uint256 internal constant BPS = 10_000;
