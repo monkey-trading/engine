@@ -1,4 +1,12 @@
-"""Downloads each launch benchmark's published history into data/raw/, one file per source."""
+"""Downloads each launch benchmark's published history into `data/raw/`, one file for each source.
+
+The study needs the published history of each of the five launch benchmarks. `SOURCES` fixes the URL of each
+source. The SOFR URL asks for 2 April 2018 to 31 December 2026. The SONIA URL asks for 1 January 1997 to 31 December
+2026. The other URLs name no date range. The script also downloads the AONIA workbook, which holds the years before the endpoint that the operator's
+worker reads.
+
+The script does not parse the files, which `derive.py` does. It overwrites any existing file.
+"""
 
 import sys
 import urllib.request
@@ -18,7 +26,11 @@ SOURCES = {
 
 
 def main() -> int:
-    """Fetches every source, naming each one that fails rather than stopping at the first."""
+    """Downloads every source and returns the process exit code.
+
+    The function continues after a failed download and prints the name and URL of each source that failed. It
+    returns 1 when any source failed, and 0 otherwise.
+    """
     RAW.mkdir(parents=True, exist_ok=True)
     failed = []
     for name, url in SOURCES.items():

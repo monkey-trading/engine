@@ -1,4 +1,20 @@
-"""Reduces data/raw/ to one date,percent file per benchmark in fixtures/, parsed as the node's worker parses them."""
+"""Reduces the publishers' files in `data/raw/` to one fixture for each benchmark in `fixtures/`.
+
+Each fixture has one line for each observation, in the form `date,percent`. The lines are in date order, and
+the percent is the publisher's rate in percent a year.
+
+The script reads the same series and date formats as the operator's worker, `crates/node/src/benchmarks/parse.rs`.
+The script is more lenient than the worker. The differences include the following:
+
+- It skips the marker `ND` as a missing rate, which the worker does not.
+- It does not check the range of a rate or a repeated date.
+- It skips a row with too few cells, where the worker rejects the file.
+- It keeps every date, where the worker keeps the dates in its requested range.
+- It reads the Bank of Japan's file by scanning for rows that begin with a date, where the worker reads fixed columns.
+- It also reads the Reserve Bank of Australia's history workbook, which the worker does not read.
+
+The script does not download the files, which `fetch.py` does. It does not apply the cap, which `check.py` does.
+"""
 
 import csv
 from datetime import datetime
@@ -14,13 +30,22 @@ MISSING = {"", "NA", "N/A", "..", "ND"}
 
 
 def rows(path):
-    """The file's CSV rows; publishers are not all clean UTF-8."""
+    """Returns every row of the CSV file at `path`.
+
+    A publisher's file is not always valid UTF-8. The function therefore replaces each invalid byte, and it drops
+    a leading byte order mark.
+    """
     with open(path, newline="", encoding="utf-8-sig", errors="replace") as file:
         return list(csv.reader(file))
 
 
 def named_columns(path, date_column, rate_column, date_format, keep=lambda row: True):
-    """Observations under a named header row."""
+    """Returns a dictionary from date to rate for the rows under a header row that names two columns.
+
+    The header row is the first row that has both `date_column` and `rate_column`. Rows above it are skipped.
+    The function reads each date with `date_format`. It skips a row that is too short, a row with no date, a row
+    for which `keep(row)` is false, and a row whose rate is in `MISSING`.
+    """
     table = rows(path)
     head = next(i for i, row in enumerate(table) if {date_column, rate_column} <= {cell.strip() for cell in row})
     columns = [cell.strip() for cell in table[head]]
@@ -34,7 +59,12 @@ def named_columns(path, date_column, rate_column, date_format, keep=lambda row: 
 
 
 def tona(path):
-    """The Bank of Japan's file: rows of a date and the series' value, under a block of metadata."""
+    """Returns a dictionary from date to rate for the Bank of Japan's file.
+
+    The file begins with rows of metadata, followed by rows that hold a date and the series' value. The function
+    skips every row with fewer than two cells. It skips every row whose first cell is not a date in the form
+    `year/month/day`. It also skips every row whose value is in `MISSING`.
+    """
     observations = {}
     for row in rows(path):
         if len(row) < 2 or row[1].strip() in MISSING:
@@ -48,7 +78,10 @@ def tona(path):
 
 
 def rba_workbook(path):
-    """The Reserve Bank of Australia's daily history before 2011, series FIRMMCRID."""
+    """Returns a dictionary from date to rate for series `FIRMMCRID` in the Reserve Bank of Australia's workbook.
+    The workbook covers the years up to 2010. Each sheet that has a `Series ID` row and a `FIRMMCRID` column
+    contributes its rows that hold a date in the first column and a number in the series' column.
+    """
     book = xlrd.open_workbook(path)
     observations = {}
     for sheet in book.sheets():
@@ -63,13 +96,17 @@ def rba_workbook(path):
             day, value = sheet.cell(r, 0), sheet.cell(r, rate)
             if day.ctype == xlrd.XL_CELL_DATE and value.ctype == xlrd.XL_CELL_NUMBER:
                 year, month, date_of_month, *_ = xlrd.xldate_as_tuple(day.value, book.datemode)
-                # The workbook holds binary doubles; its rates have at most four decimals.
+                # The workbook stores each rate as a binary floating-point number. The publisher's rates
+                # have at most four decimals, so formatting to four decimals gives the published rate.
                 observations[datetime(year, month, date_of_month).date()] = Decimal(f"{value.value:.4f}").normalize()
     return observations
 
 
 def main():
-    """Writes each benchmark's fixture in date order."""
+    """Writes each benchmark's fixture in date order and prints its number of observations.
+
+    For AONIA, the rates from the current table `aonia.csv` replace the workbook's rates on any date that both hold.
+    """
     aonia = rba_workbook(RAW / "aonia-hist.xls")
     aonia.update(named_columns(RAW / "aonia.csv", "Series ID", "FIRMMCRID", "%d-%b-%Y"))
     series = {
