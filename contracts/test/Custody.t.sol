@@ -13,7 +13,9 @@ import {Vaults} from "./helpers/Vaults.sol";
 
 /// The registry's vault and schedule, named together by the timelock and moved to another pair only
 /// while rotation is off and no drawn turn of either schedule runs; the pair it leaves cannot act on the
-/// one it follows.
+/// one it follows. The tests also check that the registry leaves a vault, or changes the schedule under the
+/// vault it follows, only once that vault's signer is retired. Naming a first schedule for the vault the
+/// registry already follows needs no retirement.
 contract CustodyTest is ScheduleTest {
     uint256 private constant NEXT_KEY = 0xbeef;
 

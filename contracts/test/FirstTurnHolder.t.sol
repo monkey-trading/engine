@@ -673,7 +673,9 @@ contract FirstTurnHolderTest is FirstTurnTest {
 /// The deployment's operator holds the keys before the first turn, on the release the registry was deployed
 /// with, under no assignment of the schedule. It registers as a candidate and a close adopts it with alice;
 /// the first turn is drawn for alice, with the operator as its source and next in its order. Its enclave
-/// refuses alice's take and beats at the boundary, binding no assignment.
+/// refuses alice's take and beats at the boundary, binding no assignment. The tests also check that skips and
+/// promotions are rejected with `KeyHolderUnknown` while the release of the signer epoch's verified head belongs
+/// to no candidate.
 contract DeploymentOperatorHolderTest is SkipTest {
     function setUp() public {
         _deployLiveness();

@@ -14,8 +14,9 @@ import {Vault} from "./Vault.sol";
 /// followed, so a later vault's log, which carries each account's entitlement, mints only the rest.
 /// @notice It never mints past the emissions the engine's schedule has released by the block's time
 /// (`released`), so a false root can redirect only emissions released and not yet minted.
-/// @notice The timelock names the vault. It moves it to another only once the guardian has retired
-/// the current vault's signer, from which point that vault's roots claim nothing.
+/// @notice The timelock chooses the vault. It can move minting to another vault only while the current
+/// vault has no signer. A retirement by the guardian or by a strike leaves the vault with no signer.
+/// Once minting has moved, no root of the old vault can be used to claim.
 /// @dev Not upgradeable, and no pause stops a claim: the vault decides which of its roots claim
 /// (`Vault.claimRoot`), and this contract mints only what the root proves beyond the record, within
 /// what is released.

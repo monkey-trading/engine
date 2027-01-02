@@ -59,6 +59,9 @@ applies [`deny.toml`](deny.toml), the repository's dependency policy with the ex
 crates need. CI runs these commands, but it does not build the `prove` feature, which compiles SP1's
 whole prover; the proving script builds it.
 
+The repository's line-cap check, `scripts/check-file-loc.sh`, allows each Rust file under
+`contracts/sp1-vectors/` at most 500 lines that are not comments.
+
 The contracts' own tests replay the fixtures, from `contracts/`:
 
 ```shell

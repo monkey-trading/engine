@@ -157,6 +157,8 @@ abstract contract Sp1VerifierHarness is Test {
 }
 
 /// @notice SP1 6.10's compressed proof of the fixture guest, verified on chain across its transactions.
+///         `test_fixtureProofVerifiesAcrossItsTransactions` records, in `snapshots/Sp1StepVerifier.json`, the gas of
+///         each transcript transaction, the number of query transactions and the most gas one query transaction uses.
 contract Sp1VerifierTest is Sp1VerifierHarness {
     function test_fixtureProofVerifiesAcrossItsTransactions() public {
         uint256 session = verifier.open(program, statement);
