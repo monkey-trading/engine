@@ -33,8 +33,14 @@
 #   8. the verifier's stand-in game opens a session of the deployed `Sp1StepVerifier` for its fixture proof, and the
 #      side's session code feeds the proof's parts to it, one transaction a part or query group, until it verifies and
 #      decides. `scripts/dev-replay-proof.sh` proves a disputed step itself, on a machine that can prove.
-# Passes with `PASS: five rounds of commands and eight inside the close; ...`, `PASS: over seq ...` and
-# `PASS: the side fed the fixture proof to the deployed verifier ...`.
+# Then, on a vault whose checkpoints the chain's clock has carried past their challenge window:
+#   9. A stand-in origin serves daily snapshots written from the node's log. They are at its last three settled
+#      checkpoints and at one more whose window is open. The newest settled one is altered after it was signed. A
+#      checkpoint with a false root is posted past them. The watcher's dispute part passes over the unsettled snapshot
+#      and rejects and pages the altered one. It starts its states from the newest snapshot the vault vouches for, with
+#      no state before it, and challenges the false checkpoint.
+# Passes with `PASS: five rounds of commands and eight inside the close; ...`, `PASS: over seq ...`,
+# `PASS: the side fed the fixture proof to the deployed verifier ...` and `PASS: the altered snapshot at ...`.
 # Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,8 +48,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 dispute=custody::tests::election_scenario::replay_dispute::dev_scenario_a_false_root_is_struck_and_honest_roots_stand
 cap=custody::tests::election_scenario::replay_dispute::cap::dev_scenario_checkpoints_keep_to_the_cap_through_posting_outages
 session=dispute::prove::session::scenario::dev_scenario_the_side_feeds_the_fixture_proof_to_the_deployed_verifier_until_it_decides
+snapshot=custody::tests::election_scenario::replay_dispute::snapshot::dev_scenario_the_watcher_starts_its_disputes_from_a_verified_snapshot
 output=$(CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib -- \
-  --ignored --exact --nocapture --test-threads=1 "$dispute" "$cap" "$session" 2>&1) || { echo "$output"; exit 1; }
+  --ignored --exact --nocapture --test-threads=1 "$dispute" "$cap" "$session" "$snapshot" 2>&1) || {
+  echo "$output"
+  exit 1
+}
 echo "$output"
 # A renamed or moved test would otherwise pass by running nothing.
-grep -q '^test result: ok. 3 passed' <<<"$output" || { echo "the dev scenario tests did not run" >&2; exit 1; }
+grep -q '^test result: ok. 4 passed' <<<"$output" || { echo "the dev scenario tests did not run" >&2; exit 1; }

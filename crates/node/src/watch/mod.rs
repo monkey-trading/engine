@@ -426,7 +426,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
         let copy = dispute::opening_copy(following.follower().map(|follower| follower.log_source().0), dir);
         let disputes = match &cfg.dispute {
             Some(section) => {
-                let disputes = dispute::Disputes::open(section, cfg.custody.chain_id, copy, instances)?;
+                let disputes = dispute::Disputes::for_watch(section, cfg, copy, instances)?;
                 // The disputes read through a reader of their own, so their reads wait on none of the main loop's. Its
                 // quorum has a name of its own, so its alerts' episodes are its own.
                 let reader = WatchReader::connect_as(&cfg.custody, cfg.log_heads, "watch_dispute")

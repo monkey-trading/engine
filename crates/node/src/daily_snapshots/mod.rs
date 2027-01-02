@@ -32,8 +32,8 @@ mod start;
 #[cfg(test)]
 pub(crate) use start::snapshot_start;
 pub(crate) use start::{
-    AcceptedRoots, Bounds, Fetching, NoRoots, entry_at, framed, newest_candidate, of_this_format,
-    snapshot_start_against,
+    AcceptedRoots, Bounds, Fetching, NoRoots, Unread, drop_listed, entry_at, framed, keep_only, newest_candidate,
+    of_this_format, snapshot_start_against, snapshot_start_trying,
 };
 mod upload;
 pub(crate) use upload::SnapshotUploader;

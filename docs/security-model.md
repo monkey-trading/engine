@@ -3906,6 +3906,56 @@ The trading server refuses a false snapshot and replays from an older one. A fal
 nothing, because the directory also keeps snapshots of a history that the log was cut back from,
 and those miss honestly.
 
+The watcher starts its follower from a daily snapshot only once the vault vouches for the snapshot.
+The watcher checks each of these:
+
+- The snapshot's checkpoint is settled. A checkpoint is settled once its challenge window has
+  passed. It also needs no challenge to hold it or an earlier checkpoint.
+- The vault holds that checkpoint with the snapshot's state root, command prefix and signing key.
+- The snapshot is signed with both halves of that key pair, as the vault records it for the
+  checkpoint.
+- The snapshot's state reaches the checkpoint's state root.
+
+A checkpoint inside its window is not enough, because the signing key that the watcher may have to
+challenge also signs the snapshots. No strike can reject a settled checkpoint. Each later game
+therefore starts from the settled root or a later one. No game then needs a state from before the
+snapshot.
+
+Settlement does not prove that the log's instructions reach the settled root. A false root settles
+when nobody challenges it inside its window. The watcher trusts a settled root as far as the game
+does, and no further.
+
+The watcher keeps the snapshot's state apart from the states it stores, and does not count it toward
+the 2 GiB limit. After the watcher's copy is cut back or replaced, the replay starts from the
+snapshot's state again. A round whose check fails forgets the snapshot's state, as it forgets any
+other state.
+
+A snapshot that fails a check raises the Warning alert `snapshot_start_refused`, and the watcher
+tries an older one. The watcher searches its sources in this order:
+
+1. each mirror in `follow.mirrors`;
+2. each trading server in `follow.operators`;
+3. the snapshot that the watcher stored at its last start.
+
+The search of each mirror and trading server also tries the stored snapshot. It tries the stored
+snapshot and the source's snapshots together, newest first. From each source, the watcher tries the
+snapshots of at most seven checkpoints. The search of one source may take 30 minutes at most in all.
+A source that lists false snapshots, or serves them slowly, therefore leaves the sources after it
+their own tries.
+
+A failed read of the chain delays the start to the next poll. Once ten minutes have passed since the
+first delay, the next delay pages instead. The watcher then replays the copy from its first
+instruction.
+
+The watcher's start was measured on a server with 48 threads, on a log of about 624,000 instructions
+of launch flow on the launch book of 100,000 accounts. The log had a checkpoint every 1,000
+instructions. The follower stores a state at each checkpoint it passes, which takes about two
+seconds.
+
+The first pass from the log's first instruction took 1,210 seconds. From a snapshot 90% of the way
+through the log, reading, checking and pinning the snapshot took 16 seconds. The pass over the last
+62,000 instructions then took 130 seconds, and reached the same claims.
+
 The figures below were measured on a log of launch flow on the launch book of 100,000 accounts, with
 checkpoints 100,000 instructions apart. The host was limited to four cores, as the production guest
 is, so two replays ran at once. A state took 11 MB, compressed, and about two seconds to store.
@@ -4183,11 +4233,29 @@ bond is already higher, up to the escrow's cap. Challenges opened together there
 - The watcher replays its whole copy when it starts, before it follows. That replay checks seals on
   several threads, at about 6,300 instructions a second, so a month of launch flow takes about ten
   hours.
-- Its dispute follower then replays the copy again from its first instruction, at the first dispute
-  poll. That replay runs on one thread. A round's replay on the launch book ran at about 2,700
-  instructions a second, which puts the same month at about a day. Until both replays end, the
-  watcher sends no challenge, defence or move. It misses every move due before then, and loses
-  those games.
+- Its dispute follower then replays the copy again at the first dispute poll, from the newest daily
+  snapshot that the vault vouches for. That replay runs on one thread, at about 2,700 instructions a
+  second on the launch book. It also stores a state at each checkpoint it passes, which takes about
+  two seconds.
+- The newest settled snapshot is at most about a day old, plus the checkpoint's 60-minute window and
+  the chain's finality delay. The replay from it then takes about 46 minutes for 7.5 million
+  instructions of launch flow, plus two seconds for each checkpoint. Both figures hold only while:
+  - the trading server publishes a snapshot each day;
+  - its checkpoints settle;
+  - no challenge holds one of its checkpoints.
+- A missed day of snapshots, a stall in posting checkpoints, or an open challenge makes the newest
+  usable snapshot older. Reading, checking and pinning the snapshot took 16 seconds on the launch
+  book, on a server with 48 threads.
+- The trading server can withhold its snapshots or serve false ones. The watcher then replays from
+  the first instruction, unless another source gives a snapshot that passes its checks.
+- The watcher searches each mirror in `follow.mirrors` before any trading server. A trading
+  server's false listings therefore use none of a mirror's tries or time.
+- The watcher searches its sources one after another, before the replay from the snapshot. Each
+  source can add up to 30 minutes before the watcher sends a challenge, defence or move.
+- Until both replays end, the watcher sends no challenge, defence or move. It misses every move due
+  before then, and loses those games.
+- With no snapshot that passes its checks, the dispute follower replays the copy from its first
+  instruction. A month of launch flow then takes about a day, plus two seconds for each checkpoint.
 - A game holds up to two engines while it computes the claims inside its instruction, beside the
   replays that may run at once. Games of many checkpoints at once share the server's cores and
   memory, so a game's move can still be late.

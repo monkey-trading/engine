@@ -29,6 +29,13 @@
 //! the claim the game agrees bounds what a wrong state can do. A round whose check fails makes the store forget the
 //! claims and the state it used. A base whose replay cannot apply the log's next command is false too: the store
 //! refuses it, and the replay starts again from an older base.
+//!
+//! The store can also hold one pinned state. The watcher pins the state of a daily snapshot that it checked against a
+//! settled checkpoint of the vault, before the follower's first pass (`watch::dispute::snapshot`). The pinned state
+//! counts toward no budget, so no newer state pushes it out. It also stays when the store forgets every other state. No
+//! strike can reject a settled checkpoint, so a log cut back or replaced after it still passes through it. The follower
+//! can therefore start again from the pinned state. A round's failed check forgets the pinned state, as it forgets any
+//! state. So does a replay that rejects the pinned state as a base.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufReader, BufWriter};
@@ -182,6 +189,9 @@ struct Stored {
     generation: u64,
     by_position: BTreeMap<u64, Arc<State>>,
     bytes: usize,
+    /// The state its owner checked against the vault (`States::pin`), if any. It counts toward no budget, and
+    /// `States::clear` keeps it.
+    pinned: Option<Arc<State>>,
     /// A count that rises at every read, which orders the states by when they were last used.
     clock: u64,
 }
@@ -268,14 +278,44 @@ impl States {
         slot
     }
 
-    /// Returns the newest state at or before `position`, and counts it as used.
+    /// Returns the newest state at or before `position`, and counts it as used. The pinned state is among those it
+    /// may return.
     pub(crate) fn before(&self, position: u64) -> Option<Arc<State>> {
         let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
         held.clock += 1;
         let clock = held.clock;
-        let state = held.by_position.range(..=position).next_back().map(|(_, state)| state.clone())?;
+        let stored = held.by_position.range(..=position).next_back().map(|(_, state)| state.clone());
+        let pinned = held.pinned.clone().filter(|pinned| pinned.position <= position);
+        let state = stored.into_iter().chain(pinned).max_by_key(|state| state.position)?;
         state.used.store(clock, Ordering::Relaxed);
         Some(state)
+    }
+
+    /// Pins `engine`'s state after `position` commands, with the prefixes there, in place of any state pinned before.
+    /// Replays then start from it, as from any state stored there, until a replay or a round's check forgets it. The
+    /// caller must have checked the state against a settled checkpoint that the vault holds. The function `clear`
+    /// relies on that. No strike can reject a settled checkpoint, so every history of the log that the vault accepts
+    /// passes through it.
+    /// Error cases:
+    /// - the engine does not encode
+    pub(crate) fn pin(
+        &self,
+        position: u64,
+        engine: &Engine,
+        (prefix, logged): ([u8; 32], [u8; 32]),
+    ) -> anyhow::Result<()> {
+        let encoded = encode(engine)?;
+        let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
+        held.clock += 1;
+        let state = State { position, prefix, logged, used: AtomicU64::new(held.clock), encoded };
+        held.pinned = Some(Arc::new(state));
+        Ok(())
+    }
+
+    /// Returns the position of the pinned state, if one is pinned, for a test.
+    #[cfg(test)]
+    pub(crate) fn pinned(&self) -> Option<u64> {
+        self.stored.lock().unwrap_or_else(PoisonError::into_inner).pinned.as_ref().map(|pinned| pinned.position)
     }
 
     /// Stores `engine`'s state after `position` commands, with the prefixes there, under the history `generation` the
@@ -295,13 +335,7 @@ impl States {
         if present(&self.stored.lock().unwrap_or_else(PoisonError::into_inner)) {
             return Ok(());
         }
-        let encoder = zstd::stream::write::Encoder::new(Vec::new(), LEVEL).context("starting libzstd")?;
-        let mut writer = BufWriter::new(encoder);
-        serde_json::to_writer(&mut writer, engine).context("encoding a replay dispute state")?;
-        let encoder =
-            writer.into_inner().map_err(|e| anyhow::anyhow!("flushing a replay dispute state: {}", e.error()))?;
-        let mut encoded = encoder.finish().context("finishing a replay dispute state")?;
-        encoded.shrink_to_fit();
+        let encoded = encode(engine)?;
         // A state larger than the whole budget is not stored: replays start from an earlier one.
         if encoded.capacity() > self.budget {
             return Ok(());
@@ -336,12 +370,14 @@ impl States {
         claimed.asked.retain(|asked| asked != positions);
     }
 
-    /// Forgets the state at `position`, which a round's check proved wrong.
+    /// Forgets the state at `position`, which a round's check proved wrong. When the pinned state is at `position`, it
+    /// forgets the pinned state too.
     pub(crate) fn forget(&self, position: u64) {
         let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(gone) = held.by_position.remove(&position) {
             held.bytes -= gone.encoded.capacity();
         }
+        held.pinned.take_if(|pinned| pinned.position == position);
     }
 
     /// Refuses the base after `position` commands, which a replay found false: forgets the state stored there, and
@@ -363,21 +399,35 @@ impl States {
         self.stored.lock().unwrap_or_else(PoisonError::into_inner).generation
     }
 
-    /// Forgets every state, every set of claims and every ordered command's start, as after the log the states came from
-    /// was cut back or replaced.
+    /// Forgets every state but the pinned one, every set of claims and every ordered command's start, as after the log
+    /// the states came from was cut back or replaced. The pinned state stays, because it stands at a settled checkpoint
+    /// (`pin`), which every history of the log that the vault accepts passes through.
     pub(crate) fn clear(&self) {
         let mut held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
-        *held = Stored { generation: held.generation + 1, ..Stored::default() };
+        *held = Stored { generation: held.generation + 1, pinned: held.pinned.take(), ..Stored::default() };
         drop(held);
         *self.claimed.lock().unwrap_or_else(PoisonError::into_inner) = ClaimSets::default();
         self.commands.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
-    /// Returns the positions stored and the bytes they take.
+    /// Returns the positions stored and the bytes they take. The pinned state is not among them.
     pub(crate) fn held(&self) -> (Vec<u64>, usize) {
         let held = self.stored.lock().unwrap_or_else(PoisonError::into_inner);
         (held.by_position.keys().copied().collect(), held.bytes)
     }
+}
+
+/// Returns `engine`'s encoding, compressed with zstd at `LEVEL`. The encoding's buffer is shrunk to its length.
+/// Error cases:
+/// - the engine does not encode, or libzstd fails
+fn encode(engine: &Engine) -> anyhow::Result<Vec<u8>> {
+    let encoder = zstd::stream::write::Encoder::new(Vec::new(), LEVEL).context("starting libzstd")?;
+    let mut writer = BufWriter::new(encoder);
+    serde_json::to_writer(&mut writer, engine).context("encoding a replay dispute state")?;
+    let encoder = writer.into_inner().map_err(|e| anyhow::anyhow!("flushing a replay dispute state: {}", e.error()))?;
+    let mut encoded = encoder.finish().context("finishing a replay dispute state")?;
+    encoded.shrink_to_fit();
+    Ok(encoded)
 }
 
 mod follow;
