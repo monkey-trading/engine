@@ -9,7 +9,8 @@
 # member's whole self-bond. It pays the challenger half and holds the other half. The member appeals the held half on
 # the grounds of a vendor error, posting the price bond, and the other two members uphold the appeal. The held half
 # returns to the member, and the member claims its bond back. The strike stands, and the challenger keeps its half.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody quorum's
+# three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

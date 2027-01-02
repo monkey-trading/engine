@@ -8,7 +8,8 @@
 # serves the rollback with the notice, holds a resting order cancelled in the span rolled back on the book again, takes
 # its cancel and a stop loss raised through the levels route in the 30-minute window while the market reads shut, and
 # fills nothing before the reopening price, where the stop loss closes before a waiting buy; and the public log's
-# replay and a restart reporting the same state.
+# replay and a restart reporting the same state. In the part with the rollback, the position, its stop loss, the resting
+# limit and the waiting buy are all in BTC-USD.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::pre_open_scenario::dev_scenario_markets_reopen_through_their_pre_open_windows_at_one_price

@@ -937,7 +937,7 @@ To rebuild the data:
 
 ```sh
 # At each vantage point, for a week or more, and the trading server beside one of them:
-python -I fetch/record_venues.py data/raw/<vantage point> 777600
+nice python -I fetch/record_venues.py data/raw/<vantage point> 777600
 while :; do python -I fetch/kraken_ohlc.py data/raw/<vantage point>/ohlc; sleep 21600; done
 python -I fetch/node_config.py ../../config/dev.toml data/raw/node/config.toml data/raw/node/data
 engine run --config data/raw/node/config.toml

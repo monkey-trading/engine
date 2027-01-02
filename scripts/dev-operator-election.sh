@@ -12,7 +12,8 @@
 # dev genesis on deterministic time, a listing at every size cap lists and one past a cap is refused naming it; a price
 # naming a 33-byte source, a 17 MiB admin command, a 65th benchmark name and a 257-byte reference are each refused
 # naming the cap; six elections queue behind a held staking mirror, each in a leaf of its own, and apply in order as
-# the mirror passes their times; and a restart and the log's replay reach the same root.
+# the mirror passes their times; and a restart and the log's replay reach the same root. The size caps test needs
+# only Cargo.
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

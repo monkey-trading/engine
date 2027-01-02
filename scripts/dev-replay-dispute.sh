@@ -35,7 +35,8 @@
 #      decides. `scripts/dev-replay-proof.sh` proves a disputed step itself, on a machine that can prove.
 # Passes with `PASS: five rounds of commands and eight inside the close; ...`, `PASS: over seq ...` and
 # `PASS: the side fed the fixture proof to the deployed verifier ...`.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody quorum's
+# three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
