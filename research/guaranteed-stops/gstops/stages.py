@@ -95,11 +95,11 @@ def pooled_curve(index: dict, mode: str, group: str, sigma: float, spread: float
     """Returns a market's premium curve in bps and its trigger chance, over the distance grid.
 
     Both come from the pooled curve of the market's group, which is in units of the members' closure-gap sigma.
-    At a distance `d`, the cost is `sigma` times the larger `boot90_bps` of the two sides, read at `d / sigma`, plus the closing spread.
-    The value `boot90_bps` is the 90th percentile of `E[shortfall | trigger]` over resamples of the weeks.
-    The function interpolates in log distance. A distance outside the pooled grid has an unpriced cost and a
-    chance of 0. The cost is also unpriced where fewer than two priced points of the pooled grid surround
-    `d / sigma`.
+    At a distance `d`, the function reads the value `boot90_bps` of each side at `d / sigma`, and interpolates in
+    log distance. A side with fewer than two priced points around `d / sigma` gives no value. The cost is `sigma`
+    times the larger of the values, plus the closing spread. It is unpriced when neither side gives a value.
+    The chance is the larger of the two sides' interpolated `trigger_share` values. A distance outside the pooled
+    grid has an unpriced cost and a chance of 0.
     """
     by_side = index[(group, "pooled", mode)]
     cost = np.full(len(sim.DISTANCES), np.nan)
@@ -286,7 +286,7 @@ def stage_hold() -> None:
     io.write_rows("premium_hold.csv", rows)
 
 
-STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # The quantile of open-step ranges that stands for each stress level. The launch-caps study chooses level 1's trigger so that its flow-weighted fire rate is under 2% of open hours. Level 2's utilisation trigger in the launch genesis is higher than level 1's.
+STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # The quantile of open-step ranges that stands for each stress level. The launch-caps study keeps the fire rate of level 1 under 2% of open hours.
 
 
 def stress_mask(quantile: float):
@@ -386,7 +386,7 @@ def stage_stress() -> None:
 
 # The house NAVs, in dollars, at which the caps are evaluated.
 NAVS = (30_500_000, 61_000_000, 122_000_000, 244_000_000, 1_000_000_000)
-# The shares of positions that carry a guaranteed stop, which the caps are evaluated at.
+# The shares of positions that carry a guaranteed stop, at each of which the caps are evaluated.
 BOOK_SHARES = (0.10, caps.BOOK_SHARE, 0.50)
 
 
@@ -413,7 +413,7 @@ def total_cap(g: dict, nav: float) -> float:
 
 
 def level_one(g: dict) -> float:
-    """Returns the utilisation of the cap, as a fraction, at which stress level 1 starts."""
+    """Returns the utilisation trigger of stress level 1, as a fraction of the cap."""
     return g["params"]["stress_levels"][1]["trigger"]["utilisation_bps"] / 1e4
 
 

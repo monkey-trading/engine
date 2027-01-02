@@ -13,7 +13,7 @@ def loaded_from(costs: list[float]) -> np.ndarray:
 
 
 def covered(loaded, at, top, base, milli) -> bool:
-    """Returns whether every priced distance above the distance at index `at` and up to `top` has a premium times 1.25 at or above its cost.
+    """Returns whether every priced distance above the distance at index `at` and up to the distance at index `top` has a premium times 1.25 at or above its cost.
 
     The premium here is the continuous one, which is not rounded to a tenth of a bp.
     """
@@ -79,7 +79,7 @@ def test_max_distance_stops_at_the_premium_ceiling():
     f = slope.fit(grid, loaded, 0, 5.0, share=10.0, ceiling=7.0)
     assert grid[f["top"]] == 500 and f["premium_tenth"] / 10 <= 7.0
     f = slope.fit(grid, np.array([5.0, 6, 7, 3000, 9]), 0, 5.0, share=10.0)
-    assert grid[f["top"]] == 1000  # At 2,000 bps the cost needs a premium of 2,400 bps, which is above the premium ceiling of 1,000 bps, so the search ends at 1,000 bps.
+    assert grid[f["top"]] == 1000  # At 2,000 bps the cost needs a premium of 2,400 bps, which is above the premium ceiling of 1,000 bps, so the maximum distance stays at 1,000 bps.
 
 
 def test_fallback_is_the_minimum_distance_with_slope_one():
