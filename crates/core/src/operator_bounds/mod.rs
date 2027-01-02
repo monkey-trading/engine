@@ -4,8 +4,9 @@
 //! after a notice: a signed `AnnounceParams` names the new values and the time they apply from, at
 //! least seven days after it is logged, and a `SetParams` that carries one applies only from then.
 //! A price-rule change that would leave a market with open positions without a price is refused
-//! unless the market is reduce-only. The operator key rotates only by a signed `RotateOperator`,
-//! which takes effect seven days after it is logged; from then the old key signs nothing.
+//! unless the market is reduce-only. This is the rule in protocol versions up to `V87`. In `V88` and later,
+//! the change is rejected even for a reduce-only market (`held`). The operator key rotates only by a signed
+//! `RotateOperator`, which takes effect seven days after it is logged; from then the old key signs nothing.
 //!
 //! From `V49` the stress parameters and a listed market's financing markup take the same seven-day
 //! notice, with no range: an `AnnounceParams` may name new stress parameters, and an

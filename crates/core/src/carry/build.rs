@@ -1,4 +1,8 @@
 //! The parts of a carried genesis, built from a source engine at the root of its last command (`engine carry`).
+//!
+//! `Engine::carry_parts` builds the parts for `into`, the protocol version under which the new log's genesis carries
+//! them. For a genesis at `V93` or later, it builds no stake parts, because that log mirrors the stakes again
+//! (`staking::remirror`).
 
 use std::collections::{BTreeMap, BTreeSet};
 

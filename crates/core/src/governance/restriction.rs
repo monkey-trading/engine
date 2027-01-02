@@ -1,9 +1,15 @@
-//! Fast-path restrictions: which commands one may carry, and the values in force while restrictions
-//! hold, the stricter of the baseline and every restriction: the highest close-out level, margin
-//! band rate and, from `V81`, offset group floor share, and the lowest house caps and floors. The
-//! engine keeps the values in force in the parameters and market specs, so every reader prices with
-//! them, and the baseline beside them while a restriction holds a field. The stress floor and reduce-only are read where they apply
-//! (`Governance::stress_floor`, `Governance::reduce_only`), beside the operator's own.
+//! Fast-path restrictions: which commands one may carry, and the values in force while restrictions hold, the stricter
+//! of the baseline and every restriction: the highest close-out level, margin band rate and, from `V81`, offset group
+//! floor share, and the lowest house caps and floors. The engine keeps the values in force in the parameters and market
+//! specs, so every reader prices with them, and the baseline beside them while a restriction holds a field. The stress
+//! floor and reduce-only are read where they apply (`Governance::stress_floor`, `Governance::reduce_only`), beside the
+//! operator's own.
+//!
+//! The stricter of two margin band tables keeps the band edges of both, so merging restrictions can add bands. In
+//! protocol version `V114` and later, a market's margin bands, with every restriction on the market merged in, may
+//! number at most `MAX_MARGIN_BANDS`, which is 16. `Engine::check_restricted_bands` rejects a fast-path restriction
+//! that would take the merged bands past that limit. It also rejects a listing or relisting of a restricted market
+//! whose new bands would do so once the restrictions are merged over them.
 
 use std::collections::BTreeSet;
 

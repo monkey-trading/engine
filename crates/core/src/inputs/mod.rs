@@ -14,10 +14,12 @@
 //! From `V121` the engine keeps, for each source the node's `InitInputCounters` names, the count and running hash of
 //! the events its log has consumed (`count`): each mirrored command names its event's index in its contract's count
 //! and its block's timestamp, and only the next index applies, so a gap, a repeat or another order changes nothing.
-//! The vault's counter moves as the finalised custody frontier passes each deposit id (`vault`). The inputs digest
+//! The vault's counter moves as the finalised custody frontier passes each deposit id (`vault`). The counters are part
+//! of the remaining-state leaf, so the state root commits them once `InitInputCounters` records them. The inputs digest
 //! commits every counter: `keccak256("engine.inputs.v1" ‖ count ‖ hash ‖ …)`, each count a big-endian `uint64` and an
 //! uncounted source's count and hash zero, or zero while no counters are recorded. A checkpoint signs it, and a
 //! proof against a contract's own count, hash and emission times strikes one that commits otherwise.
+//! `Engine::inputs_digest` returns the digest that a checkpoint signs.
 
 use std::fmt;
 

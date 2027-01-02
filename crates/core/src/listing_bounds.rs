@@ -26,7 +26,9 @@
 //! market's contracts from the one it prices from on: each stays at its name and roll time, in order, but
 //! for contracts added after the last. Either holds whether or not the market is reduce-only or holds
 //! positions, so no relisting leaves a market's quotes unable to price it, or its roll without a next
-//! contract the venues quote, at once.
+//! contract the venues quote, at once. In protocol version `V88` and later, adding a contract after the last one
+//! also needs a notice or a vote when the market has positions. A contract that no venue quotes could otherwise
+//! become the contract the market must roll onto.
 //!
 //! From `V122` so do a market's sources (`market::sources`), which a notice names with any contracts and price rules
 //! they must map and meet.

@@ -1,6 +1,9 @@
 //! A passed normal change applied once its notice has run. Two of the commands a vote carries walk a set, which a
 //! micro-step takes one member a unit (`machine`): an award's search of the awards for its advisory, and terms set at
 //! once, which wait for every note holding to accrue under the terms they replace.
+//!
+//! A passed change's own walk runs first. The walks that its command's action sets off (`admin::walks`) run after
+//! it, and the command's outcome follows them.
 
 use serde::{Deserialize, Serialize};
 

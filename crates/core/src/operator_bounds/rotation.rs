@@ -3,6 +3,36 @@
 //! vault the log's `Operator` records. From `V108` a rotation names the pair, the new key's address and its
 //! ML-DSA-65 key's id, and the pending rotation carries both, as it does an election's or installation's pair from
 //! `V111`.
+//!
+//! # The operator's ML-DSA-65 key id
+//!
+//! The log first records the operator's ML-DSA-65 key id in one of two ways. `SetOperator` may record it with the
+//! operator, or the node records it later with `SetOperatorPqKey`. `SetOperatorPqKey` specifies the address that the id
+//! pairs with. So that the pair cannot split, `SetOperatorPqKey` is rejected in two cases:
+//!
+//! - the address it specifies is not the operator in effect;
+//! - a rotation is pending.
+//!
+//! Either command rejects a zero id. An activation to `V108` or later is rejected until the id is
+//! recorded.
+//!
+//! Once the id is recorded, a `RotateOperator` must specify a nonzero ML-DSA-65 key id. It may keep the operator's
+//! address and change only the ML-DSA-65 key, but it may not specify the pair already in effect.
+//!
+//! # Handovers that specify an address alone
+//!
+//! These rules apply in protocol version `V108` and later, once the log records the operator's ML-DSA-65 key id. A
+//! handover may move the operator to another address without specifying an ML-DSA-65 key id. Such a handover is
+//! rejected when it comes due. This keeps any handover from clearing the id or splitting the pair. The key in effect
+//! and its id stay. The engine logs the rejection as `ElectionRefused` for an election, `InstallationRefused` for an
+//! installation and `TurnRefused` for a turn (`turns/refused.rs`). Elections that come due together are each taken or
+//! rejected in turn (`election/waiting.rs`).
+//!
+//! A rejected election seats no candidate, so the candidate seated before it keeps its seat and its time in office. A
+//! turn that would be rejected ends no member's time in office (`turns/office.rs`). An installation still unseats the
+//! elected candidate and ends the drawn turns when it is mirrored. The registry does the same on chain. This holds even
+//! when the installation's handover is rejected later. A signed rotation is never rejected this way, because it must
+//! specify a pair once the id is recorded.
 
 use serde::{Deserialize, Serialize};
 

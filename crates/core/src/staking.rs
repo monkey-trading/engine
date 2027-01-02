@@ -6,7 +6,10 @@
 //!   chain. The engine mirrors its finalised `Staked` and `UnstakeCompleted` events as sequenced
 //!   commands under their own chain references, credited once, and records the highest finalised
 //!   block a credited mirror sequenced: the authenticated frontier a restart resumes from, which a
-//!   host-controlled cursor cannot skip past. An unstake applies only once its cooldown has
+//!   host-controlled cursor cannot skip past. In protocol version `V27` and later, the state root commits
+//!   each credited chain reference. In those versions a `StakingProgress` command also records each fully
+//!   verified finalised scan range, including an empty one. The engine stores the range's last block and its
+//!   hash in `completed_through`. An unstake applies only once its cooldown has
 //!   passed, so stake a snapshot sees persists through the cooldown. From `V93` a log whose genesis carried
 //!   another's state mirrors the staking contract's events again up to the carried frontier first (`remirror`).
 //! - **Epochs** are the half-open windows `[start + n·epoch_ms, start + (n+1)·epoch_ms)` of
