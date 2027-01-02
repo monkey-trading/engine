@@ -1,4 +1,10 @@
 //! Access-source IO. HTTPS trusts compiled roots; policy classifications are explicit provider inputs.
+//!
+//! The source signs each decision it returns. The access client, `AccessClient`, returns each decision without
+//! checking that signature. When the engine applies the client request that carries the decision, the engine checks
+//! the signature against the source that the log records. The API also checks the signature before it stores a
+//! decision for reuse (`decisions`). The access client follows no redirect and uses no proxy. It must read each answer
+//! within the configured `timeout`. It rejects an answer whose body is longer than `max_response_bytes`.
 //! The API reuses a decision for an account and client address while it is fresh (`decisions`), and
 //! calls the source only on a miss or to refresh an active pair's decision before it expires.
 //!

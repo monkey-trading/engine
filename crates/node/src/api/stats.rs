@@ -87,6 +87,7 @@ pub(super) async fn monkey(State(s): State<ApiState>) -> ApiResult<MonkeyView> {
 /// A market's aggregate positions by close-out price and by profit, from the last scan.
 /// Error cases:
 /// - the market is not listed
+/// - the market is a binary option's strike
 /// - no scan has run yet
 /// - the sequencer has stopped
 pub(super) async fn positions(

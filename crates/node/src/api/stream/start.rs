@@ -23,8 +23,8 @@ pub(super) fn offset(after: Option<Offset>, from: Option<u64>) -> Result<Option<
 
 /// Refuses a backfill from `start`, a seq the segments on this host do not reach back to, or an offset before the
 /// first this node's start verified, as `manifest` publishes it (`Manifest::ensure_served`): the log's
-/// oldest segments are in its public archive, which the answer names. A log that cannot be checked is left to
-/// the feed's own read.
+/// oldest segments are in its public archive, which the answer names. The API answers a rejected backfill with
+/// `400 Bad Request`. A log that cannot be checked is left to the feed's own read.
 /// Error cases:
 /// - `start` is before the first verified offset (`NotVerified`), or the segment holding it is listed but not on
 ///   this host (`NotLocal`)

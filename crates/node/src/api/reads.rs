@@ -1,5 +1,11 @@
 //! `GET /v1/markets`: every market but a binary option's strike with its live state, from `V60` when its
 //! weekend margin applies, and from `V112` any pre-open window it is in.
+//!
+//! Each market's entry carries the fields of the market's listing, `MarketSpec`, at the entry's top level. One of
+//! those fields is `min_level_distance_bps`, the minimum distance, in basis points, by which a take profit or stop
+//! loss must lie beyond its reference price. The answer leaves the field out while it is unset. In protocol version
+//! `V79` and later, the engine rejects a listing without the field, unless the market is an option series or a
+//! binary option's strike. A listing in an earlier version may include the field too.
 
 use axum::Json;
 use axum::extract::State;

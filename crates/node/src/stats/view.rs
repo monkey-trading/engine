@@ -258,6 +258,7 @@ impl Stats {
     /// A market's position map from the last full scan.
     /// Error cases:
     /// - the market is not listed
+    /// - the market is a binary option's strike, whose book is not a CFD position map
     ///
     /// `Ok(None)` when no scan has run yet.
     pub(crate) fn positions(&self, engine: &Engine, market: MarketId) -> Result<Option<PositionsView>, String> {
