@@ -2,6 +2,20 @@
 //! full the remaining-state leaf and one market's leaves are bounded. The walk reads each type's JSON shape, as
 //! `schemars` derives it from the same `serde` attributes the encoding follows, so a field added with no bound fails
 //! here.
+//!
+//! The walk covers the engine's state, the remaining-state leaf, a market's leaves and every sequenced command. The
+//! size test prints the most bytes that the remaining-state leaf and one market's leaves take with every bound full. It
+//! also prints these figures:
+//!
+//! - the twelve largest fields of those leaves;
+//! - the most that each part with a leaf of its own takes;
+//! - the most that one market's bounds leaf takes.
+//!
+//! The size test fails when the remaining-state leaf could take more than
+//! `MAX_GLOBALS_BYTES`. A third test checks `check_command_bytes` at the widest seq and time. A command that encodes
+//! to exactly `MAX_COMMAND_BYTES` passes, and one a byte longer is rejected.
+//!
+//! These tests build only with the `bounds` feature, which this crate's own tests turn on and nothing else sets.
 
 use crate::Engine;
 use crate::bounds::table::table;

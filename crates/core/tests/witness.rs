@@ -3,6 +3,18 @@
 //! the ones listed, with addresses no account holds and with whole families gives the same claim; a witness that
 //! leaves out any member it gives of a set its unit reads is refused or reaches the same claim; and the accounts a
 //! command's fills touched prove from the parts of their trees the witness gives.
+//!
+//! A unit that reads no market gets no market from its witness. A price unit whose witness leaves out the priced market
+//! ends the step. An operator's check of whether a market holds positions proves from the market's holder count, with
+//! no holder listed. A witness that forges the notes' market leaf's mark is rejected.
+//!
+//! The units of the latest reference log under `V116` and later prove from their witnesses. The exceptions are the
+//! units that the step rejects. Those are the units of three activation walks, and custody changes in protocol
+//! versions up to `V118`. The three walks are `V114`'s relayout, `V116`'s count walk and `V119`'s custody build. In
+//! `V119` and later, every unit of a custody command proves. These tests check the rejection for two of the walks. One
+//! is the activation to `V116`, whose units each write one account's count leaf until a last unit ends the walk. The
+//! other is an activation that starts in protocol version `V113` or earlier, which first moves the records into leaves
+//! of their own.
 
 #[path = "witness/accounts.rs"]
 mod accounts;

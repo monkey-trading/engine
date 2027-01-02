@@ -17,6 +17,13 @@
 //! The witness states how many positions, bets, orders and pending markouts it left out. The account's leaf and count
 //! leaf commit those counts, so the check binds them to the root.
 //!
+//! An account's pending markouts are keyed by their place in the queue, so the witness proves none of them absent. For
+//! an account given in part, it gives the pending markouts that the unit reads by place, or all of them when the unit
+//! reads all of them. The witness states how many of the account's pending markouts it leaves out
+//! (`Engine::markouts_left`), and the account's count leaf counts them with the rest. While the witness leaves any
+//! out, a read of all of the account's pending markouts ends the step, and so does a fill's match against them
+//! (`Engine::require_markouts`).
+//!
 //! An account's orders are keyed by id, not by market. While the witness leaves out any account's orders, a read of a
 //! market's resting orders therefore ends the step (`hot_indexes::triggers`).
 

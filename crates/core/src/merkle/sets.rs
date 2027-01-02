@@ -1,9 +1,16 @@
 //! From `V116`, what the remaining-state leaf commits about the sets the other leaves hold: the listed markets, by id,
 //! the size of each set a command counts or tests for emptiness, and how many entries the collections that left the
 //! remaining state from `V114` hold (`merkle::relaid`). A micro-step's witness carries the members a step reads and
-//! takes the rest of each set from here (`witness`): every market, since each step reads each market's leaves; for
-//! the counted sets their sizes, which a step that holds only some members reads as the whole set's; and the moved
-//! collections whole, which their number shows.
+//! takes the rest of each set from here (`witness`):
+//!
+//! - the ids of the markets the witness leaves out. A unit that reads one of those markets ends the step.
+//! - the size of each counted set. A step that holds only some of a set's members reads this as the whole set's size.
+//! - the moved collections, whole. Their number here shows that the witness gave every entry.
+//!
+//! The moved collections that this leaf counts have one exception. A witness leaves out the bounds of each market
+//! whose bounds its unit does not read. It lists each such market and proves that the root holds the market's bounds
+//! (`Given::bounds_left`). The number of moved entries that this leaf commits counts those bounds with the entries
+//! given, so the witness cannot leave out any other entry.
 
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +39,8 @@ pub struct SetCounts {
     pub pending_deposits: u64,
     pub period_results: u64,
     /// The entries of the collections in leaves of their own from `V114` but an account's reversed deposits, which its
-    /// reversed-deposit leaf counts: a step's witness gives them all (`witness`).
+    /// reversed-deposit leaf counts. A step's witness gives every one of these entries except the market bounds that
+    /// it leaves out. The witness proves that the root holds each market bound it leaves out (`witness`).
     pub relaid: u64,
     pub staked: u64,
     pub staking_refs: u64,

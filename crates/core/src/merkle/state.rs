@@ -9,7 +9,9 @@
 //! after that is recorded again, so the root a commit gives is the inline root of the same state,
 //! whatever parts went before it. A protocol version change between parts resets the working version
 //! and puts the keys sent since the last root back in the record, or, where an activation changes
-//! leaves no command touched, discards the tree (`Engine::take_tree_event`).
+//! leaves no command touched, discards the tree (`Engine::take_tree_event`). The node can hand the tree back
+//! (`Engine::attach_tree`) once it has applied every tree event that the engine gave it. The engine then computes its
+//! own roots again, and they are the roots it would have computed had it kept the tree.
 
 use alloy_primitives::B256;
 use sha3::{Digest, Keccak256};

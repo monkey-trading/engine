@@ -4,7 +4,9 @@
 //! replay checks the close-out index against a full assessment at every check site. Each log also
 //! replays unit by unit (`Engine::step`), to the same roots, events and entry digests, and the latest also unit by unit
 //! on a live engine and, from `V120`, counted in place by `apply`, to the whole replay's events, roots, fill times,
-//! derived output and derived indexes.
+//! derived output and derived indexes. The unit-by-unit replay also checks each command's unit count against the bound
+//! from which the live path decides whether to count a command (`Engine::trace_bound`). The bound is taken at the
+//! command's own input size, and a command whose units exceed it fails the test.
 
 mod common;
 

@@ -1,3 +1,10 @@
+//! These tests check the classes of the kinds of leaf. The first reads every `u8` constant declared in the `merkle`
+//! module's source files, other than the leaf and node prefixes. It fails on any whose value is the kind byte of no
+//! classified kind. A version that adds a kind of leaf therefore fails here until the kind has a class. The second and
+//! third check that every kind has at least one class and that every class allows at least one read mode. They also
+//! check that a kind read only by key allows no walk. The last checks that the scan of the source finds a kind constant
+//! whatever its visibility.
+
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -4,23 +4,33 @@
 //! Each side of a dispute lists the addresses that the step reads, and the keys of other sets that it walks. The
 //! witness gives the state of the union of both lists. It gives:
 //!
-//! - each listed address closed over its family, which is the owner, from its sub-account leaf, and the owner's
-//!   sub-accounts, derived from the factory. Each address has every leaf keyed by it given or proven absent.
+//! - each listed address closed over its family. The family is the owner, from the address's sub-account leaf, and
+//!   the owner's sub-accounts, derived from the factory. The witness gives the sub-accounts in index order. It stops
+//!   at the first sub-account that has no sub-account leaf. Each address has every leaf keyed by it given or proven
+//!   absent.
 //! - each such account whole or in part (`entries`). An account given in part has the entries that the unit reads.
 //!   At the market of each of its own positions, bets, open times or levels that the unit reads, it has all four
 //!   kinds. Every account given in part has all four at each market where the unit queries an index built from the
 //!   accounts (`hot_indexes::decided`). The witness states how many positions, bets, orders and pending markouts it
 //!   leaves out, and the account's leaves count them.
 //! - the leaves of the markets that the unit reads, and of the markets of the positions and bets given
-//!   (`markets`). The remaining state names every other market.
+//!   (`markets`), each with its markout-spread leaf. The remaining state names every other market.
 //! - the remaining-state leaf, whose committed sizes stand for the members of each set that the witness leaves out
 //!   (`merkle::SetCounts`), and the bounds of each market that the unit reads.
+//! - every entry of the collections that have leaves of their own in protocol version `V114` and later
+//!   (`merkle::relaid`), with two exceptions. An account's reversed deposits come only with the account. The bounds of
+//!   each market whose bounds the unit does not read are left out. The witness lists each such market, and its part
+//!   proves that the root holds the market's bounds (`Given::bounds_left`, `OperatorBounds::left_out`). No two entries
+//!   that the witness gives may share a key.
 //! - in protocol version `V123` and later, each of the largest parts of the remaining state that the unit reads, in a
 //!   leaf of its own (`merkle::Lodging`). The witness leaves out every other such part.
 //! - every holder of each corporate action whose holders the unit reads as a group, checked against the count in the
 //!   action's leaf, and each holding that a walk of them reaches (`corporate::holdings`).
 //! - the weight that a MONKEY period close's allocation unit takes, proven against the accumulator in its
 //!   continuation (`weight`).
+//! - the mark of the notes' market leaf (`Given::notes_mark`). While notes have claims, a note's value reads every
+//!   market, and a witness may give only some markets. A step whose unit leaves every input of a note's value as it
+//!   was marks the leaf at the given mark. The check binds that mark to the root.
 //! - the parts of the trees of a command's touched accounts that the unit reads, proven against the roots in its
 //!   continuation (`filled`). A command's touched accounts are the accounts that its fills touched.
 //! - in protocol version `V119` and later, the exit terms, whose totals the step moves by what the unit changed
@@ -50,7 +60,17 @@
 //! - a part of the state with a leaf of its own (`merkle::Lodging`).
 //!
 //! In protocol version `V120` and later, a unit that returns to a restore point (`machine::horizon`) runs on the state
-//! at that point. Its witness proves that state against the root that the continuation holds for the point.
+//! at that point. Its witness proves that state against the root that the continuation holds for the point. The parts
+//! of the touched accounts' trees are proven against the root that the point holds for them (`filled`). A step from a
+//! witness stores no state at a restore point, so each returning unit depends on its own witness alone.
+//!
+//! In protocol version `V116` and later, a market's leaf counts the accounts that hold a position in it
+//! (`MarketState::holders`). A binary market's leaf counts the accounts that hold its contracts, once each, whatever
+//! their quantity. A test of whether a market holds positions reads that count
+//! and no account (`Engine::holds_positions`). A binary settlement's count of a strike's holders left to pay reads it
+//! too. A test of whether a market holds levels reads the account of the market's first holder of levels
+//! (`levels::trigger`). These reads keep a step from depending on whether an index rebuilt from the accounts given is
+//! empty, or on its size.
 //!
 //! The step is sound only while every genuine superset of what a unit reads, closed under families, gives the same
 //! result, which `docs/security-model.md` argues for each kind of unit. It refuses three kinds of unit: one under a

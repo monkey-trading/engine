@@ -4,6 +4,10 @@
 //! the 32 hashes beside its path (`Accumulator::verify`). The binary payouts' and the financing charges' frontiers
 //! carry a level's odd last node up, so the shape of an entry's path there turns on the count; this tree pads every
 //! level to its depth, so every path has the same length and checks against the root alone.
+//!
+//! A MONKEY period close uses an accumulator to commit the weights it has weighed (`EmissionClose::weights`). The
+//! engine holds the weights themselves (`Engine::emission_weights`). A micro-step's witness gives only the one weight
+//! that its unit reads, with the 32 hashes beside its path (`witness::weight`).
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

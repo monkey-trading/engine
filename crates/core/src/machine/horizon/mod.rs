@@ -18,7 +18,9 @@
 //! account: the point is kept only where the units so far leave that room below the horizon less its reserve, and the
 //! guard is due that much earlier while it is the latest. A unit at which the guard is due is the return: it restores
 //! the point and runs the deferral or the refusal, and the drains and the halt after it fit the reserve and the
-//! point's room.
+//! point's room. Each restore point's root is the state root before the unit that sets the point. A whole engine
+//! computes that root. A step from a witness cannot compute it, so the step uses the root of the claim it starts from
+//! (`Standing`). When `apply` counts a command, its restore points hold no root.
 //!
 //! `Engine::apply` counts no unit. A bound from the engine's full state (`bound`) says when a command could take a
 //! sixteenth of the horizon, or reach the guard's floor where that is lower (`Engine::counts`), and only then is the
@@ -28,6 +30,14 @@
 //! `Engine::step` keeps the engine's state at a restore point only where the bound says the room could run out,
 //! and `catch_up_pending` asks for `Tick`s first only where it says a deferral could fall, so the bound must never
 //! fall below the actual count, which the tests hold it to.
+//!
+//! A step from a witness stores no state at a restore point, because its engine ends with the unit. A unit that returns
+//! to a restore point runs instead on a witness of the state at that point (`Standing::at_point`). A side builds that
+//! witness from the engine at the point. `Engine::return_state` gives that engine from the state stored there where the
+//! bound said the room could run out. The witness's state is checked against the point's root. The accounts a fill had
+//! touched there are checked against the point's touched-accounts root. An engine rebuilt from the root alone has no
+//! stored state either. `Engine::witness_restore` gives such an engine the state at the point and the accounts a fill
+//! had touched there. It checks each against the point's roots before the engine runs the returning unit.
 //!
 //! From `V120` a command's unit count is observable at the horizon: a command whose units reach it is deferred or
 //! refused, where one whose units stop short of it applies. So a change that only splits a command's work into more
@@ -66,7 +76,8 @@ pub const TRACE_HORIZON: u64 = if cfg!(feature = "short-horizon") { 1 << 8 } els
 /// halt, the input having been read before the guard opens. A `short-horizon` build keeps 2^4.
 pub const TRACE_RESERVE: u64 = if cfg!(feature = "short-horizon") { 1 << 4 } else { 1 << 12 };
 /// The units a deferral's check of one account a fill touched may take: its close-out of at most 256 positions, a
-/// step each, and of its bets, with the drains of their events. A `short-horizon` build keeps 4.
+/// step each, and of its bets, with the drains of their events. A normal build allows 4,096 units for each account,
+/// and a `short-horizon` build allows 4.
 pub const TAIL_UNITS_PER_FILLED_ACCOUNT: u64 = if cfg!(feature = "short-horizon") { 4 } else { 4_096 };
 
 /// The horizon an engine runs to: the release's, or one a test sets (`Engine::set_horizon`).

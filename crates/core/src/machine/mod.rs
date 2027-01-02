@@ -9,11 +9,19 @@
 //! on a stack instead, each taking one member a unit (`work`). The live path runs every unit of a command in one call
 //! and keeps nothing between them but the phase, `apply`'s locals, which hold the walks under way, and the stack.
 //!
-//! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`,
-//! which holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq, ts, I) and reads its input in
-//! 64 KiB chunks, which I commits (`input`); its events stream into the entry's digest at most 64 KiB a unit
-//! (`stream`, `digest`); HALT finalises the digest, which is the command's identity in the log's command prefix, and
-//! a step from HALT is the identity. `Engine::claim_at` gives the (root, continuation hash) a dispute posts.
+//! `Engine::step` runs one unit from a committed machine state: the state the root commits and a `Continuation`, which
+//! holds everything else a later unit reads, under the latest version's root (`classes`). A command starts at INIT(seq,
+//! ts, I) and reads its input in 64 KiB chunks, which I commits (`input`); its events stream into the entry's digest at
+//! most 64 KiB a unit (`stream`, `digest`); HALT finalises the digest, which is the command's identity in the log's
+//! command prefix, and a step from HALT is the identity. `Engine::claim_at` gives the (root, continuation hash) a
+//! dispute posts.
+//!
+//! A unit checks the continuation before it runs. `Continuation::well_formed` checks the continuation's own shape
+//! (`checks`). `Engine::admits` then checks that the engine's state is one that the walks under way can belong to. It
+//! checks the nested walks on the stack, an activation's migration under way, and most walks in `apply`'s locals. It
+//! does not check the stress refresh's locals. The second check is skipped when the engine already holds the state of
+//! the horizon restore point that the unit returns to (`horizon`). A continuation that fails either check is rejected
+//! with `StepError::Malformed`.
 
 mod checks;
 mod classes;
@@ -222,7 +230,20 @@ pub(crate) struct Run<'a> {
     pub(crate) stepping: bool,
 }
 
-/// A micro-stepped command's state between units, beside the state the root commits.
+/// A micro-stepped command's state between units, beside the state the root commits. It holds:
+///
+/// - the command's seq and timestamp, the input commitment I, and how many of the input's chunks the command has read;
+/// - the entry digest's chain value and SHA-256 midstate (`EntryDigest`);
+/// - the event stream's pending segments, and the events emitted earlier that a later unit may still read or take
+///   back, including those held back from the stream (`event::sink::Earlier`);
+/// - the command's place, which is its phase and its walk's cursor, with `apply`'s locals and the stack of nested walks
+///   (`Program`);
+/// - the accounts a fill touched, and those the check after the fills is processing, each set as the root and size of
+///   a sparse Merkle tree keyed by address (`closeout::filled`);
+/// - the activation under way, the units taken, HALT's digest once the command has halted, and the horizon guard's
+///   restore points.
+///
+/// The continuation does not hold the touched accounts themselves. The engine holds them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Continuation {

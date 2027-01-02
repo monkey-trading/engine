@@ -19,6 +19,11 @@
 //! fails to decode elsewhere, as a continuation part way through an activation to such a version does, refuses as
 //! malformed; a step index other than the units the claim before it counts; and whatever the witness's step
 //! refuses, as a pre-state before `V116`.
+//!
+//! The guest reads each side's list as the side posted it (`posted_list`). Bytes that do not decode as a list count
+//! as an empty list. Of a list that decodes, the guest keeps every address and only the keys that an honest list can
+//! contain. The guest does not limit the length of a posted list. The dispute game limits how many entries a side's
+//! list may hold.
 
 mod inputs;
 mod statement;
