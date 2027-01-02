@@ -58,8 +58,8 @@ def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue
     assert got["both_venues"] == pytest.approx(2 * 0.01 * 1.0 + 2 * 0.01 * 2.0)
     # Pushing one venue by 3 basis points reaches the same level, and the cost is the cheaper venue's contract.
     assert got["one_venue"] == pytest.approx(2 * 0.01 * 1.0) and got["cheapest"] == got["one_venue"]
-    # A push of 12 basis points on one venue reaches both levels, at 1 and 11 basis points. It costs the slippage of each
-    # level against the mid.
+    # A push of 12 basis points on one venue reaches both levels, at 1 and 11 basis points. It costs the slippage of
+    # each level against the mid.
     far = W.push_costs("BTC", 6.0, 25.0)
     assert far["one_venue"] == pytest.approx(2 * (0.01 * 1.0 + 0.11 * 10.0))
     # When twice the shift is past the divergence limit, the engine would stop pricing, so only both venues can make
@@ -73,8 +73,8 @@ def test_daily_and_weekly_windows_follow_the_option_series():
 
 
 def test_hourly_window_is_the_shortest_that_holds_a_bad_quote_to_a_quarter_rung():
-    # A bad quote moves the average by 12.5 basis points divided by the window in minutes. That must be at most a quarter
-    # of the spacing. A spacing of 25 basis points allows 6.25 basis points, so the window is 2 minutes.
+    # A bad quote moves the average by 12.5 basis points divided by the window in minutes. That must be at most a
+    # quarter of the spacing. A spacing of 25 basis points allows 6.25 basis points, so the window is 2 minutes.
     assert P.pick_window("hourly", 25.0) == 2
     # A spacing of 22 basis points allows 5.5. A window of 2 minutes gives 6.25, which is too much, and 5 minutes
     # gives 2.5.

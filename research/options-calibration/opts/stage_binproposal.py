@@ -55,13 +55,14 @@ def relative_changes(close, w, ts, ts_step):
 def bounds_for(cur, short):
     """Returns the limits on the quoted level, as the options' smile has them, for one currency.
 
-    The limits are the level's floor and ceiling, its step a minute and an hour, and the age at which a quote may still be
-    used. The quoted level is the volatility index times a ratio. The floor and the ceiling come from the quoted levels
-    that `bound_levels` gives. The floor is the lowest level rounded down to 5 vol points. The ceiling is 1.1 times the
-    highest level, rounded up to 25 vol points.
+    The limits are the level's floor and ceiling, its step a minute and an hour, and the age at which a quote may
+    still be used. The quoted level is the volatility index times a ratio. The floor and the ceiling come from the
+    quoted levels that `bound_levels` gives. The floor is the lowest level rounded down to 5 vol points. The ceiling
+    is 1.1 times the highest level, rounded up to 25 vol points.
 
-    Each step is the index's own step, times the largest ratio, `ratio_max`. The step a minute uses the 99.99th percentile
-    of the index's change in a minute. The step an hour uses the 99.9th percentile of its change in an hour.
+    Each step is the index's own step, times the largest ratio, `ratio_max`. The step a minute uses the 99.99th
+    percentile of the index's change in a minute. The step an hour uses the 99.9th percentile of its change in an
+    hour.
 
     The staleness is the longest candidate age whose 99.9th percentile of the relative drift of the index is within
     `stale_drift_limit`. It is 1 minute when no candidate qualifies. The drift of the index is the drift of the level.

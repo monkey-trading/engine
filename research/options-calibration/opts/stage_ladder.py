@@ -59,9 +59,9 @@ def weekly_step(step, daily_step):
 def ladder_step(kind, alpha, sd, spot, daily_step=None):
     """Returns the strike step in dollars of a bet of `kind`.
 
-    The argument `sd` is the deviation of the bet's life, as a fraction of the index `spot`. The step is the round number
-    nearest `alpha` of the deviation. For a weekly bet, it is then the whole number of daily steps nearest that step,
-    where `daily_step` is the daily step that the week's days are held at.
+    The argument `sd` is the deviation of the bet's life, as a fraction of the index `spot`. The step is the round
+    number nearest `alpha` of the deviation. For a weekly bet, it is then the whole number of daily steps nearest that
+    step, where `daily_step` is the daily step that the week's days are held at.
     """
     step = B.round_step(alpha * sd * spot)
     return weekly_step(step, daily_step) if kind == "weekly" else step
