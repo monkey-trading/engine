@@ -81,7 +81,7 @@ def budget(share_per_day: float, classes: dict) -> dict:
 def criterion(results: Path) -> dict:
     """Returns the criterion for each flow, with the fastest client's take and the unpriced pairs' losses.
 
-    The result also gives the ratio of the target flow's fills to the current flow's, and the amount by which
+    The function writes nothing. The result also gives the ratio of the target flow's fills to the current flow's, and the amount by which
     the upper bound on the FX take exceeds its best estimate. For each flow, the result holds each class's take a day as the operator's, which is 80% of the profit of
     its own accounts and 20% of the house's gains. It holds whether the loss-rate trigger can see the class,
     which it can when the house pays the take. It holds the honest share as a lower bound and as a central

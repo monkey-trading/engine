@@ -42,8 +42,8 @@ def parse_bench(text: str, line: re.Pattern = LINE) -> list[dict]:
     """Returns one row for each line of `text` that `line` matches.
 
     A row holds the number of orders and the number of samples. It also holds the p50, p99 and worst
-    times that the sequencer takes to stamp the price command, in microseconds. `LINE` matches the out-of-reach orders' lines, and `AWAY` matches the
-    lines of orders away from the price.
+    times that the sequencer takes to stamp the price command, in microseconds. `LINE` matches the lines
+    of out-of-reach orders, and `AWAY` matches the lines of orders away from the price.
     """
     return [{"orders": int(m[1]), "samples": int(m[2]), "p50_us": int(m[3]), "p99_us": int(m[4]), "max_us": int(m[5])}
             for m in line.finditer(text)]
@@ -64,7 +64,7 @@ def per_order_us(rows: list[dict]) -> tuple[float, float]:
 
 
 def orders_within(base: float, slope: float, budget_us: float = BUDGET_MEDIAN_US) -> float:
-    """Returns how many orders that a price visits again, a price can visit before the time to stamp its own price reaches the median budget.
+    """Returns how many orders a price can visit again before the time to stamp it reaches the median budget.
 
     The result is never negative.
     """

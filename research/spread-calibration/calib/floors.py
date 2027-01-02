@@ -109,7 +109,7 @@ def toml_lines(rows: list[dict]) -> str:
     The first line is a comment that names the market, the source of its year's markout spread and that
     spread. The second line is the `markout_floor_bps` setting.
 
-    The floor is a string that holds a decimal number of basis points with two decimal places, such as `"1.25"`.
+    The floor is a string that holds a decimal number of basis points with two decimal places, such as `"1.25"`. The genesis writes its `Fixed` values in this form.
     """
     return "\n".join(f'# {r["symbol"]} ({r["source"]}, year {r["year_bps"]:.2f} bps)\nmarkout_floor_bps = "{r["floor_bps"]:.2f}"'
                      for r in rows) + "\n"
