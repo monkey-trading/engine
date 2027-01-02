@@ -14,8 +14,9 @@
 #     log head posted an hour before the log's end;
 #   - a node's recovery by full replay to its first command;
 #   - a member's replica build and the history index's catch-up;
-#   - tail handovers grown under launch flow to about 1 MiB, 64 MiB and 1 MiB under the handover's limit. Each
-#     ends with the member's start from its replica.
+#   - tail handovers grown under launch flow to about each tail size, 1 MiB, 64 MiB and 512 MiB by default. No
+#     tail is grown past 1 MiB under the handover's limit of 512 MiB. Each handover ends with the member's start
+#     from its replica.
 #
 # The test prints each day's commands and bytes. It prints each capture's hold on the sequencer, against the
 # 500 ms that one command may take. It prints the 30-day full replay, projected from the markets' calendars and
@@ -44,7 +45,7 @@
 #     RECOVERY_LAUNCH_SECS, which is 259200. RECOVERY_LAUNCH_SECS alone therefore sizes the log.
 #   - RECOVERY_CAPTURE_SECS is the seconds between captures, 300 by default.
 #   - RECOVERY_SUFFIX_SECS is the seconds of flow after the last cache, 300 by default.
-#   - RECOVERY_TAILS is a comma-separated list of tail sizes in bytes.
+#   - RECOVERY_TAILS is a comma-separated list of tail sizes in bytes, 1048576,67108864,536870912 by default.
 #   - RECOVERY_REPLAY_WORKERS is the number of threads that check command seals ahead of each replay that
 #     checks every seal, the node's included. It defaults to one per core.
 # CI runs the test at 10,000 accounts and twenty-one minutes of flow across the US shares' close. The first
