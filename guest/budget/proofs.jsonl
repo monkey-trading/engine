@@ -1,1 +1,4 @@
-{"input":"kinds/order/250-59-finish.input","prove_wall_s":496.2,"cpu_s":15805.28,"peak_kib":63094320,"prove_s":471.3,"proof_bytes":1273145}
+{"input":"fixed/tick.input","prove_wall_s":1057.03,"cpu_s":18453.44,"peak_kib":42355644,"proof_bytes":1273145}
+{"input":"kinds/crash/282-238430-filled_check.input","prove_wall_s":1202.1,"cpu_s":22691.53,"peak_kib":43204988,"proof_bytes":1273145}
+{"input":"families/tick.input","prove_wall_s":2548.49,"cpu_s":44928.05,"peak_kib":51321376,"proof_bytes":1273145}
+{"input":"scales/bounds-listing-v127/1601-17-stress_begin.input","prove_wall_s":11225.0,"cpu_s":225365.57,"peak_kib":62739068,"proof_bytes":1273145}

@@ -132,13 +132,14 @@ not measurements of the current guest, which proves one unit with a complete wit
 \end{table}
 
 At the measured rate of 12,000 to 16,000 cycles a second, a unit at the full budget would take about 4 to 6
-hours~\citep{src-proving}. No unit near that budget has been proven, and no proof's cost on cloud machines has been
-measured. In the prototype, a step's fixed cost was 20 to 22 million cycles, of which decoding its input took 7
+hours~\citep{src-proving}. A unit of 231 million cycles, near that budget, was proven on the CPU in 3 hours 7 minutes at a
+peak of 61~GiB~\citep{results-guest-cycles}. No proof's cost on cloud machines has been measured. In the prototype, a step's fixed cost was 20 to 22 million cycles, of which decoding its input took 7
 million~\citep{study-zkvm}.
 
-The largest state that the size caps allow lists 256 markets and 2,000 binary option strikes. On that state, the first
-unit of a price command still took 1,837 million cycles, over the budget~\citep{results-guest-cycles}. Bringing every
-unit within the budget at the caps remains open work.
+The largest state that the size caps allow lists 256 markets and 2,000 binary option strikes. On that state, units
+of a command still took up to 2,360 million cycles, over the budget, for an account that holds every market, and
+the units of a \texttt{Tick} at the caps took up to 702 million~\citep{results-guest-cycles}. Bringing every unit within
+the budget at the caps remains open work.
 
 \subsection{Gas}
 
