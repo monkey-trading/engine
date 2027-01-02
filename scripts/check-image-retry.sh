@@ -456,7 +456,8 @@ echo "$1" >> "$WORK/waits"
 EOF
 chmod +x "$work/bin/download" "$work/bin/sleep"
 
-# Runs `image/retry` against the stub and compares its exit status, calls and waits with the expected ones.
+# Runs `image/retry` against the stub. The function compares the exit status, the number of calls and the waits with
+# the expected ones, and checks that every call got the same arguments.
 #
 # Usage: check_retry <failures> <expected exit> <expected calls> <expected waits>
 check_retry() {

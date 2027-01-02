@@ -12,8 +12,8 @@ inputs are `Fixed` raw integers, which have nine decimals. The inputs come from 
 same on every run.
 
 The script leaves out a ladder case when its answer is within rounding noise of a decision. Such a decision is a tie
-between two round numbers, a ceiling that falls at an integer, or a step with more than nine decimals. The script
-prints how many ladder cases it left out. It leaves out no quote case.
+between two round numbers, or a ceiling that falls at an integer. The script also leaves out a ladder case whose step
+has more than nine decimals. It prints how many ladder cases it left out. It leaves out no quote case.
 
 The script does not run the engine. `crates/core/tests/binary_maths.rs` reads the file and checks the engine against it.
 
@@ -212,7 +212,8 @@ def expiry(u, kind):
 
 def main():
     doc = tomllib.loads(PROPOSAL.read_text())
-    # Drops `life_ms` from each expiry's terms before they are written to the output.
+    # Drops `life_ms` from each expiry's terms before they are written to the output. The proposal's terms carry it,
+    # and the engine's `BinaryExpiry` has no such field.
     for underlying in doc["genesis"]["params"]["binaries"]["underlyings"]:
         for terms in underlying["expiries"]:
             terms.pop("life_ms", None)
@@ -275,9 +276,9 @@ def main():
         daily, weekly = expiry(u, "daily"), expiry(u, "weekly")
         for spot in ladder_spots[cur]:
             for level in levels[cur]:
-                # The listing is a Friday at 08:00 UTC, seven days before the expiry. The daily deviation covers the day after the
-                # listing, and the weekly deviation covers the seven days to the expiry. Both use the same level and a
-                # settlement window of zero.
+                # The listing is a Friday at 08:00 UTC, seven days before the expiry. The daily deviation covers the
+                # day after the listing, and the weekly deviation covers the seven days to the expiry. Both use the
+                # same level and a settlement window of zero.
                 listing = friday - 7 * 86_400_000
                 d_dev = deviation(u, level, listing, listing + 86_400_000, 0)
                 w_dev = deviation(u, level, listing, friday, 0)
