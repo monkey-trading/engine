@@ -3,6 +3,10 @@ wrapper.
 
     python -I analysis/gas.py <zkvm: risc0|sp1> <seal bytes> <zero bytes>
 
+The script prints three lines. The first gives the calldata gas and the range of permutations. The second
+gives the total gas range. The third gives the range of Arbitrum transactions that the total needs, at
+32,000,000 gas a transaction.
+
 The estimate uses the proof's measured size and the measured gas of the operations that the verifier repeats.
 The gas of each operation comes from `gas/test/Parts.t.sol` and `gas/test/Unrolled.t.sol`.
 

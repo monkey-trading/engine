@@ -1,6 +1,6 @@
 """Tests `proving.py`.
 
-The tests check four behaviours. Only runs that exited cleanly count. Runs at one cycle count average into one
+The tests check five behaviours. Only runs that exited cleanly count. Runs at one cycle count average into one
 point. The fitted line runs through the smallest and the largest point. One distinct cycle count gives no line.
 A proof's cycles come from the book that the proof was made on.
 

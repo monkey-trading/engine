@@ -6,8 +6,8 @@ On macOS, the memory of a process is its physical footprint, which counts compre
 leaves out. On other systems it is the resident set size that `ps -o rss=` reports. A process that cannot be
 read, such as one that has exited, counts as 0.
 
-`capped.sh` runs this script to sample memory, and `measure.py` imports `footprint_kib` from it. The script does not stop a process or
-apply a limit.
+`capped.sh` runs this script to sample memory. `measure.py` imports `footprint_kib` from it. The script does
+not stop a process or apply a limit.
 """
 
 import ctypes

@@ -15,8 +15,10 @@ rounds and the linear layers of Poseidon2 as Plonky3 builds them.
 The round constants and the diagonal are arbitrary. The generated code therefore measures gas and bytecode
 size, and it is not a hash.
 
-The script does not run the test. `forge test -vv` in `gas/` does. `analysis/gas.py` holds only the RISC Zero permutation at width 24 and the
-SP1 permutation at width 16, as figures that the test measures.
+The script does not run the test. `forge test -vv` in `gas/` does.
+
+`analysis/gas.py` hard-codes two of the measured figures. They are the RISC Zero permutation at width 24 and
+the SP1 permutation at width 16.
 """
 
 FULL = 8

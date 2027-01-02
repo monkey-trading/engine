@@ -6,6 +6,8 @@
 # each phase and the first 32 bytes of the guest's output, which are the root before the command. A run that
 # fails writes a line with `failed` set to true, and with the reason. The reason is the last two non-empty
 # lines that the host or the memory cap printed to stderr. Under the cap, the line also holds the peak memory.
+# The script rewrites the `zkvm` field of each successful line to the guest's name, so that a line from the
+# `sp1-keccak` guest says `sp1-keccak`. `cycles.py`, `summary.py` and `mass.py` rely on that name.
 # <target dir> holds the guests, which `build-guests.sh` builds, and the release builds of the hosts under
 # host-sp1/ and host-risc0/. The pattern is a shell glob that a witness's file name, without `.bin`, must
 # match. The environment variable ZKVMS lists the guests to run and defaults to "sp1 risc0". The guest

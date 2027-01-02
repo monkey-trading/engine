@@ -35,8 +35,8 @@ def rows(path):
 
 def main():
     results = sys.argv[1]
-    # The mass-event books are `m1k` and `m4k`. The books `a1k` and `a4k` supply only the rollover case,
-    # and are filed under the names `m1k` and `m4k`.
+    # The mass-event books are `m1k` and `m4k`. The books `a1k` and `a4k` are the interval books. They supply only
+    # the rollover case, and are filed under the names `m1k` and `m4k`.
     books = {"m1k": "m1k", "m4k": "m4k", "a1k": "m1k", "a4k": "m4k"}
     witnesses = {}
     for book, as_book in books.items():

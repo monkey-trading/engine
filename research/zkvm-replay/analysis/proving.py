@@ -163,7 +163,7 @@ def main():
             cpu = fixed + per * x
             print(f"| {command} | {zkvm} | {x / 1e6:.1f}M | {cpu / 3600:.1f} | {cpu / busy / 3600:.2f} | "
                   f"{cpu / CORES_ESTIMATED / 3600:.2f} |")
-        # This loop computes how many of each walked unit fit in the proof budget after the `tick` step's own
+        # The next loop computes how many of each unit fit in the proof budget after the `tick` step's own
         # cycles. A RISC Zero unit's user cycles are scaled to padded cycles by the ratio seen on `order_open`.
         # The host's CPU budget is the proof budget times its busy threads. The 64-core budget assumes that
         # all 64 cores are busy.

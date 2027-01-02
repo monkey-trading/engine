@@ -13,7 +13,7 @@ figure is the resident set on Linux and the physical footprint on macOS. The sam
 The field `maxrss_mib` is the kernel's own peak for the one largest process.
 
 The load is the one-minute load average at the start, and its highest value sampled while the proof ran. The
-peak includes the load of the proof's own threads.
+peak load includes the load of the proof's own threads.
 
 The script stops the command, and records the run as such, when its memory passes the cap. It does the same
 when its wall time passes the seconds in `MEASURE_TIMEOUT_S`, if that variable is set. The sampler needs
@@ -38,9 +38,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from footprint import footprint_kib  # noqa: E402
 
 
-# The prefixes of the environment variables that set a prover's workers, buffers and trace sizes. A record
-# stores only the variables whose names start with one of these, so a key or a token in the environment
-# never reaches a results file.
+# The prefixes of the environment variables that a record stores. They set a prover's workers, buffers and
+# trace sizes, except `MEASURE_TIMEOUT_S`, which is this script's own time limit. A variable whose name starts
+# with none of them is not stored, so a key or a token in the environment never reaches a results file.
 SETTINGS = ("MEASURE_TIMEOUT_S", "SP1_WORKER_", "RAYON_NUM_THREADS", "ELEMENT_THRESHOLD", "TRACE_CHUNK_SLOTS",
             "MINIMAL_TRACE_CHUNK_THRESHOLD", "GAS_TRACE_CHUNK_")
 

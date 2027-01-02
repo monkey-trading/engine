@@ -9,8 +9,8 @@ row for each case, variant, book and zkVM.
 
 The script then prints a fit for each zkVM, case and variant on standard error. The fit is
 cycles = fixed + per_account x accounts, by least squares over the books that hold the case. Each line also
-gives the fit's value at 100,000 accounts. A run that failed, or that has no cycle count or no witness size,
-is left out of the fit.
+gives the fit's value at 100,000 accounts. A run that failed is left out of the fit. So is a run that has no
+cycle count, or whose book has no `total_accounts`.
 
 The script does not run the executions. `scripts/execute.sh` does.
 """
