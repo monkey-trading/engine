@@ -11,7 +11,8 @@ carriage return and a line feed.
 
 The check finds the marked pages among the Markdown files that git tracks. The marker sits on the page's own
 first line, so a pull request that rewrites a page touches only that page. Finding the pages needs git and a
-checkout. A first line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported when the check finds its pages.
+checkout. A first line that tries to be the marker and is not, such as `<!--prose-check-->`, is reported when the
+check finds its pages.
 That happens with `--list`, and with no page named.
 
 A page's prose is everything that GitHub shows as text. It excludes the front matter, code blocks,
