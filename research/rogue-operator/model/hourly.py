@@ -176,8 +176,8 @@ def drift_rows(h: Hour) -> list[dict]:
 
 def divergence_rows(h: Hour) -> list[dict]:
     """Returns one row for the hour `h`. It gives the share of the seconds in which the last trades of the two
-    venues are at least 16 bps apart, and the share in which they are at least 24 bps apart. It also gives the 99th
-    percentile of the distance in bps. The row checks the decision to leave the divergence trigger out of the stress
+    venues are at least 16 bps apart. It also gives that share for 24 bps, and the 99th percentile of the distance
+    in bps. The row checks the decision to leave the divergence trigger out of the stress
     model. Kraken's last trade lags Kraken's book, so the shares are higher than they would be for the books."""
     every = h.steps(1.0)
     lo = h.lead // every
