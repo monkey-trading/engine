@@ -1,3 +1,5 @@
+"""Tests of the sliding-window extremes and of holding a path where the venues diverge."""
+
 import numpy as np
 
 from model.paths import divergence_clamped, window_max, window_min
@@ -14,9 +16,10 @@ def test_window_extremes_match_the_direct_computation():
 
 
 def test_a_venue_specific_print_is_held_out_of_the_index():
-    x = np.log(np.array([100.0, 100.0, 98.5, 98.4, 100.1, 100.0]))  # one venue sweeps 1.5% and back
+    # One venue sweeps down by 1.5% and back.
+    x = np.log(np.array([100.0, 100.0, 98.5, 98.4, 100.1, 100.0]))
     other = np.log(np.full(6, 100.0))
     held = divergence_clamped(x, other, 25)
     assert np.allclose(np.exp(held), [100.0, 100.0, 100.0, 100.0, 100.1, 100.0])
-    # Within the bound nothing changes.
+    # Where the path stays within the limit, it does not change.
     assert np.array_equal(divergence_clamped(x, x, 25), x)

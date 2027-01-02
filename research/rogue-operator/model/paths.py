@@ -1,10 +1,14 @@
-"""The sampled hours' price paths, and the moves the attack models read from them.
+"""The sampled hours' price paths, and the moves that the attack models read from them.
 
-A path is one sampled hour's log price on a 50 ms grid (`derive/grids.py`), from three minutes
-before the hour to two after it; the models measure over the hour itself, `ANALYSIS`, and use the
-margins for look-back and look-ahead windows. The index proxy is Coinbase's last trade: the engine
-prices BTC-USD, ETH-USD and SOL-USD from the midpoint of Coinbase's and Kraken's book mids, and
-`derive/calibrate.py` compares the two on the live recording.
+A path is the log price of one sampled hour on a grid of 50 ms steps (`derive/grids.py`). It runs from three
+minutes before the hour to two minutes after it. The models measure over the hour itself, which `Hour.analysis`
+gives, and they use the extra minutes as look-back and look-ahead windows.
+
+The index proxy is Coinbase's last trade. The engine prices BTC-USD, ETH-USD and SOL-USD from the midpoint of
+Coinbase's and Kraken's book mids. `derive/calibrate.py` compares the two on the live recording.
+
+The module loads the paths, gives the sliding-window maxima and minima that the attacks need, and clamps a path
+where the two venues diverge. It does not build the grids, which `derive/grids.py` does.
 """
 
 import json
@@ -13,28 +17,35 @@ from pathlib import Path
 
 import numpy as np
 
+# The directory of the derived data, which holds `grids.npz`, `grids.json` and `sample.json`.
 DATA = Path(__file__).resolve().parents[1] / "data" / "derived"
 
 
 @dataclass
 class Hour:
+    """One sampled hour of one market: its identity and its price paths on the grid."""
+
     market: str
-    hour: int
-    stratum: object  # an int stratum, or "stress"
-    x: np.ndarray  # log index proxy on the grid
-    kraken: np.ndarray  # log last Kraken trade on the grid
-    step_s: float
-    lead: int  # grid steps before the hour
+    hour: int  # The start of the hour, in seconds since the epoch.
+    stratum: object  # The stratum number, as an integer, or the string "stress".
+    x: np.ndarray  # The log of the index proxy, Coinbase's last trade, at each step of the grid.
+    kraken: np.ndarray  # The log of Kraken's last trade at each step of the grid.
+    step_s: float  # The length of a grid step in seconds.
+    lead: int  # The number of grid steps before the hour starts.
 
     @property
     def analysis(self) -> slice:
+        """The slice of the grid that covers the hour itself."""
         return slice(self.lead, self.lead + int(round(3600 / self.step_s)))
 
     def steps(self, seconds: float) -> int:
+        """Returns `seconds` as a whole number of grid steps, rounded to the nearest."""
         return int(round(seconds / self.step_s))
 
 
 def load_hours(data: Path = DATA) -> list[Hour]:
+    """Returns the sampled hours in the order of `grids.json`. The function rebuilds each price path from the
+    stored differences, in cents, and converts it to the natural logarithm of the price in dollars."""
     z = np.load(data / "grids.npz")
     meta = json.loads((data / "grids.json").read_text())
     step_s = float(z["step_ms"]) / 1000
@@ -46,15 +57,19 @@ def load_hours(data: Path = DATA) -> list[Hour]:
 
 
 def population(sample_path: Path = DATA / "sample.json") -> dict[str, tuple[dict[int, int], int]]:
-    """Each market's hours per stratum in the year, and the year's hours the candles cover."""
+    """Returns, for each market, a pair. The first item maps each stratum number to its number of hours in the year.
+    The second item is the number of hours of the year that the candles cover."""
     sample = json.loads(sample_path.read_text())
     return {m: ({k: s["hours"] for k, s in enumerate(v["strata"])}, v["year_hours"]) for m, v in sample["markets"].items()}
 
 
 def window_max(x: np.ndarray, width: int) -> np.ndarray:
-    """`out[i] = max(x[i : i + width + 1])` for every `i` the window fits, in linear time: each
-    window spans at most two blocks of `width + 1`, so it is the larger of a block's suffix
-    maximum and the next block's prefix maximum (van Herk, Gil and Werman)."""
+    """Returns `out[i] = max(x[i : i + width + 1])` for every `i` where the window fits. The result has
+    `len(x) - width` entries, and the function returns a copy of `x` when `width` is 0.
+
+    The function runs in linear time, by the method of van Herk, Gil and Werman. It splits `x` into blocks of
+    `width + 1` values. Each window spans at most two blocks. Its maximum is therefore the larger of the suffix
+    maximum of the first block and the prefix maximum of the next block."""
     x = np.asarray(x, dtype=float)
     w = width + 1
     n = len(x)
@@ -71,18 +86,21 @@ def window_max(x: np.ndarray, width: int) -> np.ndarray:
 
 
 def window_min(x: np.ndarray, width: int) -> np.ndarray:
+    """Returns `out[i] = min(x[i : i + width + 1])` for every `i` where the window fits, as `window_max` does for
+    the maximum."""
     return -window_max(-np.asarray(x, dtype=float), width)
 
 
 def resample(x: np.ndarray, every: int) -> np.ndarray:
+    """Returns every `every`-th step of `x`."""
     return x[::every]
 
 
 def divergence_clamped(x: np.ndarray, other: np.ndarray, bound_bps: float) -> np.ndarray:
-    """`x` held at its last value wherever it sits more than `bound_bps` from `other`, in bps of
-    `other`: what the engine's index does when two sources diverge past the divergence bound,
-    which leaves the market with no price until they agree again. `other` is Kraken's last trade,
-    which lags Kraken's book, so this also holds `x` through some genuine fast moves."""
+    """Returns `x`, held at its last priced value wherever it is more than `bound_bps` from `other`, in bps of
+    `other`. The function returns `x` itself when no step is that far. It models the engine's index when two sources
+    diverge past the divergence limit, which leaves the market with no price until they agree again. `other` is
+    Kraken's last trade, which lags Kraken's book, so the function also holds `x` through some genuine fast moves."""
     gap = np.abs(np.expm1(x - other)) * 1e4
     priced = gap <= bound_bps
     if priced.all():
@@ -90,7 +108,7 @@ def divergence_clamped(x: np.ndarray, other: np.ndarray, bound_bps: float) -> np
     idx = np.where(priced, np.arange(len(x)), 0)
     np.maximum.accumulate(idx, out=idx)
     held = x[idx]
-    # Before the first priced step there is nothing to hold; keep the path there.
+    # Before the first priced step there is no earlier value to hold, so the path stays as it is.
     first = int(np.argmax(priced)) if priced.any() else len(x)
     held[:first] = x[:first]
     return held
