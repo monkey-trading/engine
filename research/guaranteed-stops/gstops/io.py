@@ -1,4 +1,4 @@
-"""Result files: CSV rows and JSON, written the same way every run."""
+"""Reads and writes the study's result files, which are CSV rows and JSON, in the same format on every run."""
 
 import csv
 import json
@@ -7,6 +7,11 @@ from gstops.common import RESULTS
 
 
 def write_rows(name: str, rows: list[dict]):
+    """Writes `rows` to the CSV file `name` in `results/` and returns its path.
+
+    The columns are the keys of the rows in order of first appearance. A float is written with six significant
+    digits.
+    """
     path = RESULTS / name
     path.parent.mkdir(parents=True, exist_ok=True)
     cols = list(dict.fromkeys(k for r in rows for k in r))
@@ -19,6 +24,7 @@ def write_rows(name: str, rows: list[dict]):
 
 
 def read_rows(name: str) -> list[dict]:
+    """Returns the rows of the CSV file `name` in `results/`, with each value read as an integer, a float, a boolean or text."""
     with (RESULTS / name).open() as fh:
         return [{k: _num(v) for k, v in r.items()} for r in csv.DictReader(fh)]
 
@@ -33,6 +39,7 @@ def _num(v: str):
 
 
 def write_json(name: str, obj):
+    """Writes `obj` to the JSON file `name` in `results/`, with sorted keys, and returns its path."""
     path = RESULTS / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, indent=1, sort_keys=True) + "\n")
@@ -40,4 +47,5 @@ def write_json(name: str, obj):
 
 
 def read_json(name: str):
+    """Returns the contents of the JSON file `name` in `results/`."""
     return json.loads((RESULTS / name).read_text())

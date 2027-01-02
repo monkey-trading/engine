@@ -1,14 +1,20 @@
-"""The 20 US shares' daily bars as a grid, with each earnings release's gap flagged.
+"""Builds the daily bars of the 20 US shares as a grid, and flags the gap of each earnings release.
 
-A share's gap is a regular session's open against the session before's close, split- and
-dividend-adjusted so a corporate action is not a market gap (the engine's corporate actions pay a
-dividend as cash and re-base a split). The grid has the cap study's bar shape, one step a calendar
-day from `DAY0`, so `gstops.sim` reads it as it reads the hourly bars: four log returns in
-millionths (gap, high, low, close against the open) and `CLOSED` on a day with no session.
+A share's gap is the open of a regular session against the close of the session before it. The gap is adjusted
+for splits and dividends, so that a corporate action is not a market gap. The engine's corporate actions pay a
+dividend as cash and re-base a split.
 
-An earnings release's gap is the gap of the first session that opens after the issuer's Form 8-K
-Item 2.02 was accepted by EDGAR: the same day's session for a release before 9:30 New York time,
-the next session otherwise (a release between 9:30 and 16:00 gaps into the next open too).
+The grid has the same bar shape as the cap study's grid, with one step for each calendar day from `DAY0`.
+`gstops.sim` therefore reads it in the same way as it reads the hourly bars. Each step holds four log returns in
+millionths. They are the gap, and the high, low and close, each against the open. A day with no session holds `CLOSED`.
+
+The gap of an earnings release is the gap of the first session that opens after EDGAR accepted the issuer's Form
+8-K that carries Item 2.02. A session opens at 9:30 New York time. A release before 9:30 gaps into the session of
+the same day, when that day is a session. A release at or after 9:30, including one during the session, gaps
+into the next session's open. `derive` drops a release that has no session after it, and a release whose session
+is 5 or more days after the release's UTC date.
+
+The module does not download data. `fetch.py` does.
 """
 
 import csv
@@ -23,23 +29,28 @@ from gstops.common import DERIVED, RAW, SHARES, UNIT
 from gstops.fetch import YAHOO_TICKER
 
 NEW_YORK = ZoneInfo("America/New_York")
-DAY0 = date(2016, 1, 1)
-CLOSED = np.iinfo(np.int32).min
-OPEN_TIME = time(9, 30)
+DAY0 = date(2016, 1, 1)  # The date of the grid's first step.
+CLOSED = np.iinfo(np.int32).min  # The value of a bar on a day with no session.
+OPEN_TIME = time(9, 30)  # The time of day, in New York, at which a regular session opens.
 
 
 def adjust_split(gap: float, numerator: float, denominator: float) -> float:
-    """A gap with a split's ratio taken off when the series was not already split-adjusted: Yahoo's
-    daily bars are, so a gap near `ln(denominator / numerator)` means the bar before the split is raw."""
+    """Returns `gap` with the split's ratio taken off, when the bar before the split was not split-adjusted.
+
+    Yahoo's daily bars are split-adjusted. A gap within 15% of `ln(denominator / numerator)` therefore shows that
+    the bar before the split is raw, and the function subtracts that value. Any other gap is returned unchanged.
+    """
     jump = np.log(denominator / numerator)
     return gap - jump if abs(gap - jump) < 0.15 * abs(jump) else gap
 
 
 def session_day(ts: int) -> date:
+    """Returns the New York date of the Unix timestamp `ts`, in seconds."""
     return datetime.fromtimestamp(ts, UTC).astimezone(NEW_YORK).date()
 
 
 def load_yahoo(symbol: str) -> dict:
+    """Returns the raw Yahoo daily bars of `symbol`, with its dividends and splits keyed by session day."""
     path = RAW / "yahoo" / f"{YAHOO_TICKER.get(symbol, symbol)}_1d.json.gz"
     result = json.loads(gzip.decompress(path.read_bytes()))["chart"]["result"][0]
     q = result["indicators"]["quote"][0]
@@ -51,7 +62,13 @@ def load_yahoo(symbol: str) -> dict:
 
 
 def bars(raw: dict) -> dict[date, tuple[int, int, int, int]]:
-    """Per session day, the four log returns in millionths. Sessions with a missing price are dropped."""
+    """Returns the four log returns in millionths for each session day of `raw`.
+
+    A session with a missing price, or a price that is not positive, is dropped. The first session kept has a gap
+    of 0. Each later gap is measured from the close of the previous session kept, with the day's dividend added
+    back to the open. On a split day, `adjust_split` also takes the split's ratio off the gap when the bar before the
+    split is raw.
+    """
     out, prev_close = {}, None
     for i, day in enumerate(raw["days"]):
         o, h, l, c = (raw[k][i] for k in ("open", "high", "low", "close"))
@@ -69,7 +86,10 @@ def bars(raw: dict) -> dict[date, tuple[int, int, int, int]]:
 
 
 def dividend_fractions(raw: dict) -> dict[date, float]:
-    """Each ex-dividend date's dividend as a share of the previous session's close."""
+    """Returns each ex-dividend date's dividend as a share of the previous session's close.
+
+    A dividend before the first valid close is left out.
+    """
     out, prev = {}, None
     for i, day in enumerate(raw["days"]):
         if day in raw["dividends"] and prev:
@@ -80,14 +100,17 @@ def dividend_fractions(raw: dict) -> dict[date, float]:
 
 
 def ex_dividend_fractions(symbol: str) -> dict[date, float]:
-    """A share's ex-dividend fractions from `data/derived/ex_dividends.csv`."""
+    """Returns a share's ex-dividend fractions from `data/derived/ex_dividends.csv`, keyed by date."""
     with (DERIVED / "ex_dividends.csv").open() as fh:
         return {date.fromisoformat(r["date"]): float(r["fraction"]) for r in csv.DictReader(fh) if r["symbol"] == symbol}
 
 
 def release_session(accepted: datetime, sessions: list[date]) -> date | None:
-    """The session whose open gap prices a release accepted at `accepted` (UTC): the first session
-    opening after it."""
+    """Returns the first session in `sessions` that opens after the release was accepted at `accepted`.
+
+    The gap of that session prices the release. The time `accepted` is in UTC. The function returns `None` when
+    no session opens after it.
+    """
     local = accepted.astimezone(NEW_YORK)
     for day in sessions:
         if datetime.combine(day, OPEN_TIME, NEW_YORK) > local:
@@ -96,7 +119,7 @@ def release_session(accepted: datetime, sessions: list[date]) -> date | None:
 
 
 def filings(symbol: str) -> list[datetime]:
-    """Acceptance times of the issuer's 8-K filings that carry Item 2.02, from every submissions file."""
+    """Returns the sorted, distinct acceptance times of the issuer's 8-K filings that carry Item 2.02, from every submissions file."""
     tickers = json.loads(gzip.decompress((RAW / "sec" / "company_tickers.json.gz").read_bytes()))
     cik = next(row["cik_str"] for row in tickers.values() if row["ticker"] == YAHOO_TICKER.get(symbol, symbol))
     paths = sorted((RAW / "sec").glob(f"CIK{cik:010d}*.json.gz"))
@@ -111,6 +134,12 @@ def filings(symbol: str) -> list[datetime]:
 
 
 def derive() -> None:
+    """Writes the derived files under `data/derived/` from the raw downloads.
+
+    The file `share_days.npz` holds the bar grid, a flag for each release's gap, the symbols and `DAY0`. The grid
+    ends on 2026-10-16. The file `ex_dividends.csv` holds each share's ex-dividend fractions. The file
+    `earnings_gaps.csv` holds each kept release's acceptance time, gap session and gap in bps.
+    """
     n_days = (date(2026, 10, 17) - DAY0).days
     grid = np.full((n_days, len(SHARES), 4), CLOSED, dtype=np.int32)
     earn = np.zeros((n_days, len(SHARES)), dtype=bool)
@@ -142,5 +171,6 @@ def derive() -> None:
 
 
 def load() -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Returns the bar grid, the earnings flags and the symbols from `share_days.npz`."""
     d = np.load(DERIVED / "share_days.npz")
     return d["bars"], d["earnings"], [str(s) for s in d["symbols"]]

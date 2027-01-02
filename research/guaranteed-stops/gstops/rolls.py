@@ -1,10 +1,13 @@
-"""When each futures-priced launch market's index rolls onto its next contract.
+"""Computes when the index of each futures-priced launch market rolls onto its next contract.
 
-The engine's index adds each roll's gap to the older contract, so it carries no roll jump
-(`config/production-genesis.toml`). The public front-month series this study reads do carry one,
-as the calendar spread between two contracts, so a closure across a roll is not a gap the engine
-would see. The rules are the genesis header's, and `tests/test_rolls.py` holds them to the roll
-times the genesis lists from 2026 to 2028.
+The engine's index is the median of the front contract's quotes plus the sum of every roll's gap, so it has no roll jump
+(`config/production-genesis.toml`). The public front-month series that this study reads do have one. It is the
+calendar spread between the two contracts. A closure across a roll is therefore not a gap that the engine would
+see. The rules below are the ones in the genesis header. `tests/test_rolls.py` checks that every roll time that the
+genesis lists is one that the rules give. The genesis lists roll times from late 2024 through early 2028.
+
+Each rule gives a roll day and a time of day in UTC. The time is 14:30 for every kind but `index_yen`, which rolls
+at 01:00.
 
     index       8 days before the third Friday of March, June, September and December, 14:30 UTC
     index_yen   8 days before the second Friday of those months, 01:00 UTC
@@ -15,7 +18,9 @@ times the genesis lists from 2026 to 2028.
                 business days before the 25th of the month before delivery, or 4 when the 25th
                 is not a business day; delivery every month
 
-A business day is a weekday that is not a US holiday (CME's).
+A business day is a weekday that is not in `holidays` for its own year or the next year. Those are CME's holidays.
+
+This module does not read any price data. `tracks.py` uses its roll days to flag the closures that a roll touches.
 """
 
 from datetime import date, datetime, time, timedelta, timezone
@@ -29,7 +34,14 @@ RULE_TIME = {"index": time(14, 30), "index_yen": time(1, 0), "gold": time(14, 30
 
 
 def holidays(year: int) -> set[date]:
-    """US holidays (observed): the days CME's business days skip."""
+    """Returns the US holidays of `year`, as observed, which are the days that CME's business days skip.
+
+    A fixed holiday that falls on a Saturday is observed on the Friday before it, and one that falls on a Sunday is
+    observed on the Monday after it. The fixed holidays are 1 January, 19 June, 4 July and 25 December. The other
+    holidays are the third Monday of January and of February, Good Friday, the last Monday of May, the first Monday
+    of September and the fourth Thursday of November. The set can include 31 December of the year before `year`,
+    when 1 January falls on a Saturday.
+    """
     fixed = [date(year, 1, 1), date(year, 6, 19), date(year, 7, 4), date(year, 12, 25)]
     out = {d + timedelta(days={5: -1, 6: 1}.get(d.weekday(), 0)) for d in fixed}
     return out | {nth_weekday(year, 1, 0, 3), nth_weekday(year, 2, 0, 3), easter(year) - timedelta(days=2),
@@ -37,11 +49,15 @@ def holidays(year: int) -> set[date]:
 
 
 def is_business_day(d: date) -> bool:
+    """Returns whether `d` is a weekday that is not a holiday of its own year or of the next year."""
     return d.weekday() < 5 and d not in holidays(d.year) and d not in holidays(d.year + 1)
 
 
 def shift_business(d: date, n: int) -> date:
-    """`d` moved by `n` business days (negative: earlier); `d` itself need not be one."""
+    """Returns `d` moved by `n` business days, earlier when `n` is negative.
+
+    The day `d` itself need not be a business day.
+    """
     step = 1 if n > 0 else -1
     while n != 0:
         d += timedelta(days=step)
@@ -51,24 +67,33 @@ def shift_business(d: date, n: int) -> date:
 
 
 def last_business_day(year: int, month: int) -> date:
+    """Returns the last business day of the given month."""
     d = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
     return d if is_business_day(d) else shift_business(d, -1)
 
 
 def first_notice(year: int, month: int) -> date:
-    """First notice day of the contract delivering in `month`: the last business day of the month before."""
+    """Returns the first notice day of the contract that delivers in `month`, which is the last business day of the month before."""
     return last_business_day(year - (month == 1), (month - 2) % 12 + 1)
 
 
 def last_trade(year: int, month: int) -> date:
-    """WTI's last trade of the contract delivering in `month`."""
+    """Returns the last trading day of the WTI contract that delivers in `month`.
+
+    It is 3 business days before the 25th of the month before delivery, or 4 business days before it when the
+    25th is not a business day.
+    """
     y, m = year - (month == 1), (month - 2) % 12 + 1
     the25 = date(y, m, 25)
     return shift_business(the25, -3) if is_business_day(the25) else shift_business(the25, -4)
 
 
 def roll_days(kind: str, years: range) -> list[date]:
-    """The days the index rolls under `kind`'s rule, in order, for contracts delivering in `years`."""
+    """Returns, in date order, the days on which the index rolls under the rule of `kind`.
+
+    The days are those for contracts that deliver in `years`. The function raises `ValueError` for an unknown
+    `kind` when `years` is not empty.
+    """
     out = []
     for y in years:
         if kind in ("index", "index_yen"):
@@ -87,15 +112,19 @@ def roll_days(kind: str, years: range) -> list[date]:
 
 
 def roll_times(kind: str, years: range) -> list[datetime]:
+    """Returns the roll days of `roll_days` as UTC times of day, at the time that the rule of `kind` sets."""
     return [datetime.combine(d, RULE_TIME[kind], timezone.utc) for d in roll_days(kind, years)]
 
 
 def artefact_end(kind: str, roll: date) -> date:
-    """The last day a front-month stand-in series may still switch contract for the roll on `roll`:
-    the contract's expiry for an index (8 days on), and for a commodity a week after the roll."""
+    """Returns the last day on which a front-month stand-in series may still switch contract for the roll on `roll`.
+
+    For an index, that day is the contract's expiry, 8 days after the roll. For a commodity, it is 7 days after
+    the roll.
+    """
     return roll + timedelta(days=8 if kind.startswith("index") else 7)
 
 
 def in_roll_window(kind: str, day: date, rolls: list[date]) -> bool:
-    """Whether `day` falls from a roll through the end of its artefact window."""
+    """Returns whether `day` falls within any roll's artefact window, from the roll day to the window's last day."""
     return any(r <= day <= artefact_end(kind, r) for r in rolls)

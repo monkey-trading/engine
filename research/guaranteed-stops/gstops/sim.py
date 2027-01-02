@@ -1,23 +1,36 @@
-"""A guaranteed stop's trigger and shortfall, on a market's recorded path.
+"""Simulates the trigger and the shortfall of a guaranteed stop on a market's recorded price path.
 
-A stop is opened at the close of an open step at distance `d` from that price (below it for a
-long, above it for a short) and watched until it triggers or the hold ends. It fills exactly at
-its level, so what it costs the house, against closing the position at the market, is the
-shortfall: how far the market's price is past the level when the stop triggers, as a share of the
-position's entry notional. Three triggers, in the order a step shows them:
+A stop is opened at the close of an open step, at a distance `d` from that price. The level is below the price
+for a long position and above it for a short position. The simulation watches the stop until it triggers or the
+hold ends.
 
-- **gap**: the step opens past the level, so the shortfall is the open's distance past it;
-- **jump**: the step's range is a jump step's (`tracks.JUMP_RANGES` times the market's median) and
-  its low (high) is past the level. The move may have been continuous, so this takes the step's
-  whole excursion as one tick: an upper bound;
-- **session**: the step crosses the level in an ordinary move, and the index, read at its quotes,
-  is past the level by the overshoot of a random walk's discrete monitoring, `0.5826 sigma
-  sqrt(dt)` (Siegmund's correction), at the 1 s the price rules' `max_age_ms` allows between
-  quotes, with the sigma of the step's own range and the crypto grids' measured ratio to that scaling.
+The stop fills exactly at its level. Compared with closing the position at the market, it costs the house the
+shortfall. The shortfall is the distance by which the market's price is past the level when the stop triggers,
+as a share of the position's entry notional.
 
-Entries are every open step (`all`), the last open step before each closure of 3 hours or more
-with the hold ending at the reopening (`gap`), and, for the shares, the session before each
-earnings release (`earnings`). A hold in `all` lasts up to `HOLD_DAYS`.
+A step can trigger a stop in three ways. The simulation checks them in this order:
+
+- **gap**: the step opens past the level. The shortfall is the distance of the open past the level.
+- **jump**: the step is a jump step, and its low is past the level for a long stop or its high is past the
+  level for a short stop. A jump step has a range of at least `tracks.JUMP_RANGES` times the market's median
+  range. The move may have been continuous. The simulation nevertheless takes the whole excursion of the step
+  as one tick, so the shortfall is an upper bound.
+- **session**: the step crosses the level in an ordinary move. The index, read at its quotes, is then past the
+  level by the overshoot of a random walk that is monitored at discrete times. The overshoot is
+  `0.5826 sigma sqrt(dt)`, which is Siegmund's correction. Here `dt` is the 1 s that the price rules'
+  `max_age_ms` allows between quotes. The sigma comes from the step's own range, scaled by the ratio that was
+  measured on the crypto grids.
+
+The simulation has three kinds of entry. The argument `mode` of `entries_for` selects one:
+
+- `all`: every open step, held for up to `HOLD_DAYS`;
+- `gap`: the last open step before each closure of 3 hours or more, held until the reopening;
+- `earnings`: for the shares, the last session before each earnings release, held until the reopening.
+
+An entry that is at most `HOLD_DAYS` from the end of the track is dropped in every mode, whatever the hold of
+the mode is.
+
+This module does not sum the results by week or price the premium. `stops.py` and `premium.py` do.
 """
 
 from dataclasses import dataclass
@@ -26,24 +39,31 @@ import numpy as np
 
 from gstops.tracks import JUMP_RANGES, Track
 
-HOLD_DAYS = 5.0
-SIEGMUND = 0.5826
-QUOTE_GAP_S = 1.0
-RHO_1S = 0.5814  # the crypto grids' measured 1-second move over the Brownian scaling (spread-calibration lag_moves.json)
+HOLD_DAYS = 5.0  # The longest time, in days, that a stop of the `all` mode is held. It is also the distance from the end of the track within which an entry is dropped.
+SIEGMUND = 0.5826  # Siegmund's correction for the overshoot of a discretely monitored random walk.
+QUOTE_GAP_S = 1.0  # The time, in seconds, between the quotes that read the index.
+RHO_1S = 0.5814  # The ratio of the crypto grids' measured 1-second move to the Brownian scaling, from spread-calibration lag_moves.json.
+# The distances that the study prices, as fractions of the entry price, from 5 bps to 10%.
 DISTANCES = np.array([0.0005, 0.001, 0.002, 0.003, 0.005, 0.0075, 0.01, 0.0125, 0.015, 0.0175, 0.02, 0.025, 0.03, 0.04, 0.05, 0.075, 0.10])
-GAP, JUMP, SESSION = 1, 2, 3
+GAP, JUMP, SESSION = 1, 2, 3  # The codes in `Result.cause` for the three ways a step can trigger a stop.
 
 
 @dataclass
 class Result:
-    entries: np.ndarray       # step index of each entry
-    shortfall: np.ndarray     # (entries, distances): shortfall as a share of entry notional, 0 when not triggered
-    cause: np.ndarray         # (entries, distances): 0 not triggered, else GAP, JUMP or SESSION
-    days: np.ndarray          # (entries, distances): days the stop was held, to its trigger or the hold's end
+    """The outcome of `simulate` for each entry and each distance."""
+
+    entries: np.ndarray       # The step index of each entry.
+    shortfall: np.ndarray     # Shape (entries, distances). The shortfall as a share of entry notional, 0 when the stop did not trigger.
+    cause: np.ndarray         # Shape (entries, distances). 0 when the stop did not trigger, otherwise `GAP`, `JUMP` or `SESSION`.
+    days: np.ndarray          # Shape (entries, distances). The days that the stop was held, until its trigger or the end of the hold.
 
 
 def sigma_steps(track: Track) -> np.ndarray:
-    """Each open step's Parkinson sigma (log), floored at the market's median so a flat step has none zero."""
+    """Returns the Parkinson sigma, in log terms, of each open step, and NaN for a closed step.
+
+    A sigma below the median of the market's positive sigmas is raised to that median. Every open step therefore
+    has a positive sigma, including a flat step.
+    """
     rng = np.where(track.is_open, track.high - track.low, np.nan)
     sigma = rng / np.sqrt(4 * np.log(2))
     median = np.nanmedian(np.where(sigma > 0, sigma, np.nan))
@@ -51,21 +71,27 @@ def sigma_steps(track: Track) -> np.ndarray:
 
 
 def overshoot(track: Track) -> np.ndarray:
-    """The expected log overshoot of a crossing in each step at the quote interval."""
+    """Returns the expected log overshoot of a crossing in each step, at the quote interval `QUOTE_GAP_S`."""
     per_second = sigma_steps(track) / np.sqrt(track.session_hours * 3600.0)
     return SIEGMUND * RHO_1S * per_second * np.sqrt(QUOTE_GAP_S)
 
 
 def jump_steps(track: Track) -> np.ndarray:
-    """Open steps whose range is `JUMP_RANGES` times the market's median open step's (a bar's range is
-    against its own open, so a gap is not in it)."""
+    """Returns a flag for each step that is an open step with a range of at least `JUMP_RANGES` times the median range.
+
+    The median is over the market's open steps that have a positive range. A bar's range is measured against its
+    own open, so a gap is not part of it.
+    """
     rng = np.where(track.is_open, track.high - track.low, np.nan)
     median = np.nanmedian(np.where(rng > 0, rng, np.nan))
     return np.where(np.isfinite(rng), rng >= JUMP_RANGES * median, False)
 
 
 def entries_for(track: Track, mode: str) -> tuple[np.ndarray, np.ndarray]:
-    """(entry steps, the last step each is watched to), by mode."""
+    """Returns the entry steps of `mode`, and the last step to which each entry is watched.
+
+    The function raises `ValueError` for a `mode` other than `all`, `gap` and `earnings`.
+    """
     n = len(track.t)
     horizon = int(round(HOLD_DAYS / track.step_days))
     open_steps = np.flatnonzero(track.is_open)
@@ -87,12 +113,16 @@ def entries_for(track: Track, mode: str) -> tuple[np.ndarray, np.ndarray]:
 
 
 def simulate(track: Track, entries: np.ndarray, limit: np.ndarray, side: str, distances=DISTANCES, gap_only_last: bool = False) -> Result:
-    """Triggers and shortfalls of a stop on `side` ('long' or 'short') opened at each entry's close. With
-    `gap_only_last` a stop watched to a reopening triggers there only on the gap, as a stop timed to a closure does."""
+    """Returns the triggers and shortfalls of a stop on `side`, which is `long` or `short`, opened at each entry's close.
+
+    The array `limit` holds the last step to which each entry is watched. When `gap_only_last` is true, a stop
+    that is watched to a reopening triggers at that last step only through the gap, and not through a jump or a
+    session move. A stop timed to a closure ends at the reopening and can only gap there.
+    """
     sign = -1.0 if side == "long" else 1.0
     d = np.asarray(distances)
-    level = np.log1p(-d) if side == "long" else np.log1p(d)       # log level relative to the entry's close
-    notional_level = (1 - d) if side == "long" else (1 + d)       # level as a share of the entry price
+    level = np.log1p(-d) if side == "long" else np.log1p(d)       # The level in log terms, relative to the entry's close.
+    notional_level = (1 - d) if side == "long" else (1 + d)       # The level as a share of the entry price.
     os_ = overshoot(track)
     jump = jump_steps(track)
     n_e, n_d = len(entries), len(d)

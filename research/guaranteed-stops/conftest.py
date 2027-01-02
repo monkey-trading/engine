@@ -1,4 +1,4 @@
-"""Puts this directory on the import path for the tests."""
+"""Adds this directory to the import path so that the tests can import `gstops`."""
 
 import sys
 from pathlib import Path

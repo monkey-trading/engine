@@ -1,14 +1,20 @@
-"""Pulls the two public sources this study adds to the cap study's.
+"""Downloads the two public sources that this study adds to the cap study's data.
 
-- Yahoo Finance daily bars (open, high, low, close, with dividend and split events) for the 20 US
-  shares from 2016, by the cap study's own `fetch.markets.yahoo`: the overnight gap is a day's
-  open against the day before's close, which the portfolio-margin study's closes alone cannot give.
-- SEC EDGAR's submissions for each share's issuer: its Form 8-K filings that carry Item 2.02
-  (Results of Operations and Financial Condition), whose acceptance times date each earnings
-  release. EDGAR's data are public; the SEC asks automated clients to stay under 10 requests a
-  second, which `PAUSE` keeps to a fifth of.
+The first source is Yahoo Finance's daily bars for the 20 US shares, from 2016. The bars hold the open, high, low
+and close, with dividend and split events. The download uses the cap study's own `fetch.markets.yahoo`. The
+overnight gap is a day's open against the previous day's close. The portfolio-margin study's closes alone cannot
+give it.
 
-Raw responses are stored as fetched, gzipped, under the gitignored `data/raw/`.
+The second source is the SEC EDGAR submissions of each share's issuer. The study dates each earnings release by
+the acceptance time of an issuer's Form 8-K filing that carries Item 2.02, which is Results of Operations and
+Financial Condition. `shares.filings` selects those filings. This module stores every submissions file without
+selecting. EDGAR's data are public. The SEC asks automated clients to make fewer than 10 requests a second, and
+`PAUSE` keeps the requests to a fifth of that rate.
+
+The module stores each raw response as it was fetched, gzipped, under the directory `data/raw/`, which git
+ignores. A file that already exists is not fetched again.
+
+The module does not derive anything from the responses. `shares.derive` does.
 """
 
 import gzip
@@ -19,11 +25,16 @@ from gstops.common import RAW, SHARES
 
 SEC_TICKERS = "https://www.sec.gov/files/company_tickers.json"
 SEC_SUBMISSIONS = "https://data.sec.gov/submissions/"
-PAUSE = 0.5
+PAUSE = 0.5  # Seconds to wait after each request to the SEC, which is 2 requests a second.
+# The ticker on Yahoo Finance and in the SEC's ticker list, for a share whose symbol here differs.
 YAHOO_TICKER = {"BRK.B": "BRK-B"}
 
 
 def get(url: str, attempts: int = 5) -> bytes:
+    """Returns the body of `url`, after up to `attempts` tries that wait 2 s, 4 s and so on between them.
+
+    The function raises the last error when every try fails.
+    """
     import urllib.request
 
     for attempt in range(attempts):
@@ -39,11 +50,13 @@ def get(url: str, attempts: int = 5) -> bytes:
 
 
 def save(path, body: bytes) -> None:
+    """Writes `body` gzipped to `path`, and creates the directories above it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(gzip.compress(body))
 
 
 def shares_daily() -> None:
+    """Fetches the daily bars of every share in `SHARES`."""
     from fetch import markets as f
 
     for symbol in SHARES:
@@ -52,6 +65,7 @@ def shares_daily() -> None:
 
 
 def earnings_filings() -> None:
+    """Fetches the SEC's ticker list, and each share's submissions file and the older files that it lists."""
     tickers = RAW / "sec" / "company_tickers.json.gz"
     if not tickers.exists():
         save(tickers, get(SEC_TICKERS))
@@ -72,5 +86,6 @@ def earnings_filings() -> None:
 
 
 def fetch_all() -> None:
+    """Fetches the daily bars, then the filings."""
     shares_daily()
     earnings_filings()
