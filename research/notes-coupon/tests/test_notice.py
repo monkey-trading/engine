@@ -1,10 +1,11 @@
-"""The holders' window under a cut notice."""
+"""This module tests the holders' window under a cut notice."""
 
 from coupon import notice
 
 
 def test_a_holder_asking_as_the_vote_applies_is_paid_before_it_does():
-    # Applies 7 days after it is logged, then 28 days' notice: due on day 35 = 7 + 28, the day the change applies.
+    # The vote applies 7 days after it is logged. The change then waits for a cut notice of 28 days, so it takes effect on day 35.
+    # A holder who asks on day 7 has a redemption due after the redemption notice of 28 days, which is also day 35.
     assert notice.request_window_days(28, 28) == 7
 
 

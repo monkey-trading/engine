@@ -1,4 +1,4 @@
-"""The tranche's recursion on hand cases."""
+"""This module tests the tranche's recursion on hand-worked cases."""
 
 import numpy as np
 import pytest
@@ -16,11 +16,11 @@ def run(result, claims=300.0, rate=1000.0, dip=None):
 def test_no_coupon_and_no_income_leaves_the_junior_equity_at_the_floor():
     out = run([0.0] * 10, rate=0.0)
     assert out["paid"][0] == 0 and out["episode"][0] == 0 and out["depth"][0] == 0
-    assert out["held"][0] == 0  # at the floor, not below it
+    assert out["held"][0] == 0  # The junior equity is at the floor and not below it.
 
 
 def test_income_above_the_coupon_is_distributed_and_the_coupon_is_not():
-    # 10% a year on 300 of claims accrues 300 * 0.1 / 365 on day one; the rest of 1.0 is paid out.
+    # A coupon of 10% a year on claims of 300 accrues 300 * 0.1 / 365 on day one. The rest of the income of 1.0 is paid out.
     out = run([1.0])
     accrued = 300 * 0.1 / 365
     assert out["coupon"][0] == pytest.approx(accrued)
@@ -31,9 +31,9 @@ def test_income_above_the_coupon_is_distributed_and_the_coupon_is_not():
 def test_a_day_that_earns_less_than_its_coupon_ends_below_the_floor_until_income_closes_the_gap():
     accrued = 300 * 0.1 / 365
     out = run([0.0, 0.0, 5.0])
-    assert out["episode"][0] == 2  # two days below the floor, closed on the third
+    assert out["episode"][0] == 2  # There are two days below the floor, and the third day closes the gap.
     assert out["depth"][0] > 0
-    gap = 300 * ((1 + 0.1 / 365) ** 2 - 1)  # the two days' coupons
+    gap = 300 * ((1 + 0.1 / 365) ** 2 - 1)  # This is the coupon of the two days.
     third = 300 * (1 + 0.1 / 365) ** 2 * 0.1 / 365
     assert out["paid"][0] == pytest.approx(5.0 - gap - third)
     assert accrued > 0
@@ -46,7 +46,7 @@ def test_a_loss_inside_the_junior_equity_leaves_the_notes_whole():
 
 
 def test_a_loss_past_the_junior_equity_falls_on_the_notes_in_proportion_to_their_claims():
-    # 100 of junior equity and a loss of 130: the notes lose 30 of 300.
+    # The junior equity is 100 and the loss is 130, so the notes lose 30 of their claims of 300.
     out = run([-130.0], rate=0.0)
     assert out["impaired"][0] == pytest.approx(30 / 300)
 
@@ -59,7 +59,7 @@ def test_the_hourly_dip_deepens_the_impairment():
 def test_the_notes_recover_with_the_house_but_the_deepest_point_stands():
     out = run([-130.0, 200.0], rate=0.0)
     assert out["impaired"][0] == pytest.approx(30 / 300)
-    assert out["paid"][0] == pytest.approx(70.0)  # 200 less the 30 the junior equity was under water and the 100 it keeps
+    assert out["paid"][0] == pytest.approx(70.0)  # This is 200, less the 30 by which the junior equity was under water and the 100 that it keeps.
 
 
 def test_chain_takes_each_years_segments_from_the_paths_it_names():

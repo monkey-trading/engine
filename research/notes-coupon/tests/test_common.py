@@ -1,4 +1,4 @@
-"""The deployment's floor, the engine's bounds and the production caps as this study reads them."""
+"""This module tests the deployment's floor, the engine's limits and the production caps as this study reads them."""
 
 import tomllib
 from types import SimpleNamespace

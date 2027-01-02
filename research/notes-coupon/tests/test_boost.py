@@ -1,4 +1,4 @@
-"""The farming cost and the boosts it admits, on hand cases and the launch genesis."""
+"""This module tests the farming cost and the boosts that it admits, on hand-worked cases and on the launch genesis."""
 
 import math
 import tomllib
@@ -10,12 +10,12 @@ from coupon.common import REPO
 
 
 def test_a_tier_costs_its_volume_each_thirty_days_at_the_farming_rate():
-    # $25M at 0.5 bps is $1,250 a window, 365 / 30 windows a year.
+    # A volume of $25M at 0.5 basis points costs $1,250 a window, and there are 365 / 30 windows a year.
     assert boost.annual_cost(25e6, 0.5) == pytest.approx(25e6 * 0.5e-4 * 365 / 30)
 
 
 def test_the_boost_is_the_most_whose_extra_coupon_the_farming_cost_covers():
-    # $250M at 0.5 bps costs $15,208 a year; on $10M at 8% the boost adds principal * 0.08 * b: b = 19.0%.
+    # A volume of $250M at 0.5 basis points costs $152,083 a year. On a principal of $10M at 8%, the boost adds principal * 0.08 * b, so b is 19.0%.
     b = boost.max_boost_bps(250e6, 0.5, 10e6, 800.0)
     assert b == 1901
     assert 10e6 * 0.08 * b / 1e4 <= boost.annual_cost(250e6, 0.5) < 10e6 * 0.08 * (b + 1) / 1e4

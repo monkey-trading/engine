@@ -1,16 +1,21 @@
-"""`results/report.md` and `results/proposal.toml` from the stages' results."""
+"""This module writes `results/report.md` and `results/proposal.toml` from the results of the stages.
+
+The report presents the proposed coupon, tier boosts and cut notice, with the results that support them.
+
+This module does not define the proposal's rules. `coupon/propose.py` defines them, and `run.py` runs the
+stages and calls `write` for the `report` stage."""
 
 import json
 
 from coupon import notice, propose
 from coupon.common import redemption_notice_days
 
-DAY_MS = 86_400_000
-STRESS_LOSSES = (10e6, 30.5e6, 45e6, 61e6, 91.5e6, 122e6)  # an instantaneous loss to the house, USD
+DAY_MS = 86_400_000  # The number of milliseconds in a day.
+STRESS_LOSSES = (10e6, 30.5e6, 45e6, 61e6, 91.5e6, 122e6)  # The instantaneous losses to the house, in US dollars, that the report applies to the notes.
 
 
 def proposal(tranche: dict, boost: dict) -> dict:
-    """The three values, in the genesis's names."""
+    """Returns the three proposed values under the genesis's names, with the verdicts on each coupon that the proposal checked."""
     chosen = propose.coupon(tranche["runs"], tranche["coupons"])
     c = chosen["coupon_bps"]
     cut_days = notice.cut_for_window(propose.WINDOW_DAYS, redemption_notice_days())
