@@ -1,6 +1,6 @@
 # check=skip=FromPlatformFlagConstDisallowed
-# Each base image below is pinned to linux/amd64 on purpose, and the stages built on `tools` inherit it.
-# The image is x86_64 whichever machine builds it.
+# Each base image below, except the final `scratch` stage, is pinned to linux/amd64 on purpose. The stages built
+# on `tools` inherit that platform. The image is x86_64 whichever machine builds it.
 #
 # The enclave image holds the engine in a busybox initramfs, a Linux kernel for AMD SEV-SNP guests, and the
 # OVMF firmware that boots them. It also holds the SEV-SNP launch measurement of all three. Every input is
@@ -33,8 +33,8 @@ ARG VCPU_TYPE=EPYC-v4
 # is the processor's TSC scaled by a factor that the firmware sets and the host cannot change. The launch
 # measurement covers each VMSA's SEV_FEATURES, so a launch without Secure TSC has a different measurement.
 ARG GUEST_FEATURES=0x201
-# no-kvmclock: the host writes the memory that holds kvm-clock's scale, and kvm-clock outranks the TSC when the
-# host hides the invariant TSC. The kernel has no ACPI processor driver (see kernel.config), so nothing
+# The `no-kvmclock` option is there because the host writes the memory that holds kvm-clock's scale. In addition,
+# kvm-clock outranks the TSC when the host hides the invariant TSC. The kernel has no ACPI processor driver (see kernel.config), so nothing
 # reads the host's C-states after boot to mark the TSC unstable.
 ARG CMDLINE="console=ttyS0 ip=dhcp panic=-1 no-kvmclock"
 # The SEV-SNP guest policy that a verifier requires: SMT allowed, debug and migration agent off. The
@@ -172,8 +172,8 @@ RUN : "${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH must be set}" \
 FROM --platform=linux/amd64 python:3.14.8-slim-trixie@sha256:a2b82f3c48559aa0a8446d9af49826b6e2b2016f4cd2afabfe6013ec53729170 AS measure
 COPY image/requirements.txt /measure/requirements.txt
 COPY image/retry /usr/local/bin/retry
-# pip runs with `--retries 0`: its own retries wait as long as a server's Retry-After asks, up to six hours.
-# Only `retry` repeats the install.
+# pip runs with `--retries 0`. Its own retries wait as long as a server's Retry-After asks, up to six hours,
+# so only `retry` repeats the install.
 RUN retry pip install --quiet --no-cache-dir --root-user-action=ignore --no-deps --only-binary=:all: \
       --retries 0 --require-hashes -r /measure/requirements.txt
 WORKDIR /out
