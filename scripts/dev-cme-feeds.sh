@@ -2,8 +2,8 @@
 # Runs the CME Group feed's dev scenario.
 #
 # Two loopback stand-ins, each behind TLS that a test CA certifies, replace CME's OAuth token endpoint and its market
-# data WebSocket. They issue bearer tokens that last twelve seconds, and they answer every login except the first
-# 1.5 seconds late. They also restate the top of book of US 500's contracts every 500 ms. A loopback Massive
+# data WebSocket. They issue bearer tokens that last twelve seconds, and they answer each login after the first
+# one 1.5 seconds late. They also restate the top of book of US 500's contracts every 500 ms. A loopback Massive
 # stand-in runs beside them, and the sequencer prices US 500 from the two sources.
 #
 # The scenario checks these outcomes:
