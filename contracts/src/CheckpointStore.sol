@@ -486,23 +486,23 @@ contract CheckpointStore {
     }
 
     /// @notice Strikes signer epoch `epoch`. The calling dispute contract proved that the epoch's key signed what the
-    /// log does not support, or that the epoch's challenged commands were not published. The vault refuses each of the
+    /// log does not support, or that the epoch's challenged commands were not published. The vault rejects each of the
     /// epoch's checkpoints that is not settled, with every checkpoint after it. A checkpoint is not settled while it is
-    /// inside its challenge window, or while a challenge holds it or an earlier checkpoint. The vault's latest
-    /// checkpoint moves back to the last checkpoint left. The epoch and its signing key are marked struck
-    /// (`epochStruck`, `keyStruck`).
+    /// inside its challenge window. It is also not settled while a challenge holds it or an earlier checkpoint. The
+    /// vault's latest checkpoint moves back to the last checkpoint left. The epoch and its signing key are marked
+    /// struck (`epochStruck`, `keyStruck`).
     /// A strike also reaches the current epoch in two cases. One is when the struck epoch's key is the vault's current
     /// signer's, as for the current epoch or one whose address the vault installed again. The other is when the strike
-    /// refused any checkpoint. The current epoch and its key are then marked struck too. The vault retires its signer
+    /// rejected any checkpoint. The current epoch and its key are then marked struck too. The vault retires its signer
     /// unless it is retired already, and withdrawals and claims pause until a checkpoint of a later epoch is settled. A
-    /// refused checkpoint holds the signer in force too: its history runs through the refused
+    /// rejected checkpoint holds the signer in force too: its history runs through the rejected
     /// checkpoints, the last of which it went on from or signed, and signing their seqs again over the latest left would
-    /// be an equivocation of its own. Another strike of an epoch already struck refuses what is left of it and changes
+    /// be an equivocation of its own. Another strike of an epoch already struck rejects what is left of it and changes
     /// nothing else.
-    /// @return refused The checkpoints the strike refused.
+    /// @return refused The checkpoints the strike rejected.
     /// @return paused Whether the strike retired the signer in force and paused.
     /// @dev Reverts `NotDisputeContract` for any other caller and `UnknownEpoch` for an epoch the vault has not begun.
-    /// Every refused checkpoint comes after the latest settled one, and so after any a payment proved against, so the
+    /// Every rejected checkpoint comes after the latest settled one, and so after any a payment proved against, so the
     /// latest moves back past none of those. Binary searches over the postings, so its cost does not grow with them.
     function strike(uint64 epoch) external returns (uint64 refused, bool paused) {
         if (!disputeContracts[msg.sender]) revert NotDisputeContract(msg.sender);

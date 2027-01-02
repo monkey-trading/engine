@@ -239,7 +239,7 @@ contract StandbyLineageTest is StrikeTest {
     /// epoch 1, the struck epoch's vouch and a root vouch. A third member's key is vouched for by the operator's own
     /// standby key, whose chain holds no struck key, and the strike promotes that member.
     function _promotesNoKeyBelowTheStruckSigner(uint256 hops) internal {
-        // Post a checkpoint and let it settle. The strike refuses only checkpoints that are not settled, so this
+        // Post a checkpoint and let it settle. The strike rejects only checkpoints that are not settled, so this
         // checkpoint stays in place for the promotion that the strike asks for.
         _post(30, "past 30");
         vm.warp(block.timestamp + 1 hours);
