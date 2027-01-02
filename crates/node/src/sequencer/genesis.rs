@@ -1,9 +1,15 @@
 //! Genesis: the `[genesis]` config as the commands that open a log, with a carried genesis's parts from its
 //! carry file, the check that the engine accepts every one of them before any is written, and how far a
 //! replayed log got through them.
-//! Genesis is all or nothing: recovery refuses a log that started genesis without reaching the
-//! checkpoint after its house capital credit, one whose genesis no config loaded today can give, and
-//! one whose genesis is not the config's.
+//!
+//! Genesis is all or nothing. Recovery refuses a log that started genesis without closing it. It also refuses a log
+//! whose genesis no config loaded today can give, and one whose genesis is not the config's. Genesis closes at the
+//! checkpoint after its house capital credit, or at the `pq` seal over the credit that the sequencer writes before any
+//! other command.
+//!
+//! That seal is the genesis end. A promoted member goes on from it after a strike that left the vault no checkpoint
+//! (`node::member::promoted`), once it has checked the commands up to it against its config
+//! (`check_genesis_prefix`).
 
 use anyhow::{Context, bail};
 use engine_core::Engine;
@@ -32,8 +38,9 @@ const MOVE_LOG: &str = "commands follow genesis in the log, so with the node sto
                         history.dir aside for an operator to examine, and start a fresh log";
 
 /// How far a replayed log got through genesis. Genesis starts at the first command `genesis_commands`
-/// gives, ends with its house capital credit, and closes at the next checkpoint. It applies in full
-/// when it closes as one run the engine accepted throughout.
+/// gives and ends with its house capital credit. It closes at the next checkpoint, or at a `pq` seal over the credit
+/// that comes before any later command (`sealed`). It applies in full when it closes as one run the engine accepted
+/// throughout.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GenesisProgress {
     started: Option<u64>,
@@ -97,13 +104,30 @@ impl GenesisProgress {
         self.closed |= self.credited;
     }
 
+    /// Takes a `pq` seal over the command at `seq`. A seal over the house capital credit closes genesis when no
+    /// command has followed the credit yet. The sequencer writes such a seal as soon as genesis ends, because the
+    /// checkpoint after the credit may wait for the input counters (`checkpoints::inputs`). A seal over an earlier
+    /// command, or one that later commands separate from the credit, closes nothing.
+    pub(super) fn sealed(&mut self, seq: u64) {
+        self.closed |= !self.followed && self.credit_seq() == Some(seq);
+    }
+
+    /// Returns the seq of the house capital credit that ended genesis, or `None` before the credit. The commands from
+    /// the start of genesis to the credit have consecutive seqs, so the credit's seq is the start's plus their count
+    /// less one.
+    pub(crate) fn credit_seq(&self) -> Option<u64> {
+        let count = u64::try_from(self.commands.len()).ok()?;
+        self.started.filter(|_| self.credited)?.checked_add(count)?.checked_sub(1)
+    }
+
     /// Refuses a log whose genesis started but did not apply in full. The error says to start a fresh
     /// log only when no command follows genesis.
     /// Error cases:
     /// - the engine rejected a command from the start of genesis to its house capital credit
     /// - genesis ran again before its first run reached the credit
     /// - a carry genesis began had not ended at its credit
-    /// - genesis started, but the log ends before the checkpoint after its house capital credit
+    /// - genesis started, but the log ends before the checkpoint after its house capital credit, and no seal over the
+    ///   credit closed it
     pub fn ensure_closed(&self) -> anyhow::Result<()> {
         let flaw = if let Some((seq, reason)) = &self.rejected {
             format!("genesis did not apply in full: the engine rejected seq {seq} ({reason})")
@@ -112,7 +136,10 @@ impl GenesisProgress {
         } else if let Some(seq) = self.carrying.filter(|_| self.credited) {
             format!("genesis did not apply in full: the carry it began at seq {seq} did not end")
         } else if let (Some(seq), false) = (self.started, self.closed) {
-            format!("genesis started at seq {seq} but did not reach the checkpoint after its house capital credit")
+            format!(
+                "genesis started at seq {seq} but reached neither the checkpoint after its house capital credit nor a \
+                 seal over the credit"
+            )
         } else {
             return Ok(());
         };
@@ -305,6 +332,68 @@ fn is_genesis_command(cmd: &Command) -> bool {
                 | AdminCommand::InitNotes(_)
         )
     ) || is_genesis_credit(cmd)
+}
+
+/// Returns whether `cmd` is a command that a node's start sequences on a fresh log up to the end of its genesis. These
+/// are the node's own unsigned activation and records, and the genesis's own commands. An activation that carries
+/// legacy deposits is not one, because a fresh log has none to carry.
+///
+/// Recovery holds the recorded client auth, access policy and contracts to the config. A promoted member's recovery
+/// holds the recorded operator only to the config's chain and vault, because the member's config names its own admin
+/// key, not the launch operator's.
+pub(crate) fn is_setup_command(cmd: &Command) -> bool {
+    match cmd {
+        Command::Admin(AdminCommand::ActivateCustodyFinality { legacy_deposits, .. }) => legacy_deposits.is_empty(),
+        Command::Admin(
+            AdminCommand::SetClientAuth(_)
+            | AdminCommand::SetOperator(_)
+            | AdminCommand::ActivateProtocol { .. }
+            | AdminCommand::SetAccessPolicy(_)
+            | AdminCommand::SetToxicityNotional(_)
+            | AdminCommand::RequireDepositReceipts
+            | AdminCommand::SetGovernance(_)
+            | AdminCommand::SetFaultProof(_)
+            | AdminCommand::SetSubAccountFactory(_),
+        ) => true,
+        cmd => is_genesis_command(cmd),
+    }
+}
+
+/// Checks a log's commands up to the end of its genesis against a fresh log's. The commands come as `commands`, each
+/// with its seq and without the carried parts. The fresh log is the one that a node's start sequences under a config
+/// with `genesis` and `operator`. A promoted member checks a copy this way before it goes on from the copy's genesis
+/// end (`node::member::promoted`).
+///
+/// Recovery accepts older forms of a genesis, which a log written under earlier rules holds. A copy that goes on from
+/// its genesis end must hold this release's form, at the version that `operator` activates (`latest_for`).
+/// Error cases:
+/// - a command is not one a start sequences before its genesis ends (`is_setup_command`)
+/// - the highest version any activation reaches is not the one `operator` activates
+/// - the genesis's commands differ from `genesis`'s, in the form a fresh log sequences them at that version
+pub(crate) fn check_genesis_prefix(
+    commands: &[(u64, Command)],
+    genesis: &Genesis,
+    operator: Operator,
+) -> anyhow::Result<()> {
+    if let Some((seq, _)) = commands.iter().find(|(_, cmd)| !is_setup_command(cmd)) {
+        bail!("the command at seq {seq} is not one a start sequences before its genesis ends");
+    }
+    let cmds: Vec<Command> = commands.iter().map(|(_, cmd)| cmd.clone()).collect();
+    let version = activated_version(&cmds);
+    let latest = crate::sequencer::required::latest_for(operator);
+    if version != latest {
+        bail!("the copy's genesis runs protocol {version:?}, but this release activates {latest:?} on a fresh log");
+    }
+    let expected = listed_under(version, genesis_commands(genesis));
+    let ran: Vec<&(u64, Command)> = commands.iter().skip_while(|(_, cmd)| !is_genesis_command(cmd)).collect();
+    if let Some((seq, _)) = ran.iter().zip(&expected).find(|((_, got), want)| got != *want).map(|(ran, _)| ran) {
+        bail!("the copy's genesis differs from the config's [genesis] at seq {seq}");
+    }
+    if ran.len() != expected.len() {
+        let count = ran.len();
+        bail!("the copy's genesis holds {count} commands, but the config's [genesis] sequences {}", expected.len());
+    }
+    Ok(())
 }
 
 /// Whether `cmd` is a part of a carried genesis.

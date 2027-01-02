@@ -68,6 +68,8 @@ fn dropped_span(dir: &Path, seq: u64) -> anyhow::Result<Option<(i64, i64)>> {
 
 /// Keeps the rollback a promotion's cut back to the command at `seq`, its predecessor's last seal, makes beside the
 /// copy in `dir`, if the cut drops a command: called before the cut runs. The record carries no root (`ROOT_UNKNOWN`).
+/// A cut back to the genesis credit's seal, after a strike that left the vault no checkpoint, keeps its rollback the
+/// same way.
 /// Error cases:
 /// - as `dropped_span` and `mark_rollback`
 pub(crate) fn keep_seal_rollback(dir: &Path, seq: u64) -> anyhow::Result<()> {

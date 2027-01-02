@@ -351,7 +351,8 @@ impl Sequencer {
     }
 
     /// Sequences the queued required commands at `ts`, checkpointing after each group that stamped one,
-    /// once any benchmark hold no snapshot can end has ended (see `lift_unsigned_hold`). A command only
+    /// once any benchmark hold no snapshot can end has ended (see `lift_unsigned_hold`). A group that ends the
+    /// genesis is also sealed at its credit, whether or not its checkpoint is signed. A command only
     /// a passed vote may apply at `ts`, under the rules the commands before it leave in force, waits for
     /// the vote instead: an activation, then the access policy under the version it activates.
     /// Error cases:
@@ -427,6 +428,13 @@ impl Sequencer {
             }
             if stamped {
                 self.checkpoint()?;
+            }
+            // A group that ends the genesis is sealed at its credit before any later command. The seal is the genesis
+            // end, which a promoted member goes on from after a strike that left the vault no checkpoint
+            // (`GenesisProgress::sealed`). The checkpoint above may have been withheld until the input counters are
+            // recorded.
+            if stamped && self.progress.genesis.credit_seq().is_some_and(|seq| self.engine.last_seq() == Some(seq)) {
+                self.seal_log_end()?;
             }
         }
         self.activate_hybrid_operator(ts)

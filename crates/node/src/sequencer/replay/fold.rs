@@ -163,10 +163,15 @@ impl Fold {
         Ok(())
     }
 
-    /// Folds an entry other than a command, as a replay folds the one it accepts: a withdrawal, a checkpoint, a `pq`
-    /// seal, its signer's last seal then being the command it names and the candidate key it verifies under adopted
-    /// (`adopt`), or a `signer` entry, whose key is then a candidate unless its signer has one adopted; a MAC folds
-    /// nothing but that a checkpoint right after it follows one (`Carried::mac_before`).
+    /// Folds an entry other than a command, as a replay folds the one it accepts:
+    ///
+    /// - a withdrawal or a checkpoint;
+    /// - a `pq` seal, whose command becomes its signer's last seal and whose candidate key is adopted when the seal
+    ///   verifies under it (`adopt`), and which closes the genesis when it names the genesis credit
+    ///   (`GenesisProgress::sealed`);
+    /// - a `signer` entry, whose key becomes a candidate unless its signer has one adopted;
+    /// - a MAC, which folds only that a checkpoint right after it follows a MAC (`Carried::mac_before`).
+    ///
     /// Error cases:
     /// - as `withdrawal` and `checkpoint`, or a `signer` entry's key does not decode
     pub(crate) fn entry(&mut self, entry: &crate::log::LogEntry) -> anyhow::Result<()> {
@@ -176,6 +181,7 @@ impl Fold {
             LogEntry::Checkpoint(checkpoint) => self.checkpoint(checkpoint),
             LogEntry::Pq(seal) => {
                 self.state.sealed_by.insert(seal.signer, seal.seq);
+                self.state.genesis.sealed(seal.seq);
                 self.adopt(seal);
                 Ok(())
             }

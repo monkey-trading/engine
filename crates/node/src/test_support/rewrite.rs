@@ -178,6 +178,12 @@ pub fn strip_seals(dir: &std::path::Path) {
     strip(dir, |entry| matches!(entry, LogEntry::Pq(_)));
 }
 
+/// Removes every `pq` seal over the command at `seq` from the log in `dir`, every other line keeping its bytes, and
+/// relists its segments. With `seq` the genesis credit's, the log holds no genesis end.
+pub fn strip_seals_of(dir: &std::path::Path, seq: u64) {
+    strip(dir, |entry| matches!(entry, LogEntry::Pq(seal) if seal.seq == seq));
+}
+
 /// Puts the `signer` entry before it in its segment in place of the log's last `pq` seal in `dir`, every other line
 /// keeping its bytes and every entry its offset, and relists the segment: a host that took the seal away without
 /// moving what follows it. Returns the seq the seal named.

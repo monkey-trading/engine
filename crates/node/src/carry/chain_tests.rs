@@ -47,6 +47,9 @@ const ROOT: B256 = B256::repeat_byte(0x44);
 struct Chain {
     vault: Address,
     usdc: Address,
+    /// The source vault, and its last accepted checkpoint.
+    source: Address,
+    checkpoint: (u64, B256),
 }
 
 impl Chain {
@@ -56,10 +59,16 @@ impl Chain {
         let address = |a: Address| Bytes::from(vaultCall::abi_encode_returns(&a));
         match (to, selector) {
             (to, s) if to == self.vault && s == usdcCall::SELECTOR => address(self.usdc),
-            (SOURCE, s) if s == checkpointSignerCall::SELECTOR => address(Address::ZERO),
-            (SOURCE, s) if s == hasCheckpointCall::SELECTOR => hasCheckpointCall::abi_encode_returns(&true).into(),
-            (SOURCE, s) if s == latestSeqCall::SELECTOR => latestSeqCall::abi_encode_returns(&70).into(),
-            (SOURCE, s) if s == latestRootCall::SELECTOR => latestRootCall::abi_encode_returns(&ROOT).into(),
+            (to, s) if to == self.source && s == checkpointSignerCall::SELECTOR => address(Address::ZERO),
+            (to, s) if to == self.source && s == hasCheckpointCall::SELECTOR => {
+                hasCheckpointCall::abi_encode_returns(&true).into()
+            }
+            (to, s) if to == self.source && s == latestSeqCall::SELECTOR => {
+                latestSeqCall::abi_encode_returns(&self.checkpoint.0).into()
+            }
+            (to, s) if to == self.source && s == latestRootCall::SELECTOR => {
+                latestRootCall::abi_encode_returns(&self.checkpoint.1).into()
+            }
             (SOURCE, s) if s == registryCall::SELECTOR => address(REGISTRY),
             (REGISTRY, s) if s == vaultCall::SELECTOR => address(self.vault),
             (REGISTRY, s) if s == rotationSwitchCall::SELECTOR => rotationSwitchCall::abi_encode_returns(&false).into(),
@@ -116,14 +125,21 @@ async fn answer(State(chain): State<Chain>, Json(request): Json<Value>) -> Json<
     })
 }
 
-/// The Anvil config with its three custody providers on a stand-in serving `Chain`.
+/// The Anvil config with its three custody providers on a stand-in serving `Chain`, whose source vault is `SOURCE` at
+/// seq 70 with `ROOT`.
 async fn served() -> NodeConfig {
+    served_source(SOURCE, (70, ROOT)).await
+}
+
+/// The Anvil config with its three custody providers on a stand-in serving `Chain`, whose source vault `source` last
+/// accepted `checkpoint`, its seq and root.
+pub(crate) async fn served_source(source: Address, checkpoint: (u64, B256)) -> NodeConfig {
     let mut cfg = NodeConfig::load(Path::new(ANVIL_CONFIG)).expect("the Anvil config loads");
     let vault: Address = cfg.custody.vault.parse().unwrap();
     let evm = cfg.custody.evm.as_mut().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rpc = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new().fallback(post(answer)).with_state(Chain { vault, usdc: evm.usdc });
+    let app = Router::new().fallback(post(answer)).with_state(Chain { vault, usdc: evm.usdc, source, checkpoint });
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     for (provider, path) in evm.providers.iter_mut().zip(["a", "b", "c"]) {
         let section = format!("name = '{path}'\nrpc_url = '{rpc}/{path}'");
@@ -169,4 +185,22 @@ async fn a_carried_start_refuses_a_staking_contract_the_registry_did_not_deploy(
     let refused = format!("{refused:#}");
     assert!(refused.contains(&format!("the registry deployed staking contract {DEPLOYED}")), "{refused}");
     assert!(refused.contains(&format!("custody.evm.staking.contract is {IMPOSTOR}")), "{refused}");
+}
+
+/// A promoted member holds a carried genesis's source to the source vault's last accepted checkpoint. The source that
+/// the vault's record names stands, and one that names another seq, root or chain does not.
+#[tokio::test]
+async fn a_carried_source_stands_only_as_the_source_vaults_last_accepted_checkpoint() {
+    let cfg = served().await;
+    let vault = engine_core::types::AccountId(SOURCE.into_array());
+    let source = engine_core::carry::CarrySource { chain_id: cfg.custody.chain_id, vault, seq: 70, root: ROOT };
+    assert!(chain::source_accepted(&cfg, source).await.unwrap(), "the source vault's last accepted checkpoint");
+    let others = [
+        engine_core::carry::CarrySource { seq: 69, ..source },
+        engine_core::carry::CarrySource { root: B256::repeat_byte(0x45), ..source },
+        engine_core::carry::CarrySource { chain_id: cfg.custody.chain_id + 1, ..source },
+    ];
+    for other in others {
+        assert!(!chain::source_accepted(&cfg, other).await.unwrap(), "{other:?} stands");
+    }
 }

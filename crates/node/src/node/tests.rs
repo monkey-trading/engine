@@ -122,7 +122,7 @@ async fn a_genesis_cut_short_stops_the_node_before_it_writes_to_the_log() {
     let (telemetry, _layer) = telemetry();
     let refused = timeout(Duration::from_secs(10), run(cfg, telemetry)).await.expect("the node stops in time");
     let err = refused.expect_err("genesis did not finish");
-    assert!(format!("{err:#}").contains("did not reach the checkpoint after its house capital credit"), "{err:#}");
+    assert!(format!("{err:#}").contains("reached neither the checkpoint after its house capital credit"), "{err:#}");
     // The start cuts only the genesis's last batch, which no journal MAC of its own covers, and writes nothing.
     let changed: Vec<_> = files(&dir).into_iter().filter(|(name, bytes)| before.get(name) != Some(bytes)).collect();
     let cut = |(name, bytes): &(String, Vec<u8>)| before.get(name).is_some_and(|was| was.starts_with(bytes));

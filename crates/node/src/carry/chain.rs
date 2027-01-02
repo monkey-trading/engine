@@ -8,6 +8,8 @@ use alloy::sol;
 use alloy::sol_types::SolCall;
 use anyhow::{Context, ensure};
 
+use engine_core::carry::CarrySource;
+
 use crate::custody::{Quorum, VaultReader};
 
 // The getters the start reads, as `contracts/src/Vault.sol`, `OperatorRegistry.sol` and `MonkeyMinter.sol`
@@ -60,6 +62,60 @@ pub(crate) struct MoveState {
     pub staking_token: Address,
 }
 
+/// Returns whether `source`, the source checkpoint that a log's carried genesis names, is still the last checkpoint the
+/// source vault accepted. The custody quorum reads the source vault at one finalized block. It reads only from
+/// providers that serve the configured chain and a vault holding the configured token. A strike of the source vault
+/// can still refuse a checkpoint that its challenge window holds, and the carried source then no longer stands.
+///
+/// The engine proves each carried part against the root that the carry names, so only the source vault's record
+/// authenticates that root. A promoted member checks the source before it goes on from a carried genesis's end
+/// (`node::member::promoted`).
+/// Error cases:
+/// - the configuration names no EVM custody, or the custody quorum cannot be built
+/// - the providers lack an identity, finality or call quorum, serve another chain or token, or answer what does not
+///   decode
+pub(crate) async fn source_accepted(cfg: &crate::config::NodeConfig, source: CarrySource) -> anyhow::Result<bool> {
+    let evm = cfg.custody.evm.as_ref().context("a carried genesis needs [custody.evm]")?;
+    let quorum = crate::custody::ContractQuorum::connect(&cfg.custody, "carry")?;
+    let quorum = quorum.quorum();
+    let identity = quorum.identity().await?;
+    let (served, held) = (identity.chain_id, identity.token);
+    ensure!(
+        (served, held) == (cfg.custody.chain_id, Some(evm.usdc)),
+        "the providers serve chain {served} and token {held:?}, not the configured chain {} and token {}",
+        cfg.custody.chain_id,
+        evm.usdc
+    );
+    let at = quorum.withdrawal_finality().await?.tagged.context("custody providers name no finalized block")?;
+    let accepted = latest_checkpoint(quorum, at, Address::from(source.vault.0)).await?;
+    Ok(source.chain_id == cfg.custody.chain_id && accepted == Some((source.seq, source.root)))
+}
+
+/// Returns the last checkpoint the vault `source` accepted, and its root, as the quorum reads it at the block `at`.
+/// Returns `None` while the vault holds no checkpoint.
+/// Error cases:
+/// - the providers lack a call quorum, or answer what does not decode as the getters' returns
+async fn latest_checkpoint<R: VaultReader + Sync>(
+    quorum: &Quorum<R>,
+    at: crate::custody::BlockRef,
+    source: Address,
+) -> anyhow::Result<Option<(u64, B256)>> {
+    let call = |operation, data: Vec<u8>| quorum.call_as(operation, at, source, data.into());
+    let held = hasCheckpointCall::abi_decode_returns(
+        &call("carry_source_checkpoint", hasCheckpointCall {}.abi_encode()).await?,
+    )
+    .context("the source vault's hasCheckpoint")?;
+    if !held {
+        return Ok(None);
+    }
+    let seq = latestSeqCall::abi_decode_returns(&call("carry_source_seq", latestSeqCall {}.abi_encode()).await?)
+        .context("the source vault's latestSeq")?;
+    // The latest root, which a vault reads from its checkpoint store and an earlier vault held itself.
+    let root = latestRootCall::abi_decode_returns(&call("carry_source_root", latestRootCall {}.abi_encode()).await?)
+        .context("the source vault's latestRoot")?;
+    Ok(Some((seq, root)))
+}
+
 /// The move's state at the quorum's finalized block, from providers that serve `chain_id` and a vault holding
 /// `token`.
 /// Error cases:
@@ -84,23 +140,7 @@ pub(crate) async fn read<R: VaultReader + Sync>(
         &call("carry_source_signer", source, checkpointSignerCall {}.abi_encode()).await?,
     )
     .context("the source vault's checkpointSigner")?;
-    let held = hasCheckpointCall::abi_decode_returns(
-        &call("carry_source_checkpoint", source, hasCheckpointCall {}.abi_encode()).await?,
-    )
-    .context("the source vault's hasCheckpoint")?;
-    let source_checkpoint = if held {
-        let seq =
-            latestSeqCall::abi_decode_returns(&call("carry_source_seq", source, latestSeqCall {}.abi_encode()).await?)
-                .context("the source vault's latestSeq")?;
-        // The latest root, which a vault reads from its checkpoint store and an earlier vault held itself.
-        let root = latestRootCall::abi_decode_returns(
-            &call("carry_source_root", source, latestRootCall {}.abi_encode()).await?,
-        )
-        .context("the source vault's latestRoot")?;
-        Some((seq, root))
-    } else {
-        None
-    };
+    let source_checkpoint = latest_checkpoint(quorum, at, source).await?;
     let source_registry =
         registryCall::abi_decode_returns(&call("carry_source_registry", source, registryCall {}.abi_encode()).await?)
             .context("the source vault's registry")?;
