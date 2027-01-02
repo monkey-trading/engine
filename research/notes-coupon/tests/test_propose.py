@@ -1,4 +1,4 @@
-"""The coupon rule on made-up scenarios."""
+"""This module tests the coupon rule on scenarios that the tests make up."""
 
 from coupon import propose
 

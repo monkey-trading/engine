@@ -25,13 +25,13 @@ sys.path.insert(0, str(HERE))
 
 from coupon.common import RESULTS, liquidity_floor, redemption_notice_days  # noqa: E402
 
-COVERAGE = (0, 1, 3, 5)  # k, in multiples of the junior equity: the lanes' gross capital is floor x (1 + k)
+COVERAGE = (0, 1, 3, 5)  # The values of k, as multiples of the junior equity. A lane's gross capital is the floor times one plus k.
 SENSITIVITY_COVERAGE = (0, 3)
 
 
 @dataclass(frozen=True)
 class Run:
-    kind: str  # "unswept" or "swept"
+    kind: str  # Either "unswept" or "swept".
     tier: int
     flow: str
     variant: str
@@ -95,7 +95,7 @@ def stage_tranche(args):
             continue
         data = sim.load(run.name)
         result, dip = analysis.daily_results(data)
-        base = result[:, 0]  # the lane with no notes: the house's own days, at the floor's caps
+        base = result[:, 0]  # The lane with no notes, which holds the house's own days under the caps of the floor.
         entry = {"tier": run.tier, "flow": run.flow, "variant": run.variant, "paths": run.paths,
                  "daily_result": {"mean": float(base.mean()), "std": float(base.std()),
                                   **{f"p{q}": float(np.quantile(base, q / 100)) for q in (1, 10, 50, 90)}},
@@ -147,8 +147,8 @@ def stage_boost(args):
     costs = boost.farming_costs(g)
     cheapest = costs[0]["farming_bps"]
     volumes = [float(t["threshold"]) for t in g["params"]["volume_tiers"]]
-    tranche_cap = 3 * floor  # the claims the notes hold at k = 3 over the floor, the most one holder can have at launch
-    owner_style = [0, 1000, 2500, 5000]  # the emissions boosts' shape, for comparison
+    tranche_cap = 3 * floor  # The claims that the notes hold at k = 3, which is the most that one holder can have at launch.
+    owner_style = [0, 1000, 2500, 5000]  # The shape of the emissions boosts, for comparison.
     cap = bounds()["boost_bps"][1]
     guards = {"whole tranche": tranche_cap, "whole tranche at k = 5": 5 * floor, "a quarter": tranche_cap / 4, "a tenth": tranche_cap / 10, "$5M": 5e6, "$1M": 1e6}
     coupons = (400, 600, 800, 1000, 1200, 2000)

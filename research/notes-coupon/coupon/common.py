@@ -1,9 +1,14 @@
-"""Shared inputs: the genesis, the deployment's floor, the notes' bounds and the sibling studies.
+"""This module holds the inputs that the stages share: the genesis, the deployment's floor, the notes' limits and the sibling studies.
 
-The hourly house simulation and its client flow are `research/cap-calibration`'s, built at the launch
-pricing by `research/launch-caps`'s `caps` package, and the farming cost is `research/spread-calibration`'s
-`calib.carrot`. This study's own code is `coupon`.
-"""
+The study reads three sibling studies in place:
+
+- `research/cap-calibration` provides the hourly house simulation and its client flow. The `caps` package of
+  `research/launch-caps` builds them at the launch pricing.
+- `research/spread-calibration` provides the farming cost, in its `calib.carrot`.
+
+This study's own code is named `coupon`.
+
+This module does not run any simulation. `coupon/sim.py` does that."""
 
 import re
 import sys
@@ -19,19 +24,20 @@ LAUNCH_CAPS = RESEARCH / "launch-caps"
 DEPLOYMENT = REPO / "ops" / "runbooks" / "production-deployment.toml"
 NOTES_SOURCE = REPO / "crates" / "core" / "src" / "notes" / "mod.rs"
 
-DAY_MS = 86_400_000
-YEAR_DAYS = 365
+DAY_MS = 86_400_000  # The number of milliseconds in a day.
+YEAR_DAYS = 365  # The number of days that the study counts in a year.
 
 
 def use_launch_caps() -> None:
-    """Puts `research/launch-caps` on the import path, for its `caps` package, which puts the cap
-    study's `model` and the spread study's `calib` on it."""
+    """Puts `research/launch-caps` on the import path, so that its `caps` package can be imported.
+
+    The functions of `caps.common` then put the cap study's `model` and the spread study's `calib` on the path."""
     if str(LAUNCH_CAPS) not in sys.path:
         sys.path.insert(0, str(LAUNCH_CAPS))
 
 
 def use_spread_calibration() -> None:
-    """Puts `research/spread-calibration` on the import path as well, for its `calib` package."""
+    """Puts `research/spread-calibration` on the import path as well, so that its `calib` package can be imported."""
     use_launch_caps()
     from caps.common import use_spread
 
@@ -39,18 +45,20 @@ def use_spread_calibration() -> None:
 
 
 def liquidity_floor() -> float:
-    """The staking liquidity floor the deployment sets, in USD: the junior equity distributions leave."""
+    """Returns the staking liquidity floor that the deployment sets, in US dollars. It is the junior equity that distributions leave."""
     with DEPLOYMENT.open("rb") as fh:
         return float(tomllib.load(fh)["init_staking"]["liquidity_floor"])
 
 
 def bounds() -> dict:
-    """The notes' bounds as the engine states them (`crates/core/src/notes/mod.rs`): coupon and boost in
-    bps, coverage in bps of the junior equity, notices in days."""
+    """Returns the notes' limits as the engine states them in `crates/core/src/notes/mod.rs`.
+
+    The coupon and the boost are in basis points. The coverage is in basis points of the junior equity. The notices are in
+    days. Each range is a pair of its lowest and highest value, and `max_cut_notice_days` is a single value."""
     text = NOTES_SOURCE.read_text()
 
     def number(text: str) -> int:
-        """A Rust integer literal, or `N * DAY_MS` as N days."""
+        """Returns a Rust integer literal as an integer, and returns `N * DAY_MS` as `N`, which is a number of days."""
         text = re.sub(r"(?<=\d)_(?=\d)", "", text.strip())
         return int(text.split("*")[0]) if "DAY_MS" in text else int(text)
 
@@ -64,6 +72,6 @@ def bounds() -> dict:
 
 
 def redemption_notice_days() -> int:
-    """The redemption notice the production genesis sets, in days."""
+    """Returns the redemption notice that the production genesis sets, in days."""
     with (REPO / "config" / "production-genesis.toml").open("rb") as fh:
         return tomllib.load(fh)["genesis"]["notes"]["redemption_notice_ms"] // DAY_MS

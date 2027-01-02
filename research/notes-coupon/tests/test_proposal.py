@@ -1,4 +1,4 @@
-"""The committed proposal against the engine's bounds and the README."""
+"""This module tests the committed proposal against the engine's limits and the README."""
 
 import json
 import tomllib
