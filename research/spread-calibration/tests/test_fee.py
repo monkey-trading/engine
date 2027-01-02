@@ -1,3 +1,8 @@
+"""Tests the holding-time fee and its calibration, the hold clock, the engine's fee table and the tier tables that the bounds admit.
+
+The module also tests the rounding of a spread to tenths of a basis point.
+"""
+
 import math
 
 import numpy as np
@@ -22,10 +27,11 @@ def test_family_at_the_standard_fee_is_flat():
 
 
 def test_required_is_the_fee_that_brings_the_best_theta_to_the_budget():
-    # positive 10, negative 4 per unit a year; with no budget the fee must take 60% of the gains.
+    # The positive sum is 10 and the negative sum is 4 for each unit of size. With no budget, the fee must take
+    # 60% of the gains.
     year = {(5.0, 1.0): (10.0, 4.0), (5.0, 2.0): (2.0, 1.9)}
     assert fee.required(year, 1.0, 0.0)[5.0] == pytest.approx(0.6)
-    # A budget a day relaxes it: 365 * budget / size of slack.
+    # A budget a day adds `365 * budget / size` to the negative sum, which lowers the fee to 50%.
     assert fee.required(year, 1.0, 1.0 / 365)[5.0] == pytest.approx(0.5)
 
 
@@ -50,7 +56,7 @@ def test_an_add_moves_the_open_time_to_the_size_weighted_average():
     c.add(1.0, 100.0)
     assert c.opened == pytest.approx(50.0)
     assert c.close(-1.0, 150.0) == pytest.approx(100.0)
-    assert c.opened == pytest.approx(50.0)  # a partial close keeps the open time
+    assert c.opened == pytest.approx(50.0)  # A partial close keeps the open time.
 
 
 def test_a_flip_closes_the_position_at_its_hold_and_opens_the_rest_now():
@@ -74,11 +80,11 @@ def test_slicing_an_aged_position_pays_at_the_slices_steady_age():
 
 
 def test_d7_is_the_engines_table_above_the_tiers_discounted_base():
-    assert float(fee.d7(0.2)) == 1.0  # the first fee at or below the first hold
-    assert float(fee.d7(1.5)) == pytest.approx(0.9542)  # 9,541.5 bps between the first two points, rounded up
-    assert float(fee.d7(29.999)) == pytest.approx(0.5501)  # truncating would fall below the curve
+    assert float(fee.d7(0.2)) == 1.0  # Below the first hold, the fee is the first fee.
+    assert float(fee.d7(1.5)) == pytest.approx(0.9542)  # The fee is 9,541.5 bps between the first two points, and it is rounded up.
+    assert float(fee.d7(29.999)) == pytest.approx(0.5501)  # Truncating the fee would put it below the curve.
     assert float(fee.d7(899.999)) == pytest.approx(0.1001)
-    assert float(fee.d7(900.0)) == pytest.approx(0.10)  # zero at the last hold: the base alone
+    assert float(fee.d7(900.0)) == pytest.approx(0.10)  # The table is zero at the last hold, so the base alone applies.
     assert float(fee.d7(3600.0, discount=0.2)) == pytest.approx(0.08)
     assert float(fee.d7(3600.0, base=0.15, discount=0.2)) == pytest.approx(0.12)
     assert float(fee.d7(300.0, base=0.15, discount=0.2)) == float(fee.d7(300.0)) > 0.12
@@ -89,7 +95,7 @@ def test_d7s_table_never_falls_below_the_log_linear_schedule_and_is_at_most_081_
     curve = fee.fee_at(fee.family(1.0, 900.0, 1.0), holds)
     table = fee.d7(holds)
     assert (table >= curve - 1e-12).all()
-    assert (table - curve).max() < 0.0081  # 0.80 points from the points, a bp more from the rounding
+    assert (table - curve).max() < 0.0081  # The points account for 0.80 percentage points, and the rounding accounts for one basis point more.
 
 
 def test_the_tenths_round_up_and_floor_at_a_tenth():

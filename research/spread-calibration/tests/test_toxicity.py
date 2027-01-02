@@ -1,3 +1,8 @@
+"""Tests the toxicity score, which covers the fills to a tier, the honest accounts that reach a tier and the cost of diluting the score.
+
+The module also tests the hourly markout spread.
+"""
+
 import numpy as np
 import pytest
 

@@ -1,3 +1,8 @@
+"""Tests the volume tiers, which cover the tier that volume and days earn and the cost of farming a threshold.
+
+The module also tests the best responses of a keeper and a recycler.
+"""
+
 import pytest
 
 from calib import carrot
@@ -34,7 +39,8 @@ def test_farming_pays_a_spread_a_fill_and_the_fee_on_the_winning_side():
 
 
 def test_a_rare_trader_is_never_caught_and_a_frequent_one_pays_the_add_on():
-    # One (hold, theta) cell: positive 1 and negative 0 per unit a year, at the stated trades a year.
+    # The year has one (hold, theta) cell. It has a positive sum of 1 and a negative sum of 0 for each unit of size,
+    # and the trades a year that the test states.
     sched = {1.0: 0.10}
     rare = carrot.best_responses({(600.0, 5.0): (1.0, 0.0, 10.0)}, sched, MARKET, 2.0, 20, 1e6)
     busy = carrot.best_responses({(600.0, 5.0): (1.0, 0.0, 3650.0)}, sched, MARKET, 2.0, 20, 1e6)
@@ -50,8 +56,8 @@ def test_recycling_forfeits_the_kept_tiers_best_price_on_large_fills():
 
 
 def test_a_keeper_pays_its_tiers_fee_and_a_recycler_tier_0s():
-    # Long holds past the curve: a keeper whose volume earns tier 3 pays the base less 20%, which a
-    # recycler at tier 0 never does.
+    # The holds are past the end of the curve. A keeper whose volume earns tier 3 pays the base less 20%. A
+    # recycler at tier 0 never pays that.
     from calib import fee
 
     year = {(1800.0, 5.0): (1.0, 0.0, 1000.0)}

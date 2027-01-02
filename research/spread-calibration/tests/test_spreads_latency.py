@@ -1,3 +1,8 @@
+"""Tests the best spread tier, the latency strategy's trades and results on a sampled hour and the jump trigger.
+
+The module also tests that positions do not overlap and the genesis lines of the spread tiers.
+"""
+
 import numpy as np
 import pytest
 
@@ -19,7 +24,7 @@ def test_positions_do_not_overlap():
 
 
 class Hour:
-    """A sampled hour at 0.25 s steps: `lead` steps before the analysed hour, then the hour and a tail."""
+    """A sampled hour at 0.25 s steps. It has `lead` steps before the analysed hour, then the hour, then a tail."""
 
     step_s, lead, market, hour, stratum = 0.25, 20, "TEST", 0, 0
 
@@ -43,7 +48,7 @@ def window_min(x, width):
 
 
 def path(steps: dict) -> np.ndarray:
-    """A flat log index that moves by each `steps[i]` from index `i` on."""
+    """Returns a flat log index that moves by `steps[i]` from index `i` onward, for each item of `steps`."""
     x = np.zeros(20 + 14400 + 40)
     for i, move in steps.items():
         x[i:] += move
@@ -54,28 +59,30 @@ def row(rows, lag_s, hold_s, theta_bps):
     return next(r for r in rows if (r["lag_s"], r["hold_s"], r["theta_bps"]) == (lag_s, hold_s, theta_bps))
 
 
-J, SPREAD = 10e-4, 1e-4  # a 10 bps step; a 1 bp spread on each fill
+J, SPREAD = 10e-4, 1e-4  # a step of 10 bps, and a spread of 1 bp on each fill
 
 
 def test_a_step_the_trader_sees_first_pays_it_less_both_fills_spreads():
     rows = latency.hour_rows(Hour(path({100: J})), SPREAD, window_max, window_min)
-    # A 0.25 s lead sees the step once and holds through it: one trade worth the step less two spreads.
+    # A lead of 0.25 s sees the step once and holds through it. The result is one trade, worth the step less
+    # two spreads.
     r = row(rows, 0.25, 1, 5)
     assert r["trades"] == 1
     assert r["positive"] == pytest.approx(J - 2 * SPREAD)
     assert r["negative"] == 0.0
-    # A 3 s lead sees it for 3 s, so 1 s holds trade it three times; each closes on a window that
-    # ends before it opened (`end < t`) and takes the step once.
+    # A lead of 3 s sees the step for 3 s, so holds of 1 s trade it three times. Each trade closes on a
+    # window that ends before the trade opened (`end < t`), and each takes the step once.
     r = row(rows, 3.0, 1, 5)
     assert r["trades"] == 3
     assert r["positive"] == pytest.approx(3 * (J - 2 * SPREAD))
-    # A threshold above the step trades nothing.
+    # A threshold above the step makes no trade.
     assert row(rows, 0.25, 1, 12)["trades"] == 0
 
 
 def test_a_move_after_the_open_counts_both_ways():
-    # The index steps up 10 bps, then down 4 bps half a second later, inside a 1 s hold. The fall
-    # the trader could not see is mirrored: 10 - 4 - 2 = 4 bps and 10 + 4 - 2 = 12 bps, averaging 8.
+    # The index steps up 10 bps, then down 4 bps half a second later, inside a hold of 1 s. The trader
+    # cannot see the fall, so the result counts it as recorded and mirrored. The two results are
+    # 10 - 4 - 2 = 4 bps and 10 + 4 - 2 = 12 bps, which average 8 bps.
     rows = latency.hour_rows(Hour(path({100: J, 102: -4e-4})), SPREAD, window_max, window_min)
     r = row(rows, 0.25, 1, 5)
     assert r["trades"] == 1
@@ -95,13 +102,13 @@ def test_a_jump_holds_level_two_for_the_cooldown_and_a_later_jump_renews_it():
 
     min_spread = jump.with_jump(lambda x, step_s: np.zeros(len(x), dtype=np.int64))
     x = np.zeros(1000)
-    x[100:] += np.log1p(25e-4)  # a 25 bps move within a second
-    x[200:] += np.log1p(15e-4)  # 15 bps: under the trigger, but inside the first cooldown
+    x[100:] += np.log1p(25e-4)  # a move of 25 bps within a second
+    x[200:] += np.log1p(15e-4)  # a move of 15 bps, which is under the trigger but inside the first cooldown
     out = min_spread(x, 1.0) * 1e4
     assert (out[:100] == 0).all()
     assert (out[100:400] == 10).all()
     assert (out[400:] == 0).all()
-    x[300:] += np.log1p(30e-4)  # a second jump renews the cooldown
+    x[300:] += np.log1p(30e-4)  # A second jump renews the cooldown.
     out = min_spread(x, 1.0) * 1e4
     assert (out[100:600] == 10).all()
     assert (out[600:] == 0).all()
