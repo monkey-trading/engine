@@ -200,7 +200,7 @@ contract Availability {
     /// `FaultProof` keeps. At the member limit, the promotion takes about 8.9M gas when it reads every member in full
     /// and every member's standby key is at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`). The reserve leaves
     /// room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 12_000_000;
+    uint256 public constant PROMOTION_GAS = 10_000_000;
     /// @notice The bounds on the deadline, in seconds.
     uint64 public constant MIN_DEADLINE = 1 minutes;
     uint64 public constant MAX_DEADLINE = 7 days;

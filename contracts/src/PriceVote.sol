@@ -204,7 +204,7 @@ contract PriceVote is BondHolds {
     /// `FaultProof` keeps. At the member limit, the promotion takes about 8.9M gas when it reads every member in full
     /// and every member's standby key is at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`). The reserve leaves
     /// room to spare, so a caller's gas estimate cannot let the resolution land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 12_000_000;
+    uint256 public constant PROMOTION_GAS = 10_000_000;
     /// @notice The most bytes a quote's source and contract code each take, and its mid.
     uint256 public constant MAX_SOURCE_BYTES = 32;
     uint256 public constant MAX_CONTRACT_BYTES = 32;

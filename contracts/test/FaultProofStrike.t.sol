@@ -756,7 +756,7 @@ contract FaultProofStrikeTest is StrikeTest {
     /// reaches, and every key before it is rejected at the dearest check. Each key keeps `KEPT_VOUCHES` vouches of
     /// epochs of its own, the last the only one whose epoch no strike marked. Each key has `StandbyLineage.MAX_DEPTH`
     /// keys of its own in its vouch chain, none of them struck. Every key but that member's reads as one the vault once
-    /// installed. The promotion alone stays under four fifths of the reserve. Given the least gas that passes the reserve
+    /// installed. The promotion alone stays under nine tenths of the reserve. Given the least gas that passes the reserve
     /// check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
         _deployLiveness();
@@ -812,9 +812,9 @@ contract FaultProofStrikeTest is StrikeTest {
         uint256 promoteGas = vm.lastCallGas().gasTotalUsed;
         emit log_named_uint("a struck promotion at the member limit, gas", promoteGas);
         assertEq(schedule.turnOf(turn).candidate, late);
-        // The promotion receives 63/64 of what the strike keeps, less a few reads. A fifth of the reserve to spare
+        // The promotion receives 63/64 of what the strike keeps, less a few reads. A tenth of the reserve to spare
         // covers those with room.
-        assertLt(promoteGas, faultProof.PROMOTION_GAS() * 4 / 5);
+        assertLt(promoteGas, faultProof.PROMOTION_GAS() * 9 / 10);
         vm.revertToState(snapshot);
 
         (uint256 low, uint256 high) = (faultProof.PROMOTION_GAS(), 30_000_000);

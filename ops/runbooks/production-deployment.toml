@@ -151,7 +151,7 @@ maximum = 4
 # step 3). It records the key that vouched for each standby key. The schedule never promotes a key when a key in its
 # chain of vouches was the signing key of a struck signer epoch. `max_depth` is the most standby keys that one chain
 # may hold, and a registration that would go past it is rejected. The contract fixes it at 4, so a promotion reads at
-# most four keys for each member. Both runbooks read it back. Every dispute contract keeps 12M gas for the promotion
+# most four keys for each member. Both runbooks read it back. Every dispute contract keeps 10M gas for the promotion
 # that a strike asks for. That covers a promotion at the member limit with every member's key at this depth.
 [standby_lineage]
 max_depth = 4

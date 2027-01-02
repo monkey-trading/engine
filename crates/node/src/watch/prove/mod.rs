@@ -60,13 +60,15 @@ mod tests;
 mod v2;
 
 /// A strike's least gas limit: two ML-DSA verifications of about 1.6M gas each, the strike, the slash and the promotion
-/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (12M) for, and room for a chain's own charge,
+/// a strike that pauses asks for, which `FaultProof` keeps `PROMOTION_GAS` (10M) for, and room for a chain's own charge,
 /// such as Arbitrum's L1 data charge, which it takes from the limit, when the providers agree on no estimate. Over an
 /// estimate, the charge comes on top (`send::gas_limit`). Unused gas is not paid for.
-const STRIKE_GAS: u64 = 24_000_000;
+const STRIKE_GAS: u64 = 22_000_000;
 /// The gas `FaultProof.strike` keeps for the promotion a strike that pauses asks for, beyond what an estimate sees: its
-/// `PROMOTION_GAS`, which the proof scenario reads from the deployed contract to hold this to.
-pub(super) const PROMOTION_GAS: u64 = 12_000_000;
+/// `PROMOTION_GAS`, which the proof scenario reads from the deployed contract to hold this to. A strike's gas limit adds
+/// it to an estimate that already holds it (`send::gas_limit`), so a much larger reserve would take the limit past a
+/// 30M block.
+pub(super) const PROMOTION_GAS: u64 = 10_000_000;
 /// A commitment's and a settlement's least gas limit, well above what each takes.
 const COMMIT_GAS: u64 = 200_000;
 /// The least gas a transfer of nothing that fills a nonce takes.

@@ -33,8 +33,9 @@ abstract contract StrikeReward is BondHolds {
     /// promotion scans a turn's positions. At the member limit, it takes about 8.9M gas when it reads every member in
     /// full before the one it promotes. That figure has every member's standby key at the deepest vouch chain
     /// (`StandbyLineage.MAX_DEPTH`). The reserve leaves room to spare, so a caller's gas estimate cannot let the strike
-    /// land with its promotion starved.
-    uint256 public constant PROMOTION_GAS = 12_000_000;
+    /// land with its promotion starved. A watcher's strike adds the reserve to its gas estimate, which already holds
+    /// the reserve. A reserve much larger would therefore take that strike's gas limit past a 30M block.
+    uint256 public constant PROMOTION_GAS = 10_000_000;
 
     /// @notice The vault whose signer history, checkpoints and registry the proofs are checked against.
     Vault public immutable vault;
