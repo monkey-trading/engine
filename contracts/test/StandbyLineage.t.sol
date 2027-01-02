@@ -24,9 +24,10 @@ contract StandbyLineageTest is StrikeTest {
 
     // ── A strike of a key up the chain ──
 
-    /// @notice A key sits two standby keys below a key that a promotion then makes the signer. A strike of the promoted
-    /// key's epoch passes the key over. That holds though the key has an unstruck epoch, a vouch of the struck epoch
-    /// and a root vouch. The strike promotes a member whose key's chain holds no struck key.
+    /// @notice The lower key sits two standby keys below a key that a promotion then makes the signer. A strike of the
+    /// promoted key's epoch passes over the lower key. The lower key is passed over though it holds a vouch of an
+    /// unstruck epoch, a vouch of the struck epoch and a root vouch. The strike promotes a member whose key's chain
+    /// holds no struck key.
     function test_aKeyTwoHopsBelowAStruckSignerIsNotPromoted() public {
         _promotesNoKeyBelowTheStruckSigner(2);
     }
@@ -37,7 +38,8 @@ contract StandbyLineageTest is StrikeTest {
     }
 
     /// @notice A key is excluded when any key in its chain is struck, at each of the four places that a chain holds. A
-    /// struck key outside its chain does not exclude it.
+    /// struck key outside the key's chain does not exclude the key. The test checks this with another member's key and
+    /// with the key itself.
     function test_aStruckKeyAtAnyPlaceInTheChainStrikesTheKey() public {
         address key = _registerChain(carol, lineage.MAX_DEPTH());
         address[] memory chain = lineage.chainOf(key);
@@ -237,7 +239,8 @@ contract StandbyLineageTest is StrikeTest {
     /// epoch 1, the struck epoch's vouch and a root vouch. A third member's key is vouched for by the operator's own
     /// standby key, whose chain holds no struck key, and the strike promotes that member.
     function _promotesNoKeyBelowTheStruckSigner(uint256 hops) internal {
-        // Post a checkpoint and let it settle. The strike leaves it to the promotion that it asks for.
+        // Post a checkpoint and let it settle. The strike refuses only checkpoints that are not settled, so this
+        // checkpoint stays in place for the promotion that the strike asks for.
         _post(30, "past 30");
         vm.warp(block.timestamp + 1 hours);
         (, address promoted) = _expectedPromotion();

@@ -485,11 +485,12 @@ contract CheckpointStore {
         _takeYoungCap(seq, record, amount);
     }
 
-    /// @notice Strikes signer epoch `epoch`. The calling dispute contract proved that the epoch's key signed what the log
-    /// does not support, or that the epoch's challenged commands were not published. The vault refuses the epoch's
-    /// checkpoints that are not settled, inside their window or held, with every checkpoint after them. Its latest
-    /// checkpoint moves back to the last one left. The epoch and its signing key are marked struck (`epochStruck`,
-    /// `keyStruck`).
+    /// @notice Strikes signer epoch `epoch`. The calling dispute contract proved that the epoch's key signed what the
+    /// log does not support, or that the epoch's challenged commands were not published. The vault refuses each of the
+    /// epoch's checkpoints that is not settled, with every checkpoint after it. A checkpoint is not settled while it is
+    /// inside its challenge window, or while a challenge holds it or an earlier checkpoint. The vault's latest
+    /// checkpoint moves back to the last checkpoint left. The epoch and its signing key are marked struck
+    /// (`epochStruck`, `keyStruck`).
     /// A strike also reaches the current epoch in two cases. One is when the struck epoch's key is the vault's current
     /// signer's, as for the current epoch or one whose address the vault installed again. The other is when the strike
     /// refused any checkpoint. The current epoch and its key are then marked struck too. The vault retires its signer

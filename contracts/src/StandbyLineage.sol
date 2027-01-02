@@ -26,8 +26,9 @@ interface IStruckKeys {
 /// lineage is not upgradeable and has no admin.
 contract StandbyLineage {
     /// @notice The most standby keys that a vouch chain may hold, four. A promotion reads each member's chain in full. A
-    /// strike keeps `StrikeReward.PROMOTION_GAS` for the promotion that it asks for. At the member limit, with every
-    /// member's key at this depth, the promotion stays within that reserve.
+    /// strike keeps its dispute contract's `PROMOTION_GAS` for the promotion that it asks for. `StrikeReward`,
+    /// `Availability`, `PriceVote` and `ReplayDisputeState` each declare one. At the member limit, with every member's
+    /// key at this depth, the promotion stays within that reserve.
     uint8 public constant MAX_DEPTH = 4;
 
     /// @dev A standby key's entry. `voucher` is the key whose vouch registered it, and `depth` is the number of
