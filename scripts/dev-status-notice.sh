@@ -9,6 +9,7 @@
 #   5. a notice set again survives a restart of the node with the time it was set, and clears;
 #   6. the log replays.
 # Passes with `PASS: the notice is set, streamed, kept across a restart and cleared; every answer verifies`.
+# The node keeps its data in a temporary directory, which the script removes when it exits.
 #
 # Needs curl, jq, and python3, which reads the WebSocket stream. API_PORT and METRICS_PORT override
 # 18290 and 19590.

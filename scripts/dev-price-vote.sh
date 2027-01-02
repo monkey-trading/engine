@@ -13,7 +13,8 @@
 # upheld by their 80%, striking the checkpoint's epoch and retiring the signer, returning the bond, slashing the inside
 # voter 10% of its stake, which the node mirrors, and paying that to the two outside voters pro rata; and the node's log
 # replays to its roots.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody quorum's
+# three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

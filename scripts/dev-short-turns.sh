@@ -12,7 +12,8 @@
 # a loopback venue stand-in, opening its connection a minute before its own turn: no node pages
 # market_no_price, the log shows no gap as long as alerts.no_price_after across either boundary, and the
 # promoted member prices within its start budget. It takes about twenty minutes.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody
+# quorum's three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

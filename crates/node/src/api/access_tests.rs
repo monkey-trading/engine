@@ -1,5 +1,15 @@
 //! Authenticated API refusals use the actual transport peer and are durable before reply, and a
 //! pending deposit is credited by the signed declaration it waited for.
+//!
+//! Each test here starts its node through the harness `Node`. Every constructor of `Node` ends in
+//! `Node::start_sealed`, which serves the node's API with access screening enforced. `Node::start_sealed` also starts
+//! the screening source on loopback. The source is a mock HTTP server, and its handler is in `access_tests/source.rs`.
+//! A test can change the mock's answers, such as to mark an account as sanctioned.
+//!
+//! The node asks the mock source about each signed request that its route screens, such as an order, a withdrawal
+//! or a declaration. Cancels and changes to session keys are not screened. In protocol version `V85` and later, a
+//! fresh decision stored for the account and client address stands in for a new call. The dev scenarios that scripts
+//! such as `scripts/dev-spreads.sh` run are among these tests, so their requests are screened in this way.
 mod admission;
 mod batch;
 mod bodies;

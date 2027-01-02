@@ -21,9 +21,9 @@
 #   - SP1_WORKER_* set SP1's prover workers. Their defaults are those of `scripts/dev-guest.sh`, one worker of each
 #     kind with small buffers.
 #
-# Needs what `scripts/dev-guest.sh` needs, Anvil, Forge, installed Soldeer dependencies and GNU time
-# (`/usr/bin/time -v`). Nothing here touches a chain but its own Anvil, a key but the published development ones, or the
-# host's configuration.
+# Needs what `scripts/dev-guest.sh` needs, Anvil, Forge, Python 3, installed Soldeer dependencies and GNU time
+# (`/usr/bin/time -v`). Python 3 runs the custody quorum's three local RPC proxies. Nothing here touches a chain
+# but its own Anvil, a key but the published development ones, or the host's configuration.
 #
 # Usage: scripts/dev-replay-proof.sh
 set -euo pipefail

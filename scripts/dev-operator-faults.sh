@@ -26,7 +26,8 @@
 # prover. A copier in the next block claims nothing. The node resumes under epoch 3's key through its
 # takeover cut's recorded rollback, and the paid withdrawal is not paid again. Once epoch 3's first
 # checkpoint passes its window, the pause lifts and the reward pays the prover.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody
+# quorum's three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

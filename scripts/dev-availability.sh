@@ -16,7 +16,8 @@
 # The hold ends and nothing is struck. Last, a checkpoint forged with the node's key over a history its log does not
 # hold, challenged by the watcher at four times the bond, goes unanswered, gives no claim root past its window while
 # held, and once the deadline passes the watcher strikes it, retiring the signer and returning the watcher's bond.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. Python 3 runs the custody quorum's
+# three local RPC proxies. No external RPC or keys are used.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
