@@ -250,7 +250,7 @@ and the launch book does not reach:
 - The `active` inputs are for an account that holds every market. 7 units of an order cost up to 2,125 million cycles,
   6 of a crash up to 2,360 million and 8 of a rollover up to 1,405 million.
 - The `scales` inputs are a `Tick` with the remaining state's parts at their caps. The `begin`, `dispatch`, `prices`,
-  `stress_markets` and `timeline` units cost up to 702 million cycles. Under `V126`, the `dispatch` unit of the
+  `stress_markets` and `timeline` units cost up to 708 million cycles. Under `V126`, the `dispatch` unit of the
   `params` command costs 1,685 million.
 - The `scales/v122-*` inputs at 50, 100 and 200 per cent of the caps cost 265, 513 and 1,036 million cycles.
 
@@ -260,12 +260,12 @@ Four inputs were proved, one at a time on the CPU with one worker of each kind:
 
 | Input | Cycles | Wall time | Peak memory |
 | --- | --- | --- | --- |
-| `fixed` | 29 million | 18 minutes | 41 GiB |
-| The largest `kinds` unit | 36 million | 20 minutes | 42 GiB |
-| `families` | 100 million | 42 minutes | 50 GiB |
-| The largest unit within the budget | 231 million | 3 hours 7 minutes | 61 GiB |
+| `fixed` | 29 million | 18 minutes | 40 GiB |
+| The largest `kinds` unit | 36 million | 20 minutes | 41 GiB |
+| `families` | 100 million | 42 minutes | 49 GiB |
+| The largest unit within the budget | 231 million | 3 hours 7 minutes | 60 GiB |
 
-The `active` inputs are executed and not proved. A proof of 2,000 million cycles would take about two days.
+The `active` inputs are executed and not proved. At the 20,600 cycles a second of the largest proof, a proof of 2,000 million cycles would take about a day.
 
 ## License
 

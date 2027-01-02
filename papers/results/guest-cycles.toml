@@ -9,8 +9,8 @@
 # The capped state is the guest budget's largest state: 256 listed markets and the 2,000 binary option strikes that the
 # engine lists at most, 2,256 listed markets in all. `guest/README.md` describes its inputs: `fixed`, `families` and
 # `active` run on the capped state, and `kinds` on the launch book of 100,000 accounts on 34 markets. The budget is
-# 250 million cycles a unit and the design target 125 million. Of the 482 inputs, 72 are over the budget, and they are
-# the units listed under `over_budget`. The `kinds` inputs, which sample each kind of unit on the launch book, are all
+# 250 million cycles a unit and the design target 125 million. Of the 482 inputs, 72 are over the budget: 21 `active` inputs,
+# 48 `Tick` inputs at the caps and 3 `scales_v122` inputs, listed under `over_budget`. The `kinds` inputs, which sample each kind of unit on the launch book, are all
 # within the target.
 
 [capped_state]
@@ -26,13 +26,13 @@ active_rollover_max_mcycles = 1405
 active_order = { count = 7, largest_mcycles = 2125, units = ["begin", "dispatch", "filled_check", "prices", "stress_begin", "stress_markets", "timeline"] }
 active_crash = { count = 6, largest_mcycles = 2360, units = ["begin", "prices", "stress_begin", "stress_markets", "timeline"] }
 active_rollover = { count = 8, largest_mcycles = 1405, units = ["begin", "binaries", "corporate_tail", "dispatch", "prices", "stress_begin", "stress_markets", "timeline"] }
-# A `Tick` on the state with the large parts of the remaining state at their caps, in the latest version. The units
-# `stress_begin` of each of these groups is within the budget, at 222 to 231 million cycles.
-ticks_at_caps = { count = 5, largest_mcycles = 702, units = ["begin", "dispatch", "prices", "stress_markets", "timeline"] }
+# The inputs of a `Tick` on the state with the large parts of the remaining state at their caps, in the latest version. The units
+# `stress_begin` of each of these groups is within the budget, at 222 to 231 million cycles. The count is of inputs.
+ticks_at_caps = { count = 48, units_named = 5, largest_mcycles = 708, units = ["begin", "dispatch", "prices", "stress_markets", "timeline"] }
 # The same units under V126, with each listing notice in its market's bounds leaf. Its `params` command reads every
-# market's bounds and costs 1,685 million cycles in its `dispatch` unit, against 693 million under V127.
+# market's bounds and costs 1,685 million cycles in its `dispatch` unit, against 501 million under V127.
 ticks_at_caps_v126_params_dispatch_mcycles = 1685
-ticks_at_caps_v127_params_dispatch_mcycles = 693
+ticks_at_caps_v127_params_dispatch_mcycles = 501
 
 # The first unit of a `Tick` on the state with the remaining state's parts at 25, 50, 100 and 200 per cent of their
 # caps, under V122, whose remaining-state leaf holds them.
@@ -40,7 +40,7 @@ ticks_at_caps_v127_params_dispatch_mcycles = 693
 per_cent_of_caps = [25, 50, 100, 200]
 first_unit_mcycles = [144, 265, 513, 1036]
 
-# The proofs, each one at a time, compressed, on the CPU. The proof is 1,273,145 bytes each time. The time is the wall
+# The proofs, each one at a time, compressed, on the CPU, the largest at 20,600 cycles a second. The proof is 1,273,145 bytes each time. The time is the wall
 # time of `engine-guest prove`, the memory its peak resident set.
 [[proofs]]
 input = "fixed/tick.input"
