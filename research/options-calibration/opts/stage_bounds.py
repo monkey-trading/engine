@@ -5,7 +5,8 @@ The stage reads the daily and hourly smile fits, the quote ages and the volatili
 `level_quantiles.csv`, `level_hits.csv`, `shape_quantiles.csv`, `step_quantiles.csv`, `staleness_gaps.csv` and
 `staleness_drift.csv`, and `bounds.json`, into `results/`. It also holds the CSV helpers that the other stages use.
 
-This module does not compute the statistics. `opts.bounds` does. It does not fit the smile. `opts.fits` does.
+This module does not hold the quantile, step and gap functions. `opts.bounds` does. It does not fit the smile.
+`opts.fits` does.
 """
 
 import csv
@@ -79,7 +80,7 @@ def run(derived):
         for w, d in B.step_table(open_h, 1, HOUR_WINDOWS).items():
             steps.append({"currency": cur, "series": "dvol", "window_min": w * 60, "source": "hourly"} | d)
 
-        # The weekly class's hourly change, between the fits of one expiry in consecutive hours.
+        # This measures the weekly class's hourly change, between the fits of one expiry in consecutive hours.
         by_exp = {}
         for r in hourly_fits:
             by_exp.setdefault(r["expiry_ms"], {})[int(r["ts_ms"])] = r
@@ -97,7 +98,7 @@ def run(derived):
         out[cur]["weekly_over_dvol_step_ratio_q99"] = ratio
         out[cur]["weekly_hourly_fit_pairs"] = len(wk)
 
-        # The ages of quotes on the tape, and the drift that an age allows.
+        # This measures the ages of quotes on the tape, and the drift that an age allows.
         gaps = np.array([r["gap_s"] for r in ages])
         for lim, share, n in B.gap_table(gaps, GAP_LIMITS_S):
             stale.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps)})

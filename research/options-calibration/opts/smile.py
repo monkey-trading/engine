@@ -29,7 +29,7 @@ MIN_TRADES, MIN_STRIKES, MIN_NEAR = 12, 4, 3
 def parse(name: str):
     """Returns `(expiry in ms, strike, is_call)` of an instrument name such as `BTC-15SEP20-9375-P`, or `None`.
 
-    The function returns `None` for a name that does not have that form. The expiry is 08:00 UTC on the named day.
+    The function returns `None` for a name that does not match that form. The expiry is 08:00 UTC on the named day.
     """
     m = NAME.match(name)
     if not m:
@@ -74,9 +74,14 @@ def fit(strike, fwd, iv, t_years, weight=None, iterations=3):
     """Fits the three parameters to the trades' IVs, in vol points, by iteratively reweighted least squares.
 
     The function returns `(atm, skew, curv, rmse, n_used)`. It returns `None` when the trades cannot fix the smile.
-    That is the case in four situations. There are fewer than `MIN_TRADES` trades. There are fewer than
-    `MIN_STRIKES` strikes. There are fewer than `MIN_NEAR` trades within half a standard deviation of the forward. Or
-    the fitted ATM level is 1 vol point or less.
+    That is the case in four situations:
+
+    - there are fewer than `MIN_TRADES` trades;
+    - there are fewer than `MIN_STRIKES` strikes;
+    - there are fewer than `MIN_NEAR` trades within half a standard deviation of the forward;
+    - the fitted ATM level is 1 vol point or less.
+
+    The counts are of the trades with a positive IV, inside `FIT_RANGE` of the forward.
 
     The moneyness scale uses the fitted ATM level. The function iterates to it, starting from the median IV of the
     nearest trades. The skew and the curvature that it returns are those of the last pass, which was fitted at the

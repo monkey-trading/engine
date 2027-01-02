@@ -1,12 +1,12 @@
 """This module is the `shortvol` stage. It measures the daily series' ATM level by hours to expiry, its limits, and
 the tails of the index's move.
 
-The stage estimates the ATM level of each daily expiry in buckets of hours to expiry, from the trades in the 24
-hours before 08:00 UTC. It relates those levels to the 30-day volatility index, pools the smile's shape, and measures
-the quote ages. It then measures the index's move over each horizon in standard deviations of the quoted volatility,
-and derives the price floors from those tails. It writes the `short_*.csv`, `jump_tails*.csv`, `quote_base.csv`,
-`hour_profile.csv` and `tail_floors.csv` tables and `short.json` into `results/`, and the per-expiry files and arrays
-into the derived directory.
+The stage estimates the ATM level of each daily expiry in buckets of hours to expiry, from the trades that `load`
+keeps, in buckets of up to 24 hours to expiry. It relates those levels to the 30-day volatility index, pools the
+smile's shape, and measures the quote ages. It then measures the index's move over each horizon in standard deviations
+of the quoted volatility, and derives the price floors from those tails. It writes the `short_*.csv`,
+`jump_tails*.csv`, `quote_base.csv`, `hour_profile.csv` and `tail_floors.csv` tables and `short.json` into `results/`,
+and the per-expiry files and arrays into the derived directory.
 
 This module does not hold the pure statistics. `opts.shortvol` does. It does not pull the trades. `opts.fetch` does.
 """
@@ -139,10 +139,10 @@ def near_atm_gaps(near, unusable, last_bucket=4):
     """Returns `([(bucket of the earlier trade, gap)], the number of gaps across an unusable bucket)`.
 
     A gap is the time in seconds between two consecutive near-the-money trades of one expiry, in the buckets up to
-    `last_bucket`, across the buckets' edges. The argument `near` holds rows of `(expiry, bucket, time in ms)`. The
-    argument `unusable` holds rows of `(expiry, bucket)`, for the buckets with trades and no level. The trades in such a
-    bucket may be near the money, so the function cannot tell whether a gap across it is a real gap. It counts that gap
-    apart and leaves it out of the list.
+    `last_bucket`, including across the edges of the buckets. The argument `near` holds rows of `(expiry, bucket, time
+    in ms)`. The argument `unusable` holds rows of `(expiry, bucket)`, for the buckets with trades and no level. The
+    trades in such a bucket may be near the money, so the function cannot tell whether a gap across it is a real gap.
+    It counts that gap apart and leaves it out of the list.
     """
     pts, holes = {}, {}
     for e, b, ts in near:
@@ -333,7 +333,7 @@ def run(derived):
         write_derived(derived / f"short_{cur}.csv", est)
         level_q += level_rows(cur, est)
         o = out.setdefault(cur, {"trades": int(len(t["ts"])), "estimates": len(est)})
-        # The shape that the smile takes in the last hours, pooled over days.
+        # This pools the shape that the smile takes in the last hours, over days.
         for b in range(len(S.BUCKETS_H) - 1):
             pts = [(m, d) for bb, m, d in collect["shape"] if bb == b]
             if len(pts) >= 20:
@@ -345,13 +345,13 @@ def run(derived):
             kind_shape.append({"currency": cur, "kind": kind, "skew": sk, "curv": cv, "n": n})
         wk = {r["parameter"]: r["q50"] for r in read_csv(RESULTS / "shape_quantiles.csv") if r["currency"] == cur and r["class"] == "weekly"}
         kind_shape.append({"currency": cur, "kind": "weekly", "skew": wk["skew"], "curv": wk["curv"], "n": 0})
-        # The quote ages on the tape.
+        # This measures the ages of the quotes on the tape.
         gap_list, unscored = near_atm_gaps(collect.get("near", []), collect.get("unusable", []))
         write_derived(derived / f"short_gaps_{cur}.csv", [{"bucket": b, "gap_s": g} for b, g in gap_list])
         gaps = np.array([g for b, g in gap_list])
         for lim, share, n in B.gap_table(gaps, GAP_LIMITS_S):
             gap_rows.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps), "gaps_across_unusable_buckets": unscored})
-        # The steps between hourly estimates of the same expiry.
+        # This measures the steps between hourly estimates of the same expiry.
         est1 = estimates(t, HOUR_STEP_EDGES)
         write_derived(derived / f"short_hourly_{cur}.csv", est1)
         by = {}
@@ -362,7 +362,7 @@ def run(derived):
         d_atm, d_dvol = [], []
         for f in by.values():
             for b, r in f.items():
-                nxt = f.get(b - 1)  # The estimate one hour closer to expiry.
+                nxt = f.get(b - 1)  # The estimate of the bucket one hour closer to expiry.
                 if nxt and hour_floor(r["ts_ms"]) in look and hour_floor(nxt["ts_ms"]) in look:
                     d_atm.append(nxt["atm"] - r["atm"])
                     d_dvol.append(look[hour_floor(nxt["ts_ms"])] - look[hour_floor(r["ts_ms"])])
@@ -402,7 +402,7 @@ def run(derived):
                 base_rows.append({"currency": cur, "from_h": S.BUCKETS_H[b], "to_h": S.BUCKETS_H[b + 1], "n": len(diff),
                                   "loglik_series_level": float(dll[b][:, 0].mean()), "loglik_index_ratio": float(dll[b][:, 1].mean()),
                                   "series_better_by": float(diff.mean()), "se": float(diff.std() / np.sqrt(len(diff)))})
-        # The hour of the day.
+        # This is the factor of each hour of the day.
         o["hour_profile"] = [x / core_mean["hourly"] for x in ratios["hourly"]]
         prof_rows += [{"currency": cur, "utc_hour": h, "core_over_dvol": ratios["hourly"][h], "implied_over_dvol": imp_h.get(h, ""),
                        "factor": o["hour_profile"][h]} for h in range(24)]
@@ -412,7 +412,7 @@ def run(derived):
             up, down = S.tail_floors(tab, "up"), S.tail_floors(tab, "down")
             for (k, fu), (_, fd) in zip(up, down):
                 floor_rows.append({"currency": cur, "horizon": name, "k": k, "floor_up": fu, "floor_down": fd})
-        # The limits of the levels.
+        # These are the limits of the levels.
         atm_all = np.array([r["atm"] for r in est if r["bucket"] <= 4])
         o["level_q"] = B.quantiles(atm_all, (0.0, 0.001, 0.01, 0.5, 0.99, 0.999, 1.0))
         o["short_atm_obs"] = int(len(atm_all))

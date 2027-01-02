@@ -4,8 +4,8 @@ The stage reads the one-minute candles of both markets. It measures how far the 
 strike's answer differs between them, and how far a bad quote moves each. It writes `settlement_payoffs.csv`,
 `settlement_bad_quote.csv` and `settlement.json` into `results/`.
 
-This module does not compute the measures. `opts.settle` does. It does not price a bet on the settlement. `opts.window`
-measures the settlement window of the binary bets.
+This module does not compute the measures. `opts.settle` does. It does not measure the settlement window of the binary
+bets. `opts.stage_window` does.
 """
 
 import json

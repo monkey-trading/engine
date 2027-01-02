@@ -1,7 +1,8 @@
 """These tests check the rules behind the binary proposal.
 
-They cover the ladder's rungs and steps, the order book sweep, the settlement window, the cut-off, the base spread, the
-payout ceilings, the proposal's format and the band of prices over which the rules hold. The rules are in
+They cover the ladder's rungs and steps, the order book sweep, the settlement window, the cut-off and the base spread.
+They also cover the payout ceilings, the proposal's format and the band of prices over which the rules hold. The rules
+are in
 `opts.stage_ladder`, `opts.stage_window`, `opts.binproposal`, `opts.stage_binrules` and `opts.binary`.
 """
 
@@ -278,7 +279,7 @@ def test_a_weekly_step_can_fall_as_the_daily_step_grows_and_the_protections_are_
             {"currency": "BTC", "kind": "weekly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": wsd * 1e4, "step_usd": 600.0}]
     # This is at the 10th percentile level alone.
     assert R.rung_spacing_bps("BTC", "weekly", rows, spot) == pytest.approx(600.0 / spot * 1e4)
-    # These are the levels above the 10th percentile.
+    # These are the levels from the 10th percentile up.
     sds = {k: [x * f for f in (1.0, 1.03, 1.2, 1.5)] for k, x in (("daily", dsd), ("weekly", wsd))}
     smallest = min(at(f)[1] for f in (1.0, 1.03, 1.2, 1.5))
     assert smallest == 500.0

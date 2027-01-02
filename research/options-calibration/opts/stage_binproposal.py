@@ -28,9 +28,10 @@ STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
 # The largest error of a price that a quote may carry from a level that has moved since the quote was made. It is one
 # cent.
 STALE_PRICE_ERROR = 0.01
-# A yes price moves by at most this much for each unit of relative change of the level. The price is `N(ln(S/K) / s)`,
-# where `s` is the level scaled to the bet's life. The price moves by `phi(z) * z` for a relative change of `s`, at the
-# strike `z` standard deviations out. That is greatest at one standard deviation, where `phi(1) = 0.242`.
+# A yes price moves by at most this much for each unit of relative change of the level. The quoted price is `N(ln(S/K)
+# / s)`, with no drift of the log index, where `s` is the level scaled to the bet's life. The price moves by `phi(z) *
+# z` for a relative change of `s`, at the strike `z` standard deviations out. That is greatest at one standard
+# deviation, where `phi(1) = 0.242`.
 MOST_PRICE_PER_RELATIVE_MOVE = 0.2420
 
 
@@ -60,9 +61,9 @@ def bounds_for(cur, short):
     quoted levels that `bound_levels` gives. The floor is the lowest level rounded down to 5 vol points. The ceiling
     is 1.1 times the highest level, rounded up to 25 vol points.
 
-    Each step is the index's own step, times the largest ratio, `ratio_max`. The step a minute uses the 99.99th
-    percentile of the index's change in a minute. The step an hour uses the 99.9th percentile of its change in an
-    hour.
+    Each step is the index's own step, times `ratio_max`, which is the largest multiple of the index that a bet is
+    quoted at. It includes the busiest hour's factor. The step a minute uses the 99.99th percentile of the index's
+    change in a minute. The step an hour uses the 99.9th percentile of its change in an hour.
 
     The staleness is the longest candidate age whose 99.9th percentile of the relative drift of the index is within
     `stale_drift_limit`. It is 1 minute when no candidate qualifies. The drift of the index is the drift of the level.
@@ -107,7 +108,7 @@ def hits(cur, v, short):
 def net_pair(pairs):
     """Returns the `(weekly step, daily step)` at which the weekly ceiling's net is taken.
 
-    The argument `pairs` holds the pairs that a week can be listed with. The function takes the pairs at the smallest
+    The argument `pairs` holds the pairs that a week can be listed with. The function selects the pairs at the smallest
     weekly step, which the gross ceiling is priced on. Of those, it returns the pair whose weekly push reaches the most
     daily strikes.
     """

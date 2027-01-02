@@ -108,7 +108,7 @@ def push_costs(cur, shift_bps, divergence_bps):
                 costs.append(min(W.sweep(bids, mid, d)[1], W.sweep(asks, mid, d)[1]))
             per[venue][d] = min(costs)
     both = sum(c[shift_bps] for c in per.values())
-    if 2.0 * shift_bps > divergence_bps:  # One venue so far from the other, and the engine gives no price.
+    if 2.0 * shift_bps > divergence_bps:  # The engine gives no price when one venue is so far from the other.
         return {"one_venue": None, "both_venues": both, "cheapest": both}
     one = min(c[2.0 * shift_bps] for c in per.values())
     return {"one_venue": one, "both_venues": both, "cheapest": min(one, both)}

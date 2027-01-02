@@ -87,7 +87,7 @@ def outside_share(z, k):
 def slope_prices(atm, skew, curv, life_h, zs):
     """Returns the yes price on the smile, and on a flat smile, at the strikes `zs` standard deviations from the index.
 
-    A negative strike is below the index. The function returns the two arrays as a pair.
+    A negative value in `zs` is a strike below the index. The function returns the two arrays as a pair.
     """
     t = life_h / 8760.0
     k = np.exp(np.asarray(zs, float) * atm / 100.0 * math.sqrt(t))
@@ -187,7 +187,7 @@ def level_deviations(cur, short, kind, days=730):
     `LEVELS_ABOVE_Q10`.
 
     The quantiles are of the listing level over the last `days` days, and the list is in the order of
-    `LEVELS_ABOVE_Q10`. The `binrules` stage takes the smallest strike step over these levels. `level_quantiles` gives
+    `LEVELS_ABOVE_Q10`. The `binrules` stage reads the smallest strike step over these levels. `level_quantiles` gives
     three of the levels.
     """
     x = listing_levels(cur, short, kind, days)

@@ -216,9 +216,9 @@ def test_the_worst_moment_and_per_strike_measures_on_three_fills():
     # it. The third is yes 4 at 0.25 on rung 1.
     worst_e, worst_s = H.prefix_exposure(cell, np.array([0.0, 1.0, 2.0]), np.array([0, 0, 1]), np.array([True, False, True]),
                                          np.array([10.0, 10.0, 4.0]), np.array([0.5, 0.5, 0.25]), 1, 2)
-    # After the first fill the worst case is `10 * (0.5 - 1)`. The later fills never exceed it.
+    # After the first fill the worst loss is `10 * (1 - 0.5)`. The later fills never exceed it.
     assert worst_e[0] == pytest.approx(5.0)
-    # The larger side of rung 0 less its premium, which is 10 - 5, at the first fill.
+    # At the first fill, the larger side of rung 0 less its premium is 10 - 5.
     assert worst_s[0] == pytest.approx(5.0)
 
 

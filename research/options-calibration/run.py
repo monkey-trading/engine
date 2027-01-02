@@ -22,8 +22,7 @@ The binary options stages run in this order, after `fetch.py short`, `fetch.py d
     python -I run.py binhouse                the house's day against client flow, and the payout caps
     python -I run.py binproposal             results/binary_proposal.toml, the genesis-format proposal
 
-This command does not fetch data. `fetch.py` does. It does not compute anything itself. Each stage's module in
-`opts/` does.
+This command does not fetch data. `fetch.py` does. Each stage's module in `opts/` does the measuring.
 """
 
 import argparse

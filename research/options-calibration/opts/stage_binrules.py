@@ -73,7 +73,8 @@ def tightest_step(kind, sds, spot):
 def step_pairs(sds, spot):
     """Returns the distinct `(weekly step, daily step)` pairs in dollars that a week can be listed with at `spot`.
 
-    The pairs are over the listing levels `sds`, in order. The daily step is the one that the week's days are held at.
+    The pairs come from the listing levels `sds`, and the list is sorted. The daily step is the one that the week's
+    days are held at.
     """
     return sorted({(w, ladder_step("daily", ALPHA, sds["daily"][i], spot)) for i, w in enumerate(listing_steps("weekly", sds, spot))})
 

@@ -4,7 +4,7 @@ A vector is an input and the reference's answer, from `opts.mathref`. `build` ma
 CDF and Black-Scholes calls and puts. `score` measures an implementation against them.
 
 This module does not compute a reference value. `opts.mathref` does that. It does not choose the domain's limits. The
-`mathvec` stage of `run.py` takes them from the proposal.
+`mathvec` stage of `run.py` reads them from the proposal.
 """
 
 import json
