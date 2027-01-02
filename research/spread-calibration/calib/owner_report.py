@@ -1,10 +1,13 @@
-"""`results/owner_values.md` and `results/owner_criterion.json`: the corrected headline at the owner's
-values (#697), from the `owner_*` stages' results.
+"""Writes `results/owner_values.md` and `results/owner_criterion.json`, which give the corrected headline at the owner's values.
 
-The launch criterion (#623) is that every attack class #549 measured, together, takes less a day than
-the operator's honest share, 20% of what the house distributes. The owner rests it, at the 1 s fee
-schedule, on the loss-rate stress trigger (#695): this states, for each flow, the most the classes
-that trigger can reach may take a day for the criterion to hold, alone and together.
+The launch criterion is that every attack class that the rogue-operator study measured takes, together, less
+a day than the operator's honest share. The operator's honest share is 20% of what the house distributes.
+The criterion rests, at the 1 s fee schedule, on the loss-rate stress trigger. For each flow, this module
+states the most that the classes the trigger can reach may take a day for the criterion to hold, alone and
+together.
+
+The module reads the results of the `owner_*` stages of `run.py` and the results of the retained-NAV stage.
+It does not run a stage. `calib/report.py` writes the other report, `results/report.md`.
 """
 
 import json
@@ -13,26 +16,33 @@ from pathlib import Path
 from calib.fee import BASE, LAUNCH_DISCOUNTS
 from calib.report import OPERATOR_KEEPS, load, pct, rogue_headline, table, usd
 
-DAYS = 90
-OPERATOR_SHARE = 0.20
-FLOWS = ("current", "target")
+DAYS = 90  # the days that each retained-NAV path simulates, over which `distributed_mean` is the amount distributed
+OPERATOR_SHARE = 0.20  # the operator's share of what the house distributes
+FLOWS = ("current", "target")  # the client flows that the criterion is stated for
+# The names of the attacks in the rogue-operator study's headline table.
 SKIM = "skimming client fills (3 s look-back, no delay)"
 SYNC = "held sync's kill option, 4 restarts a day (BTC-USD)"
 CENSOR = "censoring closes for 10 s, over pricing them at arrival"
-LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # launch's base and tier 3's discount, the key `owner_fx` records each fee under
-PAIR_FEE = round(BASE * (1 - LAUNCH_DISCOUNTS[3]), 4)  # a pair at 1% margin pays tier 3's fee past the curve
+LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # the key under which `owner_fx` stores the fee, which joins the base fee to tier 3's launch discount
+PAIR_FEE = round(BASE * (1 - LAUNCH_DISCOUNTS[3]), 4)  # the fee that a pair at 1% margin pays at tier 3, past the end of the curve
 
 
 def share(variant: dict | None) -> float | None:
+    """Returns the operator's honest share a day for a retained-NAV `variant`, or `None` when `variant` is `None` or has no result row."""
     return None if not variant or not variant["row"] else variant["row"]["distributed_mean"] / DAYS * OPERATOR_SHARE
 
 
 def income(results: Path) -> dict:
+    """Returns the variants of the corrected income model. The result is empty when the stage has not run."""
     return (load(results, "owner_income.json") or {"variants": {}})["variants"]
 
 
 def fx_total(fx: dict, candidate: str, lag: str, measure: str = "best", key: str = LAUNCH) -> float:
-    """The FX and index markets' take a day (house loss) at a candidate."""
+    """Returns the FX and index markets' total take a day, as a house loss, at a candidate first tier.
+
+    `measure` is `best` for the better of the keeper's and the recycler's best responses. Any other value
+    gives the upper bound over sizes. `key` names the fee, and `lag` names the price lag, such as `"3.0s"`.
+    """
     c = (fx["markets"][m]["candidates"][candidate] for m in fx["markets"])
     if measure == "best":
         return sum(x["best"][key][lag]["per_day"] for x in c)
@@ -40,8 +50,11 @@ def fx_total(fx: dict, candidate: str, lag: str, measure: str = "best", key: str
 
 
 def pair(unprice: dict, fee_share: float, margin: float = 0.01) -> dict:
-    """Unpriced pairs on BTC-USD and ETH-USD at `margin`: the year a day and its interval, and the
-    four stress hours, as house losses."""
+    """Returns the house loss of unpriced pairs on BTC-USD and ETH-USD at `margin` and at the fee `fee_share`.
+
+    The result holds the loss a day over the year, the bounds of its interval, and the loss in the four
+    stress hours.
+    """
     f = unprice["fees"][str(fee_share)]
     row = next(t for t in f["unprice"] if t["markets"] == "BTC-USD+ETH-USD" and t["margin"] == margin)
     return {"day": row["usd_year"] / 365, "lo": row["usd_year_lo"] / 365, "hi": row["usd_year_hi"] / 365,
@@ -49,10 +62,14 @@ def pair(unprice: dict, fee_share: float, margin: float = 0.01) -> dict:
 
 
 def budget(share_per_day: float, classes: dict) -> dict:
-    """Whether `classes` ({name: (operator's take a day, whether the trigger sees it)}) together stay
-    below the share, and what the classes the trigger sees may take for them to: the share less the
-    classes it does not see, as the operator's take and as the house loss behind it (the operator
-    keeps 80%), with the share of their unbounded take the trigger must cut."""
+    """Returns whether `classes` together stay below `share_per_day`, and what the classes the trigger sees may take.
+
+    `classes` maps each name to the operator's take a day and whether the trigger sees the class. The
+    classes that the trigger sees may take the share less the take of the classes it does not see. The
+    result gives that amount as the operator's take, and as the house loss behind it, because the operator
+    keeps 80%. It also gives the share of the seen classes' unbounded take that the trigger must cut. That
+    share is zero when no cut is needed.
+    """
     seen = sum(v for v, reach in classes.values() if reach)
     unseen = sum(v for v, reach in classes.values() if not reach)
     room = share_per_day - unseen
@@ -62,10 +79,14 @@ def budget(share_per_day: float, classes: dict) -> dict:
 
 
 def criterion(results: Path) -> dict:
-    """Per flow: each class's take a day as the operator's (80% of its accounts' profit, 20% of the
-    house's gains), whether the loss-rate trigger can see it (the house pays it), the honest share
-    (a lower bound, and the central estimate), and the budget the trigger must hold the classes it
-    sees to."""
+    """Returns the criterion for each flow, with the fastest client's take and the unpriced pairs' losses.
+
+    The function writes nothing. The result also gives the ratio of the target flow's fills to the current flow's, and the amount by which
+    the upper bound on the FX take exceeds its best estimate. For each flow, the result holds each class's take a day as the operator's, which is 80% of the profit of
+    its own accounts and 20% of the house's gains. It holds whether the loss-rate trigger can see the class,
+    which it can when the house pays the take. It holds the honest share as a lower bound and as a central
+    estimate. It also holds the budget to which the trigger must hold the classes that it sees.
+    """
     lat = load(results, "owner_latency.json")
     fx = load(results, "owner_fx.json")
     unp = load(results, "owner_unprice.json")
@@ -114,6 +135,7 @@ def criterion(results: Path) -> dict:
 
 
 def criterion_section(results: Path, c: dict) -> list[str]:
+    """Returns the lines of the section that compares each class's take with the honest share."""
     out = ["## The launch criterion at the owner's values", ""]
     flows = c["flows"]
     names = list(flows["current"]["classes"])
@@ -150,6 +172,7 @@ def criterion_section(results: Path, c: dict) -> list[str]:
 
 
 def alone_section(c: dict) -> list[str]:
+    """Returns the lines of the section that compares each class alone, the stress day and the fastest honest client."""
     out = ["### Each class alone, the stress day and the fastest honest client", ""]
     rows = []
     for name in c["flows"]["current"]["classes"]:
@@ -181,6 +204,7 @@ INCOME_ROWS = (("current, launch, bound", "Current flow, lower bound"), ("curren
 
 
 def income_section(results: Path) -> list[str]:
+    """Returns the lines of the section that describes the corrected income model and its results."""
     runs = income(results)
     old = load(results, "retained.json") or {"variants": {}}
     out = ["## The corrected income model", "",
@@ -230,6 +254,7 @@ def income_section(results: Path) -> list[str]:
 
 
 def latency_section(results: Path) -> list[str]:
+    """Returns the lines of the section on latency arbitrage in the crypto markets."""
     lat = load(results, "owner_latency.json")
     out = ["## Latency arbitrage on the crypto markets", "",
            f"At the owner's fee on the engine's table, the operator's 3 s view takes {usd(lat['launch']['operator_per_day'])} a day "
@@ -247,6 +272,7 @@ def latency_section(results: Path) -> list[str]:
 
 
 def fx_section(results: Path) -> list[str]:
+    """Returns the lines of the section on the first tiers of the FX and index markets."""
     fx = load(results, "owner_fx.json")
     out = ["## FX and index first tiers (D6)", "",
            "Each market's latency take at D6's tenths (the 3 s move plus ordinary flow's 0.18 bps, rounded up to the tenth), "
@@ -273,6 +299,7 @@ def fx_section(results: Path) -> list[str]:
 
 
 def bases_section(results: Path) -> list[str]:
+    """Returns the lines of the section on the fee bases and tier discounts that the bounds admit."""
     lat = load(results, "owner_latency.json")
     fx = load(results, "owner_fx.json")
     unp = load(results, "owner_unprice.json")
@@ -323,6 +350,7 @@ def bases_section(results: Path) -> list[str]:
 
 
 def proposal_section(results: Path) -> list[str]:
+    """Returns the lines of the section that proposes a change to the short end of the fee curve."""
     lat = load(results, "owner_latency.json")
     fx = load(results, "owner_fx.json")
     out = ["## A proposal for the owner: the curve's short end, not the base", "",
@@ -345,6 +373,7 @@ def proposal_section(results: Path) -> list[str]:
 
 
 def pairs_section(results: Path) -> list[str]:
+    """Returns the lines of the section on unpriced pairs at each fee."""
     unp = load(results, "owner_unprice.json")
     out = ["## Unpriced pairs by fee", "",
            "#549's causal rule (a 5 s trigger of 40 bps, spells to 300 s) on $50M a side at the calibrated first tiers, as "
@@ -360,6 +389,7 @@ def pairs_section(results: Path) -> list[str]:
 
 
 def write(results: Path) -> str:
+    """Writes `owner_criterion.json` and `owner_values.md` to `results`, and returns the text of the report."""
     c = criterion(results)
     (results / "owner_criterion.json").write_text(json.dumps(c, indent=1, default=float))
     parts = ["# The corrected headline at the owner's values (#697)", "",

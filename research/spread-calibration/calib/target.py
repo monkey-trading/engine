@@ -1,13 +1,19 @@
-"""The target client's flow: the #111 flow with the holds under 15 minutes largely gone (#614).
+"""Builds the target client's flow from the cap calibration's flow, with most holds under 15 minutes removed.
 
-The owner's target client holds 15 to 30 minutes or longer; the reference venue's short holds are
-flow that a zero fee pays for, which the holding-time fee is meant to make uneconomic. The cap
-study's flow keeps everything opened and closed within an hour in one class per kind and leverage
-bin (`hold_h == 0`). This splits each such class by the holding-time profile's notional shares
-(holds log-uniform inside each bucket): the part held 15 to 60 minutes stays, with that range's
-mean hold and mean square-root hold, and the part held under 15 minutes keeps `KEEP_SHORT` of its
-margin with the class's own holds. Classes held an hour or more are unchanged. The split is by
-notional, applied to margin shares, which treats the within-hour holds as independent of leverage.
+The target client holds positions for 15 to 30 minutes or longer. The short holds of the reference venue
+are flow that a zero fee pays for, and the holding-time fee is meant to make that flow uneconomic.
+
+The cap calibration's flow keeps everything that is opened and closed within an hour in one class for
+each kind and leverage bin, marked by `hold_h == 0`. This module splits each such class by the
+notional shares of the holding-time profile. It takes the holds inside each profile bucket as log-uniform.
+The split gives three cases:
+- The part held for 15 to 60 minutes stays. It takes the mean hold and the mean square-root hold of that
+  range.
+- The part held for under 15 minutes keeps a share `KEEP_SHORT` of its margin, with the class's own holds.
+- Classes held for an hour or more are unchanged.
+
+The split is by notional, and it is applied to margin shares. This treats the holds within an hour as
+independent of leverage.
 """
 
 from dataclasses import replace
@@ -19,7 +25,12 @@ KEEP_SHORT = 0.10
 
 
 def within_hour_split(holding_rows: list[dict]) -> float:
-    """The share of the within-hour notional held `TARGET_FROM_S` or more."""
+    """Returns the share of the within-hour notional that is held `TARGET_FROM_S` or more.
+
+    Each row of `holding_rows` is a bucket of holds with its share of notional. A row that starts at an hour
+    or more is skipped, and a row that reaches past an hour is cut at an hour. The holds inside each bucket
+    are log-uniform.
+    """
     short = target = 0.0
     for r in holding_rows:
         lo, hi = max(float(r["hold_from_s"]), 0.5), float(r["hold_to_s"])
@@ -35,6 +46,11 @@ def within_hour_split(holding_rows: list[dict]) -> float:
 
 
 def target_flow(flow, holding_rows: list[dict], keep_short: float = KEEP_SHORT):
+    """Returns `flow` with each within-hour class split into its long-hold and short-hold parts.
+
+    The long-hold part keeps the share of margin that `within_hour_split` gives and holds for 15 to 60
+    minutes. The short-hold part keeps `keep_short` of the remaining margin share.
+    """
     from model.flow import FlowClass
 
     held = within_hour_split(holding_rows)
