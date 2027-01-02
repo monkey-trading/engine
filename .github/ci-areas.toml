@@ -159,7 +159,7 @@ scenarios = ["image", "attestation_verifier", "wasm_verifier", "ct_watch", "sign
 
 [members.engine-verify-wasm]
 scenarios = ["wasm_verifier"]
-test-inputs = ["crates/wire/tests/vectors.json"]
+test-inputs = ["crates/wire/tests/vectors.json", "crates/wire/tests/wrap_vectors.json"]
 
 # The rules, in order; the first that names a path decides its areas.
 
@@ -548,8 +548,8 @@ paths = ["crates/node/examples/mock_pq_sign.rs"]
 areas = ["log_heads", "watch"]
 
 [[rules]]
-# engine-wire's signed-answer vectors, which the browser verifier's scenario replays.
-paths = ["crates/wire/tests/vectors.json"]
+# engine-wire's signed-answer and wrap vectors, which the browser verifier's scenario replays.
+paths = ["crates/wire/tests/vectors.json", "crates/wire/tests/wrap_vectors.json"]
 areas = ["wasm_verifier"]
 
 [[rules]]
@@ -1208,7 +1208,7 @@ paths = [
   "scripts/dev-storage-alerts.sh", "scripts/dev-history-retention.sh", "scripts/dev-log-archive.sh",
   "scripts/dev-snapshot-start.sh", "scripts/dev-archive-read.sh", "scripts/dev-snapshot-archive.sh",
   "scripts/dev-log-tail.sh", "scripts/dev-log-window.sh", "scripts/dev-senior-notes.sh", "scripts/dev-flow-report.sh",
-  "scripts/dev-hybrid-tls.sh", "scripts/dev-micro-steps.sh", "scripts/dev-witness.sh",
+  "scripts/dev-hybrid-tls.sh", "scripts/dev-wrapped-requests.sh", "scripts/dev-micro-steps.sh", "scripts/dev-witness.sh",
   "scripts/dev-activation-steps.sh",
 ]
 areas = ["scenario_tests"]

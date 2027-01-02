@@ -5,7 +5,8 @@
 //! `api.max_subscribers`, and what a subscriber sends is read and dropped, so its close is
 //! answered. A subscriber that asks for `signed=1` gets each message in a signed frame, with
 //! heartbeats (`signed`), and may ask for an account's executable quotes (`quotes`); without
-//! `signed=1`, the messages go out as they are and what the subscriber sends is dropped.
+//! `signed=1`, the messages go out as they are and what the subscriber sends is dropped. A signed subscriber may wrap
+//! its quotes op to the enclave's encryption key, when every frame after it goes out wrapped too (`wrapped`).
 
 use std::collections::VecDeque;
 use std::future::pending;
@@ -40,19 +41,31 @@ mod quotes;
 mod signed;
 mod start;
 mod status;
+mod wrapped;
 use notice::NoticeFeed;
 use params::StreamParams;
 use quotes::Quotes;
 use signed::{Framed, Framing, close_signed, halted, next_heartbeat};
 use status::StatusFeed;
+use wrapped::{Opening, WrappingSink};
 
 /// Subscribers reading a batch from disk at once, each holding one checked chunk of a segment while
 /// it reads. A subscriber keeps up to `BACKFILL_BATCH` decoded messages after it reads them.
 pub const MAX_BACKFILLS: usize = 16;
 
-/// What a signed connection subscribes to besides the log: its quotes with the inbox they read, its
-/// status frames and its notice frames.
-type Subscriptions = (Option<(Quotes, watch::Sender<String>)>, Option<StatusFeed>, Option<NoticeFeed>);
+/// What a signed connection subscribes to besides the log: its quotes with the inbox they read and what opens the
+/// client's messages for it, its status frames and its notice frames.
+type Subscriptions = (Option<(Quotes, watch::Sender<String>, Opening)>, Option<StatusFeed>, Option<NoticeFeed>);
+
+/// How a subscriber's input ended.
+enum Ended {
+    /// It sent a close.
+    Closed,
+    /// It failed or disconnected.
+    Dropped,
+    /// It sent what the connection does not accept, for the reason given.
+    Refused(&'static str),
+}
 
 /// One subscriber's messages, in offset order, each once.
 pub(crate) struct Feed {
@@ -190,6 +203,8 @@ pub async fn stream(
             let framing = Framing::new(s.signing.clone(), connection, s.manifest.clone(), heads);
             let framing = if v2 { framing.v2() } else { framing };
             let (inbox, requests) = watch::channel(String::new());
+            let (handoff, sealer) = tokio::sync::oneshot::channel();
+            let opening = Opening::new(s.signing.clone(), (s.limits.require_wrapped, s.limits.max_body_bytes), handoff);
             let quotes = Quotes::new(
                 s.tx.downgrade(),
                 s.manifest.clone(),
@@ -198,7 +213,7 @@ pub async fn stream(
                 s.limits.quote_max_markets,
                 s.limits.quote_reads(),
             );
-            Some((framing, quotes, inbox))
+            Some((framing, quotes, inbox, opening, sealer))
         }
         (Some(1), None) => return Err(ApiError::BadRequest("signed=1 needs a challenge".into())),
         (None, Some(_)) => return Err(ApiError::BadRequest("a challenge needs signed=1".into())),
@@ -211,14 +226,22 @@ pub async fn stream(
         .timed(s.limits.stream_seconds())
         .unheld();
     let (send_timeout, span) = (s.limits.send_timeout, Span::current());
-    let ws = ws.max_message_size(s.limits.max_body_bytes).max_frame_size(s.limits.max_body_bytes);
+    // A wrapped op needs more room than the op it carries, which `Opening` holds to `api.max_body_bytes`. Only a signed
+    // connection reads a client's ops.
+    let max_message = match signed {
+        Some(_) => crate::api::wrapped::body_limit(s.limits.max_body_bytes),
+        None => s.limits.max_body_bytes,
+    };
+    let ws = ws.max_message_size(max_message).max_frame_size(max_message);
     Ok(ws.on_upgrade(move |socket| {
         async move {
-            let (framing, quotes) = match signed {
-                Some((framing, quotes, inbox)) => (Some(framing), Some((quotes, inbox))),
-                None => (None, None),
+            let (framing, quotes, sealer) = match signed {
+                Some((framing, quotes, inbox, opening, sealer)) => {
+                    (Some(framing), Some((quotes, inbox, opening)), Some(sealer))
+                }
+                None => (None, None, None),
             };
-            forward(socket, feed, send_timeout, framing, (quotes, status, notice)).await;
+            forward(socket, feed, send_timeout, (framing, sealer), (quotes, status, notice)).await;
             drop(place);
         }
         .instrument(span)
@@ -228,45 +251,64 @@ pub async fn stream(
 /// Sends the feed to one subscriber until it closes or disconnects, stops reading for
 /// `send_timeout`, or the sequencer stops. What the subscriber sends is read alongside, so its
 /// close is answered while messages are still waiting for it. With `quotes`, what a subscriber
-/// sends goes to its quote subscription, whose messages join the feed's.
+/// sends goes to its quote subscription, whose messages join the feed's; once it sends a wrapped message, the
+/// frames go out wrapped through the sealer `sealer` receives (`wrapped`). A subscriber that sends what the
+/// connection does not accept is closed with the reason.
 async fn forward<S>(
     socket: S,
     feed: Feed,
     send_timeout: Duration,
-    framing: Option<Framing>,
+    (framing, sealer): (Option<Framing>, Option<tokio::sync::oneshot::Receiver<engine_wire::wrap::EnclaveSealer>>),
     (quotes, status, notice): Subscriptions,
 ) where
     S: Sink<Message> + Stream<Item = Result<Message, Error>> + Unpin,
 {
-    let (mut sink, mut input) = socket.split();
-    let (quotes, inbox) = quotes.unzip();
+    let (sink, mut input) = socket.split();
+    let mut sink = match sealer {
+        Some(sealer) => WrappingSink::new(sink, sealer),
+        None => WrappingSink::clear(sink),
+    };
+    let (quotes, mut reading) = match quotes {
+        Some((quotes, inbox, opening)) => (Some(quotes), Some((inbox, opening))),
+        None => (None, None),
+    };
     tokio::select! {
-        closed = read_until_closed(&mut input, inbox.as_ref()) => if closed {
+        ended = read_until_closed(&mut input, reading.as_mut()) => match ended {
             // Sends the close reply queued when the close was read.
-            let _ = timeout(send_timeout, sink.close()).await;
+            Ended::Closed => { let _ = timeout(send_timeout, sink.close()).await; }
+            Ended::Refused(reason) => {
+                let close = Message::Close(Some(CloseFrame { code: close_code::POLICY, reason: reason.into() }));
+                let _ = timeout(send_timeout, sink.send(close)).await;
+            }
+            Ended::Dropped => {}
         },
         () = send_feed(&mut sink, feed, send_timeout, framing, (quotes, status, notice)) => {}
     }
 }
 
-/// Reads what the subscriber sends, which also answers its pings, until it closes (`true`), or
-/// fails or disconnects (`false`). Text goes to `inbox` if there is one, and is dropped if not.
+/// Reads what the subscriber sends, which also answers its pings, until it closes, fails or disconnects, or sends
+/// what the connection does not accept. With `reading`, text and binary messages go through its opening, and the op
+/// each carries to its inbox; without, they are dropped.
 async fn read_until_closed<S: Stream<Item = Result<Message, Error>> + Unpin>(
     input: &mut S,
-    inbox: Option<&watch::Sender<String>>,
-) -> bool {
+    mut reading: Option<&mut (watch::Sender<String>, Opening)>,
+) -> Ended {
     while let Some(Ok(msg)) = input.next().await {
-        match (msg, inbox) {
-            (Message::Close(_), _) => return true,
-            (Message::Text(text), Some(inbox)) => {
-                inbox.send_replace(text.to_string());
-            }
+        match (msg, reading.as_deref_mut()) {
+            (Message::Close(_), _) => return Ended::Closed,
+            (msg @ (Message::Text(_) | Message::Binary(_)), Some((inbox, opening))) => match opening.receive(msg) {
+                Ok(Some(op)) => {
+                    inbox.send_replace(op);
+                }
+                Ok(None) => {}
+                Err(reason) => return Ended::Refused(reason),
+            },
             _ => {}
         }
         // A subscriber that floods its input yields to its own stream, so it is still sent to.
         consume_budget().await;
     }
-    false
+    Ended::Dropped
 }
 
 /// Sends the feed until the subscriber disconnects, stops reading for `send_timeout`, or the

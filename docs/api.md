@@ -10,6 +10,7 @@ run one on your own machine.
 - [Every route](#every-route)
 - [Signing requests](#signing-requests)
 - [Signed answers](#signed-answers)
+- [Wrapped requests](#wrapped-requests)
 - [Limits and refusals](#limits-and-refusals)
 - [Markets and prices](#markets-and-prices)
 - [Accounts](#accounts)
@@ -62,6 +63,11 @@ The last command prints `ok`. When the server presents any other key, curl print
 with code 90. The second command reads the hash from the server only to show the form. Against a
 live server, take the hash from an attestation that you have verified with
 `engine verify-attestation`, as the [README](../README.md) describes.
+
+A browser cannot pin a key, and trusts any certificate that a root in its store has issued. A party
+that holds such a certificate can read the traffic, as a proxy that inspects TLS with its own root
+does. A client that must keep its requests private from such a party wraps them to the enclave's
+encryption key, as [Wrapped requests](#wrapped-requests) describes.
 
 ### Terms
 
@@ -242,6 +248,7 @@ maximum `limit`.
 | GET | `/v1/archive/{file}` | The log archive's manifest, or one completed log segment, or a redirect to the bucket's object that holds it |
 | GET | `/v1/archive/snapshots/{file}` | The daily snapshots' manifest, or one daily snapshot, or a redirect to the bucket's object of it |
 | GET | `/v1/stream` | The WebSocket stream of the log, quotes, status and notices |
+| POST | `/v1/wrapped` | Another route's request, wrapped to the enclave's encryption key, as [Wrapped requests](#wrapped-requests) describes |
 
 ## Signing requests
 
@@ -652,6 +659,128 @@ server then refuses the client's own copy, for example with 409 for its nonce. B
 `GET /v1/accounts/{address}` or `GET /v1/accounts/{address}/withdrawals` under a new challenge, and
 check whether the change took place.** A next nonce higher than the request's does not show that the
 request took effect, because a request that the engine rejects also uses its nonce.
+
+## Wrapped requests
+
+TLS keeps a request private only from a party that holds no certificate the client trusts. A proxy
+that inspects TLS with its own root can read every request and answer, and so can a wrongly issued
+public certificate or a compromised device. Such a party cannot forge a request or an answer,
+because both are signed. It can read orders, positions and account data, however.
+
+A client therefore wraps each request to an encryption key that the enclave holds and that its
+attestation identifies. The party in between can then read neither the request nor its answer.
+
+### The encryption key
+
+The enclave holds an X-Wing key pair. X-Wing combines X25519 with the post-quantum ML-KEM-768, so a
+wrapped message stays private unless both are broken. The enclave generates the key, seals it with
+its other keys, and hands it to the next release with them. The key therefore stays the same across
+restarts, upgrades and daily turns.
+
+The key changes when a member takes over from a failed operator, and when a trading server starts
+with new keys. A request wrapped to the old key then does not open. When a wrapped request receives
+a 400 in the clear, the client reads `GET /v1/attestation` again, verifies it, and wraps to the key
+that it identifies.
+
+`GET /v1/attestation` serves the public key as `encryption_key`, and the attestation's bundle binds
+its key id. A client accepts the key only from an attestation that it has verified, and never wraps
+to a key that it received any other way.
+
+### Sending a wrapped request
+
+A client sends every request as `POST /v1/wrapped`, with `Content-Type: application/octet-stream`.
+The body holds the request as the client would send it unwrapped. That is its method, its path and
+query, its `X-Engine-Challenge` and `X-Engine-Version` values, and its body.
+
+The server opens the request inside the enclave. It handles the request exactly as it handles the
+same request sent unwrapped, and signs the answer in the same way. It then wraps the whole answer,
+with its status, its headers and its body.
+
+The outer answer to a request that opens has status 200, whatever the wrapped answer's status is.
+The one exception is a 500, described below. The client opens the answer and verifies it as [Signed
+answers](#signed-answers) describes. It verifies against the method, path, challenge and body that
+it wrapped. [`crates/wire`](../crates/wire/README.md) holds the format. The browser verifier's
+`wrapRequest` and `unwrapAnswer` build and open it.
+
+A request that does not open under the enclave's key is rejected with a 400 that is neither wrapped
+nor signed. A wrapped request may not specify a path outside `/v1/`, nor `/v1/wrapped`,
+`/v1/stream` or a route under `/v1/archive/`. Such a request receives a wrapped 400 that is not
+signed.
+
+A request from a browser carries an `Origin` header, and its wrapped request may not specify
+`/v1/admin`. Such a request receives a wrapped 403 that is not signed. When the server fails to wrap
+an answer, it answers 500 in the clear, and raises the Critical alert `wrapped_answer_failed`.
+
+The body of a wrapped request may hold up to four thirds of `api.max_body_bytes` plus 16 KiB, which
+leaves room for the wrapping. The body that the wrapped request carries is still limited to
+`api.max_body_bytes`. A longer one receives a wrapped 413 that is not signed.
+
+### The format
+
+Wrapping uses HPKE, defined in RFC 9180, in its base mode. The suite is X-Wing (KEM `0x647a`),
+HKDF-SHA256 and ChaCha20-Poly1305. A wrapped request holds the following, in order:
+
+1. The six bytes `64 7a 00 01 00 03`, which are the suite's KEM, KDF and AEAD identifiers.
+2. The 1,120-byte X-Wing encapsulation to the encryption key.
+3. The sealed plaintext. Its HPKE `info` is the ASCII text `engine.wrap.request.v1` followed by the
+   six suite bytes.
+
+The plaintext starts with a fresh 1,216-byte X-Wing public key, the answer key. The framed request
+follows it. A framed message is its length as an unsigned 32-bit big-endian integer, then the
+message, then zero bytes up to the next multiple of 256 bytes. Every message is sealed with empty
+associated data, at the next sequence number of its direction's HPKE context.
+
+The request is JSON with the fields `method` and `path`. The method is `GET`, `HEAD`, `POST` or
+`DELETE`. The optional fields `challenge` and `version` carry the two header values, and the
+optional `body` carries the body in standard base64. The answer to a wrapped `HEAD` request carries
+no body, in the same way as the answer to an unwrapped one.
+
+The wrapped answer is a 1,120-byte encapsulation to the answer key, followed by the sealed framed
+answer. Its HPKE `info` is the ASCII text `engine.wrap.answer.v1`, the six suite bytes, and the
+request's encapsulation. An answer therefore opens only as the answer to its own request.
+
+The answer is JSON with the fields `status`, `headers` and `body`. `headers` is a list of name and
+value pairs, each name in lower case, including the signature headers. `body` is the body in
+standard base64.
+
+### Requiring wrapped requests
+
+With `api.require_wrapped` set, the server rejects an unwrapped request with 403. The message points
+to `/v1/wrapped`. The setting is off by default, so a client that does not wrap is still served.
+
+The following routes accept unwrapped requests whatever the setting:
+
+- `/v1/attestation` and `/v1/attestation/collateral`, from which a client learns the key;
+- `/v1/health`;
+- `/v1/stream`, whose quote requests must then be wrapped, as
+  [Wrapped quotes](#wrapped-quotes) describes;
+- `/v1/admin`, which the operator's tools send;
+- `/v1/standby/vouch`, which other members' trading servers send. Its request and answer hold only
+  what the member then publishes on chain, so wrapping would hide nothing;
+- every route under `/v1/archive/`, which serves public files.
+
+### What wrapping does not hide
+
+A party that reads the traffic still sees when a client sends each request. It also sees the
+client's IP address, and the size of each request and answer, rounded up to a multiple of 256
+bytes.
+
+A party in between can refuse a wrapped request, for example with a 400 in the clear. **A client
+that wraps never sends the same request unwrapped after a refusal, whatever the server's setting.**
+An unwrapped copy would show the party what the wrapped request hid.
+
+A party that records a wrapped request can send it again, and the enclave runs it again. The nonce
+of a signed request stops a second order, cancel or withdrawal from taking effect. The answer to the
+copy is wrapped to the client's answer key, so the party cannot read it.
+
+Requests are wrapped to the enclave's encryption key, which lasts until the key changes. A party
+that records requests and later learns that key can read them. It cannot read the answers or the
+stream frames, because each is wrapped to a fresh answer key that the client keeps only for the
+exchange.
+
+The public log records every order with its account and the time at which the server processed it.
+A party that compares those times with the times at which a device sent requests can therefore link
+the device to an account.
 
 ## Limits and refusals
 
@@ -2828,24 +2957,34 @@ None of these answers is signed, and `/v1/health` answers the text `ok`.
 | `config_sha256` | The SHA-256 hash of the configuration file the server loaded. |
 | `tls_public_key_sha256` | The SHA-256 hash of the TLS certificate's DER-encoded SubjectPublicKeyInfo. |
 | `pq_public_key` | The enclave's ML-DSA-65 public key, 1,952 bytes as standard base64, whose signature every answer carries. |
+| `encryption_key` | The enclave's X-Wing public key, 1,216 bytes as standard base64, to which clients wrap their requests. |
 | `bundle` | The bytes the processor's report binds, from which the fields above are read. |
 | `report_data` | The 64 bytes of report data in the processor's report. |
 | `quote` | The processor's signed report. |
 
-The bundle is 137 bytes, in this order:
+The bundle is 169 bytes, in this order:
 
-- the ASCII text `engine.attestation.v2`, in 21 bytes;
+- the ASCII text `engine.attestation.v3`, in 21 bytes;
 - the enclave address, in 20 bytes;
 - the configuration hash, in 32 bytes;
 - the TLS key hash, in 32 bytes;
-- the PQ key id, in 32 bytes, which is the keccak-256 hash of the 1,952 bytes of `pq_public_key`.
+- the PQ key id, in 32 bytes, which is the keccak-256 hash of the 1,952 bytes of `pq_public_key`;
+- the encryption key id, in 32 bytes, which is the keccak-256 hash of the 1,216 bytes of
+  `encryption_key`.
 
 Report data bytes 0 to 32 are the SHA-256 hash of the bundle, and bytes 32 to 64 are zero.
 
 A verifier checks the quote and recomputes the bundle's hash. It compares that hash with the report
 data, and reads the fields from the bundle. It then checks that the keccak-256 hash of
-`pq_public_key` is the PQ key id. `engine verify-attestation` runs these checks, and prints the
-address and the PQ key id. A simulated enclave's quote never verifies.
+`pq_public_key` is the PQ key id, and that the keccak-256 hash of `encryption_key` is the encryption
+key id. `engine verify-attestation` runs these checks, and prints the address and both key ids. A
+simulated enclave's quote never verifies.
+
+A 137-byte bundle that starts with `engine.attestation.v2` ends after the PQ key id, and binds no
+encryption key. An earlier release attests such a bundle. Every verifier still accepts one, so the
+attestations of earlier signing keys still verify. A client that wraps its requests rejects one.
+Otherwise a party in between could serve an earlier v2 attestation of the same keys, and the client
+would send its requests unwrapped.
 
 A 105-byte bundle that starts with `engine.attestation.v1` and ends after the TLS key hash binds no
 ML-DSA key. Every verifier rejects one, so a server cannot drop the ML-DSA half by serving an
@@ -3280,6 +3419,35 @@ A quote does not include screening, so an order can still be rejected by screeni
 price. A subscription that the server cannot serve, such as one for an account never credited, an
 unknown market or too many markets, receives `{"type": "quote_error", "error": "…"}` and no quotes.
 Without `signed=1`, the server ignores what the client sends.
+
+### Wrapped quotes
+
+A signed connection can send its quote request wrapped to the enclave's encryption key, as a binary
+WebSocket message. Like a wrapped request, the message carries a fresh answer key. Its HPKE `info`
+is the ASCII text `engine.wrap.stream.v1` followed by the six suite bytes, as
+[The format](#the-format) describes.
+
+Once the server has read that message, it sends every frame of the connection wrapped to that answer
+key, as a binary message. This includes the log's messages, heartbeats, bare chain points and the
+signed close. Frames that the server sent before it read the message still arrive as text. After the
+first binary frame, every frame is binary.
+
+Each wrapped frame opens to the frame's JSON text, which the client verifies as any signed frame.
+The frames' HPKE `info` is the ASCII text `engine.wrap.frames.v1`, the six suite bytes, and the
+encapsulation of the client's first message.
+
+Every frame after the first wrapped message is wrapped, not only the quotes. Each frame's digest
+covers the frame before it. A frame sent in the clear after a wrapped one would therefore let a
+party in between test guesses at the wrapped frame.
+
+The client sends each later quote request wrapped in the same exchange. In each direction, messages
+open only in the order in which they were sent. The server closes the connection, and gives the
+reason in the WebSocket close frame, in these cases:
+
+- a binary message does not open, or opens to something other than text;
+- a text message follows a wrapped one;
+- a quote request is longer than `api.max_body_bytes`, wrapped or not;
+- with `api.require_wrapped` set, the first quote request arrives unwrapped.
 
 ## Operator routes
 

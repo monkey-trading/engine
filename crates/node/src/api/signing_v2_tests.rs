@@ -64,6 +64,41 @@ async fn a_v2_read_names_the_released_history_and_verifies_only_as_v2() {
     assert!(headers.get(SIGNATURE_HEADER).is_none(), "a refused version is answered unsigned");
 }
 
+/// A wrapped request carries its version, so a client that asks for v2 inside the wrap gets the v2 answer it would
+/// get unwrapped.
+#[tokio::test]
+async fn a_wrapped_v2_read_is_answered_as_v2() {
+    use engine_wire::wrap::{Exchange, InnerAnswer, InnerRequest, WRAPPED_PATH, seeded_rng, wrap};
+    let dir = scratch_dir("signing-v2-wrapped");
+    let node = TestSequencer::start_legacy(&dir, 16);
+    let mut history = node.history.clone();
+    let released = tokio::time::timeout(Duration::from_secs(10), history.wait_for(Option::is_some)).await;
+    released.expect("a batch is released").unwrap();
+    let mut state = super::signing_tests::state(&node, &dir, &dev_config().api);
+    state.signing = Arc::new(signing().with_history(node.history.clone()));
+    let app = router(state).layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))));
+
+    let read = InnerRequest {
+        method: "GET".into(),
+        path: "/v1/markets".into(),
+        challenge: Some(CHALLENGE.into()),
+        version: Some("2".into()),
+        body: Vec::new(),
+    };
+    let key = EnclaveKey::test_key();
+    let encryption = key.decryption_key().encryption_key();
+    let (sealed, mut client) = wrap(encryption, Exchange::Request, &read.encode(), &mut seeded_rng([7; 32])).unwrap();
+    let post = HttpRequest::builder().method("POST").uri(WRAPPED_PATH).body(Body::from(sealed)).unwrap();
+    let response = app.oneshot(post).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let sealed = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let answer = InnerAnswer::decode(&client.unwrap(&sealed).expect("the answer opens")).unwrap();
+    let header = |(name, value): &(String, String)| (name.parse().unwrap(), value.parse().unwrap());
+    let headers: HeaderMap = answer.headers.iter().map(header).collect();
+    assert_eq!(headers.get(VERSION_HEADER).map(|value| value.to_str().unwrap()), Some("2"));
+    verify_v2(&headers, &answer.body).expect("the wrapped v2 answer verifies as v2");
+}
+
 #[tokio::test]
 async fn a_v2_answer_with_no_history_to_name_goes_out_unsigned() {
     let dir = scratch_dir("signing-v2-unnamed");

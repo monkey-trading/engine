@@ -121,8 +121,9 @@ certificate chain signed the report, and the report meets every condition that
 [the image's README](../image/README.md#attestation) lists.
 
 Among those conditions, the launch measurement must match the release's image. The report must also
-bind the signing key, the id of the enclave's ML-DSA-65 key, and a configuration that the release
-lists. Anyone can [rebuild the image](../image/README.md) to confirm its measurement.
+bind the signing key, the id of the enclave's ML-DSA-65 key, the id of its encryption key, and a
+configuration that the release lists. The encryption key is the key to which clients wrap their
+requests. Anyone can [rebuild the image](../image/README.md) to confirm its measurement.
 
 `release.toml` comes with each published release, and a fresh clone has none. With a release's
 manifest, the command run against the local server prints

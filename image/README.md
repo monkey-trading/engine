@@ -108,19 +108,22 @@ keeps the host from altering the rate of its clock.
 ## Attestation
 
 `GET /v1/attestation` returns the attestation report, its 64 bytes of report data, the bundle that
-the report data commits to, and the enclave's ML-DSA-65 public key in base64. Bytes 0 to 32 of the
-report data are the SHA-256 of the bundle, and bytes 32 to 64 are zero. The bundle is 137 bytes
-long:
+the report data commits to, and two public keys in base64. One is the enclave's ML-DSA-65 key, and
+the other is its X-Wing encryption key. Bytes 0 to 32 of the report data are the SHA-256 of the
+bundle, and bytes 32 to 64 are zero. The bundle is 169 bytes long:
 
 | Bytes | Content |
 | --- | --- |
-| 0..21 | The ASCII domain tag `engine.attestation.v2`, which names this layout |
+| 0..21 | The ASCII domain tag `engine.attestation.v3`, which identifies this layout |
 | 21..41 | The enclave address that signs checkpoints and withdrawals |
 | 41..73 | The SHA-256 of the configuration file, as `sha256sum config.toml` prints it |
 | 73..105 | The SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS certificate, which clients pin |
 | 105..137 | The keccak-256 of the enclave's 1,952-byte ML-DSA-65 public key, whose signature every API answer carries |
+| 137..169 | The keccak-256 of the enclave's 1,216-byte X-Wing encryption key, which clients wrap their requests to |
 
-A bundle under the tag `engine.attestation.v1` holds only the first four rows, 105 bytes, and
+An earlier release attests a bundle under the tag `engine.attestation.v2`, which holds only the
+first five rows, 137 bytes. `engine verify-attestation` accepts it and reports no encryption key. A
+bundle under the tag `engine.attestation.v1` holds only the first four rows, 105 bytes, and
 `engine verify-attestation` rejects it.
 
 The chip's certificate, the VCEK, is the certificate whose key signs the attestation report.

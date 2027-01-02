@@ -30,6 +30,9 @@ base64 = { version = "0.23", default-features = false, features = ["std"] }
 # Upstream JMT nodes from the authenticated store's validated wire form: an internal node has no public
 # constructor, only its borsh form. Already in the tree through jmt.
 borsh = { version = "1.8.1", default-features = false }
+# ChaCha20 as a seeded generator (`rng`, over `hpke`'s rand_core). Only a wrap's known-answer vectors and the browser
+# verifier's seeded test wraps use it. RustCrypto's, already in the tree through hpke's ChaCha20-Poly1305.
+chacha20 = { version = "0.10", default-features = false, features = ["rng"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "serde"] }
 chrono-tz = { version = "0.10", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
@@ -41,11 +44,16 @@ csv = "1.4"
 ed25519-dalek = "3"
 futures-util = { version = "0.3", default-features = false, features = ["alloc", "sink", "std"] }
 governor = { version = "0.10", default-features = false, features = ["std", "dashmap"] }
+# The OS random source as a generator (`sys_rng`, over `hpke`'s rand_core), which the node and the browser verifier
+# (with `wasm_js`, `crypto.getRandomValues`) wrap with; already in the tree through hpke.
+getrandom = { version = "0.4", default-features = false }
 hex = "0.4"
 # HPKE (RFC 9180) with the X-Wing KEM, X25519 and ML-KEM-768 (`x25519` and `mlkem`): an upgrade encrypts the
-# enclave's keys to the next release's attested one-time key, and `engine admin deliver-secrets` the secrets to the
-# enclave's.
-hpke = { version = "0.15.1", default-features = false, features = ["alloc", "getrandom", "x25519", "mlkem", "chacha"] }
+# enclave's keys to the next release's attested one-time key, `engine admin deliver-secrets` the secrets to the
+# enclave's, and a client its requests to the enclave's attested encryption key (`engine_wire::wrap`). Without
+# `getrandom`, which needs an OS random source the browser build lacks: the node turns it on, and the browser
+# verifier passes its own generator.
+hpke = { version = "0.15.1", default-features = false, features = ["alloc", "x25519", "mlkem", "chacha"] }
 http-body-util = "0.1"
 humantime-serde = "1"
 hyper = { version = "1", features = ["client", "http1", "server"] }

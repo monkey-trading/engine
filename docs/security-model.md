@@ -197,6 +197,60 @@ Known limits:
   account screening keeps the authorisation rules it recorded. In a log from before eligibility
   declarations, a balance credited to a contract account can be recovered only through the exit.
 
+### Wrapped requests
+
+TLS ends inside the enclave, but a party that holds a certificate the client trusts can still read
+the traffic. Such a party may be a proxy that inspects TLS with its own root, the holder of a
+wrongly issued public certificate, or malware on the client's device. `engine ct-watch` finds a
+wrongly issued public certificate after the fact. It cannot see a private root, which appears in no
+Certificate Transparency log.
+
+A client therefore wraps each request to the enclave's attested encryption key, an X-Wing key pair.
+X-Wing combines X25519 with ML-KEM-768. A wrapped request carries its method, path, challenge and
+body, and a fresh key for the answer.
+
+The enclave opens the request and handles it as an unwrapped request. It then wraps the whole
+answer, including the signatures, to the client's fresh key. The signatures cover the plaintext
+exactly as they do for an unwrapped request. [The API reference](api.md#wrapped-requests) gives the
+format.
+
+The enclave generates the encryption key, seals it with its other keys, and hands it to the next
+release with them. A member that takes over from a failed operator, and a trading server started
+with new keys, serve a new key. The attestation binds the key's id, so a verified attestation
+identifies the key. A client wraps only to a key that a verified attestation identifies.
+
+On a signed stream connection, a client may wrap its quote request. Every frame after it is then
+wrapped too. Each frame's digest covers the frame before it, so a frame in the clear after a wrapped
+one would let a party test guesses at the wrapped frame.
+
+Known limits:
+
+- A party that reads the traffic still sees when each request is sent and the client's IP address.
+  It also sees the size of each request and answer, rounded up to a multiple of 256 bytes.
+- The public log records every order with its account and the time at which it was processed. A
+  party that compares those times with a device's requests can link the device to an account.
+- A party in between can refuse a wrapped request, for example with a 400 in the clear. A client
+  that wraps must never send the request unwrapped instead, whatever the server's setting.
+  `api.require_wrapped` stops only clients that do not wrap at all.
+- A party that records a wrapped request can send it again, and the enclave runs it again. A signed
+  request's nonce stops a second order, cancel or withdrawal from taking effect. The answer to the
+  copy is wrapped to the client's answer key, which the party does not hold.
+- Requests, and a stream connection's later quote requests, are wrapped to the enclave's encryption
+  key. A party that records them and later learns that key can read them. It cannot read the answers
+  or the stream frames, which are wrapped to a fresh key for each exchange.
+- An attestation of a release from before the encryption key, a v2 bundle, still verifies and
+  identifies no key. A party in between can serve such an attestation of the same signing keys. A
+  client that wraps must reject an attestation that identifies no encryption key.
+- A wrapped request that does not open under the enclave's key is rejected with a 400 that is
+  neither wrapped nor signed. The enclave has no key to wrap that rejection to.
+- The attestation, which a client reads before it has a key to wrap to, travels in the clear. So do
+  a stream connection's frames before the client's first wrapped message.
+- The operator's `engine admin` pins the enclave's TLS key, so a party in between cannot read its
+  calls. It also wraps them where the attestation identifies a key, so that a server with
+  `api.require_wrapped` set accepts them.
+- Wrapping does not hide a request from the enclave's host, which sees when and how much each client
+  sends.
+
 ### Logged refusals
 
 In [protocol version](../crates/core/src/protocol/versions.rs) `V126` and later, the trading server
@@ -5494,7 +5548,9 @@ and the pair holds while either half holds.
 
 TLS uses X25519MLKEM768, as [public certificates](#public-certificates) describes. The handover of
 the enclave's keys, and the delivery of its secrets, use HPKE with X-Wing, as
-[the enclave and its keys](#the-enclave-and-its-keys) describes.
+[the enclave and its keys](#the-enclave-and-its-keys) describes. A client wraps its requests to the
+enclave's attested X-Wing key, and the enclave wraps each answer to the client's own X-Wing key, as
+[wrapped requests](#wrapped-requests) describes.
 
 ### The enclave's identity
 
@@ -5518,6 +5574,12 @@ The attestation binds the key's PQ key id, the keccak-256 hash of its 1,952-byte
 
 The enclave's journal key is a third random secret, sealed and handed over with the other two. It
 keys the chart history's row authentication, which therefore owes nothing to the secp256k1 key.
+
+The enclave's X-Wing key is a fourth secret, sealed and handed over with the other three. The
+attestation binds its key id. A successor that receives keys without one, from a release from before
+the encryption key, generates one once as the keys arrive. A holder states its keys' format in its
+challenge. A successor from before the encryption key therefore stops before it asks, and the holder
+rejects a request for an earlier format before it stops.
 
 ### Signed answers
 

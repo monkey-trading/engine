@@ -37,6 +37,9 @@ mod secrets;
 mod staking;
 mod take_over;
 mod tls;
+/// The pinned TLS connection, for the wrapped-requests dev scenario's inspecting proxy.
+#[cfg(test)]
+pub(crate) use tls::connect as connect_pinned;
 mod worker_routing;
 use worker_routing::worker_routing;
 

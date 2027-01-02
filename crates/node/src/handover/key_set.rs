@@ -1,9 +1,16 @@
-//! The key set's format across a handover. From the hybrid identity on, the keys carry an ML-DSA-65 seed and a
-//! journal key (`KEY_SET_FORMAT`), which a release from before it cannot parse. A holder names the format in its
-//! challenge, which such a successor cannot read, so that successor stops before it sends a request. A holder refuses
-//! a request for the keys that names another format, or none, before its stop. A successor names the format only to a
-//! holder that named it, since a holder from before the hybrid identity refuses a request with the field. It completes
-//! that holder's keys once, as they arrive (`received`).
+//! The key set's format across a handover.
+//!
+//! - Format 2 keys carry an ML-DSA-65 seed and a journal key. The releases from the hybrid identity to before the
+//!   encryption key hand them over.
+//! - Format 3 keys (`KEY_SET_FORMAT`) also carry an X-Wing seed. A release from before the encryption key cannot parse
+//!   them.
+//!
+//! A holder states its format in its challenge. A successor from before the hybrid identity cannot read the challenge.
+//! A successor that reads format 2 alone rejects format 3. Either one stops before it sends a request.
+//!
+//! A holder rejects a request for the keys that states another format, or none, before its stop. A successor states
+//! the holder's format, 2 or 3, to a holder that stated it. It states none to a holder from before the hybrid identity,
+//! which rejects a request with the field. It completes that holder's keys once, as they arrive (`received`).
 //!
 //! The format a request names is under its quote and standby signature, as the tag of its report data
 //! (`Format::request_tag`, `Format::tail_tag`). This release's holder derives a request's report data under the format's
@@ -19,10 +26,12 @@ use anyhow::{bail, ensure};
 use tracing::info;
 
 use crate::handover::Format;
+use crate::handover::kem::KEY_SET_BEFORE_ENCRYPTION;
 use crate::tee::keys::KeySet;
 
-/// The key set's format: 2 carries the ML-DSA-65 seed and the journal key.
-pub(crate) const KEY_SET_FORMAT: u32 = 2;
+/// The key set's format. It is 3 because format 3 keys carry the X-Wing seed as well as the ML-DSA-65 seed and the
+/// journal key. Format 2 keys, which a holder from before the encryption key hands over, carry only the last two.
+pub(crate) const KEY_SET_FORMAT: u32 = 3;
 
 /// Refuses a successor's request for the keys that names a key-set format other than `KEY_SET_FORMAT`, or none, as
 /// the holder must before its stop.
@@ -33,31 +42,33 @@ pub(crate) fn ensure_requested_key_set(key_set: Option<u32>) -> anyhow::Result<(
         Some(KEY_SET_FORMAT) => Ok(()),
         None => bail!(
             "the successor's request names no key-set format, and this holder's keys are format {KEY_SET_FORMAT}, \
-             with an ML-DSA-65 seed: a release from before the hybrid identity cannot read them, or this \
-             holder's challenge, so the connection was altered after it"
+             with an ML-DSA-65 seed and an X-Wing seed: a release from before the hybrid identity cannot read them, or \
+             this holder's challenge, so the connection was altered after it"
         ),
         Some(other) => bail!(
             "the successor reads key-set format {other}, and this holder's keys are format {KEY_SET_FORMAT}, with an \
-             ML-DSA-65 seed"
+             ML-DSA-65 seed and an X-Wing seed"
         ),
     }
 }
 
-/// The key-set format a successor names in its request to a holder whose challenge names `held`: the same, or none to
-/// a holder from before the hybrid identity.
+/// Returns the key-set format that a successor states in its request to a holder whose challenge states `held`. That
+/// is the same format, which is format 2 for a holder from before the encryption key, or none for a holder from before
+/// the hybrid identity.
 /// Error cases:
-/// - `held` names a format other than `KEY_SET_FORMAT`
+/// - `held` is a format other than 2 or `KEY_SET_FORMAT`
 pub(crate) fn requested_key_set(held: Option<u32>) -> anyhow::Result<Option<u32>> {
     match held {
-        None | Some(KEY_SET_FORMAT) => Ok(held),
+        None | Some(KEY_SET_BEFORE_ENCRYPTION | KEY_SET_FORMAT) => Ok(held),
         Some(other) => {
             bail!("the predecessor hands over key-set format {other}, and this release reads format {KEY_SET_FORMAT}")
         }
     }
 }
 
-/// The keys a successor opened in `format`, ready to use and seal: completed with a fresh ML-DSA-65 seed and journal
-/// key where they carry none, as a holder from before the hybrid identity hands them over.
+/// Returns the keys that a successor opened in `format`, ready to use and seal. Keys from a holder from before the
+/// hybrid identity or the encryption key lack some secrets, and this generates a fresh ML-DSA-65 seed, journal key and
+/// X-Wing seed where they carry none.
 /// Error cases:
 /// - they crossed the classical KEM carrying a seed or a journal key, which no holder from before X-Wing holds
 pub(crate) fn received(mut keys: KeySet, format: Format) -> anyhow::Result<KeySet> {
@@ -67,7 +78,9 @@ pub(crate) fn received(mut keys: KeySet, format: Format) -> anyhow::Result<KeySe
          X-Wing holds: they are refused, since a classical KEM carried them"
     );
     if keys.complete_post_quantum() {
-        info!("the handed-over keys carried no ML-DSA-65 key or journal key: generated them");
+        info!(
+            "the handed-over keys lacked an ML-DSA-65 key, a journal key or an X-Wing key: generated what they lacked"
+        );
     }
     Ok(keys)
 }
@@ -107,12 +120,15 @@ mod tests {
             padded(hash.finalize().into())
         };
         let (named, unnamed) = ((Format::XWing, Some(KEY_SET_FORMAT)), (Format::XWing, None));
+        let before_encryption = (Format::XWing, Some(KEY_SET_BEFORE_ENCRYPTION));
         let request = |format| request_report_data_in(format, domain, &challenge, &public, &config, reads).unwrap();
         let tail = |format| tail_report_data_in(format, domain, &challenge, &public, (&config, reads), &tip).unwrap();
         assert_eq!(request(unnamed), tagged(b"engine.handover.request.v4", None));
         assert_eq!(tail(unnamed), tagged(b"engine.handover.tail-request.v1", Some(&tip)));
-        assert_eq!(request(named), tagged(b"engine.handover.request.v5", None));
-        assert_eq!(tail(named), tagged(b"engine.handover.tail-request.v2", Some(&tip)));
+        assert_eq!(request(before_encryption), tagged(b"engine.handover.request.v5", None));
+        assert_eq!(tail(before_encryption), tagged(b"engine.handover.tail-request.v2", Some(&tip)));
+        assert_eq!(request(named), tagged(b"engine.handover.request.v6", None));
+        assert_eq!(tail(named), tagged(b"engine.handover.tail-request.v3", Some(&tip)));
         assert_eq!(request_report_data(domain, &challenge, &public, &config, reads), request(named));
         assert_eq!(tail_report_data(domain, &challenge, &public, &config, reads, &tip), tail(named));
         // No tag binds another format, nor any in the classical format, so neither side derives report data for one.
@@ -127,16 +143,18 @@ mod tests {
     fn a_holder_takes_a_request_naming_its_format_alone() {
         ensure_requested_key_set(Some(KEY_SET_FORMAT)).unwrap();
         let stripped = ensure_requested_key_set(None).unwrap_err().to_string();
-        assert!(stripped.contains("names no key-set format") && stripped.contains("format 2"), "{stripped}");
-        let other = ensure_requested_key_set(Some(1)).unwrap_err().to_string();
-        assert!(other.contains("format 1") && other.contains("format 2"), "{other}");
+        assert!(stripped.contains("names no key-set format") && stripped.contains("format 3"), "{stripped}");
+        // A successor from before the encryption key cannot read an X-Wing seed: it is rejected before the stop.
+        let earlier = ensure_requested_key_set(Some(2)).unwrap_err().to_string();
+        assert!(earlier.contains("format 2") && earlier.contains("format 3"), "{earlier}");
     }
 
     #[test]
     fn a_successor_names_the_holders_format_or_none_to_a_holder_from_before_it() {
         assert_eq!(requested_key_set(Some(KEY_SET_FORMAT)).unwrap(), Some(KEY_SET_FORMAT));
+        assert_eq!(requested_key_set(Some(2)).unwrap(), Some(2));
         assert_eq!(requested_key_set(None).unwrap(), None);
-        assert!(requested_key_set(Some(3)).unwrap_err().to_string().contains("format 3"));
+        assert!(requested_key_set(Some(4)).unwrap_err().to_string().contains("format 4"));
     }
 
     #[test]
@@ -152,6 +170,19 @@ mod tests {
         assert!(completed.carries_post_quantum() && completed.enclave_key().is_ok());
         let refused = received(complete, Format::Classical).unwrap_err().to_string();
         assert!(refused.contains("DHKEM(X25519)") && refused.contains("refused"), "{refused}");
+    }
+
+    #[test]
+    fn keys_from_a_holder_before_the_encryption_key_arrive_with_an_x_wing_key_made_once() {
+        let complete = KeySet::generate().unwrap();
+        let handed = complete.clone().without_encryption_key();
+        let received = received(handed, Format::XWing).unwrap();
+        let (before, after) = (complete.enclave_key().unwrap(), received.enclave_key().unwrap());
+        assert_eq!((after.address(), after.pq_public_key()), (before.address(), before.pq_public_key()));
+        assert_ne!(after.decryption_key().encryption_key(), before.decryption_key().encryption_key());
+        // A complete set arrives as it is: the encryption key survives a handover between releases that have it.
+        let arrived = received_as_is(&complete);
+        assert_eq!(arrived.decryption_key().encryption_key(), before.decryption_key().encryption_key());
     }
 
     #[test]
@@ -172,5 +203,10 @@ mod tests {
         // A complete set opens unchanged: the ML-DSA key of a release that has one travels as it is.
         let (encapped, ciphertext) = seal_keys(domain, &public, &request, &opened).unwrap();
         assert_eq!(open_keys(domain, &secret, &request, &encapped, &ciphertext).unwrap(), opened);
+    }
+
+    /// Returns the enclave key of `keys` once they arrive over X-Wing.
+    fn received_as_is(keys: &KeySet) -> crate::tee::EnclaveKey {
+        received(keys.clone(), Format::XWing).unwrap().enclave_key().unwrap()
     }
 }

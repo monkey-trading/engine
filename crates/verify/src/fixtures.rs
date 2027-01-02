@@ -4,6 +4,7 @@
 //! release manifest, and the collateral a node would relay for them.
 
 use engine_wire::PqPublicKey;
+use engine_wire::wrap::{DecryptionKey, EncryptionKey};
 use p384::ecdsa::signature::Signer as _;
 use p384::pkcs8::DecodePrivateKey as _;
 use rcgen::{
@@ -279,6 +280,7 @@ pub fn enclave() -> Enclave {
             config_sha256: [0xc0; 32],
             tls_public_key_sha256: [0x71; 32],
             pq_public_key: Some(pq_key(0x5e)),
+            encryption_key: Some(encryption_key(0x5e)),
         },
         chip_id: [0x9d; 64],
     }
@@ -288,6 +290,11 @@ pub fn enclave() -> Enclave {
 /// in an attestation signs with it.
 pub fn pq_key(byte: u8) -> PqPublicKey {
     PqPublicKey::from_bytes(&[byte; engine_wire::PQ_PUBLIC_KEY_BYTES]).expect("1,952 bytes are a key")
+}
+
+/// Returns the encryption key X-Wing expands from 32 bytes of `byte`. Nothing in an attestation wraps to it.
+pub fn encryption_key(byte: u8) -> EncryptionKey {
+    DecryptionKey::from_seed(&[byte; 32]).encryption_key().clone()
 }
 
 /// A version-3 report, the earliest a release accepts, the test VCEK signs over the fixture's report
@@ -357,6 +364,7 @@ pub fn attestation(bundle: &AttestationBundle, quote: &[u8]) -> Attestation {
         config_sha256: format!("0x{}", hex::encode(bundle.config_sha256)),
         tls_public_key_sha256: format!("0x{}", hex::encode(bundle.tls_public_key_sha256)),
         pq_public_key: bundle.pq_public_key.as_ref().map(PqPublicKey::to_base64),
+        encryption_key: bundle.encryption_key.as_ref().map(EncryptionKey::to_base64),
         bundle: format!("0x{}", hex::encode(bundle.encode())),
         report_data: format!("0x{}", hex::encode(report_data)),
         quote: format!("0x{}", hex::encode(quote)),

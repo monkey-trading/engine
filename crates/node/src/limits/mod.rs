@@ -98,6 +98,8 @@ pub struct ApiLimits<C: Clock = DefaultClock> {
     quote_reads: Arc<Semaphore>,
     /// The browser origins `api.allowed_origins` lists.
     allowed_origins: BTreeSet<String>,
+    /// Whether every client request must come wrapped (`api.require_wrapped`, `api::wrapped`).
+    pub(crate) require_wrapped: bool,
     /// Each signed request's time from its admission to its reply, and each live stream message's
     /// from its stamp to its send to a subscriber (`with_timing`).
     request_seconds: ReplyTimes,
@@ -205,6 +207,7 @@ impl<C: Clock + Clone> ApiLimits<C> {
             quote_max_markets: cfg.quote_max_markets.get(),
             quote_reads: Arc::new(Semaphore::new(QUOTE_READS_IN_FLIGHT)),
             allowed_origins: cfg.allowed_origins.iter().cloned().collect(),
+            require_wrapped: cfg.require_wrapped,
             request_seconds: ReplyTimes::default(),
             frozen: false,
             struck: StrikeFreeze::default(),
@@ -395,7 +398,10 @@ pub async fn limit_client(
         Ok(()) if matches!(*req.method(), Method::POST | Method::DELETE) => {
             let admitted = Instant::now();
             let response = next.run(req).await;
-            limits.request_seconds.observe(&response, admitted.elapsed());
+            // A wrapped request is always a POST. One that carries a read is not a signed request, so it is not timed.
+            if response.extensions().get::<crate::api::wrapped::WrappedRead>().is_none() {
+                limits.request_seconds.observe(&response, admitted.elapsed());
+            }
             response
         }
         Ok(()) => next.run(req).await,
@@ -403,11 +409,16 @@ pub async fn limit_client(
     }
 }
 
-/// Reads the whole request body before the handler runs: within the read timeout, so a client that
-/// stalls mid-body cannot hold its connection (408), and up to `max_body_bytes` (413).
+/// Reads the whole request body before the handler runs. The read must finish within the read timeout, so a client
+/// that stalls mid-body cannot hold its connection (408). The body may hold at most `max_body_bytes` (413). A wrapped
+/// request may hold more, to leave room for the wrapping (`api::wrapped::body_limit`).
 pub async fn read_body(State(limits): State<Arc<ApiLimits>>, req: Request, next: Next) -> Response {
     let (parts, body) = req.into_parts();
-    let bytes = match timeout(limits.read_timeout, to_bytes(body, limits.max_body_bytes)).await {
+    let limit = match parts.uri.path() {
+        engine_wire::wrap::WRAPPED_PATH => crate::api::wrapped::body_limit(limits.max_body_bytes),
+        _ => limits.max_body_bytes,
+    };
+    let bytes = match timeout(limits.read_timeout, to_bytes(body, limit)).await {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(e)) if e.source().is_some_and(|e| e.is::<LengthLimitError>()) => {
             return ApiError::BodyTooLarge.into_response();

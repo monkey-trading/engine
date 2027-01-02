@@ -134,7 +134,8 @@ async fn a_call_another_key_signed_is_not_taken() {
 async fn an_ml_dsa_half_the_vaults_verifier_refuses_is_not_taken_and_an_honest_answer_beside_it_is() {
     let honest = call(&EnclaveKey::test_key());
     let mut paired = honest.clone();
-    paired.pqSignature = call(&EnclaveKey::from_secrets(&[0x43; 32], &[0x45; 32], [0x43; 32]).unwrap()).pqSignature;
+    paired.pqSignature =
+        call(&EnclaveKey::from_secrets(&[0x43; 32], &[0x45; 32], [0x43; 32], &[0x43; 32]).unwrap()).pqSignature;
     let chain = chain(vec![(Some(store()), paired.abi_encode().into())]);
     assert_eq!(read(&chain).await, None, "a provider's other ML-DSA half under the right ECDSA half");
     *chain.inputs.lock().unwrap() =

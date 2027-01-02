@@ -15,6 +15,8 @@ The server accepts HTTP/1.1 over TLS 1.3. In the development configuration, the 
 
 The attestation is a report, signed by the processor, that identifies the code the enclave runs and the keys it holds. It includes the hash of the TLS key. A client that must know it talks to the enclave pins that hash. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#connecting) shows a curl command that does so.
 
+A party that holds a certificate the client trusts, such as a proxy that inspects TLS, can read TLS traffic. A client can therefore wrap each request to an encryption key that the attestation identifies. The party then reads neither the request nor its answer. [The reference](https://github.com/monkey-trading/engine/blob/main/docs/api.md#wrapped-requests) gives the format. A server with `api.require_wrapped` set rejects an unwrapped request with 403, except on a few routes such as the attestation and health.
+
 ## Terms and values
 
 - Each processed instruction becomes a command in a public log. A command has a sequence number, `seq`, starting at 0, and each message in the log has an offset written `<seq>:<index>`.

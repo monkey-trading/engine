@@ -382,6 +382,7 @@ pub(super) fn state(node: &TestSequencer, dir: &Path, api: &crate::config::ApiSe
         enclave_address: EnclaveKey::test_key().address(),
         config_sha256: [0; 32],
         tls_public_key_sha256: [0; 32],
+        encryption_key: None,
         pq_public_key: None,
     };
     ApiState {

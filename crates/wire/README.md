@@ -1,7 +1,8 @@
 <!-- prose-check -->
 # engine-wire
 
-The trading server's signed answers, defined once for the server and every client that checks them.
+The trading server's signed answers and wrapped requests, defined once for the server and every
+client that uses them.
 
 The trading server runs inside an enclave, a virtual machine whose memory the host machine can
 neither read nor change. The processor signs an attestation, a report of the code that the enclave
@@ -24,6 +25,7 @@ server signs no answer and no new frame, as
 - the digests that those signatures cover;
 - the hybrid rule, which requires both signatures on a response and chain points on a connection;
 - the checks that a client runs on the signatures;
+- the wrapping of a request to the enclave's encryption key, and of its answer to the client's key;
 - a set of known-answer vectors.
 
 The server uses the crate to sign its answers. `engine verify-response`, `engine verify-frames` and
@@ -55,6 +57,10 @@ or output and needs no async runtime, so it builds for WebAssembly.
 | `response_digest_v2`, `frame_digest_v2` | The version 2 digests, under the tags `engine.response.v2` and `engine.frame.v2`. Each covers the chain id, the vault and the head's fields, then a hash of what the version 1 digest covers besides the deployment. |
 | `verify_received_v2` | Checks a version 2 answer, which a client asks for with `X-Engine-Version: 2`. It rejects an answer without the head's headers, so a server cannot answer such a client in version 1. It returns the answer's `inner` hash, which a fault proof takes beside the head. |
 | `FrameVerifier::new_v2` | A verifier for a connection opened with `version=2`. It takes only `v: 3` frames that name a `head`. `inner` gives the last frame's inner hash, which a fault proof takes beside the head. |
+| `wrap::EncryptionKey` | The enclave's X-Wing encryption key, built from its 1,216 bytes or from their base64, as the attestation serves it. `key_id` is the key's keccak-256 hash, which the attestation binds. |
+| `wrap::wrap`, `wrap::ClientEnd` | Wraps a client's first message to the encryption key, with a fresh answer key, under HPKE with X-Wing, HKDF-SHA256 and ChaCha20-Poly1305. The `ClientEnd` wraps the client's later messages and opens the answers in order. |
+| `wrap::unwrap`, `wrap::EnclaveEnd` | Opens a client's first message with the enclave's `DecryptionKey`. The `EnclaveEnd` wraps the answers to the client's answer key and opens the client's later messages. |
+| `wrap::InnerRequest`, `wrap::InnerAnswer` | The JSON that a wrapped API request and its answer carry: the request as the client would send it unwrapped, and the answer with its status, headers and body. |
 
 `FrameVerifier` fails the connection in these cases:
 
@@ -126,7 +132,8 @@ The [API reference](../../docs/api.md) gives the rest of what a client does with
 | `hybrid` | The hybrid rule, and `Signer` and `PqPublicKey` |
 | `pq_blob` | The ML-DSA-65 key blob that the on-chain verifier reads |
 | `history` | The version 2 head, its digests and the check of a version 2 answer |
-| `tests/` | The known-answer vectors in `vectors.json` and the test that replays them, and the ML-DSA-65 known-answer tests. `vectors/v2.rs` makes the version 2 vectors again from the file's keys. |
+| `wrap` | The encryption key, the wrapping of requests, stream messages and answers, and the JSON a wrapped API request carries |
+| `tests/` | The known-answer vectors in `vectors.json` and `wrap_vectors.json` and the tests that replay them, and the ML-DSA-65 known-answer tests. `vectors/v2.rs` makes the version 2 vectors again from the file's keys, and `wrap_vectors.rs` makes the wrap vectors again from their seeds. |
 
 ## Testing
 
@@ -145,7 +152,11 @@ names. The crate's tests cover these:
 - the known-answer vectors, which the published development enclave identity signs with
   deterministic ML-DSA-65 signatures. The test signs each vector again and compares the signatures,
   and the browser verifier's [scenario](../verify-wasm/README.md#testing) replays the vectors under
-  Node.js.
+  Node.js;
+- wrapping, in which a message opens only under its key and exchange, in order, with every byte
+  covered;
+- the wrap vectors, which seeded generators make. The test wraps each vector again and compares the
+  bytes, and the browser verifier's scenario wraps and opens them under Node.js too.
 
 A property test replaces the ML-DSA-65 check with one that accepts any signature. It shows that an
 invalid ECDSA signature still fails the hybrid check.

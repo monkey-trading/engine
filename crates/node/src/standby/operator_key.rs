@@ -402,10 +402,7 @@ async fn served(followed: &Followed) -> anyhow::Result<(Attestation, Attestation
     let body = fetch(followed, "/v1/attestation").await?;
     let attestation: Attestation =
         serde_json::from_slice(&body).context("the operator's attestation does not parse")?;
-    let key = attestation.pq_public_key.as_deref().map(PqPublicKey::from_base64).transpose();
-    let key = key.context("the operator's attestation serves a malformed ML-DSA-65 key")?;
-    let bundle = hex::decode(attestation.bundle.trim_start_matches("0x")).context("the attestation's bundle")?;
-    let bundle = AttestationBundle::decode(&bundle, key).context("the operator's attestation bundle")?;
+    let bundle = attestation.served_bundle().context("the operator's attestation bundle")?;
     ensure!(
         bundle.enclave_address == followed.enclave.0,
         "the operator's attestation names the enclave 0x{}, not the followed {}",

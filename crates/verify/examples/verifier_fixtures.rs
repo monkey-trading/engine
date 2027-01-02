@@ -1,10 +1,11 @@
 //! Writes the attestation fixtures `scripts/dev-wasm-verifier.sh` checks with both the CLI and the
 //! browser build: test-signed SEV-SNP reports of versions 2, 3, 5 and 6 for the enclave identity
-//! given, its address and ML-DSA-65 key, in v2 bundles, and one in a v1 bundle of the address alone,
-//! which every verifier refuses, from the CPU model the release lists and from others, the release manifests and collateral to
-//! verify them with, and the cases that must pass or fail.
+//! given, its address and ML-DSA-65 key, with the encryption key given, in v3 bundles; one in a v2 bundle without
+//! the encryption key, as an earlier release attests, which verifies and identifies none; and one in a v1 bundle of the
+//! address alone, which every verifier rejects, from the CPU model the release lists and from others, the release
+//! manifests and collateral to verify them with, and the cases that must pass or fail.
 //!
-//! Usage: `verifier_fixtures <out-dir> <enclave address> <ML-DSA-65 public key, base64>`
+//! Usage: `verifier_fixtures <out-dir> <enclave address> <ML-DSA-65 public key, base64> <encryption key, base64>`
 
 use std::path::{Path, PathBuf};
 
@@ -12,21 +13,24 @@ use anyhow::Context as _;
 use engine_verify::fixtures::*;
 use engine_verify::{AttestationBundle, MOCK_QUOTE_MARKER, RelayedCollateral};
 use engine_wire::PqPublicKey;
+use engine_wire::wrap::EncryptionKey;
 
 /// Writes the fixtures into the directory the first argument names.
 /// Error cases:
-/// - the arguments are missing, the address is not `0x` and 40 hex digits, or the key is not base64
-///   of 1,952 bytes
+/// - the arguments are missing, the address is not `0x` and 40 hex digits, the ML-DSA key is not base64 of 1,952
+///   bytes, or the encryption key is not base64 of an X-Wing public key
 /// - a file cannot be written
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: verifier_fixtures <out-dir> <enclave address> <ML-DSA-65 public key, base64>";
+    let usage =
+        "usage: verifier_fixtures <out-dir> <enclave address> <ML-DSA-65 public key, base64> <encryption key, base64>";
     let dir = PathBuf::from(args.next().context(usage)?);
     let address = args.next().context(usage)?;
     let mut enclave_address = [0; 20];
     hex::decode_to_slice(address.strip_prefix("0x").context("the address has no 0x")?, &mut enclave_address)
         .context("the address is not 40 hex digits")?;
     let pq_public_key = PqPublicKey::from_base64(&args.next().context(usage)?).context("the ML-DSA-65 key")?;
+    let encryption = EncryptionKey::from_base64(&args.next().context(usage)?).context("the encryption key")?;
     std::fs::create_dir_all(&dir)?;
 
     let chip_id = enclave().chip_id;
@@ -35,8 +39,10 @@ fn main() -> anyhow::Result<()> {
         config_sha256: [0xc0; 32],
         tls_public_key_sha256: [0x71; 32],
         pq_public_key: Some(pq_public_key),
+        encryption_key: Some(encryption),
     };
-    let classical = AttestationBundle { pq_public_key: None, ..bundle.clone() };
+    let classical = AttestationBundle { pq_public_key: None, encryption_key: None, ..bundle.clone() };
+    let earlier = AttestationBundle { encryption_key: None, ..bundle.clone() };
     let chain = test_chain(chip_id, REPORTED_TCB);
     let report = |measurement, bundle: &AttestationBundle| {
         serde_json::to_string(&attestation(bundle, &forged_report(&chain, measurement, bundle.report_data(), chip_id)))
@@ -71,10 +77,14 @@ fn main() -> anyhow::Result<()> {
     milan_collateral.intermediate = milan_ask.der().to_vec();
     milan_intermediate_collateral = milan_collateral.to_json();
     let unlisted = AttestationBundle { config_sha256: [0xc1; 32], ..bundle.clone() };
-    // The v2 report with its served ML-DSA key removed, or replaced by another.
+    // The report with its served ML-DSA key or encryption key removed, or replaced by another.
     let served_key = |key: Option<String>| -> anyhow::Result<Vec<u8>> {
         let quote = forged_report(&chain, LAUNCH_DIGEST, bundle.report_data(), chip_id);
         Ok(serde_json::to_vec(&engine_verify::Attestation { pq_public_key: key, ..attestation(&bundle, &quote) })?)
+    };
+    let served_encryption_key = |key: Option<String>| -> anyhow::Result<Vec<u8>> {
+        let quote = forged_report(&chain, LAUNCH_DIGEST, bundle.report_data(), chip_id);
+        Ok(serde_json::to_vec(&engine_verify::Attestation { encryption_key: key, ..attestation(&bundle, &quote) })?)
     };
     let mut corrupted = forged_report(&chain, LAUNCH_DIGEST, bundle.report_data(), chip_id);
     corrupted[0x2A0] ^= 1;
@@ -88,12 +98,15 @@ fn main() -> anyhow::Result<()> {
     other_chip[0] ^= 1;
     let good = collateral_of(&chain, &crl_revoking(&chain, &[]));
     let foreign = RelayedCollateral { vcek: vcek_for(&chain, other_chip, REPORTED_TCB).der().to_vec(), ..good.clone() };
-    let files: [(&str, Vec<u8>); 31] = [
+    let files: [(&str, Vec<u8>); 34] = [
         ("root.pem", pem(&chain.ark).into_bytes()),
         ("attestation.json", report(LAUNCH_DIGEST, &bundle)?.into_bytes()),
         ("attestation-classical.json", report(LAUNCH_DIGEST, &classical)?.into_bytes()),
         ("pq-key-stripped.json", served_key(None)?),
         ("pq-key-swapped.json", served_key(Some(pq_key(0x5e).to_base64()))?),
+        ("bundle-v2.json", report(LAUNCH_DIGEST, &earlier)?.into_bytes()),
+        ("encryption-key-stripped.json", served_encryption_key(None)?),
+        ("encryption-key-swapped.json", served_encryption_key(Some(encryption_key(0x5e).to_base64()))?),
         ("attestation-v2.json", report_at(2)?),
         ("attestation-v5.json", report_at(5)?),
         ("attestation-v6.json", report_at(6)?),
@@ -161,10 +174,16 @@ fn cases() -> serde_json::Value {
             case("the test-signed report", "attestation.json", release, "collateral.json", true),
             case("a v1 bundle, which no verifier takes", "attestation-classical.json", release, "collateral.json",
                 false),
-            case("a v2 bundle served without its ML-DSA key", "pq-key-stripped.json", release, "collateral.json",
+            case("a v3 bundle served without its ML-DSA key", "pq-key-stripped.json", release, "collateral.json",
                 false),
-            case("a v2 bundle served with another ML-DSA key", "pq-key-swapped.json", release, "collateral.json",
+            case("a v3 bundle served with another ML-DSA key", "pq-key-swapped.json", release, "collateral.json",
                 false),
+            case("a v2 bundle, from a release before the encryption key", "bundle-v2.json", release,
+                "collateral.json", true),
+            case("a v3 bundle served without its encryption key", "encryption-key-stripped.json", release,
+                "collateral.json", false),
+            case("a v3 bundle served with another encryption key", "encryption-key-swapped.json", release,
+                "collateral.json", false),
             case("a version 5 report", "attestation-v5.json", release, "collateral.json", true),
             case("a version 6 report", "attestation-v6.json", release, "collateral.json", true),
             case("a version 2 report, which names no CPU model", "attestation-v2.json", release, "collateral.json",

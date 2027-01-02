@@ -440,8 +440,12 @@ fn main() -> anyhow::Result<()> {
             init_logging("info")?;
             let sources = (kds.as_str(), root.as_deref(), collateral.as_deref());
             let verified = verify(&attestation, &release, &Some(processor), sources)?;
+            let encryption = verified.encryption_key.as_ref().map_or_else(
+                || "no encryption key (a release from before it)".to_owned(),
+                |key| format!("encryption key 0x{}", hex::encode(key.key_id())),
+            );
             println!(
-                "verified: release {}, enclave {} and ML-DSA key 0x{}, config {}",
+                "verified: release {}, enclave {} and ML-DSA key 0x{}, {encryption}, config {}",
                 verified.release_name,
                 verified.enclave_address,
                 hex::encode(verified.pq_public_key.key_id()),

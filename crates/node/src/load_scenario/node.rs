@@ -232,6 +232,7 @@ impl Node {
             enclave_address: key.address(),
             config_sha256: [0; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            encryption_key: None,
             pq_public_key: None,
         };
         let clock = Arc::new(SystemClock);

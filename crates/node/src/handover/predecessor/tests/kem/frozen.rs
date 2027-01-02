@@ -1,11 +1,16 @@
-//! A holder from before X-Wing, and one from X-Wing to before hybrid signatures, frozen as those releases send and read
-//! their messages (`Era`). Each one's challenge, its request schema, which refuses any field it does not know, and its
-//! tags, digests and HPKE suite are written out here, never read from the code under test, so a change to either format
-//! fails these tests as it would fail the upgrade. It checks what that release checks of the successor: the request's
-//! quote over its report data, the standby key's ECDSA signature, the admission in its schema, whose signer it recovers
-//! under its digest (`admitted_by`), and the confirmation by the handed-over key on ECDSA alone.
+//! Holders of three earlier releases, frozen as those releases send and read their messages (`Era`). Each one's
+//! challenge, its request schema, which rejects any field it does not know, and its tags, digests and HPKE suite are
+//! written out here, never read from the code under test. A change to either format therefore fails these tests as it
+//! would fail the upgrade. The holder checks what its release checks of the successor: the request's quote over its
+//! report data, and the standby key's signature. A holder from before hybrid signatures also checks the admission in
+//! its schema, whose signer it recovers under its digest (`admitted_by`), and the handed-over key's confirmation on
+//! ECDSA alone. A holder from before the encryption key checks the standby key's signature and the confirmation on
+//! both halves.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use engine_core::eip712::{self, B256, Signature};
+use engine_wire::{PqPublicKey, Signer, verify_hybrid};
 use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::{X25519HkdfSha256, XWing};
@@ -21,12 +26,17 @@ use crate::secrets::SignedBundle;
 
 /// The release a frozen holder runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::enum_variant_names, reason = "each era is named for the change that ended it")]
 pub(in crate::handover::predecessor::tests) enum Era {
     /// From before X-Wing: DHKEM(X25519), keys with no ML-DSA-65 seed.
     BeforeXWing,
-    /// From X-Wing and the hybrid identity to before hybrid signatures: X-Wing, keys with the seed, and the
-    /// standby key's and the confirmation's ECDSA halves alone.
+    /// From X-Wing and the hybrid identity to before hybrid signatures: X-Wing, keys with the ML-DSA-65 seed, and the
+    /// standby key's and the confirmation's ECDSA halves alone. Its keys are key-set format 2, which has no X-Wing seed
+    /// for the encryption key.
     BeforeHybridSignatures,
+    /// From hybrid signatures to before the encryption key: X-Wing, keys of key-set format 2, and the standby key's
+    /// signature, the confirmation and the acknowledgement on both halves.
+    BeforeEncryptionKey,
 }
 
 /// The challenge the release before X-Wing reads: every field it knows, and no other.
@@ -65,7 +75,23 @@ pub(in crate::handover::predecessor::tests) struct Request {
     pub standby_signature: Option<String>,
     #[serde(default)]
     pub admission: Option<serde_json::Value>,
+    /// Read from hybrid signatures on: an earlier release rejects a request naming either (`hold_as` checks it named
+    /// neither).
+    #[serde(default)]
+    pub signatures: Option<u32>,
+    #[serde(default)]
+    pub standby: Option<Standby>,
     pub evidence: serde_json::Value,
+}
+
+/// The standby key's signature on both halves, as the releases from hybrid signatures read it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::handover::predecessor::tests) struct Standby {
+    pub key: String,
+    pub pq_public_key: String,
+    pub signature: String,
+    pub pq_signature: String,
 }
 
 /// The admission the releases before hybrid signatures read: every field they know, and no other.
@@ -129,7 +155,8 @@ fn digest(tag: &[u8], domain: CheckpointDomain, request: &[u8; 64]) -> [u8; 32] 
     hash.finalize().into()
 }
 
-/// The report data a request to `era`'s holder binds, by its kind, then its assignment.
+/// Returns the report data that a request to `era`'s holder binds. It binds the request's kind, then its assignment,
+/// then the standby key that signs it on both halves.
 fn requested(era: Era, domain: CheckpointDomain, challenge: &[u8; 32], request: &Request) -> [u8; 64] {
     let public_key = hex::decode(&request.public_key).unwrap();
     let config = hex::decode(&request.config_sha256).unwrap();
@@ -139,7 +166,7 @@ fn requested(era: Era, domain: CheckpointDomain, challenge: &[u8; 32], request: 
         Era::BeforeXWing => {
             (b"engine.handover.secrets-request.v1", b"engine.handover.request.v2", b"engine.handover.request.v3")
         }
-        Era::BeforeHybridSignatures => {
+        Era::BeforeHybridSignatures | Era::BeforeEncryptionKey => {
             (b"engine.handover.secrets-request.v2", b"engine.handover.tail-request.v2", b"engine.handover.request.v5")
         }
     };
@@ -152,7 +179,7 @@ fn requested(era: Era, domain: CheckpointDomain, challenge: &[u8; 32], request: 
         ),
         (None, false) => report_data(keys, domain, &[challenge, &public_key, &config, &len, reads]),
     };
-    match request.binding {
+    let data = match request.binding {
         Some(bound) => report_data(
             b"engine.handover.binding.v1",
             domain,
@@ -165,6 +192,15 @@ fn requested(era: Era, domain: CheckpointDomain, challenge: &[u8; 32], request: 
             ],
         ),
         None => data,
+    };
+    // From hybrid signatures on, the report data binds the standby key and its ML-DSA-65 key's id.
+    match &request.standby {
+        Some(standby) => {
+            let key = hex::decode(standby.key.strip_prefix("0x").unwrap_or(&standby.key)).unwrap();
+            let pq_key_id = Keccak256::digest(BASE64.decode(&standby.pq_public_key).unwrap());
+            report_data(b"engine.handover.standby.v1", domain, &[&data, &key, &pq_key_id])
+        }
+        None => data,
     }
 }
 
@@ -173,7 +209,7 @@ fn requested(era: Era, domain: CheckpointDomain, challenge: &[u8; 32], request: 
 fn seal(era: Era, info: &[u8], public_key: &[u8], aad: &[u8], plaintext: &[u8]) -> (Vec<u8>, Vec<u8>) {
     match era {
         Era::BeforeXWing => seal_in::<X25519HkdfSha256>(info, public_key, aad, plaintext),
-        Era::BeforeHybridSignatures => seal_in::<XWing>(info, public_key, aad, plaintext),
+        Era::BeforeHybridSignatures | Era::BeforeEncryptionKey => seal_in::<XWing>(info, public_key, aad, plaintext),
     }
 }
 
@@ -215,6 +251,9 @@ pub(in crate::handover::predecessor::tests) async fn hold_as(
         Era::BeforeHybridSignatures => {
             serde_json::json!({ "nonce": nonce, "standby": true, "kem": 0x647a, "key_set": 2 })
         }
+        Era::BeforeEncryptionKey => {
+            serde_json::json!({ "nonce": nonce, "standby": true, "kem": 0x647a, "key_set": 2, "signatures": 2 })
+        }
     };
     send(&mut stream, &message).await.unwrap();
     let request: Request = receive(&mut stream).await.expect("a request the holder's release reads");
@@ -222,16 +261,36 @@ pub(in crate::handover::predecessor::tests) async fn hold_as(
         Era::BeforeXWing => assert_eq!((request.kem, request.key_set), (None, None), "fields it refuses"),
         Era::BeforeHybridSignatures if request.secrets_only => assert_eq!(request.kem, Some(0x647a)),
         Era::BeforeHybridSignatures => assert_eq!((request.kem, request.key_set), (Some(0x647a), Some(2))),
+        Era::BeforeEncryptionKey => {
+            assert_eq!((request.kem, request.key_set, request.signatures), (Some(0x647a), Some(2), Some(2)));
+        }
+    }
+    if era != Era::BeforeEncryptionKey {
+        assert!(request.signatures.is_none() && request.standby.is_none(), "fields it refuses");
     }
     let requested = requested(era, domain, &challenge, &request);
     let evidence: crate::handover::Evidence = serde_json::from_value(request.evidence.clone()).expect("evidence");
     evidence::verify(TeeProvider::Mock, &[], &evidence, &requested, None, None).expect("a quote over the request");
-    if let Some(standby) = standby {
-        let signature: Signature = request.standby_signature.as_deref().expect("a standby signature").parse().unwrap();
-        let member = B256::from(digest(b"engine.handover.member.v1", domain, &requested));
-        assert_eq!(eip712::recover(&member, &signature), Some(standby), "signed by the member's standby key");
+    let member = digest(b"engine.handover.member.v1", domain, &requested);
+    match (standby, era) {
+        (Some(standby), Era::BeforeEncryptionKey) => {
+            let signed = request.standby.as_ref().expect("a standby signature on both halves");
+            let pq = PqPublicKey::from_base64(&signed.pq_public_key).expect("an ML-DSA-65 key");
+            let verified =
+                verify_hybrid(&Signer::hybrid(standby.0, pq), &member, &signed.signature, Some(&signed.pq_signature));
+            assert_eq!(verified, Ok(()), "signed on both halves by the member's standby key");
+        }
+        (Some(standby), _) => {
+            let signature: Signature =
+                request.standby_signature.as_deref().expect("a standby signature").parse().unwrap();
+            let recovered = eip712::recover(&B256::from(member), &signature);
+            assert_eq!(recovered, Some(standby), "signed by the member's standby key");
+        }
+        (None, _) => {}
     }
-    if let Some(admission) = &request.admission {
+    // The admission's schema changed with hybrid signatures, and the holder from before the encryption key checks it
+    // in the same way as this release's holder, which its own tests cover.
+    if let (Some(admission), false) = (&request.admission, era == Era::BeforeEncryptionKey) {
         assert!(admitted_by(domain, admission).is_some(), "an admission whose signer the holder cannot recover");
     }
     let public_key = hex::decode(&request.public_key).unwrap();
@@ -240,17 +299,18 @@ pub(in crate::handover::predecessor::tests) async fn hold_as(
     let deployment = [domain.chain_id.to_be_bytes().as_slice(), &domain.vault.0].concat();
     let (info, keys_tag, secrets_tag): (&[u8], &[u8], &[u8]) = match era {
         Era::BeforeXWing => (b"engine.handover.v1", b"engine.handover.keys.v1", b"engine.handover.secrets.v1"),
-        Era::BeforeHybridSignatures => {
+        Era::BeforeHybridSignatures | Era::BeforeEncryptionKey => {
             (b"engine.handover.v2", b"engine.handover.keys.v2", b"engine.handover.secrets.v2")
         }
     };
     match handed {
         Handed::Keys(keys, confirms) => {
             let info = [info, &deployment].concat();
-            // A release from before X-Wing holds keys from before the ML-DSA seed, which its schema has no field for.
+            // A release from before X-Wing holds keys with no ML-DSA seed, since its schema has no field for one. A
+            // release from before hybrid signatures holds keys with no X-Wing seed, which is key-set format 2.
             let sent_keys = match era {
                 Era::BeforeXWing => KeySet::clone(&keys).without_post_quantum(),
-                Era::BeforeHybridSignatures => KeySet::clone(&keys),
+                Era::BeforeHybridSignatures | Era::BeforeEncryptionKey => KeySet::clone(&keys).without_encryption_key(),
             };
             let (encapped, ciphertext) =
                 seal(era, &info, &public_key, &requested, &serde_json::to_vec(&sent_keys).unwrap());
@@ -261,13 +321,23 @@ pub(in crate::handover::predecessor::tests) async fn hold_as(
             send(&mut stream, &Reply::Keys { encapped_key, ciphertext, evidence }).await.unwrap();
             if confirms {
                 let confirm: Confirm = receive(&mut stream).await.unwrap();
-                let confirmed = B256::from(digest(b"engine.handover.confirm.v1", domain, &requested));
-                let signature: Signature = confirm.signature.parse().expect("a signature");
-                let signer = AccountId(keys.enclave_key().unwrap().address());
-                assert_eq!(eip712::recover(&confirmed, &signature), Some(signer), "confirmed by the handed-over key");
+                let confirmed = digest(b"engine.handover.confirm.v1", domain, &requested);
+                let enclave = keys.enclave_key().unwrap();
                 let acknowledged = digest(b"engine.handover.confirmed.v1", domain, &requested);
-                let signature = keys.enclave_key().unwrap().sign_digest(acknowledged);
-                send(&mut stream, &Reply::Confirmed { signature, pq_signature: None }).await.unwrap();
+                let reply = if era == Era::BeforeEncryptionKey {
+                    let identity = Signer::hybrid(enclave.address(), enclave.pq_public_key().clone());
+                    let verified =
+                        verify_hybrid(&identity, &confirmed, &confirm.signature, confirm.pq_signature.as_deref());
+                    assert_eq!(verified, Ok(()), "confirmed on both halves by the handed-over key");
+                    let signed = enclave.sign_hybrid(acknowledged).unwrap();
+                    Reply::Confirmed { signature: signed.ecdsa, pq_signature: Some(signed.pq) }
+                } else {
+                    let signature: Signature = confirm.signature.parse().expect("a signature");
+                    let recovered = eip712::recover(&B256::from(confirmed), &signature);
+                    assert_eq!(recovered, Some(AccountId(enclave.address())), "confirmed by the handed-over key");
+                    Reply::Confirmed { signature: enclave.sign_digest(acknowledged), pq_signature: None }
+                };
+                send(&mut stream, &reply).await.unwrap();
             }
         }
         Handed::Secrets(signed) => {

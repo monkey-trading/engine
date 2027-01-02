@@ -294,6 +294,7 @@ fn attested(enclave: AccountId, key: &EnclaveKey) -> crate::VerifiedAttestation 
         release_name: "test-release".into(),
         enclave_address: enclave,
         pq_public_key: key.pq_public_key().clone(),
+        encryption_key: None,
         config_name: "node.toml".into(),
         tls_public_key_sha256: [1; 32],
     }

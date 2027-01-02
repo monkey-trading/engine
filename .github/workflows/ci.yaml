@@ -1007,6 +1007,8 @@ jobs:
         run: ./scripts/dev-spreads.sh
       - name: Run the hybrid TLS key exchange dev scenario
         run: ./scripts/dev-hybrid-tls.sh
+      - name: Run the wrapped requests dev scenario
+        run: ./scripts/dev-wrapped-requests.sh
       - name: Run the daily snapshots dev scenario
         run: ./scripts/dev-daily-snapshots.sh
       - name: Run the member snapshot start dev scenario

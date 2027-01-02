@@ -49,7 +49,8 @@ const UNSIGNED_ROUTES: [&str; 3] = ["/v1/health", "/v1/attestation", "/v1/attest
 const ARCHIVE: &str = "/v1/archive/";
 
 /// What the API signs answers with: the enclave key, the deployment every signature names, the
-/// clock whose time it signs, and how often a signed stream connection gets a heartbeat.
+/// clock whose time it signs, and how often a signed stream connection gets a heartbeat. The enclave key also opens
+/// what clients wrap to its encryption key (`decryption_key`).
 pub(crate) struct Signing {
     key: Arc<EnclaveKey>,
     deployment: Deployment,
@@ -151,6 +152,11 @@ impl Signing {
     /// The enclave key's vouching for standby keys, if this node vouches.
     pub(crate) fn vouching(&self) -> Option<&Vouching> {
         self.vouching.as_deref()
+    }
+
+    /// Returns the X-Wing key that opens what clients wrap to the enclave's attested encryption key (`api::wrapped`).
+    pub(crate) fn decryption_key(&self) -> &engine_wire::wrap::DecryptionKey {
+        self.key.decryption_key()
     }
 
     /// The enclave address every answer is signed by.

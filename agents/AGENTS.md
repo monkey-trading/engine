@@ -587,7 +587,10 @@ an index: load only the rule whose hint matches the current action.
   ML-DSA signatures, a response's and each chain point's, re-derived by the test. `pq_blob.rs` builds an
   ML-DSA-65 key's expanded blob, the two halves the on-chain verifier reads, and their code hashes
   (`code_hashes`), which the key store's on-chain expansion must reproduce (held to
-  `contracts/test/fixtures/ml-dsa-65/keys.json`) and a standby vouch names.
+  `contracts/test/fixtures/ml-dsa-65/keys.json`) and a standby vouch names. `wrap.rs` wraps a client's messages to
+  the enclave's attested X-Wing encryption key, and the enclave's answers back to a fresh key the client sends, with
+  the pinned `hpke` crate. `wrap/api.rs` holds the JSON of a wrapped API request and its answer.
+  `tests/wrap_vectors.json` holds known answers, which the browser verifier also replays.
 - **crates/verify/** — `engine-verify`: SEV-SNP attestation verification against a list of release
   manifests (format 2), each of which must launch with Secure TSC (`guest_features`) and lists the CPU
   models it accepts, each with its own minimum TCB (`cpu.rs`: a report's CPUID, its VCEK's product
@@ -598,19 +601,17 @@ an index: load only the rule whose hint matches the current action.
   the attestation, collateral, extra root, and time passed in (no IO, no clock, no C code); names
   the release that admitted the quote and the validity window of the dates it checked. Signatures
   on RustCrypto (`p384`, `rsa`: RSASSA-PSS/SHA-384 and ECDSA P-384/SHA-384 only). Holds the
-  attestation and bundle types the node builds (`attestation.rs`: bundle v2, `engine.attestation.v2`,
-  binds the PQ key id of the ML-DSA-65 key the attestation serves as `pq_public_key`; bundle v1, the
-  address alone, decoded only to be refused, by the mock reading too), the
+  attestation and bundle types the node builds, bundles v1 to v3 (`attestation.rs`), the
   relayed collateral document, the pinned vendor roots, and, behind `test-fixtures`, the stand-in vendor
   chain the node's tests and `examples/verifier_fixtures.rs` use.
 - **crates/verify-wasm/** — `engine-verify-wasm`: `engine-verify` and `engine-wire` built for
   browsers with wasm-bindgen (`verifyAttestation` and the development-only `verifyMockAttestation`,
-  each returning the address, `pqPublicKey` and `pqKeyId`, a v1 bundle refused;
+  each returning the address, `pqPublicKey`, `pqKeyId`, `encryptionKey` and `encryptionKeyId`, a v1 bundle refused;
   `ExpectedSigner`, which takes the ML-DSA-65 key; `verifyResponse`, which takes the
   `X-Engine-Signature-PQ` value; `FrameVerifier`, whose `verifyFrame`, `confirmPoint` and `check` take
   the page's monotonic `nowMs`, with `confirmed`, `confirmedOffset` and `unconfirmedFrom`; and, in `v2.rs`,
   `verifyResponseV2` and `FrameVerifier.newV2`, whose `history` is what an answer or frame names and `inner` the hash
-  a fault proof takes beside it); `scripts/build-wasm-verifier.sh` packages it as an
+  a fault proof takes beside it; and the wraps in `wrap.rs`); `scripts/build-wasm-verifier.sh` packages it as an
   npm package and prints its gzipped size.
 - **crates/node/** — `engine-node`, binary `engine` (`main.rs` over `lib.rs`). Contains delivered
   secrets (`secrets/`, `tee/secrets.rs`, `node/secrets.rs`, `config/secrets.rs`, `admin/secrets.rs`,
@@ -795,7 +796,9 @@ an index: load only the rule whose hint matches the current action.
   to name leaves the answer unsigned
   and closes the stream, and every v1 client is answered as before;
   `api/stream/quotes/`: a signed connection's executable quote subscription, read from
-  `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include)
+  `Engine::quote` at most every `api.quote_interval`, naming the toxicity add-on its prices include;
+  wrapped requests (`POST /v1/wrapped` and `api.require_wrapped` in `api/wrapped.rs`, the stream's in
+  `api/stream/wrapped.rs`, the enclave's encryption key in `KeySet`, and `engine admin`'s in `admin/call.rs`)
   and their offline checks, `engine
   verify-response`, which takes the ML-DSA key from `--pq-key` or `--attestation` (`PqKeyArgs`), and
   `engine verify-frames` (`verify/answers.rs`), which takes
@@ -945,11 +948,8 @@ an index: load only the rule whose hint matches the current action.
   makes it hybrid and the crate's tests exempt; `tee/stored.rs` the hybrid signature over what the enclave stores
   outside itself, `SignerPair`, `sign_stored`, `verify_stored` and `verify_pinned`; `tee/ml_dsa_tests.rs` holds AWS-LC,
   RustCrypto and libcrux to one key per seed and one verdict per signature), the enclave key lifecycle (`tee/keys.rs` and `tee/sealing.rs`: the signing
-  key, the ML-DSA-65 seed and journal key (`KeySet`, sealed as `engine.sealed-keys.v2`, format 2; keys a
-  release from before them hands over are completed once as they arrive, `KeySet::complete_post_quantum`;
-  `handover/key_set.rs`: a holder's challenge names key-set format 2, a request for the keys that names
-  none or another, or names it outside its quote (the format's own report data tags), is refused before the
-  stop, and keys that crossed the classical KEM carrying a seed are refused),
+  key, the ML-DSA-65 seed, the journal key and the X-Wing seed (`KeySet`, sealed as `engine.sealed-keys.v2`;
+  the key-set format between releases in `handover/key_set.rs`),
   the TLS key and ACME account sealed per release with AES-256-GCM under the SEV-SNP
   derived key in `tee/snp.rs`, or the mock TEE's public stand-in; `tee/certificates.rs`: the member's
   certificate, sealed per release apart from the keys on `tee/release_file.rs` as the delivered secrets
@@ -2442,6 +2442,9 @@ an index: load only the rule whose hint matches the current action.
   `dev-storage-alerts.sh`, the disk alerts on real files in a temporary directory: `disk_space_low` for a volume
   past a free-share threshold above its free space, the stores' bytes and the volume's space as metrics, and
   `storage_unreadable` for a store whose directory stops listing, then resolved;
+  `dev-wrapped-requests.sh`, wrapped requests on a dev node behind a TLS-inspecting proxy whose root the client
+  trusts (`api/access_tests/wrapped_scenario.rs`), in which the proxy reads none of the client's requests or answers,
+  and an attestation whose key the proxy swaps fails the client's check;
   `dev-hybrid-tls.sh`, the X25519MLKEM768 key exchange on loopback TLS: the node's provider (`tls/provider.rs`, on
   aws-lc-rs) agreeing on it with itself and on X25519 with a peer without ML-KEM, reqwest's own clients offering it
   first, the API serving a hybrid and a classical client and taking the hybrid group from a client that lists it
@@ -2915,8 +2918,8 @@ an index: load only the rule whose hint matches the current action.
   the stand-in stops; `dev-acme.sh`, the public certificate scenario against the Pebble ACME test CA
   on loopback; `dev-wasm-verifier.sh`, with its Node harness `dev-wasm-verifier.mjs`, the browser
   verifier scenario: the WebAssembly package and the `engine` CLI reach the same verdict and message
-  on every attestation fixture, a v1 bundle's and a v2 bundle's with its ML-DSA key stripped or swapped
-  included, and every `engine-wire` vector; `build-wasm-verifier.sh`, the browser
+  on every attestation fixture that `engine-verify`'s `examples/verifier_fixtures.rs` writes, and every `engine-wire`
+  vector; `build-wasm-verifier.sh`, the browser
   verifier's reproducible npm package build (`--dev` for the scenario);
   `build-papers.sh`, the protocol papers' reproducible build, which `papers/README.md` describes;
   `check-papers-bundle.sh`, the build's check of the TeX files it read against `papers/bundle.lock`;
@@ -2985,7 +2988,7 @@ an index: load only the rule whose hint matches the current action.
   batch orders, dashboard data, Certificate Transparency watcher, snapshot restart, production secrets,
   on-chain log heads, log watcher and signed API scenarios only run the node and its fixture tools, so they take one `engine-build` job's build as
   an artifact with `ENGINE_PREBUILT=1` instead of each compiling it),
-  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
+  the browser-origin scenario, the proxy protocol scenario, the dev scenarios that are engine-node lib tests on deterministic time, which `test-rest` also runs (corporate-action, operator bounds, parameter notice, holding-time fee, volume tier, weekend margin, earned leverage, margin discount, tier limits, volume benefits, portfolio margin, position levels, option marks, marks backfill, binary options, multi-leg orders, guaranteed stops, knock-outs, pre-open window, market cap, senior notes, trailing stops, one-cancels-other orders, spreads, hybrid TLS key exchange, wrapped requests, daily snapshots, member snapshot start, snapshot start, disk alerts, history retention, flow report, micro-steps and activation steps, and the watcher's late start), the log archive's upload, read and tails, the daily snapshots' archive and the log's local window on loopback stand-ins, with the command latency budgets against 100k-account fixtures, on one build of the node's tests (`dev-scenario-tests`), the batch orders scenario, the dashboard data scenario, the Certificate Transparency watcher scenario, the snapshot restart scenario, the RWA price feeds dev scenario, the toxicity
   score dev scenario (`dev-toxicity`), the venue load dev scenario (`dev-venue-load`), the node load dev scenario at 10,000 accounts (`dev-load`), the soak dev scenario at 10,000 accounts for nine minutes (`dev-soak`), the recovery dev scenario at 10,000 accounts and twenty-one minutes of flow (`dev-recovery-scale`), the house loss trigger dev scenario (`dev-loss-trigger`), the CME Group feed dev scenario, the US share feeds dev scenario (`dev-share-feeds`), the signed API answers dev scenario and the status notice dev scenario (`dev-signed-api`, both on its `engine-build` artifact), the public certificate dev scenario, the executable quotes dev
   scenario, the production secrets dev scenario, the on-chain log heads dev scenario, the log watcher dev scenario (`dev-watch`, its late-start leg `dev-watch-late.sh` an engine-node lib test that `dev-scenario-tests` runs, its proof leg `dev-watch-proves.sh` one that `dev-daily-rotation` runs, and its input proofs' `dev-input-proofs.sh` another), the review-delta helper's test, the merge approval gate's test, the `changes` classifier's test (`ci-changes`), the SEV-SNP host scripts' fixture tests (`snp-host`), the prose check and its test (`prose`), the protocol papers' build (`papers`), the documentation site's build, page check and prose check (`docs-site`, area `docs_site`, a fast job), the release's
   dry run (`release-dry-run`, `release-build.yaml` called on a PR or merge group only) and actionlint over every
@@ -3270,7 +3273,7 @@ Run from the repo root:
   `<public origin>/log/<chain id>/<vault>/`, read from the bucket alone through the vault's checkpoint with `--seq <the
   vault's latestSeq> --state-root <its latestRoot>`; `--attestation <attestation.json>
   --release <release.toml> --processor <name>` additionally verifies an attestation against
-  the release manifest and requires every checkpoint signer to be the enclave address it names, and its v2 bundle's
+  the release manifest and requires every checkpoint signer to be the enclave address it names, and its bundle's
   ML-DSA key's `pq` seals to cover the log; `--signer` takes `--pq-key <file>`;
   the replay prints "PQ-covered through seq N; M commands after it"; `--every-seal` checks every instruction's seal in full, on `--replay-workers` threads, not only
   the first and last of each run; `--published <dir>` holds every command at a published seq to the ranges published on
@@ -3375,6 +3378,8 @@ Run from the repo root:
   over with Warning `snapshot_start_refused`); the member's start from a snapshot
   against a whole replay on a kept log of launch flow: `REPLAY_BENCH_DIR=<dir> cargo test -p engine-node --lib
   sequencer::recovery_scale::bench::member_start_bench -- --ignored --nocapture`
+- Wrapped requests dev scenario: `./scripts/dev-wrapped-requests.sh` (needs only Cargo; one `engine-node` lib test
+  on deterministic time with a TLS-inspecting proxy in front of the node)
 - Hybrid TLS key exchange dev scenario: `./scripts/dev-hybrid-tls.sh` (needs only Cargo; 20 `engine-node` lib tests
   on loopback TLS: X25519MLKEM768 wherever both sides offer it, X25519 with a peer without ML-KEM, and `engine admin`,
   `engine ct-watch` and every link between trading servers refusing such a peer)

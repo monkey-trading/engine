@@ -25,7 +25,7 @@ async fn a_subscriber_that_stops_reading_is_closed_at_the_send_timeout() {
     live.send(tick(0)).unwrap();
     let mut subscriber = Subscriber { stopped_reading: true, ..Subscriber::default() };
     let started = tokio::time::Instant::now();
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)))
         .await
         .expect("closed, not waited on");
     assert_eq!(started.elapsed(), SEND_TIMEOUT);
@@ -45,9 +45,11 @@ async fn a_live_message_is_timed_from_its_stamp_once_sent_to_the_subscriber() {
             live.send(msg).unwrap();
         }
         let mut subscriber = Subscriber { stopped_reading, ..Subscriber::default() };
-        let _ =
-            timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
-                .await;
+        let _ = timeout(
+            Duration::from_secs(60),
+            forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)),
+        )
+        .await;
         assert_eq!(subscriber.sent.len(), if stopped_reading { 0 } else { 3 });
         assert_eq!(crate::metrics::latency::observed(&sent).0, timed, "stopped reading: {stopped_reading}");
     }
@@ -57,7 +59,7 @@ async fn a_live_message_is_timed_from_its_stamp_once_sent_to_the_subscriber() {
 async fn a_subscriber_that_disconnects_is_dropped_with_no_message_sent() {
     let (_live, feed) = live_feed(4);
     let mut subscriber = Subscriber { disconnected: true, ..Subscriber::default() };
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)))
         .await
         .expect("its place is freed without waiting for a message");
     assert!(subscriber.sent.is_empty());
@@ -69,7 +71,7 @@ async fn a_subscriber_close_is_answered() {
     let (_live, feed) = live_feed(4);
     let incoming = VecDeque::from([Ok(Message::Ping(vec![1].into())), Ok(Message::Close(None))]);
     let mut subscriber = Subscriber { incoming, ..Subscriber::default() };
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)))
         .await
         .expect("the stream ends at the subscriber's close");
     assert!(subscriber.closed, "the close reply is flushed");
@@ -80,8 +82,11 @@ async fn what_a_subscriber_sends_does_not_end_its_stream() {
     let (live, feed) = live_feed(4);
     let incoming = VecDeque::from([Ok(Message::Text("hello".into())), Ok(Message::Pong(vec![].into()))]);
     let mut subscriber = Subscriber { incoming, ..Subscriber::default() };
-    let open =
-        timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None))).await;
+    let open = timeout(
+        Duration::from_secs(60),
+        forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)),
+    )
+    .await;
     assert!(open.is_err(), "the stream is still open");
     assert!(subscriber.incoming.is_empty(), "what it sent was read");
     drop(live);
@@ -92,7 +97,7 @@ async fn a_subscriber_read_error_ends_its_stream() {
     let (_live, feed) = live_feed(4);
     let incoming = VecDeque::from([Err(Error::new(io::Error::other("connection reset")))]);
     let mut subscriber = Subscriber { incoming, ..Subscriber::default() };
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)))
         .await
         .expect("the stream ends at the read error");
     assert!(!subscriber.closed);
@@ -104,8 +109,11 @@ async fn every_arm_stays_live_while_another_is_busy() {
     let (live, feed) = live_feed(4);
     let incoming = (0..10_000).map(|_| Ok(Message::Text("noise".into()))).collect();
     let mut subscriber = Subscriber { incoming, publish_after: Some((100, live.clone())), ..Subscriber::default() };
-    let _open =
-        timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None))).await;
+    let _open = timeout(
+        Duration::from_secs(60),
+        forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)),
+    )
+    .await;
     let left = subscriber.input_left_at_first_send.expect("the message mid-flood was sent");
     assert!(left > 0, "sending stays live under a flood of input");
 
@@ -116,9 +124,11 @@ async fn every_arm_stays_live_while_another_is_busy() {
             live.send(tick(seq)).unwrap();
         }
         let mut subscriber = Subscriber { incoming: VecDeque::from([Ok(input.clone())]), ..Subscriber::default() };
-        let _ =
-            timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
-                .await;
+        let _ = timeout(
+            Duration::from_secs(60),
+            forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)),
+        )
+        .await;
         let sent = subscriber.sent_when_first_read.expect("the input was read");
         assert!(sent < 500, "{input:?} read while {} messages still waited", 500 - sent);
         assert_eq!(subscriber.closed, answered, "{input:?}");
@@ -137,7 +147,7 @@ async fn a_quiet_signed_subscriber_gets_a_heartbeat_at_once_and_then_exactly_eac
     let started = Instant::now();
     let _open = timeout(
         interval * 3 + Duration::from_millis(1),
-        forward(&mut subscriber, feed, SEND_TIMEOUT, Some(framing), (None, None, None)),
+        forward(&mut subscriber, feed, SEND_TIMEOUT, (Some(framing), None), (None, None, None)),
     )
     .await;
     let offsets: Vec<Duration> = subscriber.sent_at.iter().map(|at| at.duration_since(started)).collect();
@@ -237,7 +247,7 @@ async fn signed_forward(feed: Feed, mut closed: Option<&mut Vec<Message>>) -> (V
 async fn forwarded(feed: Feed) -> Vec<Message> {
     let mut subscriber = Subscriber::default();
     let framing = Some(framing());
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, framing, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (framing, None), (None, None, None)))
         .await
         .expect("the stream ends");
     subscriber.sent
@@ -260,6 +270,84 @@ fn verifier() -> FrameVerifier {
 /// The signed connection the tests' frames are on.
 fn connection() -> Connection {
     Connection::new([7; 32], "/v1/stream?signed=1&challenge=07")
+}
+
+/// Under `api.require_wrapped`, a signed connection whose client sends its quotes op unwrapped is closed with a policy
+/// close frame that gives the reason.
+#[tokio::test(start_paused = true)]
+async fn an_unwrapped_op_closes_a_connection_that_requires_wrapping_with_its_reason() {
+    let (_live, feed) = live_feed(4);
+    let op = r#"{"op":"quotes","account":"0x0707070707070707070707070707070707070707","markets":[1]}"#;
+    let mut subscriber =
+        Subscriber { incoming: VecDeque::from([Ok(Message::Text(op.into()))]), ..Subscriber::default() };
+    let (subscriptions, sealer, _sequencer) = quote_subscription(true);
+    timeout(
+        Duration::from_secs(60),
+        forward(&mut subscriber, feed, SEND_TIMEOUT, (Some(framing()), Some(sealer)), subscriptions),
+    )
+    .await
+    .expect("the connection closes");
+    let close = subscriber.sent.iter().find_map(|sent| match sent {
+        Message::Close(Some(frame)) => Some((frame.code, frame.reason.to_string())),
+        _ => None,
+    });
+    assert_eq!(close, Some((close_code::POLICY, wrapped::UNWRAPPED_REFUSED.to_owned())));
+}
+
+/// A signed connection whose client wraps its quotes op gets every frame after it wrapped, in order, each opening to
+/// a frame that verifies in the connection's chain after the clear frames before it.
+#[tokio::test(start_paused = true)]
+async fn every_frame_after_a_wrapped_op_goes_out_wrapped_and_verifies_in_the_chain() {
+    let (_live, feed) = live_feed(4);
+    let op = r#"{"op":"quotes","account":"0x0707070707070707070707070707070707070707","markets":[]}"#;
+    let key = EnclaveKey::test_key();
+    let encryption = key.decryption_key().encryption_key();
+    let rng = &mut engine_wire::wrap::seeded_rng([5; 32]);
+    let (first, mut client) =
+        engine_wire::wrap::wrap(encryption, engine_wire::wrap::Exchange::Stream, op.as_bytes(), rng).unwrap();
+    let mut subscriber =
+        Subscriber { incoming: VecDeque::from([Ok(Message::Binary(first.into()))]), ..Subscriber::default() };
+    let (subscriptions, sealer, _sequencer) = quote_subscription(false);
+    let forwarding = forward(&mut subscriber, feed, SEND_TIMEOUT, (Some(framing()), Some(sealer)), subscriptions);
+    let _open = timeout(Duration::from_secs(11), forwarding).await;
+    let mut verifier = verifier();
+    let mut wrapped = 0;
+    for sent in &subscriber.sent {
+        let text = match sent {
+            Message::Text(text) => {
+                assert_eq!(wrapped, 0, "a frame went out in the clear after a wrapped one");
+                text.to_string()
+            }
+            Message::Binary(bytes) => {
+                wrapped += 1;
+                String::from_utf8(client.unwrap(bytes).expect("the frame opens in order")).unwrap()
+            }
+            other => panic!("{other:?}"),
+        };
+        verifier.verify_text(&text, 0).expect("the frame verifies in the chain");
+    }
+    assert!(wrapped >= 2, "the heartbeats after the op went out wrapped: {wrapped}");
+}
+
+/// Returns a quote subscription for a signed connection, its opening rejecting an unwrapped op when `require_wrapped`,
+/// with where the exchange's sealer arrives and the sender of the subscription's sequencer channel. The channel's
+/// receiver is dropped, so the subscription reads no quote, and these tests check only the frames and the close.
+fn quote_subscription(
+    require_wrapped: bool,
+) -> (
+    Subscriptions,
+    tokio::sync::oneshot::Receiver<engine_wire::wrap::EnclaveSealer>,
+    tokio::sync::mpsc::Sender<crate::sequencer::Request>,
+) {
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let (inbox, requests) = watch::channel(String::new());
+    let manifest = watch::channel(Manifest::default()).1;
+    let reads = Arc::new(Semaphore::new(1));
+    let quotes = Quotes::new(tx.downgrade(), manifest, requests, Duration::from_millis(100), 4, reads);
+    let (handoff, sealer) = tokio::sync::oneshot::channel();
+    let signing = crate::test_support::signing();
+    let opening = wrapped::Opening::new(signing, (require_wrapped, 1024), handoff);
+    ((Some((quotes, inbox, opening)), None, None), sealer, tx)
 }
 
 // ── Helpers ──
@@ -346,7 +434,7 @@ async fn a_backfill_that_reaches_a_removed_segment_closes_naming_the_archive_and
     // As the window does, the segments up to the one the backfill stands in leave the host.
     let feed = removed_under(&node, &dir).await;
     let mut subscriber = Subscriber::default();
-    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, None, (None, None, None)))
+    timeout(Duration::from_secs(60), forward(&mut subscriber, feed, SEND_TIMEOUT, (None, None), (None, None, None)))
         .await
         .expect("the stream ends");
     let Some(Message::Close(Some(frame))) = subscriber.sent.last() else { panic!("no close: {:?}", subscriber.sent) };

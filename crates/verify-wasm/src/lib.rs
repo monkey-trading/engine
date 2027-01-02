@@ -6,10 +6,13 @@
 //! frame with its ECDSA signature and, within its deadline on the page's monotonic clock, an ML-DSA
 //! chain point after it. Inputs are the bodies and header values exactly as received; a failed check
 //! throws its message as a string. A page that asks for v2 answers and frames, which name the history they come
-//! from, verifies them with `verifyResponseV2` and `FrameVerifier.newV2` (`v2`).
+//! from, verifies them with `verifyResponseV2` and `FrameVerifier.newV2` (`v2`). A page wraps its requests and its
+//! stream's quotes op to the encryption key a verified attestation identifies, and opens the answers, with
+//! `wrapRequest`, `unwrapAnswer` and `wrapStream` (`wrap`).
 
 use anyhow::Context as _;
 use engine_verify::{Attestation, AttestationBundle, RelayedCollateral, ReleaseManifest};
+use engine_wire::wrap::EncryptionKey;
 use engine_wire::{Connection, Deployment, PqPublicKey, Received, SentRequest, Signer};
 use wasm_bindgen::prelude::*;
 
@@ -38,6 +41,16 @@ pub struct VerifiedAttestation {
     /// `0x` and 64 hex digits: SHA-256 of the API TLS key's DER SubjectPublicKeyInfo.
     #[wasm_bindgen(readonly, getter_with_clone, js_name = tlsPublicKeySha256)]
     pub tls_public_key_sha256: String,
+    /// The enclave's X-Wing encryption key in base64, which `wrapRequest` and `wrapStream` wrap to; absent for an
+    /// attestation of a release from before it, which a page that wraps rejects.
+    #[wasm_bindgen(readonly, getter_with_clone, js_name = encryptionKey)]
+    pub encryption_key: Option<String>,
+    /// `0x` and 64 hex digits: the encryption key's id, keccak-256 of the key, which the bundle binds; absent with
+    /// the key.
+    #[wasm_bindgen(readonly, getter_with_clone, js_name = encryptionKeyId)]
+    pub encryption_key_id: Option<String>,
+    /// The encryption key itself, which only this verdict carries to a wrap.
+    encryption: Option<EncryptionKey>,
     /// The first Unix millisecond at which every date check passes; absent for a mock. Dates are
     /// checked in whole seconds, so `nowMs` verifies exactly from `validFromMs` to `validUntilMs`.
     #[wasm_bindgen(readonly, js_name = validFromMs)]
@@ -211,6 +224,7 @@ pub fn verify_attestation(
             now,
         )?;
         let (pq_public_key, pq_key_id) = pq_fields(&verified.pq_public_key);
+        let (encryption_key, encryption_key_id) = encryption_fields(verified.encryption_key.as_ref());
         Ok(VerifiedAttestation {
             mock: false,
             release_name: Some(verified.release_name),
@@ -219,6 +233,9 @@ pub fn verify_attestation(
             pq_public_key,
             pq_key_id,
             tls_public_key_sha256: hex0x(&verified.tls_public_key_sha256),
+            encryption_key,
+            encryption_key_id,
+            encryption: verified.encryption_key,
             valid_from_ms: Some(verified.validity.from as f64 * 1000.0),
             valid_until_ms: Some(verified.validity.until as f64 * 1000.0 + 999.0),
         })
@@ -238,6 +255,7 @@ pub fn verify_mock_attestation(attestation: &str) -> Result<VerifiedAttestation,
         let bundle: AttestationBundle = engine_verify::verify_mock_attestation(&parse_attestation(attestation)?)?;
         let key = bundle.pq_public_key.as_ref().context("the mock attestation's bundle binds no ML-DSA key")?;
         let (pq_public_key, pq_key_id) = pq_fields(key);
+        let (encryption_key, encryption_key_id) = encryption_fields(bundle.encryption_key.as_ref());
         Ok(VerifiedAttestation {
             mock: true,
             release_name: None,
@@ -246,6 +264,9 @@ pub fn verify_mock_attestation(attestation: &str) -> Result<VerifiedAttestation,
             pq_public_key,
             pq_key_id,
             tls_public_key_sha256: hex0x(&bundle.tls_public_key_sha256),
+            encryption_key,
+            encryption_key_id,
+            encryption: bundle.encryption_key.clone(),
             valid_from_ms: None,
             valid_until_ms: None,
         })
@@ -328,8 +349,18 @@ fn pq_fields(key: &PqPublicKey) -> (String, String) {
     (key.to_base64(), hex0x(&key.key_id()))
 }
 
+/// Returns an attested encryption key as a page reads it, base64 and its id as `0x` hex; neither for none.
+fn encryption_fields(key: Option<&EncryptionKey>) -> (Option<String>, Option<String>) {
+    key.map(|key| (key.to_base64(), hex0x(&key.key_id()))).unzip()
+}
+
 mod v2;
 pub use v2::{History, VerifiedResponseV2, verify_response_v2};
+mod wrap;
+pub use wrap::{
+    UnwrappedAnswer, WrappedRequest, WrappedStream, unwrap_answer, wrap_request, wrap_request_for_tests, wrap_stream,
+    wrap_stream_for_tests,
+};
 
 #[cfg(test)]
 mod tests;

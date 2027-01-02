@@ -27,6 +27,8 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
     assert_eq!(verified.pq_public_key, pq_key(0x5e).to_base64());
     assert_eq!(verified.pq_key_id, hex0x(&pq_key(0x5e).key_id()));
     assert_eq!(verified.tls_public_key_sha256, hex0x(&enclave.bundle.tls_public_key_sha256));
+    assert_eq!(verified.encryption_key, Some(encryption_key(0x5e).to_base64()));
+    assert_eq!(verified.encryption_key_id, Some(hex0x(&encryption_key(0x5e).key_id())));
     // The fixture list runs 2024-01-01 to 2049-01-01, inside the certificates' window.
     assert_eq!(verified.valid_from_ms, Some(1_704_067_200_000.0));
     assert_eq!(verified.valid_until_ms, Some(2_493_072_000_999.0));
@@ -35,7 +37,7 @@ fn an_attestation_verifies_against_a_manifest_list_and_names_the_release_and_win
 #[test]
 fn a_v1_bundle_never_verifies() {
     let (chain, enclave, _) = fixtures();
-    let classical = engine_verify::AttestationBundle { pq_public_key: None, ..enclave.bundle };
+    let classical = engine_verify::AttestationBundle { pq_public_key: None, encryption_key: None, ..enclave.bundle };
     let quote = forged_report(&chain, LAUNCH_DIGEST, classical.report_data(), enclave.chip_id);
     let served = serde_json::to_string(&attestation(&classical, &quote)).unwrap();
     let refused = verify_attestation(&served, vec![release_toml()], &collateral(&chain), NOW_MS, Some(pem(&chain.ark)));
