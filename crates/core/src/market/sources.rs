@@ -2,11 +2,18 @@
 //! carry, with the source's own product for the market and, for a futures market, its own symbol for each contract it
 //! quotes, so the log alone maps a quote to the history its source publishes. A market whose listing names sources
 //! refuses a quote from any other, or for a contract the listing does not map to its source (`Engine::store_quotes`).
+//! Each such rejection is a `PricesRejected` event whose reason names the source. The rejection of one quote does not
+//! reject the price's other quotes.
 //!
 //! Every first listing from `V122` names them, but a knock-out market's, which are its underlying's, as it prices from
-//! its underlying's quotes, and an option series' or a binary's, which take no venue quote. A market listed before
-//! `V122` names none and takes a quote from any source until a relisting names them; only a listing notice or a vote
-//! changes a market's sources (`listing_bounds`), and no relisting goes back to naming none.
+//! its underlying's quotes, and an option series' or a binary's, which take no venue quote. An `UpsertMarket` that
+//! relists an underlying carries its sources to its knock-out markets in the same command (`Engine::knock_out_family`).
+//! A market listed before `V122` names none and takes a quote from any source until a relisting names them; only a
+//! listing notice or a vote changes a market's sources (`listing_bounds`), and no relisting goes back to naming none.
+//!
+//! A relisting drops each stored quote that its listing no longer accepts (`MarketState::drop_unlisted_quotes`). It
+//! does this for both the front contract and the next contract. The dropped quotes are those from a source that the
+//! listing leaves out, and those for a contract that the listing no longer maps to their source.
 
 use std::collections::{BTreeMap, BTreeSet};
 

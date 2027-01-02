@@ -6,8 +6,13 @@
 //! (`fixed::maths`), so every node derives the same mark from the log alone.
 //!
 //! A series is not tradable yet: its market is never open, so it takes no order and holds no
-//! position. Its mark is what the vault's exit will value a position at, and what later versions trade
-//! against. Trading, settlement at expiry and the bound on expired series follow.
+//! position. A series also accepts no venue quote (`Engine::store_quotes`) and no corporate action
+//! (`Engine::schedule_corporate_action`). A series is never a knock-out market and offers no
+//! guaranteed stops (`MarketSpec::validate`). A series is never the underlying of a knock-out market
+//! (`Engine::check_knock_out_listing`). The underlying of a series is never a knock-out market or
+//! another series (`Engine::check_option_listing`). Its mark is what the vault's exit will value a
+//! position at, and what later versions trade against. Trading, settlement at expiry and the bound on
+//! expired series follow.
 
 mod bounds;
 mod marks;

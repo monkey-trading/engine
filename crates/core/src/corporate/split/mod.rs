@@ -1,12 +1,18 @@
 //! A split as a walk, which checks everything it scales before it scales any. It checks the market's prices, then
 //! each account holding the market or resting an order in it, in account order, one a unit: the position's quantity
 //! and entry, its cash in lieu, the account's balance and house cash after it, and each resting order's quantity.
-//! Then it checks each pending markout, one a unit, whatever account it is of. A split any check fails changes
-//! nothing but its failure, and blocks its market. Then it scales the market's prices, each account's books and each
-//! markout, one a unit, and takes its holders' leaves, one a unit. Same-open dividends have already paid, and later
-//! ones are per share held at their own previous close, so no pending entitlement changes units. Cash moves only by
-//! the cash in lieu, and USD limits and historical fill notionals keep their values; an account the split leaves flat
-//! settles its bad debt.
+//! Then it checks each pending markout, one a unit, whatever account it is of. A micro-step finds each next account
+//! from the market's holders and from the accounts that the trigger index counts as resting an order in the market
+//! (`hot_indexes/triggers.rs`). A split any check fails changes nothing but its failure, and blocks its market. Then
+//! it scales the market's prices, each account's books and each markout, one a unit, and takes its holders' leaves,
+//! one a unit. Same-open dividends have already paid, and later ones are per share held at their own previous close,
+//! so no pending entitlement changes units. Cash moves only by the cash in lieu, and USD limits and historical fill
+//! notionals keep their values; an account the split leaves flat settles its bad debt.
+//!
+//! In protocol version `V96` and later, scaling the market's record prices can lose an entry that trailing stops
+//! follow (`scale`). The split drops each stop whose entry was lost when it scales that stop's account. The
+//! trailing-stop index upkeep skips a stop that no remaining entry covers (`levels::trail`). Once the split has
+//! scaled every account and every markout, it builds the market's trailing-stop index again.
 
 mod scale;
 

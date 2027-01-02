@@ -1,9 +1,12 @@
 //! Corporate cutoffs, ex-date openings and financing share one chronological walk, the corporate timeline, which a
 //! command takes from the engine's time before it to its own stamp. It finds the next boundary by reading the pending
 //! actions in id order, one a unit, then runs that boundary as a task of its own (`boundary`), and so on until no
-//! boundary is left before the stamp. From `V33` a command more than `MAX_CATCH_UP_BOUNDARIES` counted boundaries
-//! behind is deferred instead, once it has walked that many. From `V120` each boundary past the first starts a unit of
-//! its own, a restore point of the horizon guard (`machine::horizon`), which may defer the command there.
+//! boundary is left before the stamp. The next rollover is a boundary too. In protocol version `V60` and later, the
+//! start and the reopening of each market's weekend gap are also boundaries, for each market with a weekend margin
+//! (`Engine::next_weekend_boundary`). The limit `MAX_CATCH_UP_BOUNDARIES` below does not count them. From `V33` a
+//! command more than `MAX_CATCH_UP_BOUNDARIES` counted boundaries behind is deferred instead, once it has walked that
+//! many. From `V120` each boundary past the first starts a unit of its own, a restore point of the horizon guard
+//! (`machine::horizon`), which may defer the command there.
 
 use std::collections::BTreeSet;
 

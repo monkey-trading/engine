@@ -19,6 +19,20 @@
 //! fresh node activates the latest version before genesis, so its genesis rates are dated. A market with no
 //! positions may move to another benchmark, and a retired benchmark's holders stay on its name,
 //! whose rates can still be signed within the cap.
+//!
+//! `MAX_BENCHMARK_MOVE_BPS_PER_DAY` is 300 basis points.
+//!
+//! In protocol version `V114` and later, a snapshot or a signed rate is rejected when it would leave the engine storing
+//! more than either of two limits:
+//!
+//! - `MAX_BENCHMARK_NAMES` benchmark names, which is 64 (`Engine::check_benchmark_names`). A name counts once, whether
+//!   it has an undated rate, dated observations or both.
+//! - `MAX_BENCHMARK_RATES` dated observations across every benchmark, which is 16,384
+//!   (`Engine::check_benchmark_observations`).
+//!
+//! These limits check incoming rates only. The activation of `V114` does not trim the benchmarks already stored. A log
+//! that stored more names or more observations than these limits in protocol versions up to `V113` therefore still
+//! stores them after the activation.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

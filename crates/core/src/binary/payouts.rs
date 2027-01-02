@@ -3,7 +3,11 @@
 //! ‖ payout)`, the market as 4 big-endian bytes and each amount as `Fixed`'s 16 big-endian bytes; a node is
 //! `keccak("engine.binary_payout.node.v1" ‖ left ‖ right)`; a level's odd last node carries up unchanged. A holder's
 //! proof is its leaf's index, the leaf count, and the siblings from the leaf up, so anyone holding the logged root
-//! checks that holder's payout without the others.
+//! checks that holder's payout without the others. The proof's type is `BinaryPayoutProof`.
+//!
+//! A settlement under way builds the tree a row at a time and stores only its frontier, `PayoutsFrontier`. The
+//! frontier holds the roots of the tree's perfect subtrees, one for each bit set in the count of its leaves. The
+//! frontier gives the same root as the whole tree.
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

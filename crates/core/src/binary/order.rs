@@ -4,7 +4,13 @@
 //! bid, so a contract held long is yes and one held short is no. The price of a yes contract is the yes price, the
 //! price of a no contract one less it. An order that would cross zero is refused: a sell never turns a yes holding
 //! into a no one. The price paid is the most a holder can lose, and it leaves the account's cash when the fill books
-//! (`withdrawable`), with no margin, close-out or financing.
+//! (`withdrawable`), with no margin, close-out or financing. A fill also pays no fee and adds nothing to the account's
+//! weight in the MONKEY emissions.
+//!
+//! A binary market's cut-off comes the duration `BinaryExpiry::cutoff_ms` before its expiry, and
+//! `BinarySpec::cutoff_ms` gives that instant. Nothing trades in the market from its cut-off until it
+//! settles. When a close-out sells an account's bets back, it leaves each bet that is past its cut-off, or that has no
+//! quote, to settle (`Engine::sell_back_bets`).
 
 use std::ops::Bound;
 
