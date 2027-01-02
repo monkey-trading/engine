@@ -34,7 +34,7 @@ done < "$answers/answers"
 # Each read that the scenario makes on every run must be among the saved answers, on whichever route. Those
 # reads are the operator list before the delegation, after it and after the restart, the epoch list before
 # and after the restart, and the two pages. The scenario's polls for a state to arrive save more of the lists.
-# The function fails the script when a route has fewer saved answers than the count `$1`.
+# The function `need` fails the script when fewer than `$1` saved answers are for the path `$2`.
 need() {
   local have
   have=$(cut -f3 "$answers/answers" | grep -cxF -- "$2" || true)
