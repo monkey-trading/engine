@@ -1,4 +1,7 @@
-"""The ladder stage on small tables of its own: how the weekly step is keyed to the daily one."""
+"""These tests check the `ladder` stage on small tables of its own.
+
+They check how the weekly step is keyed to the daily step.
+"""
 
 import csv
 import json
@@ -26,7 +29,8 @@ def tables(tmp_path, monkeypatch):
         monkeypatch.setattr(mod, "RESULTS", tmp_path)
     n = 24 * 800
     ts = 3_600_000 * np.arange(n, dtype=np.int64)
-    close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
+    # The values run from 36 to 60.
+    close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0
     monkeypatch.setattr(SL.io, "dvol", lambda cur, resolution: (ts, close, close))
     monkeypatch.setattr(Q.io, "dvol", lambda cur, resolution: (ts, close, close))
     short = {c: {"ratios": {"hourly": 0.6, "daily": 0.7, "weekly": 0.75}, "hour_profile": [1.0] * 24,

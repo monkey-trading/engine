@@ -1,3 +1,7 @@
+"""These tests check how `opts.proposal` rounds the studies' figures into the options proposal, and how it formats the
+proposal.
+"""
+
 import pytest
 
 from opts import proposal as P
@@ -15,22 +19,28 @@ def inputs(spread=3.85, drift=None):
 
 def test_units():
     assert P.bps(1.75) == 175 and P.bps(20) == 2000
-    assert P.tenth_bps(0.036264999) == 3626 and P.tenth_bps(0.0362699) == 3626  # a cap rounds down
+    # A cap rounds down.
+    assert P.tenth_bps(0.036264999) == 3626 and P.tenth_bps(0.0362699) == 3626
     assert P.tenth_bps(0.2743439) == 27434
 
 
 def test_bounds_round_outward_and_caps_inward():
     v = P.pick(*inputs())["BTC"]
-    assert v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 200.0  # 22.08 down to a multiple of 5; 1.1 x 166.39 up to 25
+    # The floor is 22.08 rounded down to a multiple of 5. The ceiling is 1.1 times 166.39 rounded up to a multiple of
+    # 25.
+    assert v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 200.0
     assert v["step_minute_pts"] == 1.75 and v["step_hour_pts"] == 20.0
     assert v["spread_pts"] == 4.0
     assert (v["delta_tenth_bps"], v["gamma_tenth_bps"], v["vega_tenth_bps"]) == (27434, 3626, 85)
 
 
 def test_staleness_is_the_longest_age_whose_drift_the_rounded_spread_covers():
-    assert P.pick(*inputs(spread=3.85))["BTC"]["staleness_ms"] == 5 * 60_000  # drift 2.9 at 5 min, 4.4 at 10 against 4.0
-    assert P.pick(*inputs(spread=4.2))["BTC"]["staleness_ms"] == 10 * 60_000  # 4.2 rounds up to 4.5
-    assert P.pick(*inputs(spread=0.2))["BTC"]["staleness_ms"] == 60_000  # nothing covered: the shortest age
+    # The drift is 2.9 at 5 minutes and 4.4 at 10 minutes, against a spread of 4.0.
+    assert P.pick(*inputs(spread=3.85))["BTC"]["staleness_ms"] == 5 * 60_000
+    # A spread of 4.2 rounds up to 4.5.
+    assert P.pick(*inputs(spread=4.2))["BTC"]["staleness_ms"] == 10 * 60_000
+    # No age is covered, so the shortest age applies.
+    assert P.pick(*inputs(spread=0.2))["BTC"]["staleness_ms"] == 60_000
 
 
 def test_toml_names_each_underlying_and_the_window():

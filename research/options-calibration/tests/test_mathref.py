@@ -1,3 +1,10 @@
+"""These tests check the reference maths of `opts.mathref` and the vectors that `opts.vectors` builds from it.
+
+They cover known values, the normal CDF against the integral of the density, the inverse relations, put-call parity,
+rounding and decimal strings. They also cover the domain, the built and committed vectors, and the scoring of an
+implementation.
+"""
+
 import json
 from decimal import Decimal, getcontext
 from pathlib import Path
@@ -16,7 +23,8 @@ def test_known_values():
     assert float(ref.ln(2)) == pytest.approx(0.6931471805599453, rel=1e-15)
     assert float(ref.ncdf(0)) == 0.5
     assert float(ref.ncdf(1.96)) == pytest.approx(0.9750021048517795, rel=1e-14)
-    assert float(ref.ncdf(-8)) == pytest.approx(6.220960574271786e-16, rel=1e-12)  # the tail keeps its digits
+    # The far tail keeps a relative accuracy of 1e-12.
+    assert float(ref.ncdf(-8)) == pytest.approx(6.220960574271786e-16, rel=1e-12)
 
 
 def test_ncdf_matches_the_integral_of_the_density():
@@ -33,17 +41,19 @@ def test_exp_and_ln_invert_each_other():
 def test_black_scholes_parity_bounds_and_limits():
     for k, s, t in ((0.8, 0.5, 7 / 365), (1.0, 1.2, 30 / 365), (1.3, 0.3, 1 / 365)):
         c, p = ref.call(k, s, t), ref.put(k, s, t)
-        assert abs((c - p) - (1 - k)) < mp.mpf(10) ** -50  # call - put = forward - strike
+        # Call less put is the forward less the strike.
+        assert abs((c - p) - (1 - k)) < mp.mpf(10) ** -50
         assert max(1 - k, 0) <= c <= 1 and max(k - 1, 0) <= p <= k
     atm = ref.call(1.0, 0.5, 1 / 365)
-    assert float(atm) == pytest.approx(0.3989423 * 0.5 * (1 / 365) ** 0.5, rel=1e-3)  # sigma sqrt(T) / sqrt(2 pi) near the money
+    # Near the money, the call price is `sigma sqrt(T) / sqrt(2 pi)`.
+    assert float(atm) == pytest.approx(0.3989423 * 0.5 * (1 / 365) ** 0.5, rel=1e-3)
     assert ref.call(1.0, 0.5, 1e-12) < 1e-6
 
 
 def test_raw_value_rounds_the_value_itself_to_nine_places():
     assert ref.raw9(mp.mpf("0.00000000049")) == 0 and ref.raw9(mp.mpf("0.00000000051")) == 1
     assert ref.raw9(mp.mpf("-0.0000000015000001")) == -2 and ref.raw9(mp.mpf("0.0000000025000001")) == 3
-    # digits past the 18th decide a value that sits just under a tie at nine places
+    # Digits past the 18th decide a value that sits just under a tie at nine places.
     assert ref.raw9(mp.mpf("0.0000000014999999999999999999")) == 1
     assert ref.dec(mp.mpf(1) / 3) == "0.333333333333333333"
     assert ref.dec(mp.mpf("0.0000000000000000005000000000001")) == "0.000000000000000001"
@@ -93,7 +103,8 @@ def test_score_finds_a_float_implementation_exact_and_a_coarse_cdf_wanting():
         return cdf(d1) - k * cdf(d1 - w)
 
     good = vectors.score(vec, {"ncdf": cdf, "exp": math.exp, "ln": math.log, "call": call})
-    assert good["ncdf"][0] < 1e-15 and good["exp"][0] < 1e-3  # exp(30) is 1e13: relative, not absolute, accuracy
+    # The value of `exp(30)` is 1e13, so its accuracy is relative and not absolute.
+    assert good["ncdf"][0] < 1e-15 and good["exp"][0] < 1e-3
     assert good["call"][0] < 1e-9
     coarse = vectors.score(vec, {"ncdf": lambda d: 0.5 * (1 + math.tanh(0.7978845608 * d * (1 + 0.044715 * d * d) / 1.41421356))})
     assert coarse["ncdf"][0] > vectors.TARGETS["ncdf"]

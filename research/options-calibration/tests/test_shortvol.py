@@ -1,3 +1,8 @@
+"""These tests check the pure statistics of `opts.shortvol`.
+
+They cover the buckets, the ATM estimate, the pooled shape, the tail table, the volatility multiplier, the tail floors
+and the windows of returns.
+"""
 
 import numpy as np
 import pytest
@@ -52,8 +57,10 @@ def test_tail_floors_never_rise_and_round_up_to_a_tick():
     assert f[0] == (1.0, 0.12) and f[1] == (2.0, pytest.approx(0.01))
     f = S.tail_floors(rows, "up", margin=1.0, tick=0.001)
     assert f[0] == (1.0, 0.1) and f[1] == (2.0, pytest.approx(0.013))
-    assert f[2][1] == f[1][1]  # a higher share at the larger k is held at the one before
-    assert f[3][1] == 0.001  # never below a tick
+    # A higher share at the larger `k` is held at the share before it.
+    assert f[2][1] == f[1][1]
+    # A floor is never below a tick.
+    assert f[3][1] == 0.001
 
 
 def test_windows_sum_skips_windows_with_a_gap():

@@ -1,3 +1,6 @@
+"""These tests check `opts.settle`, which compares the settlement average with a single print on one-minute candles.
+"""
+
 import numpy as np
 import pytest
 
@@ -26,7 +29,8 @@ def test_average_of_a_ramp_is_below_the_final_print():
 
 def test_windows_with_gaps_are_skipped():
     ts = minutes(120)
-    ts[20] += 60  # a missing minute inside the window
+    # A minute is missing inside the window.
+    ts[20] += 60
     _, _, keep = settle.average_and_print(100.0 + np.arange(120), ts, settle.settlement_times(ts))
     assert len(keep) == 0
 
@@ -34,7 +38,8 @@ def test_windows_with_gaps_are_skipped():
 def test_payoff_gap_and_flips():
     single, avg = np.array([101.0, 99.0]), np.array([99.5, 100.5])
     r = settle.payoff_gap(single, avg, (0.0,), 100.0)
-    assert r[("call", 0.0)]["flip"] == 1.0  # in the money on one measure and not the other, both times
+    # The option is in the money on one measure and not on the other, both times.
+    assert r[("call", 0.0)]["flip"] == 1.0
     assert r[("call", 0.0)]["mean_abs"] == pytest.approx(0.0075)
     assert r[("put", 0.0)]["mean_abs"] == pytest.approx(0.0075)
     far = settle.payoff_gap(single, avg, (0.5,), 100.0)

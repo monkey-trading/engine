@@ -1,3 +1,9 @@
+"""These tests check the statistics of `opts.bounds`.
+
+They cover quantiles, hit shares, rounding, changes over a window, step tables, the slope through the origin, gap tables
+and same-expiry changes.
+"""
+
 import numpy as np
 import pytest
 
@@ -47,7 +53,9 @@ def test_same_expiry_changes_pairs_consecutive_days_only():
 
 def test_changes_skip_windows_with_a_missing_bucket():
     v = np.array([0.0, 1, 2, 10, 11, 12])
-    ts = np.array([0, 60, 120, 240, 300, 360])  # the bucket at 180 is missing
-    assert B.changes(v, 1, ts, 60).tolist() == [1, 1, 1, 1]  # the jump over the gap is not a one-minute change
+    # The bucket at 180 is missing.
+    ts = np.array([0, 60, 120, 240, 300, 360])
+    # The jump over the gap is not a one-minute change.
+    assert B.changes(v, 1, ts, 60).tolist() == [1, 1, 1, 1]
     assert B.changes(v, 2, ts, 60).tolist() == [2, 2]
     assert B.step_table(v, 1, (1,), ts=ts, ts_step=60)[1]["n"] == 4

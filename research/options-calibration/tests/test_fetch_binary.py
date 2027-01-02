@@ -1,4 +1,7 @@
-"""The pulls the binary stages read: what each asks for and writes, with the network replaced."""
+"""These tests check the pulls that the binary stages read.
+
+For each pull, they check what it asks for and what it writes, with the network replaced.
+"""
 
 import gzip
 from datetime import datetime, timezone
@@ -36,9 +39,11 @@ def test_short_pull_asks_for_the_six_hours_and_keeps_the_expiries_of_the_day_and
     fetch.stage_short("BTC", DAY, DAY)
     assert asked == [("BTC", 2 * 3_600_000, 8 * 3_600_000)]
     lines = read(raw / "short" / "BTC" / "2026-11-20.csv.gz")
-    assert len(lines) == 3 and "27NOV26" not in "".join(lines) and "22NOV26" not in "".join(lines)  # a header and the 20th's and 21st's expiries
+    # The file holds a header and the trades with the 20th's and 21st's expiries.
+    assert len(lines) == 3 and "27NOV26" not in "".join(lines) and "22NOV26" not in "".join(lines)
     asked.clear()
-    fetch.stage_short("BTC", DAY, DAY)  # a second run finds the file and asks for nothing
+    # A second run finds the file, and asks for nothing.
+    fetch.stage_short("BTC", DAY, DAY)
     assert asked == []
 
 

@@ -1,3 +1,6 @@
+"""These tests check the caps and the spread that the `house` stage derives from a simulation.
+"""
+
 import numpy as np
 import pytest
 
@@ -23,7 +26,8 @@ def test_caps_scale_linearly_with_the_budget():
     a, b = S.caps_from(s, budget=0.025), S.caps_from(s, budget=0.05)
     for k in ("delta_share", "gamma_share", "vega_share"):
         assert b[k] == pytest.approx(2 * a[k])
-    assert b["spread_pts"] == a["spread_pts"]  # the spread per vol point is independent of the budget
+    # The spread per vol point is independent of the budget.
+    assert b["spread_pts"] == a["spread_pts"]
 
 
 def test_caps_keep_the_equal_loss_proportions():
