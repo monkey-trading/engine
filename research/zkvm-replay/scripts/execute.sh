@@ -1,14 +1,18 @@
 #!/bin/sh
-# Executes every witness in a directory in each zkVM's executor and writes one JSON line per witness
-# and zkVM to <out>: the cycles, each phase's cycles and the output's first word, the parent root, or
-# for a run that fails, `failed`, the reason its host or the memory cap gave and, under the cap, its
-# peak memory.
+# Executes each witness in a directory in the executor of each zkVM, and appends one JSON line for each
+# witness and zkVM to <out>.
 #   execute.sh <target dir> <witness dir> <out.jsonl> [pattern]
-# <target dir> holds the guests (`build-guests.sh`) and the hosts' release builds under host-sp1/ and
-# host-risc0/. `pattern` limits the witnesses to those whose file name matches it (a shell glob), and
-# ZKVMS the guests (default "sp1 risc0"; `sp1-keccak` is the SP1 guest on SP1's keccak precompile).
-# <out> must not exist, so a re-run never adds to a recorded file; APPEND=1 adds to it, for several
-# runs into one file. CAP_MIB=<n> runs each execution under `capped.sh` at that cap.
+# A run that succeeds writes the line that its host program prints. That line holds the cycles, the cycles of
+# each phase and the first 32 bytes of the guest's output, which are the root before the command. A run that
+# fails writes a line with `failed` set to true, and with the reason. The reason is the last two non-empty
+# lines that the host or the memory cap printed to stderr. Under the cap, the line also holds the peak memory.
+# <target dir> holds the guests, which `build-guests.sh` builds, and the release builds of the hosts under
+# host-sp1/ and host-risc0/. The pattern is a shell glob that a witness's file name, without `.bin`, must
+# match. The environment variable ZKVMS lists the guests to run and defaults to "sp1 risc0". The guest
+# `sp1-keccak` is the SP1 guest that uses SP1's keccak precompile.
+# The script stops when <out> exists, so that a re-run never adds to a recorded file. APPEND=1 adds to an
+# existing file instead, for several runs into one file. CAP_MIB=<n> runs each execution under `capped.sh`
+# with that cap in MiB.
 set -eu
 study="$(cd "$(dirname "$0")/.." && pwd)"
 target="$1"
@@ -32,7 +36,8 @@ for witness in "$witnesses"/$pattern.bin; do
       *) host=sp1; elf="$target/$zkvm/riscv64im-succinct-zkvm-elf/release/zkreplay-guest-$zkvm" ;;
     esac
     name="$(basename "$witnesses")/$(basename "$witness")"
-    # Run from the witness root, so the record names the witness as <book>/<file> and no local path.
+    # Run from the parent of the witness directory, so the record names the witness as <book>/<file> and
+    # holds no local path.
     if line="$(cd "$(dirname "$witnesses")" && export RUST_LOG=error && run \
       "$target/host-$host/release/zkreplay-host-$host" execute "$elf" "$name" 2>"$errors")"; then
       echo "$line" | sed "s/\"zkvm\":\"$host\"/\"zkvm\":\"$zkvm\"/" >> "$out"

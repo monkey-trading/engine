@@ -1,4 +1,8 @@
-"""Tests of `measure.py`'s watchdog: `python -I scripts/measure_test.py`."""
+"""Tests that the watchdog of `measure.py` rejects a host without the sampler's tools, stops and records a run
+whose sampler fails, and records no failure for a run that the sampler watched to the end.
+
+    python -I scripts/measure_test.py
+"""
 
 import json
 import os
@@ -13,7 +17,10 @@ import measure  # noqa: E402
 
 
 def run_measure(command, tools=()):
-    """Runs `measure.main` over `command` with a results file, and returns its exit code and the lines it wrote."""
+    """Runs `measure.main` on `command` with a new results file, and returns the exit code and the lines written.
+
+    The argument `tools` is the list of tools that the test reports as missing from the host.
+    """
     out = os.path.join(tempfile.mkdtemp(), "out.jsonl")
     argv = ["measure.py", "test-run", "1000000", out, *command]
     with mock.patch.object(sys, "argv", argv), mock.patch.object(measure, "missing_tools", return_value=list(tools)):
@@ -45,7 +52,8 @@ class Measure(unittest.TestCase):
         self.assertNotEqual(lines[0]["exit"], 0)
 
     def test_a_run_the_sampler_watched_to_the_end_records_no_failure(self):
-        # The command outlasts the sampler's first tick, so a real sample is taken.
+        # The command runs for 2.5 seconds, which is longer than the sampler's one-second interval, so the
+        # sampler takes at least one sample.
         code, lines = run_measure([sys.executable, "-c", "import time; time.sleep(2.5); print('{\"cycles\": 1}')"])
         self.assertEqual(code, 0)
         self.assertEqual((lines[0]["sampler_failed"], lines[0]["cycles"], lines[0]["exit"]), (None, 1, 0))

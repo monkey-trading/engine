@@ -1,27 +1,32 @@
-"""Prints the README's proving tables from the proofs a results directory holds: each proof's cost, the rate
-it gives and the estimate for every command measured at 100,000 accounts.
+"""Prints the README's proving tables from the proofs in a results directory. The tables give each proof's
+cost, the rate it achieves, and an estimate for every command measured at 100,000 accounts.
 
     python -I analysis/proving.py results [proofs file, default proofs-snp-host.jsonl]
 
-Each line of the proofs file is one run of `scripts/measure.py`. A run that finished has `exit` 0. The
-cycles of an SP1 proof come from the step's execution (`exec-a100k.jsonl`, the `sp1-keccak` line of the
-witness); a RISC Zero proof reports its own, `user_cycles` and `total_cycles`, which includes the padding of
-each segment to a power of two. The CPU time is the user and system time of every thread of the prover.
+Each line of the proofs file is one run of `scripts/measure.py`. A run that finished has `exit` 0.
 
-Where a zkVM proved at two or more distinct cycle counts, its CPU time is taken as a line in the cycles
-through the smallest and the largest count (fixed + per_cycle x cycles; runs at one count are averaged), and
-each command's CPU time is the line's value at its cycles, whether or not they lie between the two. The line
-is an estimate: the README says so wherever it uses it, and outside the two points it is an extrapolation.
+The cycles of an SP1 proof come from the step's execution in `exec-a100k.jsonl`, on the line of the
+`sp1-keccak` guest. A RISC Zero proof reports its own cycles, `user_cycles` and `total_cycles`. The
+`total_cycles` count includes the padding of each segment to a power of two. The CPU time is the user time
+plus the system time of every thread of the prover.
+
+Where a zkVM proved at two or more distinct cycle counts, the script estimates the CPU time as a line in
+the cycles. The line is fixed + per_cycle x cycles, and it passes through the smallest and the largest count.
+Runs at one count are averaged first. The CPU time of each command is the line's value at the command's
+cycles, whether or not those cycles lie between the two points. Outside the two points the line is an
+extrapolation. The README says wherever it uses the line that the line is an estimate.
+
+The script does not run a proof. `scripts/measure.py` does.
 """
 
 import json
 import os
 import sys
 
-CORES_ESTIMATED = 64  # the cloud instance of the README's estimates
-BUDGET_S = 6 * 3600  # the dispute's proof budget
-# What one more account walked, or one binary payout, adds to a step, in each zkVM's user cycles
-# (README, "Commands whose work grows with state").
+CORES_ESTIMATED = 64  # The core count of the cloud instance that the README's estimates use.
+BUDGET_S = 6 * 3600  # The proof budget of the dispute, in seconds.
+# The user cycles that each zkVM adds to a step for one more account processed, or for one more binary
+# payout. The README's section "Commands whose work grows with state" gives the values.
 WALKS = {
     "an account walked": {"sp1-keccak": 0.9e6, "risc0": 4.5e6},
     "a binary payout": {"sp1-keccak": 0.10e6, "risc0": 0.40e6},
@@ -33,7 +38,11 @@ def load(path):
 
 
 def step_cycles(results):
-    """Each command's cycles in each zkVM: {(command, zkvm): (cycles, padded cycles)}."""
+    """Returns each command's cycles in each zkVM as `{(command, zkvm): (cycles, padded cycles)}`.
+
+    The cycles come from the executions of the 100,000-account book. A failed execution is skipped. A run with
+    no `padded_cycles` gets its `cycles` as the padded count.
+    """
     out = {}
     for run in load(os.path.join(results, "exec-a100k.jsonl")):
         if run.get("failed"):
@@ -48,21 +57,30 @@ def command_of(witness):
 
 
 def finished(run):
-    """Whether the proof ran to the end: it exited 0, neither the cap nor the time limit stopped it and the
-    watchdog sampled it throughout."""
+    """Returns whether the proof ran to the end.
+
+    A run finished when it exited with 0, neither the memory cap nor the time limit stopped it, and the
+    sampler did not fail while it ran.
+    """
     stopped = run.get("stopped_by_cap") or run.get("stopped_by_timeout") or run.get("sampler_failed")
     return run.get("exit") == 0 and not stopped
 
 
 def average(by_cycles):
-    """The points of finished runs: (cycles, CPU seconds, wall seconds), one per distinct cycle count, the mean
-    of the runs at it, smallest first. `by_cycles` maps cycles to the (CPU, wall) seconds of each run."""
+    """Returns one point `(cycles, CPU seconds, wall seconds)` for each distinct cycle count, smallest first.
+
+    The seconds of a point are the means over the runs at that cycle count. `by_cycles` maps a cycle count to
+    the `(CPU, wall)` seconds of each run at it.
+    """
     return sorted((n, sum(c for c, _ in rs) / len(rs), sum(w for _, w in rs) / len(rs)) for n, rs in by_cycles.items())
 
 
 def fit(points):
-    """The line CPU seconds = fixed + per x cycles through the smallest and the largest point, and the mean
-    hardware threads busy; None unless there are two distinct cycle counts."""
+    """Returns the line CPU seconds = fixed + per x cycles through the smallest and the largest point.
+
+    The result also holds `busy`, the mean number of hardware threads busy. It is the two end points' total CPU
+    seconds divided by their total wall seconds. Returns `None` when there are fewer than two points.
+    """
     if len(points) < 2:
         return None
     (n1, c1, w1), (n2, c2, w2) = points[0], points[-1]
@@ -71,13 +89,19 @@ def fit(points):
 
 
 def cycles_of(run, cycles):
-    """A run's (cycles, padded cycles), or None when they are unknown: an SP1 proof takes its step's from the
-    100,000-account executions, a RISC Zero proof reports its own, and an SP1 proof of any other book, or of a
-    program with no execution here, has none."""
+    """Returns a run's `(cycles, padded cycles)`, or `None` when they are unknown.
+
+    A RISC Zero proof reports its own cycles, and has none when `user_cycles` is missing. An SP1 proof takes
+    the cycles of its witness's step from `cycles`, which holds the 100,000-account executions. An SP1 proof
+    of any other book, or of a program with no execution in `cycles`, has none.
+
+    A run that stopped before the host printed its witness has no `witness` field. Its name then gives the
+    step, but only for an order run on the 100,000-account book, and that step is `order_open`.
+    """
     if run["run"].startswith("risc0"):
         return (run["user_cycles"], run["total_cycles"]) if "user_cycles" in run else None
     witness = run.get("witness")
-    if witness is None:  # stopped before the host printed: the run's name says the step
+    if witness is None:  # The run stopped before the host printed; only an order run's name gives its step.
         witness = "a100k/order_open.pruned.bin" if "a100k" in run["run"] and "-order-" in run["run"] else None
     if witness is None or witness.split("/")[0] != "a100k":
         return None
@@ -90,7 +114,7 @@ def main():
     cycles = step_cycles(results)
     print("| Run | Cycles | Padded cycles | Wall time | CPU time | Hardware threads busy | Peak memory | Load at start | Proof |")
     print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
-    points = {"sp1-keccak": {}, "risc0": {}}  # cycles -> the CPU and wall seconds of each finished run at them
+    points = {"sp1-keccak": {}, "risc0": {}}  # Maps cycles to the (CPU, wall) seconds of each finished run at them.
     for run in runs:
         zkvm = "sp1-keccak" if run["run"].startswith("sp1") else "risc0"
         known = cycles_of(run, cycles)
@@ -100,7 +124,7 @@ def main():
             "stopped by the memory cap" if run.get("stopped_by_cap") else (
                 "stopped by the time limit" if run.get("stopped_by_timeout") else f"failed, exit {run.get('exit')}"))
         size = run.get("proof_bytes") or run.get("seal_bytes") or 0
-        peak = max(run["peak_footprint_mib"], run.get("maxrss_mib", 0))  # the sample or the kernel's own, if higher
+        peak = max(run["peak_footprint_mib"], run.get("maxrss_mib", 0))  # The higher of the sampled peak and the kernel's own peak.
         millions = lambda x: f"{x / 1e6:.1f}M" if x else "n/a"
         print(f"| {run['run']} | {millions(n)} | {millions(padded)} | {run['wall_s'] / 3600:.2f} h | {cpu / 3600:.1f} h | "
               f"{cpu / max(run['wall_s'], 1e-9):.1f} | {peak:,} MiB | {run['load_average_at_start']} | "
@@ -108,7 +132,7 @@ def main():
         if not status and known:
             points[zkvm].setdefault(padded if zkvm == "risc0" else n, []).append((cpu, run["wall_s"]))
     print()
-    # Runs of one step repeat its cycles; each distinct cycle count is one point, the mean of its runs.
+    # Runs of one step repeat its cycles. Each distinct cycle count becomes one point, the mean of its runs.
     points = {z: average(by) for z, by in points.items()}
     for zkvm, pts in points.items():
         for n, cpu, wall in pts:
@@ -132,6 +156,9 @@ def main():
             cpu = fixed + per * x
             print(f"| {command} | {zkvm} | {x / 1e6:.1f}M | {cpu / 3600:.1f} | {cpu / busy / 3600:.2f} | "
                   f"{cpu / CORES_ESTIMATED / 3600:.2f} |")
+        # For each walked unit, the number that fits the proof budget after the `tick` step's own cycles. A RISC
+        # Zero unit's user cycles are scaled to padded cycles by the ratio seen on `order_open`. The host's CPU
+        # budget is the proof budget times its busy threads. The 64-core budget assumes all 64 cores busy.
         base_cycles = cycles[("tick", zkvm)]
         base = base_cycles[1] if zkvm == "risc0" else base_cycles[0]
         scale = cycles[("order_open", zkvm)][1] / cycles[("order_open", zkvm)][0] if zkvm == "risc0" else 1

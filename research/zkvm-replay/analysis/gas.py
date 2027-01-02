@@ -1,23 +1,34 @@
-"""The gas a contract would spend verifying a zkVM's STARK directly, with no pairing wrapper, from the
-proof's measured size and the measured gas of each operation the verifier repeats (`gas/`).
+"""Prints a range for the gas that a contract would spend to verify a zkVM's STARK directly, with no pairing
+wrapper.
 
     python -I analysis/gas.py <zkvm: risc0|sp1> <seal bytes> <zero bytes>
 
-A hash-based verifier hashes every byte of the proof it reads: each Merkle path digest is compressed with
-the node beside it, one permutation a digest, and each opened value is absorbed into its leaf's sponge.
-RISC Zero 3.1.0 hashes with Poseidon2 over BabyBear at width 24, absorbing 16 elements (64 bytes) a
-permutation and compressing two 8-element digests in one; SP1 6.10.0 with Poseidon2 over KoalaBear at
-width 16, absorbing 8 elements (32 bytes) and compressing two digests in one. So the permutations lie
-between seal/64 and seal/32 bytes for RISC Zero, and are about seal/32 for SP1. The algebra (the
-constraint check at the out-of-domain point, FRI or sumcheck folding) is counted as 2,000 to 10,000
-multiplications in a degree-4 extension, the one estimated term. Calldata costs 16 gas a non-zero byte and
-4 a zero byte (EIP-2028). The per-operation gas is `gas/test/Parts.t.sol`'s and `gas/test/Unrolled.t.sol`'s.
+The estimate uses the proof's measured size and the measured gas of the operations that the verifier repeats.
+The gas of each operation comes from `gas/test/Parts.t.sol` and `gas/test/Unrolled.t.sol`.
+
+A hash-based verifier hashes every byte of the proof that it reads. It compresses each Merkle path digest with
+the node beside it, which takes one permutation for each digest. It also absorbs each opened value into the
+sponge of its leaf.
+
+- RISC Zero 3.1.0 hashes with Poseidon2 over BabyBear at width 24. One permutation absorbs 16 elements, which
+  are 64 bytes, or compresses two 8-element digests.
+- SP1 6.10.0 hashes with Poseidon2 over KoalaBear at width 16. One permutation absorbs 8 elements, which are
+  32 bytes, or compresses two digests.
+
+The number of permutations therefore lies between seal/64 and seal/32 for RISC Zero, and is about seal/32 for
+SP1. The algebra is the constraint check at the out-of-domain point and the FRI or
+sumcheck folding. It is estimated as 2,000 to 10,000 multiplications in a degree-4 extension, and it is the
+only estimated term. Calldata costs 16 gas for each non-zero byte and 4 gas for each zero byte, as EIP-2028
+sets.
+
+The script does not verify a proof. It only does arithmetic on the sizes that it receives.
 """
 
 import math
 import sys
 
-# Measured, unrolled (`forge test -vv` in gas/): BabyBear at width 24 and KoalaBear at width 16.
+# Gas of one unrolled Poseidon2 permutation, as `forge test -vv` in `gas/` measures it: BabyBear at width 24 for
+# RISC Zero and KoalaBear at width 16 for SP1.
 PERMUTATION_GAS = {"risc0": 76_606, "sp1": 45_665}
 EXT_MUL_GAS = 1_120
 ARBITRUM_TX_GAS = 32_000_000

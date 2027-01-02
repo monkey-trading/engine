@@ -1,8 +1,10 @@
 #!/bin/sh
-# Downloads the two guest toolchains and protoc, which the SP1 host builds with, at pinned tags, checks each
-# against its pinned SHA-256 and unpacks it under <dir>/sp1, <dir>/r0 and <dir>/protoc. Pinned for macOS on
-# Apple silicon and Linux on x86_64; another platform needs its own archives and checksums.
+# Downloads the two guest toolchains and protoc at pinned tags, checks each against its pinned SHA-256, and
+# unpacks it under <dir>/sp1, <dir>/r0 and <dir>/protoc. The SP1 host is built with protoc.
 #   fetch-toolchains.sh <dir>
+# The script pins archives only for macOS on Apple silicon and for Linux on x86_64. On another platform it
+# prints an error and exits with 1, and that platform needs its own archives and checksums. It deletes the
+# downloaded archives once it has unpacked them. It does not build the guests. `build-guests.sh` does.
 set -eu
 dir="$1"
 dl="$dir/downloads"

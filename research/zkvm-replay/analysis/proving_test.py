@@ -1,4 +1,8 @@
-"""Tests of `proving.py`'s selection of runs and its line: `python -I analysis/proving_test.py`."""
+"""Tests that `proving.py` counts only finished runs, averages runs at one cycle count, fits its line, and takes
+cycles from the book of the proof.
+
+    python -I analysis/proving_test.py
+"""
 
 import os
 import sys
