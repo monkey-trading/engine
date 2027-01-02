@@ -485,13 +485,14 @@ contract CheckpointStore {
         _takeYoungCap(seq, record, amount);
     }
 
-    /// @notice Strikes signer epoch `epoch`, whose key the calling dispute contract proved signed what the log does
-    /// not support, or whose challenged commands were not published: the vault refuses the epoch's checkpoints that are
-    /// not settled, inside their window or held, with every checkpoint after them, its latest checkpoint moves back to
-    /// the last one left, and the epoch and its signing key are marked struck (`epochStruck`, `keyStruck`).
-    /// A strike also reaches the epoch in force in two cases. One is when the epoch's key is the vault's current
-    /// signer's, as for the epoch in force or one whose address the vault installed again. The other is when the strike
-    /// refused any checkpoint. The epoch in force and its key are then marked struck too. The vault retires its signer
+    /// @notice Strikes signer epoch `epoch`. The calling dispute contract proved that the epoch's key signed what the log
+    /// does not support, or that the epoch's challenged commands were not published. The vault refuses the epoch's
+    /// checkpoints that are not settled, inside their window or held, with every checkpoint after them. Its latest
+    /// checkpoint moves back to the last one left. The epoch and its signing key are marked struck (`epochStruck`,
+    /// `keyStruck`).
+    /// A strike also reaches the current epoch in two cases. One is when the struck epoch's key is the vault's current
+    /// signer's, as for the current epoch or one whose address the vault installed again. The other is when the strike
+    /// refused any checkpoint. The current epoch and its key are then marked struck too. The vault retires its signer
     /// unless it is retired already, and withdrawals and claims pause until a checkpoint of a later epoch is settled. A
     /// refused checkpoint holds the signer in force too: its history runs through the refused
     /// checkpoints, the last of which it went on from or signed, and signing their seqs again over the latest left would

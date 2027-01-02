@@ -1,10 +1,12 @@
 //! This module keeps the member's standby key vouched for under the current signer epoch, and watches the set's keys.
 //!
 //! A strike leaves a key promotable while it holds a root vouch, or a vouch of an epoch that no strike marked
-//! (`StandbyCheck.excluded`). When the vault's signer moves to a new epoch, the member asks that signer for a new
-//! vouch. It sends the vouch to the schedule's check (`addVouch`) from its liveness caller's account, and the key keeps
-//! its earlier vouches. Each member also raises Warning `standby_keys_single_epoch` while no promotable key in the
-//! current set rests on more than the current epoch. A strike of that epoch would then leave no member to promote.
+//! (`StandbyCheck.excluded`). The key's vouch chain must also hold no signing key of a struck epoch. When the vault's
+//! signer moves to a new epoch, the member asks that signer for a new vouch. It sends the vouch to the schedule's check
+//! (`addVouch`) from its liveness caller's account, and the key keeps its earlier vouches. Each member also raises
+//! Warning `standby_keys_single_epoch` while no promotable key in the current set would survive a strike of the current
+//! epoch. Such a key rests on more than that epoch, and its chain does not hold that epoch's signing key. A strike of
+//! that epoch would otherwise leave no member to promote.
 
 use std::time::{Duration, Instant};
 
@@ -161,9 +163,10 @@ impl SingleEpoch {
         } else if self.open.replace(true) != Some(true) {
             warn!(
                 alert = "standby_keys_single_epoch",
-                "none of the set's {keys} promotable standby keys rests on a root vouch or on another unstruck epoch \
-                 than signer epoch {epoch}. A strike of that epoch would leave no member to promote until the \
-                 timelock installs a signer"
+                "none of the set's {keys} promotable standby keys would stay promotable after a strike of signer \
+                 epoch {epoch}. Each rests on no root vouch and no other unstruck epoch, or holds that epoch's \
+                 signing key in its vouch chain. Such a strike would leave no member to promote until the timelock \
+                 installs a signer"
             );
         }
     }

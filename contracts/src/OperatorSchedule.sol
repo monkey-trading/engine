@@ -806,7 +806,8 @@ contract OperatorSchedule is SeedSchedule, InputRecords {
     /// - the key holds a root vouch, or a vouch whose signer epoch no strike marked (`StandbyCheck.excluded`);
     /// - no key in the key's vouch chain was the signing key of a struck epoch (`StandbyLineage.struck`).
     /// A struck key's vouches therefore install no signer by themselves. Nor do the vouches of the keys that it
-    /// vouched for, nor, once it was promoted and struck, any key that it vouched for while it was a standby key.
+    /// vouched for. Once a standby key is promoted and struck, no key that it vouched for as a standby key is installed
+    /// either.
     function promotable(address candidate) public view returns (address key) {
         Standby storage record = standbys[candidate];
         key = record.key;

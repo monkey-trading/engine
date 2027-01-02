@@ -1049,10 +1049,13 @@ contract OperatorScheduleTest is ScheduleTest {
     /// adopting the most members a set can hold, the candidate cap's limit plus the operator's place
     /// beyond it, the closes after it, which check each member of that set for a carry: with the quorum,
     /// with it while all but one member are between standby keys, and below it; and a draw from them.
-    /// Measured at 101 members, each with a standby key at `StandbyLineage.MAX_DEPTH`, whose chain each
-    /// check of a promotable key reads in full: the adopting close about 13.2M gas, the closes after it
-    /// about 16.0M with the quorum, 14.1M with it while 100 are between standby keys and 12.4M below it,
-    /// and the draw, which records its assignment, about 490k.
+    /// The test has 101 members, each with a standby key at `StandbyLineage.MAX_DEPTH`. Each check of a
+    /// promotable key reads that key's chain in full. These are the measured figures:
+    /// - the adopting close, about 13.2M gas;
+    /// - the close after it with the quorum, about 16.0M;
+    /// - the close with the quorum while 100 members are between standby keys, about 14.1M;
+    /// - the close below the quorum, about 12.4M;
+    /// - the draw, which records its assignment, about 490k.
     function test_GasOfAnAdoptionAndADrawAtTheMemberLimit() public {
         OperatorRegistry.Parameters memory wide = _parameters();
         wide.maxCandidates = uint16(registry.CANDIDATE_LIMIT());

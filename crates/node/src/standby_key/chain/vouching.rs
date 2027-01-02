@@ -1,14 +1,17 @@
 //! What a vouch for a candidate's standby key depends on: the candidate's registration, its release's approval, the
 //! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable. The module
-//! also reads whether the schedule takes a registration's vouch from a given voucher (`may_vouch`).
+//! also reads whether the schedule accepts a registration's vouch from a given voucher (`may_vouch`).
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
 
+use crate::standby_key::chain::lineage::below_cap;
+use crate::standby_key::chain::vouches::check_address;
 use crate::standby_key::chain::{
     AgreedBlock, StandbyChain, StandbyDomain, call, checkpointSignerCall, checkpointSignerPqCall, promotableCall,
     registration_at, standbyHolderCall, standbyOfCall,
 };
+use crate::tee::SignerPair;
 
 /// What a vouch for a candidate's standby key depends on, at the latest agreed block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +63,8 @@ pub(crate) async fn vouch_view_at(
     Ok(VouchView { release, approved, signer: AccountId(signer.0.0), own_promotable })
 }
 
-/// Returns whether the schedule at `block` takes a registration's vouch from the pair `voucher`, as
-/// `StandbyCheck.check` checks it. The schedule takes one from the vault's signer pair. It also takes one from a
+/// Returns whether the schedule at `block` accepts a registration's vouch from the pair `voucher`, as
+/// `StandbyCheck.check` checks it. The schedule accepts one from the vault's signer pair. It also accepts one from a
 /// promotable standby key pair, while that key's vouch chain holds fewer keys than the check's lineage allows
 /// (`lineage::below_cap`).
 /// Error cases:
@@ -69,7 +72,7 @@ pub(crate) async fn vouch_view_at(
 pub(crate) async fn may_vouch(
     block: &impl AgreedBlock,
     domain: &StandbyDomain,
-    voucher: crate::tee::SignerPair,
+    voucher: SignerPair,
 ) -> anyhow::Result<bool> {
     let (voucher, pq_key_id) = (Address::from(voucher.address.0), voucher.pq_key_id);
     if voucher.is_zero() {
@@ -85,6 +88,6 @@ pub(crate) async fn may_vouch(
     {
         return Ok(false);
     }
-    let check = crate::standby_key::chain::vouches::check_address(block, domain).await?;
-    crate::standby_key::chain::lineage::below_cap(block, check, voucher).await
+    let check = check_address(block, domain).await?;
+    below_cap(block, check, voucher).await
 }

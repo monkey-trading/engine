@@ -754,8 +754,8 @@ contract FaultProofStrikeTest is StrikeTest {
     /// @notice A strike's promotion completes within its reserve at the member limit. Every member is registered with
     /// the longest hostname and endpoint the registry takes. The one qualifying standby key is the last the scan
     /// reaches, and every key before it is rejected at the dearest check. Each key keeps `KEPT_VOUCHES` vouches of
-    /// epochs of its own, the last the only one whose epoch no strike marked. Each key has `StandbyLineage.MAX_DEPTH`
-    /// keys of its own in its vouch chain, none of them struck. Every key but that member's reads as one the vault once
+    /// epochs of its own. Only the last of them has an epoch that no strike marked. Each key has
+    /// `StandbyLineage.MAX_DEPTH` keys of its own in its vouch chain, none of them struck. Every key but that member's reads as one the vault once
     /// installed. The promotion alone stays under nine tenths of the reserve. Given the least gas that passes the reserve
     /// check, the strike promotes that member.
     function test_aStrikesPromotionAtTheMemberLimitCompletesWithinItsReserve() public {
@@ -802,7 +802,7 @@ contract FaultProofStrikeTest is StrikeTest {
         bytes memory strike = abi.encodeCall(FaultProof.strike, (_signed(c), _v2(head), address(0)));
 
         uint256 snapshot = vm.snapshotState();
-        // The promotion alone, after a strike whose own promotion is held back.
+        // Measure the promotion alone. The strike's own promotion is held back first.
         vm.mockCallRevert(address(schedule), abi.encodeWithSelector(OperatorSchedule.promote.selector), "held");
         (bool struck,) = address(faultProof).call(strike);
         assertTrue(struck);

@@ -1,5 +1,6 @@
-//! The fake chain's answers for the schedule's standby check and its lineage: the check's address, each key's kept
-//! vouches and exclusion, and each key's vouch chain. It also holds the tests of the member's reads of a vouch chain.
+//! This module gives the fake chain's answers for the schedule's standby check and its lineage. They are the check's
+//! address, each key's kept vouches and exclusion, and each key's vouch chain. The module also tests the member's
+//! check of a voucher against the chain's cap.
 
 use std::collections::BTreeMap;
 
@@ -8,7 +9,9 @@ use alloy::sol_types::SolCall;
 
 use super::*;
 use crate::standby_key::chain::lineage::{MAX_DEPTHCall, chainOfCall, lineageCall};
+use crate::standby_key::chain::may_vouch;
 use crate::standby_key::chain::vouches::{excludedCall, standbyCheckCall, vouchesOfCall, vouchesOfReturn};
+use crate::tee::SignerPair;
 
 /// The check's lineage.
 const LINEAGE: Address = Address::repeat_byte(0x5f);
@@ -66,8 +69,8 @@ async fn a_standby_key_at_the_chain_cap_vouches_for_no_registration() {
     let chain = FakeChain::new();
     let may = |address: AccountId, pq_key_id| {
         let chain = &chain;
-        let voucher = crate::tee::SignerPair { address, pq_key_id };
-        async move { crate::standby_key::chain::may_vouch(&chain.latest().await.unwrap(), &DOMAIN, voucher).await.unwrap() }
+        let voucher = SignerPair { address, pq_key_id };
+        async move { may_vouch(&chain.latest().await.unwrap(), &DOMAIN, voucher).await.unwrap() }
     };
     let (standby, standby_pq) = (AccountId([0x55; 20]), B256::repeat_byte(0x5c));
     chain.list_pair(AccountId([0x98; 20]), standby, standby_pq);

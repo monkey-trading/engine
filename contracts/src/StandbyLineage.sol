@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity 0.8.36;
 
-/// @dev What the lineage reads of the vault's checkpoint store: the keys that signed a struck signer epoch.
+/// @dev What the lineage reads of the vault's checkpoint store. The store records the keys that signed a struck signer
+/// epoch.
 interface IStruckKeys {
     function keyStruck(address key) external view returns (bool);
 }
@@ -21,12 +22,12 @@ interface IStruckKeys {
 /// (`CheckpointStore.keyStruck`). The schedule promotes no such key, whatever vouches the key holds. Suppose that a
 /// thief steals a standby key, and the stolen key vouches for the registration of keys that the thief holds. Once the
 /// stolen key is promoted and a strike marks its epoch, no key below it in a chain is promoted.
-/// @dev The standby check deploys it in its constructor, and it alone records through it. Not upgradeable, with no
-/// admin.
+/// @dev The standby check deploys the lineage in its constructor, and the check alone records in the lineage. The
+/// lineage is not upgradeable and has no admin.
 contract StandbyLineage {
-    /// @notice The most standby keys that a vouch chain may hold. A promotion reads each member's chain in full. A
-    /// strike keeps `PROMOTION_GAS` for the promotion that it asks for. At the member limit, with every member's key at
-    /// this depth, the promotion stays within that reserve.
+    /// @notice The most standby keys that a vouch chain may hold, four. A promotion reads each member's chain in full. A
+    /// strike keeps `StrikeReward.PROMOTION_GAS` for the promotion that it asks for. At the member limit, with every
+    /// member's key at this depth, the promotion stays within that reserve.
     uint8 public constant MAX_DEPTH = 4;
 
     /// @dev A standby key's entry. `voucher` is the key whose vouch registered it, and `depth` is the number of
@@ -80,7 +81,7 @@ contract StandbyLineage {
         address voucher = link.voucher;
         for (uint256 left = link.depth; left != 0; --left) {
             if (store.keyStruck(voucher)) return true;
-            // The last key in the chain was vouched for by the vault's signer, whose entry the walk does not need.
+            // The vault's signer vouched for the last key in the chain, so this loop needs no entry past that key.
             if (left != 1) voucher = links[voucher].voucher;
         }
         return false;

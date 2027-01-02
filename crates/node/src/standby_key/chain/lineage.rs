@@ -15,7 +15,7 @@ use tracing::debug;
 
 use crate::standby_key::chain::{AgreedBlock, call};
 
-// As the standby check and its lineage declare them.
+// The standby check and its lineage declare these functions.
 sol! {
     function lineage() external view returns (address);
     function MAX_DEPTH() external view returns (uint8);

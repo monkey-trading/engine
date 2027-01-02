@@ -1,5 +1,5 @@
-//! The standby lineage's cap on a chain of vouches: the value that the contract fixes, as the deployment's inputs record
-//! it and both runbooks read it back.
+//! These tests check the standby lineage's cap on a chain of vouches. The deployment's inputs record the value that the
+//! contract fixes, and both runbooks read it back.
 
 use std::fs;
 

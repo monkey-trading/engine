@@ -6,13 +6,16 @@ import {StdStorage, stdStorage} from "forge-std/Test.sol";
 import {OperatorRegistry} from "../../src/OperatorRegistry.sol";
 import {LivenessTest} from "./LivenessTest.sol";
 
-/// @notice A liveness deployment at the member limit, for the promotion a strike that pauses the vault asks for: every
-/// candidate the registry takes, each with the longest hostname and handover endpoint, in one rotation set with the
-/// named operator; a turn drawn and taken; a liveness promotion onto the vault's second signer epoch; every member's key
-/// keeping `KEPT_VOUCHES` vouches of epochs of its own, the last the only one whose epoch no strike marked; and every
-/// member's key but the one a struck promotion's scan reaches last marked as one the vault once installed, so the scan
-/// reads every member in full before it promotes that one. Every member's key has `StandbyLineage.MAX_DEPTH` keys of its
-/// own in its vouch chain, which the scan reads in full.
+/// @notice A liveness deployment at the member limit, for the promotion that a strike asks for after it pauses the
+/// vault. It holds these parts:
+/// - every candidate that the registry takes, each with the longest hostname and handover endpoint, in one rotation set
+///   with the named operator;
+/// - a turn drawn and taken, and a liveness promotion onto the vault's second signer epoch;
+/// - every member's key with `KEPT_VOUCHES` vouches of epochs of its own, only the last of them with an epoch that no
+///   strike marked;
+/// - every member's key with `StandbyLineage.MAX_DEPTH` keys of its own in its vouch chain, which the scan reads in full;
+/// - every member's key but one marked as one the vault once installed. The one left out is the key that a struck
+///   promotion's scan reaches last, so the scan reads every member in full before it promotes that one.
 abstract contract MemberLimitTest is LivenessTest {
     using stdStorage for StdStorage;
 

@@ -1435,17 +1435,19 @@ asks for a new vouch 10 minutes before the expiry.
    a key with no root vouch makes it unpromotable. The member then raises `standby_key_excluded`.
 
    The key's chain of vouches is the list of standby keys that vouched for it, one after another.
-   When another member's standby key vouches for yours, that key joins your key's chain. If it is
-   later promoted, a strike of its epoch makes your key unpromotable for good, even with a root
-   vouch. Read your key's chain:
+   When another member's standby key vouches for yours, that vouching key joins your key's chain.
+   Suppose that the vouching key, or any key in its chain, is later promoted. A strike of that key's
+   epoch then makes your key unpromotable for good, even with a root vouch. Read your key's chain:
 
    ```shell
-   LINEAGE=$(cast call $(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC) 'lineage()(address)' --rpc-url $RPC)
+   CHECK=$(cast call $SCHEDULE 'standbyCheck()(address)' --rpc-url $RPC)
+   LINEAGE=$(cast call $CHECK 'lineage()(address)' --rpc-url $RPC)
    cast call $LINEAGE 'chainOf(address)(address[])' <standby key> --rpc-url $RPC
    ```
 
-   The command prints the standby keys in the chain. The first is the key that vouched for yours. It
-   prints `[]` when the operator's signing key vouched for your key.
+   `<standby key>` is the standby key's address, the `key` field of `standby-registration.json`. The
+   last command prints the standby keys in the chain. The first is the key that vouched for yours.
+   The command prints `[]` when the operator's signing key vouched for your key.
 
 3. Have the timelock give the key a root vouch, which no strike marks. Use the pattern in
    [Calling a contract through the timelock](reference.md#calling-a-contract-through-the-timelock)

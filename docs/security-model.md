@@ -7593,7 +7593,7 @@ Known limits:
   [The challenge window and the cap](#the-challenge-window-and-the-cap) describes. Once it is
   settled, withdrawals and claims proven against the checkpoint can pay, and a strike no longer
   invalidates it.
-- A strike's gas limit is at least 18 million gas. A provider accepts a strike only while the
+- A strike's gas limit is at least 22 million gas. A provider accepts a strike only while the
   watcher's account can pay that limit at the strike's fee cap. A strike that the account cannot pay
   for does not land, and the watcher raises Critical `watch_proof_failed`.
 - A checkpoint posted through another contract carries its signed form only in an internal call's

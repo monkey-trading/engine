@@ -24,9 +24,9 @@ contract StandbyLineageTest is StrikeTest {
 
     // ── A strike of a key up the chain ──
 
-    /// @notice A key two standby keys below a key that a promotion made the signer is passed over once a strike marks
-    /// the promoted key's epoch, though it holds an epoch no strike marked, a vouch of the struck epoch and a root
-    /// vouch. The strike promotes a member whose key's chain holds no struck key.
+    /// @notice A key sits two standby keys below a key that a promotion then makes the signer. A strike of the promoted
+    /// key's epoch passes the key over. That holds though the key has an unstruck epoch, a vouch of the struck epoch
+    /// and a root vouch. The strike promotes a member whose key's chain holds no struck key.
     function test_aKeyTwoHopsBelowAStruckSignerIsNotPromoted() public {
         _promotesNoKeyBelowTheStruckSigner(2);
     }
@@ -36,8 +36,8 @@ contract StandbyLineageTest is StrikeTest {
         _promotesNoKeyBelowTheStruckSigner(lineage.MAX_DEPTH());
     }
 
-    /// @notice A key is struck when any key in its chain is, at each of the four places a chain holds, and not for a
-    /// struck key outside its chain.
+    /// @notice A key is excluded when any key in its chain is struck, at each of the four places that a chain holds. A
+    /// struck key outside its chain does not exclude it.
     function test_aStruckKeyAtAnyPlaceInTheChainStrikesTheKey() public {
         address key = _registerChain(carol, lineage.MAX_DEPTH());
         address[] memory chain = lineage.chainOf(key);
@@ -59,9 +59,9 @@ contract StandbyLineageTest is StrikeTest {
 
     // ── The chain as recorded ──
 
-    /// @notice Each key records its voucher for good: the vault's signer at depth 0 for a key the signer vouched for,
-    /// and a standby key one deeper than its own for a key a standby key vouched for. Replacing a key in a chain leaves
-    /// the chain as it was.
+    /// @notice Each key's entry stays for good. A key that the vault's signer vouched for records the signer at depth 0.
+    /// A key that a standby key vouched for records that key, at one more than that key's depth. Replacing a key in a
+    /// chain leaves the chain as it was.
     function test_eachKeyRecordsItsVoucherAndDepthForGood() public {
         (address carolKey,,,,) = schedule.standbyOf(carol);
         (address voucher, uint8 depth) = lineage.linkOf(carolKey);
@@ -106,9 +106,12 @@ contract StandbyLineageTest is StrikeTest {
 
     // ── Added vouches ──
 
-    /// @notice Only the vault's current signer adds a vouch. A promotable standby key's vouch is rejected, and the key
-    /// it names keeps its vouches.
+    /// @notice Only the vault's current signer adds a vouch. A promotable standby key's vouch is rejected with
+    /// `InvalidVouch` before its ML-DSA-65 half is checked. That holds for a key that rests on its root vouch alone, and
+    /// for a vouch whose ML-DSA-65 half is not the key's. The key that the vouch names keeps its vouches.
     function test_aStandbyKeyAddsNoVouch() public {
+        // A verifier that checks each ML-DSA-65 half, so a bad half would be rejected with `InvalidPqVouch`.
+        _checkPq();
         (address bobKey,,,,) = schedule.standbyOf(bob);
         (address carolKey,,,,) = schedule.standbyOf(carol);
         assertEq(schedule.promotable(bob), bobKey, "bob's key may vouch for a registration");
@@ -118,6 +121,23 @@ contract StandbyLineageTest is StrikeTest {
             _vouch(privateKeyOf[bobKey], carol, carolKey, registry.candidateOf(carol).release, 2, expiry);
         vm.expectRevert(abi.encodeWithSelector(StandbyCheck.InvalidVouch.selector, bobKey));
         check.addVouch(carol, 2, expiry, vouch.signature, vouch.pqSignature);
+        vm.expectRevert(abi.encodeWithSelector(StandbyCheck.InvalidVouch.selector, bobKey));
+        check.addVouch(carol, 2, expiry, vouch.signature, "not bob's ML-DSA-65 half");
+
+        // Carol's key also rests on epoch 2. Once epoch 1 is struck, bob's key rests on its root vouch alone, and the
+        // schedule still lists it as promotable. It adds no vouch, and the rejection names the voucher.
+        vm.mockCall(address(vault), abi.encodeWithSignature("signerEpoch()"), abi.encode(uint64(2)));
+        _addVouch(carol, _signerKey());
+        vm.clearMockedCalls();
+        (, before) = check.vouchesOf(carolKey);
+        vm.prank(address(governance));
+        check.rootVouch(bobKey);
+        vm.mockCall(address(store), abi.encodeWithSignature("epochStruck(uint64)", uint64(1)), abi.encode(true));
+        assertEq(schedule.promotable(carol), carolKey, "epoch 2 keeps carol's key promotable");
+        assertEq(schedule.promotable(bob), bobKey, "the root vouch keeps bob's key promotable");
+        vm.expectRevert(abi.encodeWithSelector(StandbyCheck.InvalidVouch.selector, bobKey));
+        check.addVouch(carol, 2, expiry, vouch.signature, vouch.pqSignature);
+        vm.clearMockedCalls();
         (, uint64[] memory afterwards) = check.vouchesOf(carolKey);
         assertEq(afterwards.length, before.length);
     }
@@ -217,7 +237,7 @@ contract StandbyLineageTest is StrikeTest {
     /// epoch 1, the struck epoch's vouch and a root vouch. A third member's key is vouched for by the operator's own
     /// standby key, whose chain holds no struck key, and the strike promotes that member.
     function _promotesNoKeyBelowTheStruckSigner(uint256 hops) internal {
-        // A settled checkpoint first, which the strike leaves to the promotion it asks for.
+        // Post a checkpoint and let it settle. The strike leaves it to the promotion that it asks for.
         _post(30, "past 30");
         vm.warp(block.timestamp + 1 hours);
         (, address promoted) = _expectedPromotion();
@@ -257,7 +277,7 @@ contract StandbyLineageTest is StrikeTest {
         assertEq(schedule.turnOf(turn).candidate, clean);
     }
 
-    /// @dev The two members other than alice, who holds the turn, and `promoted`.
+    /// @dev Returns the two members other than alice, who holds the turn, and `promoted`.
     function _twoOthers(address promoted) internal view returns (address first, address second) {
         address[3] memory others = [bob, carol, dave];
         for (uint256 i; i < 3; ++i) {

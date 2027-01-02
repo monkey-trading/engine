@@ -196,10 +196,10 @@ contract Availability {
     /// @notice The longest seal encoding a request may name: what `TAIL` holds beside the seal's key and the closing
     /// brace.
     uint256 public constant MAX_SEAL_BYTES = TAIL - 9;
-    /// @notice The gas that a strike keeps for the promotion it asks for, when the strike paused the vault, as
-    /// `FaultProof` keeps. At the member limit, the promotion takes about 8.9M gas when it reads every member in full
-    /// and every member's standby key is at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`). The reserve leaves
-    /// room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
+    /// @notice The gas that a strike keeps for the promotion that it asks for after it paused the vault. `FaultProof`
+    /// keeps the same. At the member limit, the promotion takes about 8.9M gas. That figure has the promotion read every
+    /// member in full, with every member's standby key at the deepest vouch chain (`StandbyLineage.MAX_DEPTH`). The
+    /// reserve leaves room to spare, so a caller's gas estimate cannot let the strike land with its promotion starved.
     uint256 public constant PROMOTION_GAS = 10_000_000;
     /// @notice The bounds on the deadline, in seconds.
     uint64 public constant MIN_DEADLINE = 1 minutes;

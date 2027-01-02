@@ -102,12 +102,12 @@ interface IStandbyKeyStore {
 /// vouches of the keys it vouched for, therefore install no signer unless another epoch or the timelock vouched for the
 /// same key.
 /// @notice The schedule also promotes no key whose vouch chain holds the signing key of a struck epoch
-/// (`StandbyLineage.struck`). This holds whatever vouches the key holds, a root vouch included. Suppose that a standby
+/// (`StandbyLineage.struck`). This holds whatever vouches the key holds, including a root vouch. Suppose that a standby
 /// key vouches for registrations and later becomes the signing key of a struck epoch. The schedule then installs none
 /// of the keys registered with its vouch, and none below them.
-/// @dev The schedule deploys it and asks it alone. It stores each key's vouches, and reads the schedule's registry,
-/// vault and standby records back from the schedule that deployed it. It deploys its lineage in its constructor. Not
-/// upgradeable.
+/// @dev The schedule deploys the check and asks it alone. The check stores each key's vouches, and reads the
+/// schedule's registry, vault and standby records back from the schedule that deployed it. The check deploys its
+/// lineage in its constructor. The check is not upgradeable.
 contract StandbyCheck {
     /// @notice The most vouches the check stores for a standby key (`vouchesOf`). Four 64-bit fields fill one storage
     /// word, so an exclusion check reads one word for them all.
@@ -215,9 +215,10 @@ contract StandbyCheck {
     /// passed (`VouchExpired`). Its digest names the release and the PQ key id that the schedule records for the key,
     /// and the code hashes that the key store records for its blob. Both halves of the vault's current signer pair sign
     /// it (`InvalidPqVouch` otherwise).
-    /// @notice A vouch by any other key, a promotable standby key included, is rejected (`InvalidVouch`). A standby
-    /// key's vouch would pass on the epochs that the standby key holds. The key's vouch chain would not record it, so a
-    /// strike of the standby key's later epoch would not exclude the key.
+    /// @notice A vouch whose ECDSA half recovers any other key is rejected (`InvalidVouch`), before its ML-DSA-65 half
+    /// is checked. This includes a promotable standby key. A standby key's vouch would pass on the epochs that the
+    /// standby key holds. The key's vouch chain would not record it, so a strike of the standby key's later epoch would
+    /// not exclude the key.
     function addVouch(
         address candidate,
         uint64 nonce,
@@ -226,8 +227,9 @@ contract StandbyCheck {
         bytes calldata pqSignature
     ) external {
         (StandbyVouch memory vouch, IStandbyVault custody) = _revouched(candidate, nonce, expiry);
-        (address voucher,, bool signer) = _vouchKept(custody, vouch, signature, pqSignature);
-        if (!signer) revert InvalidVouch(voucher);
+        (address voucher,,) = ECDSA.tryRecover(vouchDigest(vouch), signature);
+        if (voucher == address(0) || voucher != custody.checkpointSigner()) revert InvalidVouch(voucher);
+        _vouchKept(custody, vouch, signature, pqSignature);
         emit StandbyVouched(candidate, vouch.key, voucher);
     }
 

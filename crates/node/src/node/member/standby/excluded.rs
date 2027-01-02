@@ -21,10 +21,10 @@ impl Standby {
                 if !std::mem::replace(&mut self.excluded, true) {
                     warn!(
                         alert = "standby_key_excluded",
-                        "no promotion installs the standby key {key}. It has no root vouch and a strike marked the \
-                         epoch of every vouch it holds, or its vouch chain holds the signing key of a struck epoch, or \
-                         it was once the vault's signer, and the schedule takes no new registration of it. Restart \
-                         this member, which seals a new standby key"
+                        "no promotion installs the standby key {key}. One of three causes holds. It has no root vouch \
+                         and a strike marked the epoch of every vouch it holds. Its vouch chain holds the signing key \
+                         of a struck epoch. It was once the vault's signer. The schedule accepts no new registration \
+                         of it. Restart this member, which seals a new standby key"
                     );
                 }
                 true

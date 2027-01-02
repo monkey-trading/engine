@@ -173,8 +173,8 @@ abstract contract LivenessTest is ScheduleTest {
 
     /// @dev Has each of `members`' standby keys hold `KEPT_VOUCHES` vouches of four epochs of its own, with the first,
     /// second and fourth struck in the store's own storage. Member `i` takes epochs `100 + 4i` to `103 + 4i`. The
-    /// fourth takes the place of the lowest epoch it held before, so its field comes first and the unstruck third's
-    /// last. Each exclusion check therefore reads every field and the store's real flags, cold for every key, and no
+    /// fourth takes the place of the lowest epoch it held before, so its field comes first. The third, which no strike
+    /// marks, comes last. Each exclusion check therefore reads every field and the store's real flags, cold for every key, and no
     /// other check of a strike reads these epochs.
     function _keepEveryVouch(address[] memory members) internal {
         for (uint256 i = 0; i < members.length; ++i) {

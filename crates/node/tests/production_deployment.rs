@@ -9,8 +9,8 @@
 //! and name the replay dispute game with its verifier.
 //!
 //! The file also holds the share of a slashed self-bond that the dispute contracts hold or burn, which the `bond_burn`
-//! tests check, the appeal contract's terms, which the `bond_appeal` tests check, and the standby lineage's cap on a
-//! chain of vouches, which the `standby_lineage` tests check.
+//! tests check, and the appeal contract's terms, which the `bond_appeal` tests check. It also holds the standby
+//! lineage's cap on a chain of vouches. The `standby_lineage` tests check it.
 
 use std::fs;
 
