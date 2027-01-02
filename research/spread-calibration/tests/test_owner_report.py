@@ -1,4 +1,7 @@
-"""Tests the budget that the launch criterion leaves to the classes that the loss-rate trigger sees."""
+"""Tests the budget that the launch criterion leaves to the classes that the loss-rate trigger sees.
+
+The module also tests that classes within the share need no cut.
+"""
 
 import pytest
 

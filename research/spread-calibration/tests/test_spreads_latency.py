@@ -1,4 +1,7 @@
-"""Tests the best spread tier, the latency strategy's trades and results on a sampled hour, the jump trigger, and the genesis lines of the spread tiers."""
+"""Tests the best spread tier, the latency strategy's trades and results on a sampled hour and the jump trigger.
+
+The module also tests that positions do not overlap and the genesis lines of the spread tiers.
+"""
 
 import numpy as np
 import pytest

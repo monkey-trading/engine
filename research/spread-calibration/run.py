@@ -116,7 +116,7 @@ def _scaled_job(args):
 
 
 def stage_scaled(args):
-    """Runs BTC-USD's sampled hours at `SCALED_SPREADS_BPS`, and writes `scaled_btc.csv.gz`, which `fx_tiers` reads."""
+    """Runs BTC-USD's sampled hours, except the stress hours, at `SCALED_SPREADS_BPS`, and writes `scaled_btc.csv.gz`, which `fx_tiers` reads."""
     from calib.common import use
 
     use("rogue")
@@ -134,7 +134,10 @@ def stage_scaled(args):
 
 
 def stage_latency(args):
-    """Runs the latency rule on every sampled hour at each market's first-tier spread, and writes `latency_hours.csv.gz`."""
+    """Runs the latency rule on every sampled hour except the stress hours, and writes `latency_hours.csv.gz`.
+
+    Each hour runs at its market's first-tier spread.
+    """
     from calib.common import use
 
     use("rogue")
@@ -209,8 +212,8 @@ def latency_market_year(lag_s: float, market: str, index: str = "held", stress: 
 
 # The measured holds of the fee end at 30 minutes, because the sample's hours leave no longer hold. Past
 # that, the schedules that `stage_fee` calibrates for each index and stress variant fall linearly in the
-# logarithm of the hold. They reach
-# 20% at one hour and the standard 10% at two hours. The keys are holds in seconds.
+# logarithm of the hold. They reach 20% at one hour and the standard 10% at two hours. The keys are holds in
+# seconds.
 TAIL = {3600.0: 0.20, 7200.0: 0.10}
 FAST_BUDGET = 10_000.0  # the most in dollars a day that an honest node's fastest client may make, which is near zero
 SIZE = 6.9e6  # the operator's position in each market in dollars, which is 69% of the $10M launch cap
@@ -458,8 +461,9 @@ def stage_frontier(args):
 
     Each schedule is at a peak fee up to a hold. It then falls linearly in the logarithm of the hold to 10%
     at `until`. For each schedule, the stage finds the extra fee on the gross profit of the target client,
-    whose holds are 15 minutes or more. It also finds the same for the short holds. It sets both against the
-    latency strategy's best result a day at the calibrated spreads, the size tiers and the stick.
+    whose holds are 15 minutes or more. For the short holds, it finds the total fee share on their gross
+    profit. It sets both against the latency strategy's best result a day at the calibrated spreads, the size
+    tiers and the stick.
     """
     from calib import fee
 
@@ -578,9 +582,9 @@ def stage_attacks(args):
     """Re-runs the rogue-operator study's unpriced-spell measure at the calibrated first tiers, and writes `attacks.json`.
 
     The stage runs every sampled hour. It reports the four stress hours apart. It gives the results as year
-    totals a day, with the stratified estimates of the rogue-operator study. The results of that study at the
-    genesis values are beside them. The changes to the other attack classes come from the frontier, the FX
-    check and the rogue-operator study's own results.
+    totals a day, with the stratified estimates of the rogue-operator study. `calib/report.py` sets the
+    results beside the rogue-operator study's results at the genesis values. The changes to the other attack
+    classes come from the frontier, the FX check and the rogue-operator study's own results.
     """
     from calib.common import use
 
@@ -761,8 +765,8 @@ def stage_gaps(args):
 # The fee bases that the study runs, from launch's 10% to 15%, which is 50% above it. The study runs no base
 # below launch's, except `OWNER_CUT_BASE`.
 OWNER_BASES = (0.10, 0.1125, 0.125, 0.1375, 0.15)
-# A base 50% below launch's, which is the downward limit of the bound in protocol version `V35` and later. The
-# stages run it only to show what a cut of the fee at long holds would cost.
+# A base 50% below launch's, which is the lower limit of the bound on the profit fee. The stages run it only
+# to show what a cut of the fee at long holds would cost.
 OWNER_CUT_BASE = 0.05
 DISCOUNT_STEP = 0.05  # the step of the grid of tier discounts
 # The tier whose discount the honest share uses for every account. Tier 3 has the largest discount, so its
@@ -851,7 +855,9 @@ def owner_curve(name: str) -> tuple:
 
 
 def owner_latency_takes(tier_fee, years: dict, markets: dict) -> dict:
-    """Returns `latency_takes` under a fee that depends on the tier, with each crypto market's own result.
+    """Returns the results of `latency_takes` under a fee that depends on the tier, with each crypto market's own result.
+
+    The result maps each lag to a total and a map from each market to its best strategy.
 
     For each crypto market, the result is the better of keeping a wallet and recycling wallets at tier 0. A
     kept wallet has the tier that its counted volume earns. The result covers an honest node's fastest client,
@@ -1068,7 +1074,8 @@ def stage_owner_fx(args):
 # The profit fees that a pair's winning leg can pay. The leg stands for longer than the curve before its spell,
 # so it pays the base less its tier's discount. A pair at 1% margin needs tier 2 or higher, so its best fee
 # is tier 3's, with a discount of 20%. A pair at 2% margin needs tier 1, which has no discount. The fees are
-# those of the base at launch's 10%, and at 15%, which is 50% above it.
+# the base of 10% or 15% less tier 3's discount of 20%, which gives 0.08 and 0.12, or the base with no discount,
+# which gives 0.10 and 0.15.
 OWNER_PAIR_FEES = (0.08, 0.10, 0.12, 0.15)
 
 
@@ -1119,15 +1126,16 @@ def stage_owner_unprice(args):
 
 
 # The income runs, each as (name, flow, fee base, tier, churn holds). The headline run uses tier 3's fee at
-# launch, with the lower bound on churn's fee, which is `"bound"`. The other runs use the central estimate of
-# churn's fee, which is `"central"`, the other fee bases, and no discount.
+# launch, with the lower bound on churn's fee, which is `"bound"`. The run `launch, central` is the only one
+# that uses the central estimate of churn's fee, which is `"central"`. The other runs keep `"bound"`. They
+# use a base of 12.5% or 15%, or no discount.
 OWNER_INCOME = [(f"{flow}, {name}", flow, base, tier, holds) for flow in ("current", "target") for name, base, tier, holds in (
     ("launch, bound", 0.10, HONEST_TIER, "bound"),
     ("launch, central", 0.10, HONEST_TIER, "central"),
     ("base 12.5%, bound", 0.125, HONEST_TIER, "bound"),
     ("base 15%, bound", 0.15, HONEST_TIER, "bound"),
     ("no discount, bound", 0.10, 0, "bound"))]
-OWNER_INCOME_FLOORS = slice(6, 9)  # the floors of the retained grid on either side of the $107M retained NAV of the cap calibration's baseline
+OWNER_INCOME_FLOORS = slice(6, 9)  # the floors of the retained grid on either side of the $107M retained NAV in `retained.json`
 
 
 def stage_owner_income(args):
@@ -1135,8 +1143,9 @@ def stage_owner_income(args):
 
     The stage finds the retained NAV and the operator's honest share at the launch values. Each fill's
     first-tier spread comes from `owner_first_tiers`. The fee is `accounting.HoldFee` on the engine's table
-    `fee.D3_POINTS`, with the run's base and the tier's discount. It is charged on realised PnL after both fills' spreads. Churn's fee is charged over its holds
-    (`research/cap-calibration/model/holdfee.py`). A run can resume, because a variant that `owner_income.json`
+    `fee.D3_POINTS`, with the run's base and the tier's discount. The fee is charged on realised PnL after
+    both fills' spreads. Churn's fee is charged over its holds (`research/cap-calibration/model/holdfee.py`).
+    A run can resume, because a variant that `owner_income.json`
     already holds is kept. `args.only` limits the run to the variants whose name contains it.
     """
     derived, bars, flow, markets = cap_inputs()
@@ -1179,11 +1188,13 @@ def stage_owner_report(args):
 
 
 def stage_floors(args):
-    """Sets each launch market's markout-spread floor (`calib/floors.py`), and writes the `markout_floors` results.
+    """Sets each launch market's markout-spread floor (`calib/floors.py`), and writes `markout_floors.json`, `markout_floors.toml` and `markout_floors.md`.
 
     The floor comes from the market's year's markout spread. The stage measures that spread on the crypto
     grids and scales it from the hourly bars for the other markets. It also finds the share of honest accounts
-    whose score reaches each tier at the floor, in the trailing case and in the at-the-floor case.
+    whose score reaches each tier at the floor, in the trailing case and in the at-the-floor case. It repeats
+    that for each share of the year's markout spread in `floors.FLOOR_SHARES`, and it finds the latency
+    strategy's edge at each of those floors.
     """
     import numpy as np
 
