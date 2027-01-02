@@ -37,7 +37,7 @@ use serde::de::{
 };
 use serde::{Deserialize, Deserializer};
 
-mod time;
+pub(crate) mod time;
 
 use crate::session::decode::derived::Schedule as Derived;
 use crate::session::decode::time::Date;

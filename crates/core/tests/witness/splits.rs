@@ -1,18 +1,18 @@
 //! Tests witnesses that split a market's JSON at a `,"quotes":` inside its quotes. The spec's JSON then runs on into
-//! the quotes. The leaf's hash binds the market's bytes, and the witness chooses only where the spec ends. A member
-//! read forward from the spec stops before the quotes. A unit that reads only such members therefore gives the honest
-//! claim, byte for byte. A unit that decodes the whole spec or reads its binary ends the step, or is rejected. Such a
-//! split also leaves the quotes as JSON that does not decode, so a unit that reads the quotes ends the step too. Such a
-//! witness gives the honest claim or no claim, and never any other claim.
+//! the quotes. The leaf's hash binds the market's bytes, and the witness chooses only where the spec ends. The pass
+//! over the spec's members stops before the quotes. A unit that reads only members the pass finds therefore gives the
+//! honest claim, byte for byte. A unit that decodes the whole spec ends the step, or is rejected. Such a split also
+//! leaves the quotes as JSON that does not decode, so a unit that reads the quotes ends the step too. Such a witness
+//! gives the honest claim or no claim, and never any other claim.
 
 use super::forged::{joined, sections, split_at_inner_quotes};
 use super::*;
 
 /// BTC is quoted by sources named `alpha` and `quotes`, so its quotes contain a second `,"quotes":`. A stress floor on
 /// every market then restresses each one in the unit that dispatches it, which reads each spec's knock-out link alone.
-/// The stress refresh that follows reads each market's quotes, one market a unit. The dispatch of an order at BTC reads
-/// BTC's binary. On a witness split inside BTC's quotes, the JSON given as BTC's spec runs on into the quotes. The
-/// binary is read only from a spec's JSON that contains no `,"quotes":`, so that read decodes BTC's whole spec instead.
+/// The stress refresh that follows reads each market's quotes, one market a unit. The dispatch of an order at BTC
+/// decodes BTC's whole spec. On a witness split inside BTC's quotes, the JSON given as BTC's spec runs on into the
+/// quotes, so that decode ends the step.
 #[test]
 fn a_witness_split_inside_a_market_s_quotes_gives_the_honest_claim_or_none() {
     let (mut h, owner) = family_session(ProtocolVersion::LATEST);

@@ -47,16 +47,16 @@ fn whether_a_spec_names_a_binary_reads_from_its_json_as_from_the_spec() {
         let json = serde_json::to_string(&spec).expect("a spec encodes");
         let lazy = encoded(&json, spec.quote_currency);
         assert_eq!(lazy.is_binary(), Some(spec.binary.is_some()), "{}", spec.symbol);
-        assert!(!lazy.is_decoded(), "{}: whether it names a binary reads its JSON's end", spec.symbol);
+        assert!(!lazy.is_decoded(), "{}: whether it names a binary reads its JSON alone", spec.symbol);
         assert_eq!(LazySpec::new(spec.clone()).is_binary(), Some(spec.binary.is_some()));
     }
 }
 
 #[test]
 fn a_listings_sources_leave_whether_it_names_a_binary_read_as_from_the_spec() {
-    // From `V122` a listing names its sources, after its binary, which names none, so a binary's JSON still ends with
-    // its binary. A spec with sources and no binary has no binary member, unless a source maps a contract named
-    // `binary`, whose end then says nothing, so the spec decodes.
+    // In protocol version `V122` and later, a listing lists its sources after its binary. A binary's listing lists no
+    // sources, so a spec with sources has no binary member. A source may map a contract coded `binary`. The pass over
+    // the members stops at the sources, so it does not read that contract as the member.
     let plain = (*Harness::new().engine.markets[&BTC].spec).clone();
     let source = |contracts: &[(&str, &str)]| crate::market::ListedSource {
         name: "venue0".into(),
@@ -70,13 +70,14 @@ fn a_listings_sources_leave_whether_it_names_a_binary_read_as_from_the_spec() {
     assert!(!lazy.is_decoded(), "a spec with sources and no binary has no binary member");
     let keyed = MarketSpec { sources: vec![source(&[("A", "a"), ("binary", "b")])], ..plain };
     let json = serde_json::to_string(&keyed).expect("a spec encodes");
-    assert_eq!(ends_with_binary(json.as_bytes()), None, "a contract named `binary` leaves the end saying nothing");
-    assert_eq!(encoded(&json, keyed.quote_currency).is_binary(), Some(false));
+    let lazy = encoded(&json, keyed.quote_currency);
+    assert_eq!(lazy.is_binary(), Some(false));
+    assert!(!lazy.is_decoded(), "a contract named `binary` is not the member");
 }
 
 #[test]
 fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
-    // A spec whose JSON ends with a binary's JSON one object down: only its end, closing two objects, refuses it.
+    // A spec whose JSON holds a binary's JSON one object down: the pass over the spec's members skips it.
     let terms = crate::common::binaries::params().underlyings[0].expiries[0].clone();
     let strike = BinarySpec {
         underlying: BTC,
@@ -87,20 +88,21 @@ fn a_binary_member_of_something_the_spec_holds_is_not_the_specs_own() {
         model: 0,
     };
     let strike = serde_json::to_string(&strike).expect("a binary encodes");
-    let nested = format!(r#"{{"a":1,"option":{{"b":2,"binary":{strike}}}}}"#);
-    assert_eq!(ends_with_binary(nested.as_bytes()), None);
-    assert_eq!(ends_with_binary(format!(r#"{{"a":1,"binary":{strike}}}"#).as_bytes()), Some(true));
-    assert_eq!(ends_with_binary(br#"{"a":1}"#), Some(false));
+    let spec = |members: &str| format!(r#"{{"a":1,"min_order_notional":"0"{members}}}"#);
+    let nested = spec(&format!(r#","option":{{"b":2,"binary":{strike}}}"#));
+    assert_eq!(encoded(&nested, QuoteCurrency::Usd).is_binary(), Some(false));
+    assert_eq!(encoded(&spec(&format!(r#","binary":{strike}"#)), QuoteCurrency::Usd).is_binary(), Some(true));
+    assert_eq!(encoded(&spec(""), QuoteCurrency::Usd).is_binary(), Some(false));
 }
 
 #[test]
-fn json_whose_end_says_nothing_and_that_is_no_specs_is_neither_binary_nor_not() {
-    // A forged witness's JSON, which the step then refuses as no spec, with no panic reading it.
-    for json in [r#"{"a":1,"binary":{"x":1}}"#, r#"{"a":1,"binary":{"model":0}}"#] {
-        assert_eq!(ends_with_binary(json.as_bytes()), None, "{json}: its end does not say");
+fn json_that_is_no_spec_s_is_read_without_a_panic() {
+    // A forged witness's JSON, which the step reads before its check and then refuses, as the leaf's hash differs.
+    for json in [r#"{"a":1,"min_order_notional":"0","binary":{"x":1}}"#, r#"{"a":1,"binary":{"model":0}}"#, "{[", "}"] {
         let lazy = encoded(json, QuoteCurrency::Usd);
-        assert_eq!(lazy.is_binary(), None, "{json}");
+        let said = lazy.is_binary();
         assert!(!lazy.is_decoded(), "{json}");
+        assert!(said.is_none_or(|binary| binary == json.contains("min_order_notional")), "{json}: {said:?}");
     }
 }
 
@@ -158,14 +160,15 @@ fn json_that_is_not_a_spec_s_alone_gives_the_spec_s_own_members_or_ends_the_step
         let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(&lazy))).expect_err("it ends");
         payload.downcast_ref::<Missing>().copied()
     };
-    // JSON with no anchor ends the step at every member, as decoding the whole spec does.
+    // JSON with no `min_order_notional`, which every spec writes, ends the step at every member, as decoding the whole
+    // spec does.
     let none = r#"{"id":1}"#;
     assert_eq!(caught(none, &|lazy| _ = lazy.schedule()), Some(Missing::Value));
     assert_eq!(caught(none, &|lazy| _ = lazy.knock_out()), Some(Missing::Value));
     assert_eq!(caught(none, &|lazy| _ = lazy.binary()), Some(Missing::Value));
     // A witness may split the market's JSON at a quotes source named `quotes` that comes after the spec. The spec's
-    // JSON then continues into its quotes. A member read forward stops before the quotes, so it is the spec's own. The
-    // binary, read from the JSON's end, ends the step.
+    // JSON then continues into its quotes. The pass over the members stops before the quotes, so each member read is
+    // the spec's own.
     let run_on = format!(r#"{btc},"quotes":{{"v":{{"source":"v","mid":"1","ts":0}}"#);
     let lazy = encoded(&run_on, QuoteCurrency::Usd);
     assert_eq!((lazy.schedule(), lazy.price_rules()), (&spec.schedule, &spec.price_rules));
@@ -173,15 +176,14 @@ fn json_that_is_not_a_spec_s_alone_gives_the_spec_s_own_members_or_ends_the_step
     assert_eq!((lazy.contracts(), lazy.knock_out()), (spec.contracts.as_slice(), spec.knock_out));
     assert_eq!((lazy.guaranteed_stop(), lazy.option()), (spec.guaranteed_stop, spec.option.as_ref()));
     assert_eq!(lazy.derived_mark(), spec.derived_mark());
+    assert_eq!((lazy.binary_underlying(), lazy.binary()), (None, None));
     assert!(!lazy.is_decoded(), "each member reads from its JSON alone");
     assert_eq!(caught(&run_on, &|lazy| _ = lazy.symbol.len()), Some(Missing::Value), "a whole decode ends the step");
-    assert_eq!(caught(&run_on, &|lazy| _ = lazy.binary_underlying()), Some(Missing::Value));
-    assert_eq!(caught(&run_on, &|lazy| _ = lazy.binary()), Some(Missing::Value));
 }
 
 // ── Helpers ──
 
 /// `json`, a spec's encoding, as a witness gives it.
 fn encoded(json: &str, quote_currency: QuoteCurrency) -> LazySpec {
-    LazySpec::encoded(json.as_bytes().into(), 0..json.len(), quote_currency)
+    LazySpec::encoded(json.as_bytes().to_vec().into(), 0..json.len(), quote_currency)
 }

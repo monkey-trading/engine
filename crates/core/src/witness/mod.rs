@@ -90,6 +90,7 @@ use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::{Markout, SequenceError};
+use crate::lazy::Shared;
 use crate::machine::{Claim, CommandInput, Continuation, Horizon, Standing, StepError, UnitReport};
 use crate::merkle::{ExitTerms, Lodging, SetCounts};
 use crate::types::{AccountId, MarketId};
@@ -144,7 +145,7 @@ pub struct Witness {
     /// The engine as given (`Engine::witness_encoding`), with its markets apart.
     pub(crate) engine: Vec<u8>,
     /// The markets the witness gives, as `markets` encodes them.
-    pub(crate) markets: Arc<[u8]>,
+    pub(crate) markets: Shared,
     pub(crate) given: Given,
     pub(crate) part: Part,
 }
@@ -275,24 +276,35 @@ impl Witness {
         out
     }
 
-    /// A witness from its encoding.
+    /// Returns the witness that `bytes` encode.
     /// Error cases:
     /// - bytes that are not a witness's encoding, or that run past it
     pub fn decode(bytes: &[u8]) -> Result<Self, WitnessError> {
-        let mut at = 0;
-        let mut chunk = || -> Result<&[u8], WitnessError> {
+        Self::decode_at(&Arc::new(bytes.to_vec()), 0)
+    }
+
+    /// Returns the witness whose encoding runs from `start` to the end of `buffer`. Each market's spec and quotes stay in
+    /// `buffer` as ranges of it. Each market's tail, the JSON after its quotes, is copied when it is decoded.
+    /// Error cases:
+    /// - bytes that are not a witness's encoding, or that run past it
+    pub(crate) fn decode_at(buffer: &Arc<Vec<u8>>, start: usize) -> Result<Self, WitnessError> {
+        let bytes = &buffer[..];
+        let mut at = start;
+        let mut chunk = || -> Result<std::ops::Range<usize>, WitnessError> {
             let len = bytes.get(at..at + 8).ok_or_else(|| WitnessError::Malformed("a length".into()))?;
             let len = usize::try_from(u64::from_le_bytes(len.try_into().expect("eight bytes")))
                 .map_err(|_| WitnessError::Malformed("a length".into()))?;
             let start = at + 8;
-            let part =
-                bytes.get(start..start.saturating_add(len)).ok_or_else(|| WitnessError::Malformed("a part".into()))?;
-            at = start + len;
-            Ok(part)
+            let end = start.saturating_add(len);
+            bytes.get(start..end).ok_or_else(|| WitnessError::Malformed("a part".into()))?;
+            at = end;
+            Ok(start..end)
         };
-        let header: Header = serde_json::from_slice(chunk()?).map_err(|e| WitnessError::Malformed(e.to_string()))?;
-        let engine = chunk()?.to_vec();
-        let markets = Arc::from(chunk()?);
+        let header = chunk()?;
+        let header: Header =
+            serde_json::from_slice(&bytes[header]).map_err(|e| WitnessError::Malformed(e.to_string()))?;
+        let engine = bytes[chunk()?].to_vec();
+        let markets = Shared::new(Arc::clone(buffer), chunk()?);
         let mut cursor = at;
         let part = Part::decode(bytes, &mut cursor).ok_or_else(|| WitnessError::Malformed("the part".into()))?;
         if cursor != bytes.len() {
