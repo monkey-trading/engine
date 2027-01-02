@@ -1919,7 +1919,7 @@ jobs:
   # Builds the documentation site from its lockfile on a pinned Node. The job builds the site twice and fails if the
   # two builds differ. The job tests the page check, then runs the check after the build. The check therefore also
   # covers the generated page. The check requires every page to have a title, a description and at most 500 words of
-  # prose. A topic page needs at least 200 words. The prose check then runs on every page. A site page starts with front
+  # prose. A topic page needs at least 200 words. The check also requires the API pages to list every route of `docs/api.md`. The prose check then runs on every page. A site page starts with front
   # matter, so it cannot carry the prose check's marker. The job therefore passes each page's path to the check.
   # Nothing is deployed.
   docs-site:
