@@ -8,6 +8,20 @@
 //! the start stops with Critical `carry_refused` before anything is written. Once the move is done the start reads
 //! the schedule's governance record again (`governance_preflight`), as the record it read before the wait may have
 //! changed, and refuses under Critical `governance_record_mismatch` one that names another configured contract.
+//!
+//! The carried genesis runs three times before the log holds any of it:
+//!
+//! 1. Once the hold ends, the start runs the genesis on a scratch engine at the node's clock time
+//!    (`carried_parts`). The start reads the governance record again before this run. A rejection raises Critical
+//!    `carry_refused`.
+//! 2. The sequencer runs the genesis at timestamp zero when it queues the genesis (`Sequencer::carried_genesis`). A
+//!    rejection raises Critical `genesis_refused`.
+//! 3. The sequencer runs the genesis again at the timestamp that it gives the genesis, before it writes any of it
+//!    (`Sequencer::sequence_queued`). A rejection raises Critical `carry_refused`.
+//!
+//! The clock can pass a value such as the staking start between the first run and the third. The third run then
+//! rejects the genesis.
+//!
 //! Every start also refuses a log whose carried source is not the config's, and a member refuses it before it takes a
 //! turn's keys or registers its standby key (from the operator's archive while it holds no copy, `archive`), as a
 //! whole-log take does before it confirms the handover.

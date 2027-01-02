@@ -1,4 +1,21 @@
 //! Finalized staking catch-up, independent of deposit scan progress.
+//!
+//! The vote contract reports the schedule it serves, and the fault proof contract reports the vault it serves. That
+//! answer alone cannot bind a contract, because any contract could give it. The vote and fault proof contracts that
+//! the watcher mirrors must therefore be the ones that the schedule's governance record specifies, once the record
+//! specifies any. The record is checked under these rules:
+//!
+//! - The watcher reads the record only while a vote or fault proof contract is configured.
+//! - The watcher reads the record only once it has verified that the registry deployed the configured staking
+//!   contract.
+//! - The watcher reads the record at the block that the release tag names, which is the newest final block.
+//! - The watcher reads the record only while the registry specifies the configured schedule at that block.
+//! - The watcher stops reading the record once the record specifies the configured contracts.
+//! - A schedule whose `governanceRecord()` reverts keeps no record. Each contract then stays bound by its own answer,
+//!   and the watcher stops reading.
+//! - A record that specifies a vote or fault proof contract other than the configured one stalls the watcher.
+//!
+//! The watcher publishes each record it reads to the sequencer.
 
 use anyhow::anyhow;
 use engine_core::staking::StakingCheckpoint;

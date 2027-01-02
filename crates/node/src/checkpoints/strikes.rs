@@ -10,7 +10,11 @@
 //! starts, keeps admitting them. Every read also asks the vault which signer a strike last retired
 //! (`Vault.struckEpoch`), or whether a strike struck the epoch in force after the guardian retired its signer
 //! (`CheckpointStore.epochStruck`), so a strike whose log no read found still freezes the API, paged once whichever
-//! finds it first. A read that fails is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`, each starting
+//! finds it first. No checkpoint of this node can post once its key is retired. However the freeze starts, the
+//! checkpoint worker therefore drops its queued checkpoints at each tick and posts none (`Poster::run_after_strikes`).
+//! No checkpoint conflict can then stop the frozen node.
+//!
+//! A read that fails is tried again over half the blocks, down to `MIN_SPAN_BLOCKS`, each starting
 //! again at most half its span back, and widened again as reads succeed; reads failing `UNREAD_WARN_AFTER` times in a
 //! row raise Warning
 //! `checkpoint_strikes_unread` until one succeeds. A promoted member's wait for its promotion's finality reads them

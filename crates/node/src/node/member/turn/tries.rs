@@ -63,6 +63,17 @@ impl Tries {
 /// `STINT`. After a handover the new operator serves its stream within seconds, so a member follows it
 /// soon after, and its confirmations let the new operator checkpoint; an operator that stays down is
 /// asked again at most once a `STINT`.
+///
+/// This wait applies while the member follows the operator in effect between its own turns. The member's first
+/// failed stint waits `RETRY_PAUSE` before the member resolves the current operator again. So does the first failed
+/// stint after a good stint. Outside tests, `RETRY_PAUSE` is 1 s. Each further failed stint in a row waits twice as
+/// long as the one before, up to `STINT`, which is 15 s outside tests. A good stint sets the wait back to
+/// `RETRY_PAUSE`. A stint that ends because the replica rejected an entry (`ReplicaRefused`) waits a whole `STINT`
+/// and leaves this wait unchanged. Each of these waits is cut short where trusted time reaches the boundary of the
+/// member's own next turn (`before_own_turn`). No wait is cut short while the member knows no such boundary. No wait
+/// is cut short either when trusted time cannot be read.
+///
+/// This wait does not count the stints that the member runs while it takes its own turn.
 pub(super) fn retry_after(retry: Duration) -> Duration {
     retry.saturating_mul(2).min(STINT)
 }
