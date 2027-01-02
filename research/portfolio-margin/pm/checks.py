@@ -1,16 +1,23 @@
-"""Book generators and the tail-coverage measure (joint sampling), shared by the stages.
+"""This module builds the test books of the stages and measures how often a book loses more than its equity.
 
-Joint sampling: a book's loss over the horizon is drawn from the hours every member was open, each
-hour's return vector (both signs, so a long and a short book fare alike) scaled by the horizon's
-ratio to the hour. Marginal quantiles at a level do not give a portfolio's quantile; this keeps the
-members' joint distribution, tails included, as the hourly data has it.
+The moves that a book is tested against are sampled jointly, as the callers do it. Each sample is the return
+vector of the members in one hour in which every member was open, scaled by the horizon's ratio to the hour.
+Every sample also appears with its signs reversed, so that a long and a short book fare alike. Quantiles of
+each market alone do not give a portfolio's quantile. Joint sampling keeps the members' joint distribution,
+including its tails, as the hourly data has it.
+
+This module does not sample the moves, which `coverage` and `extra` do.
 """
 
 import numpy as np
 
 
 def pair_book(members, beta, a: str, b: str, size: float, hedge: float) -> np.ndarray:
-    """Long `size` of `a`, short `b` so that `hedge` of a's loading is offset."""
+    """Returns a book with a long position of `size` in `a` and a short position in `b` that offsets `hedge` of
+    the loading-weighted exposure of `a`.
+
+    A `hedge` of 0 leaves `b` empty. Sizes are USD notionals, one entry for each member.
+    """
     n = np.zeros(len(members))
     n[members.index(a)] = size
     n[members.index(b)] = -hedge * beta[a] * size / beta[b]
@@ -18,7 +25,14 @@ def pair_book(members, beta, a: str, b: str, size: float, hedge: float) -> np.nd
 
 
 def basket_book(members, beta, rng, size: float, hedge: float) -> np.ndarray:
-    """A random long/short basket of the members with the net loading at `1 - hedge` of the longs'."""
+    """Returns a random long and short basket of the members.
+
+    The short side's loading is `hedge` times the long side's, so the net loading is `1 - hedge` of the long
+    side's.
+
+    The largest position has a notional of `size`. If either side has no loading, the function returns the
+    random weights times `size`, unscaled.
+    """
     k = len(members)
     w = rng.lognormal(0, 0.5, k)
     sign = np.where(np.arange(k) % 2 == 0, 1.0, -1.0)[rng.permutation(k)]
@@ -32,8 +46,11 @@ def basket_book(members, beta, rng, size: float, hedge: float) -> np.ndarray:
 
 
 def tail_excess(x: np.ndarray, n: np.ndarray, equity: float, cost: float) -> tuple[float, float]:
-    """(rate, mean excess) at which the book's loss over the sampled moves `x` (rows: hours) and the
-    closing cost exceed `equity`."""
+    """Returns the share of samples in which the book's loss exceeds `equity`, and the mean excess of the loss.
+
+    `x` holds the sampled moves, one row for each hour, and `n` the book. The loss of a sample is the book's
+    loss on that move plus the closing cost `cost`. The mean excess is taken over all samples.
+    """
     loss = -(x @ n) + cost
     ex = np.maximum(loss - equity, 0.0)
     return float((ex > 0).mean()), float(ex.mean())

@@ -1,12 +1,26 @@
-"""Coverage of the final requirement under joint sampling, and the lone and large positions.
+"""This module measures whether the final requirement covers the books' losses.
 
-A book is covered when the move over the horizon, with the fills' typical spreads, costs it no more
-than its equity at the close-out trigger, `level * R` (at the market's bands, R as `model.requirement`
-gives it, with the cap, the floor share, closing costs at ceilings and the weekend values over a
-weekend gap, where the threshold is R in full). The moves are the hours every member was open, both
-signs, each hour's return vector scaled by the horizon's ratio to the hour (`calibrate`): the joint
-distribution as the data has it, not the members' marginal quantiles added. A book's rate is the
-share of sampled moves that exceed its equity; it meets the standard if that is at most 1 - q.
+It also measures the leverage that the requirement gives a lone position.
+
+A book is covered when the move over the horizon costs it no more than its equity at the close-out trigger.
+The cost includes the typical spreads of the fills that close the book. The equity at the trigger is `level * R`.
+Under the bands rule, `R` is the per-position requirement at the market's bands. Under the portfolio rule, `R`
+is what `model.requirement` gives, with the cap, the floor share and the closing costs at the ceilings.
+
+Over a weekend gap, the check at the gap's start compares equity with the weekend requirement in full. An
+account that stays open therefore holds at least the larger of `level * R` and that requirement. The portfolio
+rule uses the weekend shocks of a grouped market over a gap. In protocol version `V60` and later, a market with
+no weekend margin has no gap. Under both rules, only a market with a weekend rate has a weekend requirement.
+
+The moves are the hours in which every member was open, each with both signs. Each hour's return vector is
+scaled by the horizon's ratio to the hour (`calibrate`). The sample keeps the joint distribution of the data,
+and does not add the members' marginal quantiles. The weekend check uses a sample of its own. It is the weekend
+gaps that `calibrate.weekend_events` returns, with both signs and no scaling.
+
+A book's rate is the share of sampled moves that exceed its equity. A book meets the standard when its rate is
+at most `1 - q`.
+
+This module does not set the shocks or the floor shares, which `calibrate` and `groups` do.
 """
 
 import numpy as np
@@ -17,14 +31,22 @@ from pm.groups import test_sizes
 
 
 def book_dict(members, n):
+    """Returns the book `n`, with one entry for each member, as a dictionary of one-element arrays."""
     return {m: np.array([x]) for m, x in zip(members, n)}
 
 
 def typical_cost(specs, members, n) -> float:
+    """Returns the spread cost of filling every position of the book `n`, at the market's spread bands."""
     return float(sum(model.spread_cost(specs[m], np.array([abs(x)]))[0] for m, x in zip(members, n)))
 
 
 def books_for(ctx: Ctx, g: model.Group, rng) -> list[tuple[str, list[str], np.ndarray]]:
+    """Returns the books tested for the group `g`, each as its kind, its members and its positions.
+
+    For each size in `test_sizes` there is a lone position in each member, pairs hedged by half and in full,
+    and one random basket. The sizes come from the first member's first band. The pairs use the first three
+    members.
+    """
     out = []
     mem = g.members[:3] if len(g.members) > 3 else g.members
     for size in test_sizes(ctx.specs[g.members[0]]):
@@ -41,6 +63,13 @@ def books_for(ctx: Ctx, g: model.Group, rng) -> list[tuple[str, list[str], np.nd
 
 
 def measure(ctx, g, params, rule, members, n, x_by_horizon, weekend_x):
+    """Returns the requirement, and the loss rate and excess, of the book `n` under `rule`.
+
+    The rule is `bands` or `portfolio`.
+
+    The rate and excess are measured on each set of moves in `x_by_horizon`. They are also measured on the
+    weekend gaps `weekend_x`, when there are any.
+    """
     book = book_dict(members, n)
     pp = float(model.per_position(ctx.specs, book)[0])
     R = pp if rule == "bands" else float(model.requirement(ctx.specs, params, book)[0])
@@ -51,8 +80,9 @@ def measure(ctx, g, params, rule, members, n, x_by_horizon, weekend_x):
         rate, ex = checks.tail_excess(x, n, ctx.level * R, cost)
         row[f"rate_{tag}"], row[f"excess_{tag}"] = rate, ex / gross
     if weekend_x is not None and len(weekend_x):
-        # An account passes the gap-start check at the weekend requirement in full (today: only for a market
-        # with a weekend rate) and the close-out level's share before it: the least equity a survivor holds.
+        # At a weekend gap's start, the check compares equity with the weekend requirement in full. Before the gap,
+        # the close-out level's share of the requirement applies. The least equity of an account that stays open
+        # is the larger of the two. Under the bands rule, a market with no weekend rate has no weekend requirement.
         Rw = sum(model.staircase(ctx.specs[m].bands, book[m], ctx.specs[m].weekend)[0] for m in members if ctx.specs[m].weekend > 0) if rule == "bands" \
             else float(model.requirement(ctx.specs, params, book, 0.0, weekend=True)[0])
         rate, ex = checks.tail_excess(weekend_x, n, max(ctx.level * R, Rw), cost)
@@ -61,6 +91,7 @@ def measure(ctx, g, params, rule, members, n, x_by_horizon, weekend_x):
 
 
 def run(ctx: Ctx, params: model.Params) -> list[dict]:
+    """Returns one row for each group, book and rule, measured at the horizon and at one hour."""
     rng = np.random.default_rng(SEED)
     rows = []
     for g in params.groups:
@@ -77,6 +108,11 @@ def run(ctx: Ctx, params: model.Params) -> list[dict]:
 
 
 def summarise(rows: list[dict], q: float) -> list[dict]:
+    """Returns one row for each group, kind of book and rule.
+
+    A row has the number of books, the mean ratio of the requirement to per-position margin, and the mean of
+    each rate. It also has the share of books whose rate is at most `1 - q`.
+    """
     out = []
     keys = sorted({(r["group"], r["kind"].split("_")[0] if r["kind"].startswith("pair") else r["kind"], r["rule"]) for r in rows})
     for g, kind, rule in keys:
@@ -92,8 +128,14 @@ def summarise(rows: list[dict], q: float) -> list[dict]:
 
 
 def lone_leverage(ctx: Ctx, params: model.Params, label: str = "proposal") -> list[dict]:
-    """A lone position in each grouped market, across its bands, at each tier's floor: its leverage under
-    the bands and under the rule, against the launch maximum."""
+    """Returns the leverage of a lone position in each grouped market, at each tier's floor.
+
+    The sizes run from 10,000 to 200 million USD.
+
+    The leverage is given under the bands and under the rule, and compared with the launch maximum. The launch
+    maximum is the largest leverage that the market's bands give at a band's upper limit or at the last band's
+    rate.
+    """
     rows = []
     sizes = np.geomspace(1e4, 2e8, 41)
     for g in params.groups:
@@ -113,9 +155,14 @@ def lone_leverage(ctx: Ctx, params: model.Params, label: str = "proposal") -> li
 
 
 def ceiling_shortfall(ctx: Ctx) -> list[dict]:
-    """Markets whose capped requirement, at a permitted close-out level, falls short of closing at the ceiling.
-    The cap is the per-position requirement; a close-out at `level` leaves `level * R` to pay the close, so a
-    market falls short where `level * rate < ceiling`, per unit of notional in a band."""
+    """Returns one row for each market, naming the bands where its capped requirement cannot pay for a close.
+
+    The close is at the close-spread ceiling. A row names the bands that fall short at the close-out levels
+    0.25, 0.5 and 0.75. It also gives the level that the first band needs.
+
+    The cap is the per-position requirement. A close-out at `level` leaves `level * R` to pay for the close. A
+    market therefore falls short in a band where `level * rate` is below the ceiling, per unit of notional.
+    """
     rows = []
     for s, spec in ctx.specs.items():
         row = {"market": s, "class": spec.asset_class, "ceiling_bps": spec.ceiling * 1e4}

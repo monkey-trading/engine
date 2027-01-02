@@ -1,17 +1,28 @@
-"""Co-movement of every pair of launch markets: one hour, one day, and across each kind of closure.
+"""This module measures how the launch markets move together, for every pair of markets and at several scales.
 
-For each pair and each scale: the number of observations, the body correlation (each series clipped
-at its 1st and 99th percentiles, so a handful of jumps does not set it) and the tail dependence, the
-chance that one is in its own 5% tail (10% for the closures, which are fewer) on the same side given
-the other is, whose value under independence is the tail share itself.
+Each pair and scale gets three figures.
 
-- one hour: the cap study's hourly returns, the hours both markets are open;
-- one day: close-to-close returns over the dates both have a close, from 2016;
-- a closure: the gaps over closures of one kind, a pair's matched by the hour the markets last traded
-  before it (the week for weekends, the day for the overnight closures, the reopening for breaks).
+- `n` is the number of observations. A pair with fewer than `MIN_OBS` observations gets no other figure.
+- The body correlation is the correlation after each series is clipped at its 1st and 99th percentiles, so
+  that a few jumps do not set it.
+- The tail dependence is the chance that one series is in its own tail on the same side, given that the other
+  is. The tail is 5% of observations, and 10% for the closures, which are fewer. Under independence the chance
+  equals the tail share.
 
-`lags` reads whether a member of a candidate group follows another: the correlation of one's return
-with the other's, one to three hours (two days) later, against the same-time one.
+The scales are the following.
+
+- One hour is the cap study's hourly returns, over the hours in which both markets are open.
+- One day is the close-to-close returns from 2016, over the dates on which both markets have a close.
+- A closure is the gap over a closure of one kind, which is the log return from the last close to the
+  reopening's open. The module matches the gaps of the two markets by a key that depends on the kind.
+  A weekend gap, of 40 hours or more, is matched by the week of its last open hour. A closure of 3 hours to
+  under 40 hours is matched by the day of its last open hour. A daily break, of under 3 hours, is matched by
+  its reopening hour.
+
+`lags` reads whether a member of a candidate group follows another. It gives the correlation of one member's
+return with the other's, at the same time and at hourly and daily lags in both directions.
+
+This module does not fit the groups' loadings or shocks, which `calibrate` does.
 """
 
 import numpy as np
@@ -25,6 +36,10 @@ KEY = {"weekend": lambda last, reopen: last // 168, "closure": lambda last, reop
 
 
 def closure_table(hr: Hourly) -> dict[tuple[str, str], dict[int, float]]:
+    """Returns the gaps of each market and closure kind, by their matching key.
+
+    A key that two closures of one market share keeps the first closure's gap.
+    """
     out = {}
     for s in hr.symbols:
         for kind, last, reopen, gap in hr.closure_gaps(s):
@@ -33,6 +48,10 @@ def closure_table(hr: Hourly) -> dict[tuple[str, str], dict[int, float]]:
 
 
 def pair_stats(a: np.ndarray, b: np.ndarray, p: float) -> dict:
+    """Returns the number of observations, the body correlation and the tail dependence of two series.
+
+    The tail share is `p`. With fewer than `MIN_OBS` observations, the correlation and the dependence are NaN.
+    """
     n = len(a)
     if n < MIN_OBS:
         return {"n": n, "body": float("nan"), "tail": float("nan")}
@@ -40,6 +59,7 @@ def pair_stats(a: np.ndarray, b: np.ndarray, p: float) -> dict:
 
 
 def pairs(hr: Hourly) -> list[dict]:
+    """Returns one row for each pair of launch markets, with the figures of each scale."""
     dates, dsyms, dx = daily.load()
     dcol = {s: i for i, s in enumerate(dsyms)}
     clos = closure_table(hr)
@@ -65,6 +85,12 @@ def pairs(hr: Hourly) -> list[dict]:
 
 
 def lags(hr: Hourly, groups: dict[str, list[str]]) -> list[dict]:
+    """Returns the lagged correlations of each pair of members of each group.
+
+    A lag of `k` hours correlates the first member's return with the second member's return `k` hours later,
+    for `k` from -3 to 3. The daily lags run from -2 to 2. A negative lag means that the first member follows
+    the second. An hourly correlation needs more than `MIN_OBS` observations.
+    """
     dates, dsyms, dx = daily.load()
     dcol = {s: i for i, s in enumerate(dsyms)}
     rows = []
@@ -88,8 +114,12 @@ def lags(hr: Hourly, groups: dict[str, list[str]]) -> list[dict]:
 
 
 def group_summary(pairs: list[dict], groups: dict[str, list[str]]) -> list[dict]:
-    """The median of each scale's body correlation and tail dependence over a group's pairs, and over
-    the pairs across groups of one asset class apart (the group's pairs against every other pair)."""
+    """Returns the median of each scale's body correlation and tail dependence over a group's pairs.
+
+    A group gets two rows. The `within` row covers the pairs with both markets in the group. The `to_others` row
+    covers the pairs with exactly one market in the group. Each row also has the minimum of each figure and the
+    number of pairs. The scales are the hour, the day, the weekend, the closure and the break.
+    """
     rows = []
     where = {m: g for g, ms in groups.items() for m in ms}
     for g, members in groups.items():
