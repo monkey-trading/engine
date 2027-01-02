@@ -1,9 +1,8 @@
 """Applies the engine's rules to a position, in floating point and per unit of position notional.
 
 The simulation needs the engine's rules for fees, close-outs, financing, spreads and exposure caps. Each
-function here mirrors one rule in `crates/core`. The engine computes in `Fixed`, which has 9 decimals and
-rounds in the house's favour. That rounding is far below the model's precision, so the model uses
-floating point.
+function here mirrors one rule in `crates/core`. The engine computes in `Fixed`, which has 9 decimals.
+Its rounding is far below the model's precision, so the model uses floating point.
 
 Prices are relative to the entry price. A position's notional at entry is therefore 1, and its price
 `x` is `price / entry_price`. `side` is +1 for a long and -1 for a short.

@@ -100,8 +100,8 @@ def build(
     that `weeks` gives the same history. Its sessions are those of `weeks`. A market with `shared` of 1 is
     unchanged.
 
-    The gap and the close are mixed linearly, so their variance stays at the history's variance. The high
-    and the low combine in quadrature, so the bar's range stays at the history's scale.
+    The gap and the close are mixed linearly, so their variance is each source's variance. The high and
+    the low combine in quadrature, so the bar's range stays at the history's scale.
     """
     is_open, moves = _moves(bars, weeks, hours, drift)
     if own_weeks is not None:

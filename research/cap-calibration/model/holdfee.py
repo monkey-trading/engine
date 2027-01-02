@@ -137,8 +137,8 @@ def profile_holds(holding: tuple, min_hold_s: float = 0.0) -> tuple[np.ndarray, 
     """Returns the within-hour holding profile as holds in seconds and their notional shares.
 
     Each bucket is log-uniform. A bucket's holds start no earlier than `PROFILE_LOW_S` and `min_hold_s`, and
-    end no later than an hour. A bucket keeps its whole share however much of it is cut. The shares are
-    then normalised to sum to 1.
+    end no later than an hour. A bucket that is cut only in part keeps its whole share, and a bucket that
+    is cut away entirely is left out. The shares are then normalised to sum to 1.
     """
     holds, mass = [], []
     for lo, hi, share in holding:

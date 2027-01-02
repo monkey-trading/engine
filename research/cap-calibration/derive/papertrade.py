@@ -10,7 +10,7 @@ fails:
 - A close's fee should be 2% of its adjusted PnL, which is the documented win fee and the LP-side
   loss fee. `fee_over_adjusted_pnl_median` is the median ratio of fee to adjusted PnL.
 - BTC entry prices should sit on Binance's price of the same hour.
-  `btc_entry_vs_binance_hour_close_median_gap` is the median relative gap to that hour's close.
+  `btc_entry_vs_binance_hour_close_median_gap` is the median absolute relative gap to that hour's close.
 - Deposits less withdrawals should equal the contract's USDC balance. The summary reports them as
   `net_deposits_usd`, and this module does not read the balance.
 
@@ -182,7 +182,7 @@ def decode(raw: Path) -> dict:
 
 
 def price_check(pos: dict, open_t: np.ndarray, raw_markets: Path) -> dict:
-    """Returns the median relative gap between BTC entry prices and Binance's BTCUSDT close of the same hour."""
+    """Returns the median absolute relative gap between BTC entry prices and Binance's BTCUSDT close of the same hour."""
     rows = json.loads(gzip.decompress((raw_markets / "binance" / "BTCUSDT_1h_papertrade.json.gz").read_bytes()))
     close = {r[0] // 3_600_000: float(r[4]) for r in rows}
     btc = pos["asset"] == 0
@@ -358,7 +358,7 @@ def flow_profile(pos: dict, hold_h: np.ndarray, hedged: np.ndarray, sample: np.n
     """Returns the opened notional and margin of the `sample` positions by kind, hold class and leverage bin.
 
     The kinds are directional and hedged. A partly hedged position counts in both kinds, by its share.
-    The means are weighted by notional.
+    The means are weighted by notional times the kind's share.
     """
     hold_class = np.searchsorted(HOLD_EDGES_H, hold_h, side="right")
     lev_bin = np.searchsorted(LEVERAGE_EDGES, pos["leverage"], side="left")

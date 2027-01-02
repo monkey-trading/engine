@@ -27,7 +27,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-# The address of the Exchange proxy, as listed at docs.papertrade.xyz/dev/contract-addresses.
+# The address of the Exchange contract, as listed at docs.papertrade.xyz/dev/contract-addresses.
 EXCHANGE = "0x6cd5661646289fb6e65ea5c032310fded797d0a2"
 # The block of the transaction that created the Exchange proxy, transaction 0x6f6c80fd...79ce.
 DEPLOY_BLOCK = 47_854_719
