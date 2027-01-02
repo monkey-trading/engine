@@ -82,13 +82,23 @@ import {Vault} from "./Vault.sol";
 /// challenged, another dispute having struck it, pays none of this: the challenge closes with every bond and deposit
 /// returned.
 /// @notice Each challenge is independent: several may hold one checkpoint, and each resolves on its own.
-/// @dev Its rarer calls, the publication's, the timeouts, the endings and the reads, run in `ReplayDisputeExtension`,
-/// which it delegates every call it does not know to. The extension delegates every call it does not know to
-/// `ReplayDisputeTakeOver`, which hands a reserved defence on. All three run over the one storage layout that
-/// `ReplayDisputeState` gives them. The proofs run in `ReplayProofs`. No admin but the vault's timelock, which names
-/// the verifier, kept by each session it opens, and raises the horizon. The vault must name this contract among its
-/// dispute contracts before it can bond, hold or strike: deployed unnamed, it is disabled until the timelock names it.
-/// Payments the game holds are credited and paid out on `claim`.
+/// @dev The game can decide a dispute by a proof only over a step that the replay guest proves. The guest proves no
+/// step from a state in protocol versions up to `V115`. Every log starts in protocol version `V2`. A log moves to a
+/// later version only through an admin command that activates that version, such as `ActivateProtocol`. The guest
+/// therefore proves no step of the commands before the log's first such activation. The guest also rejects some
+/// steps in later versions, which the module documentation of `engine_core::witness` lists. The game does not check
+/// a log's version on chain.
+/// The game is split across three contracts so that each stays within EIP-170's size limit. The game runs its rarer
+/// calls in `ReplayDisputeExtension`. Among them are a publication's request and its resumption, the timeouts, the
+/// calls that settle or close a challenge (`settle`, `close`), and the view functions `challengeOf`, `gameAt` and
+/// `points`. The game's fallback delegates every call that the game does not define to `ReplayDisputeExtension`. The
+/// extension's fallback delegates every call that the extension does not define to `ReplayDisputeTakeOver`, which
+/// hands a reserved defence on. All three run over the one storage layout that `ReplayDisputeState` gives them. The
+/// proofs run in `ReplayProofs`. The test `test_theGameAndEveryContractItRunsFitEip170` in `test/ReplayDispute.t.sol`
+/// checks that the game, its two extensions, `ReplayInit` and `ReplayProofs` each fit EIP-170's limit. No admin but
+/// the vault's timelock, which names the verifier, kept by each session it opens, and raises the horizon. The vault
+/// must name this contract among its dispute contracts before it can bond, hold or strike: deployed unnamed, it is
+/// disabled until the timelock names it. Payments the game holds are credited and paid out on `claim`.
 contract ReplayDispute is ReplayDisputeState {
     using SafeERC20 for IERC20;
 

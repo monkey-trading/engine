@@ -32,7 +32,9 @@ contract ScheduleOnlyRegistry {
 }
 
 /// @notice The vault's hybrid signer: ECDSA first, then the ML-DSA half through `pqVerifier`, against each
-///         signer epoch's pair, a promoted standby key's included.
+///         signer epoch's pair, a promoted standby key's included. The tests run the vault under a verifier that
+///         accepts every ML-DSA signature, and under one that rejects every ML-DSA signature. They also put an
+///         address with no code, and stand-ins that reply with anything but the magic word, in the verifier's place.
 contract VaultPqTest is WithdrawalTest {
     bytes32 internal constant NEXT_PQ_KEY = keccak256("next enclave ML-DSA-65 key");
 

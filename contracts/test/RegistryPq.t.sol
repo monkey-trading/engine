@@ -17,7 +17,10 @@ import {
 
 /// @notice A candidate's admin key is a pair, its address and its ML-DSA-65 key, and both halves authorize its
 /// registration over one digest that names the pair. The registry checks the ECDSA half first, then the ML-DSA-65
-/// half through the verifier its vault names, and refuses an ML-DSA-65 key another candidate holds.
+/// half through the verifier its vault names, and refuses an ML-DSA-65 key another candidate holds. An admin key
+/// registers again only with the ML-DSA-65 key it was first registered with. The deployment's initial operator
+/// requires an ML-DSA-65 key id that is not zero, and so does `installOperator`. `installOperator` emits
+/// `OperatorInstalled` with the installed pair.
 contract RegistryPqTest is RegistryTest {
     address internal alice = makeAddr("alice");
     address internal bob = makeAddr("bob");

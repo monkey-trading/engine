@@ -83,6 +83,9 @@ contract Vault is ReentrancyGuardTransient {
         keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
     bytes32 private constant DOMAIN_NAME = keccak256("EngineWithdrawal");
     bytes32 private constant DOMAIN_VERSION = keccak256("1");
+
+    /// @notice How long a withdrawal authorization lasts, in seconds. The value is 86,400 seconds, one day.
+    /// `withdraw` requires `expiresAt` to be exactly this long after `issuedAt`.
     uint256 public constant WITHDRAWAL_LIFETIME = 86400;
 
     /// @notice How long a guardian pause holds withdrawals; the timelock renews it by pausing them
@@ -384,7 +387,9 @@ contract Vault is ReentrancyGuardTransient {
     /// @param governance_ The deployment's timelock. It installs the signer (`setSigner`), which while
     /// rotation is on can only be the enclave the operator in effect registered; sets the release that
     /// holds the signer's key while rotation is off; and alone unpauses. The registry's schedule also
-    /// installs a signer, with no timelock, when it promotes a member's standby key pair (`promoteSigner`).
+    /// installs a signer, with no timelock, when it promotes a member's standby key pair (`promoteSigner`). The
+    /// constructor reverts with `InvalidGovernance` when `governance_` has no code. It also reverts with
+    /// `InvalidGovernance` when the timelock's minimum delay is zero.
     /// @param guardian_ The deployment's multisig, which may also pause withdrawals and retire the
     /// signer at once.
     /// @param exitTimes_ The exit's timings (`ExitTimes`), together so that the constructor's arguments, with the
@@ -515,7 +520,13 @@ contract Vault is ReentrancyGuardTransient {
         return signerPqAtEpoch[signerEpoch];
     }
 
-    /// @notice Points the vault at another ML-DSA-65 verifier, as after a flaw in the one in use.
+    /// @notice Points the vault at another ML-DSA-65 verifier, as after a flaw in the one in use. Only the timelock
+    /// may call `setPqVerifier`. The call reverts with `ZeroAddress` when `pqVerifier_` has no code.
+    /// @dev The checkpoint store reads `pqVerifier` from this vault at each check. So do the `LogHeads`, `FaultProof`
+    /// and `ReplayDispute` contracts that serve this vault. While the registry follows this vault, the registry's
+    /// `RegistrationCheck` and the `StandbyCheck` of the registry's schedule read `pqVerifier` too. One call to
+    /// `setPqVerifier` therefore changes the verifier that the vault, the checkpoint store and each of the contracts
+    /// named above use.
     function setPqVerifier(PqVerifier pqVerifier_) external onlyGovernance {
         if (address(pqVerifier_).code.length == 0) revert ZeroAddress();
         emit PqVerifierChanged(address(pqVerifier), address(pqVerifier_));
@@ -755,6 +766,8 @@ contract Vault is ReentrancyGuardTransient {
 
     /// @dev The EIP-712 domain of `withdrawalDigest`, `EngineWithdrawal` version `1` on this chain at this vault, as
     /// OpenZeppelin's `EIP712` builds it: cached for the chain the vault was deployed on, built afresh on another.
+    /// To stay within EIP-170's size limit, the vault builds the domain in its own code rather than inheriting
+    /// OpenZeppelin's `EIP712`. The vault therefore has no ERC-5267 `eip712Domain()` view.
     function _domainSeparator() private view returns (bytes32) {
         return block.chainid == deployedChainId ? domainSeparator : _buildDomainSeparator();
     }
