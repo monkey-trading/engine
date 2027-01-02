@@ -1,21 +1,30 @@
-//! The commands that act on every holder of a market, or on every account, at once, on a launch-scale
-//! book (#907): 100k accounts at `ProtocolVersion::LATEST` on the production genesis's 34 markets
-//! (`common::launch_book`, dealt out by `Mix::proposal`), or for a binary expiry's settlement 100k accounts with 360k
-//! holdings of its strikes between them, each case on a book of its own, since a mass event changes the book it
-//! runs on. Each prints its time and what it emitted as
-//! `MASS <case> us=<microseconds> events=<n> ...`, then its standing against #904's 500 ms bar as
-//! `LAUNCH bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar, but for
-//! `mass_binary_settlement`, which the engine splits across commands and CI holds to the bar itself,
-//! scaled to the runner and run once more when it breaks it (`common::rerun`), except an activation and the
-//! first price after a relisting, which the owner accepted above it (#904) and which are only reported. The `_units`
-//! cases run the staking epoch close, the notes' accrual, a `SetParams`' toxicity history clamp, the first binary
-//! settlement `Tick`, and over 100,000 receipts a finalised frontier's advance and a credit past a gap
-//! (`mass_frontier_advance_units` and `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each
-//! unit of their walks to every listed market and `UNIT_READS` entries of reads. `mass_crash_triggered_units` runs a
-//! crash that fills every account's resting orders, unit by unit, on four books of up to `MASS_ACCOUNTS` accounts. It
-//! holds the average time of a unit of the crash's prices phase steady across the four books.
-//! `mass_reopening_units` does the same for a market's reopening from its pre-open window, on four books of up to
-//! half `MASS_ACCOUNTS` accounts. Run in a quiet CPU window:
+//! The commands that act on every holder of a market, or on every account, at once, on a launch-scale book (#907): 100k
+//! accounts at `ProtocolVersion::LATEST` on the production genesis's 34 markets (`common::launch_book`, dealt out by
+//! `Mix::proposal`), or for a binary expiry's settlement 100k accounts with 360k holdings of its strikes between them,
+//! each case on a book of its own, since a mass event changes the book it runs on. Each prints its time and what it
+//! emitted as `MASS <case> us=<microseconds> events=<n> ...`, then its standing against #904's 500 ms bar as `LAUNCH
+//! bar <case> ...`; a case over the bar prints `OVER`. CI holds each to a guard well above the bar, but for
+//! `mass_binary_settlement`, which the engine splits across commands and CI holds to the bar itself, scaled to the
+//! runner and run once more when it breaks it (`common::rerun`), except an activation and the first price after a
+//! relisting, which the owner accepted above it (#904) and which are only reported. The `_units` cases run the staking
+//! epoch close, the notes' accrual, a `SetParams`' toxicity history clamp, the first binary settlement `Tick`, and over
+//! 100,000 receipts a finalised frontier's advance and a credit past a gap (`mass_frontier_advance_units` and
+//! `mass_credit_units`) unit by unit, as a replay dispute dissects them, holding each unit of their walks to every
+//! listed market and `UNIT_READS` entries of reads. `mass_crash_triggered_units` runs a crash that fills every
+//! account's resting orders, unit by unit, on four books of up to `MASS_ACCOUNTS` accounts. It holds the average time
+//! of a unit of the crash's prices phase steady across the four books. `mass_reopening_units` does the same for a
+//! market's reopening from its pre-open window, on four books of up to half `MASS_ACCOUNTS` accounts.
+//!
+//! Many cases apply their command through `support::bounded_apply`, which first counts the command's units on a copy
+//! of the engine. The count is checked against the bound from which the live path decides whether to count a command
+//! (`Engine::trace_bound`), taken at the command's own input size. A case whose count exceeds the bound fails.
+//!
+//! Two tests that are not ignored run the mass events on a small book.
+//! `every_mass_event_reads_only_as_its_kinds_classes_allow`, on 400 accounts, checks that every read's mode is one the
+//! classes of its kind of leaf allow. `every_unit_of_every_mass_event_proves_from_its_witness`, on 100 accounts, runs
+//! every unit from its witness (`common::reads::prove_units`) and checks that it reaches the whole engine's claim.
+//!
+//! Run in a quiet CPU window:
 //! `cargo test -p engine-core --test mass_events_benchmark --locked -- --ignored --nocapture --test-threads=1 mass_`
 //! (`MASS_ACCOUNTS` runs a smaller book, `MASS_ORDERS` fewer resting orders in the tier-limit re-key books,
 //! `MASS_BINARY_HOLDINGS` other holdings in the binary settlement, `MASS_RECEIPTS` other receipts above the frontier).

@@ -5,6 +5,10 @@
 //! must give the root the log recorded, and every account, entitlement, distribution and exit proof
 //! from it must equal the inline engine's. The logs walk every protocol version's activation with
 //! state in place, `V27`'s, `V38`'s and `V43`'s discards of the tree among them.
+//!
+//! A second test replays every reference log with the tree handed out at random commands and taken back at others
+//! (`Engine::attach_tree`), some after parts were sent to it. After each time the engine takes the tree back, the root
+//! that the engine computes must be the root that the log recorded.
 
 mod common;
 

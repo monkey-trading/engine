@@ -1,13 +1,17 @@
 //! From `V77`, the unfinalised credit leaves: one per credited receipt whose principal still awaits
 //! finality, the house's included, binding what the vault's own deposit records at its id must match:
-//! its payer, amount and beneficiary. The vault's exit leaves an account's unfinalised principal out
-//! of its claim and adds back, credit by credit, each one its records match, and refunds the deposit
-//! at an id whose credited, pending or held receipt they do not match, so a receipt a reorganisation
-//! orphaned or moved is never paid out of other clients' funds. Each credit's principal is locked in
-//! its account's unfinalised principal from credit to settlement (`deposits::cash`), so an account's
-//! credits sum to the unfinalised principal its account leaf commits, but for legacy principal no
-//! receipt has adopted, which only a log migrated from before `V20` holds and which no credit adds
-//! back.
+//! its payer, amount and beneficiary. In protocol version `V77` and later, a held deposit backed by a
+//! receipt has a leaf of kind 33. That leaf hashes the receipt's deposit id and recorded vault caller
+//! with the hold's beneficiary and amount, in the same encoding as a credit leaf (`pending_receipt_hash`).
+//! When the receipt records no vault caller but the hold records a payer, the leaf hashes the hold's
+//! JSON instead. The vault's exit leaves an
+//! account's unfinalised principal out of its claim and adds back, credit by credit, each one its
+//! records match, and refunds the deposit at an id whose credited, pending or held receipt they do not
+//! match, so a receipt a reorganisation orphaned or moved is never paid out of other clients' funds.
+//! Each credit's principal is locked in its account's unfinalised principal from credit to settlement
+//! (`deposits::cash`), so an account's credits sum to the unfinalised principal its account leaf
+//! commits, but for legacy principal no receipt has adopted, which only a log migrated from before
+//! `V20` holds and which no credit adds back.
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

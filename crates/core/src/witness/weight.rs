@@ -1,6 +1,11 @@
 //! The weight a MONKEY period close's allocation unit takes. The continuation commits the weights the close weighed by
 //! their accumulator (`EmissionClose::weights`), which stays one hash a level however many accounts the period weighed,
 //! and the witness gives the one weight the unit reads, with the hashes beside its path to the accumulator's root.
+//!
+//! The step rejects a weight that the close's accumulator does not hold at the given place (`WitnessError::Weight`).
+//! It also rejects a weight given while no MONKEY period close is under way. An allocation unit that has a weight left
+//! to allocate, but whose witness gives no weight, is rejected too (`StepError::Unweighed`). A close that weighed no
+//! account has no weight to allocate, and its allocation unit needs none.
 
 use alloy_primitives::B256;
 use serde::{Deserialize, Serialize};

@@ -1,4 +1,9 @@
 //! House NAV, exposure, and the caps set from them.
+//!
+//! In protocol version `V103` and later, a market and its knock-out markets form one family for the house's exposure.
+//! Their clients' positions are netted in the underlying's direction, so a bull's long and a bear's short offset. A
+//! fill in a knock-out market counts in its underlying's exposure and against its underlying's cap
+//! (`Engine::exposure_root`). The stress level reads the same family's use of the underlying's cap (`stress`).
 
 use std::collections::BTreeMap;
 

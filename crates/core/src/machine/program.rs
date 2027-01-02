@@ -1,6 +1,12 @@
 //! A command's phases, in the order `Engine::apply` runs them. Each runs as one unit but a walk, which takes one
 //! member a unit in a micro-step and runs to its end in the live path. A phase that ends the command early (a turn
 //! taken, an activation, a deferred catch-up) returns `Flow::Done`.
+//!
+//! A phase that is not a walk does all its work in its one unit, however many accounts or markets that work covers.
+//! In protocol versions up to `V22`, the rollovers due run this way. `Phase::Rollovers` runs the rollovers due in a
+//! single unit (`Engine::run_rollovers`). It runs none for a benchmark batch in protocol version `V18` and later, and
+//! none for an activation to `V18` or later. For a benchmark batch that applied, `Phase::LateRollovers` runs the
+//! rollovers due in the same way. A rejected benchmark batch runs no rollover.
 
 use std::ops::Bound;
 

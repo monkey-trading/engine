@@ -5,6 +5,10 @@
 //! account a check under way took with the one after it. The step proves each part against the root the continuation
 //! commits, or for a unit that returns to a restore point the root kept there, and a unit that reads an account a part
 //! leaves out ends with no claim (`tracked::Missing::Filled`).
+//!
+//! A part whose hash is not the root that the continuation commits for its tree is rejected (`WitnessError::Filled`).
+//! A step whose engine holds other touched accounts than the continuation commits is rejected too, as an engine
+//! decoded after a fill would be (`StepError::Untouched`).
 
 use std::collections::BTreeSet;
 

@@ -5,7 +5,8 @@
 //! verifier hashes, is unchanged. The value hashes `abi.encode(uint32 orders, uint32 markouts, uint32 bets)`.
 //!
 //! `V116`'s activation writes the leaf of each account with orders, markouts or bets, one account a unit, in account
-//! order (`Engine::write_next_counts`); until its walk ends an account past the walk's cursor has no leaf yet.
+//! order (`Engine::write_next_counts`); until its walk ends an account past the walk's cursor has no leaf yet. The
+//! remaining-state leaf commits the walk's cursor (`CountsWalk`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
