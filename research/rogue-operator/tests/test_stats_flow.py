@@ -1,3 +1,5 @@
+"""Tests of the stratified estimator and of the client flow model."""
+
 import numpy as np
 import pytest
 
@@ -14,7 +16,7 @@ def test_a_constant_measure_totals_exactly():
 
 
 def test_strata_are_weighted_by_their_hours_not_their_samples():
-    # Ten quiet hours worth 1 stand for 8000, two busy ones worth 100 for 760.
+    # Ten quiet hours worth 1 stand for 8000 hours. Two busy hours worth 100 stand for 760 hours.
     values = {0: np.ones(10), 1: np.full(2, 100.0)}
     est = stats.estimate(values, {0: 8000, 1: 760}, year_hours=8760)
     assert est.year == pytest.approx(8000 + 76_000)
@@ -36,7 +38,7 @@ def test_the_interval_covers_the_point_and_widens_with_spread():
 def test_banded_margin_charges_each_slice_its_rate():
     bands = flow.BANDS["BTC-USD"]
     assert flow.margin_for(np.array([1_000_000.0]), bands)[0] == pytest.approx(10_000)
-    # $2M at 1% then $3M at 2%.
+    # The first $2M are at 1%, and the next $3M are at 2%.
     assert flow.margin_for(np.array([5_000_000.0]), bands)[0] == pytest.approx(20_000 + 60_000)
 
 
@@ -47,18 +49,18 @@ def test_launch_flow_reads_the_cap_study():
     assert flow.steady_daily_margin() == pytest.approx(181_667_278, rel=1e-6)
     assert btc.fill_notional_per_day == pytest.approx(2 * btc.opening_notional_per_day)
     assert btc.fill_weights.sum() == pytest.approx(1.0)
-    # Ten times the flow is ten times the notional.
+    # Ten times the flow gives ten times the notional.
     assert flow.market_flows(10.0)["BTC-USD"].fill_notional_per_day == pytest.approx(10 * btc.fill_notional_per_day)
 
 
 def test_a_ratio_divides_the_year_totals_and_bootstraps_them_together():
-    # Notional 10 in every hour; dollars 1 in stratum 0's hours and 3 in stratum 1's, which hold a
-    # quarter of the year: (0.75 * 1 + 0.25 * 3) / 10 = 0.15.
+    # The notional is 10 in every hour. The dollars are 1 in the hours of stratum 0, and 3 in the hours of stratum 1,
+    # which holds a quarter of the year. The ratio is (0.75 * 1 + 0.25 * 3) / 10, which is 0.15.
     num = {0: np.ones(5), 1: np.full(5, 3.0)}
     den = {0: np.full(5, 10.0), 1: np.full(5, 10.0)}
     est = stats.ratio([(num, den, {0: 6570, 1: 2190}, 8760)])
     assert est.year == pytest.approx(0.15)
     assert est.year_lo == pytest.approx(0.15) and est.year_hi == pytest.approx(0.15)
-    # Hours whose dollars move with their notional keep the ratio exact under resampling.
+    # When each hour's dollars are in proportion to its notional, the ratio stays exact under resampling.
     est = stats.ratio([({0: np.array([1.0, 2.0, 4.0])}, {0: np.array([10.0, 20.0, 40.0])}, {0: 8755}, 8755)])
     assert est.year_lo == pytest.approx(0.1) and est.year_hi == pytest.approx(0.1)

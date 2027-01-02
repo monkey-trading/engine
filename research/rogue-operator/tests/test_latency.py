@@ -1,3 +1,5 @@
+"""Tests of the latency arbitrage policy and of how its positions are settled."""
+
 import itertools
 
 import numpy as np
@@ -27,7 +29,7 @@ def test_without_spread_the_policy_takes_every_move():
     assert list(pos) == [1.0, -1.0, 1.0, -1.0, 1.0]
     out = latency.settle(pos, r, np.zeros(len(r)))
     assert out["gross"] == pytest.approx(np.abs(r).sum())
-    # Every position wins, so the fee is a tenth of the whole.
+    # Every position wins, so the fee is a tenth of the whole profit.
     assert out["pnl"] == pytest.approx(0.9 * np.abs(r).sum())
 
 
@@ -36,7 +38,7 @@ def test_full_lookahead_matches_the_brute_force_optimum():
     for _ in range(20):
         r = rng.normal(0, 1e-4, 7)
         c = np.full(7, 0.6e-4)
-        # Knowing the whole remaining path, the first decision is optimal, and so is the rest.
+        # When the policy knows the whole remaining path, its first decision is optimal, and so is every later one.
         pos = latency.policy(r, c, horizon=7)
         assert path_value(pos, r, c) == pytest.approx(brute_force(r, c), abs=1e-12)
 
@@ -57,7 +59,8 @@ def test_settle_charges_spread_on_both_fills_and_fee_only_on_winners():
     pos = np.array([1.0, 0.0, 1.0, 0.0])
     c = np.full(4, 1e-4)
     out = latency.settle(pos, r, c)
-    # First position: +10 bps less 2 bps of spread = +8, fee 0.8. Second: -5 less 2 = -7, no fee.
+    # The first position makes 10 bps, less 2 bps of spread, which is 8 bps, and pays a fee of 0.8 bps. The second
+    # position loses 5 bps and pays 2 bps of spread, so it loses 7 bps and pays no fee.
     assert out["spread"] == pytest.approx(4e-4)
     assert out["fee"] == pytest.approx(0.8e-4)
     assert out["pnl"] == pytest.approx(8e-4 - 0.8e-4 - 7e-4)

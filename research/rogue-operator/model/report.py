@@ -1,9 +1,15 @@
-"""The year's estimates from the hourly measurements, the operator's economics, and the report.
+"""Turns the hourly measurements into the year's estimates, the operator's economics and the report.
 
-Reads `results/hourly.csv.gz` and writes the tables `results/*.csv`, the machine-readable
-`results/summary.json`, and `results/report.md`. Every dollar figure is a stratified estimate over
-the sampled hours (`model/stats.py`) with its 95% bootstrap interval; the stress day's hours are
-reported on their own and never enter a year's estimate.
+`main` reads `results/hourly.csv.gz`. It writes the tables `results/*.csv`, the machine-readable
+`results/summary.json`, the report `results/report.md`, and two figures, `results/latency_vs_spread.png` and
+`results/unprice_vs_spell.png`.
+
+Every dollar figure is a stratified estimate over the sampled hours (`model/stats.py`), with its 95% bootstrap
+interval. The hours of the stress day are reported on their own. They never enter an estimate of a year.
+
+There is one function for the tables of each attack. The functions `headline` and `economics_table` combine the
+attacks with the operator's economics (`model/economics.py`). `write_report` writes the report, and `plot` draws
+the figures. This module does not measure any attack, which `model/hourly.py` does.
 """
 
 import csv
@@ -19,23 +25,32 @@ from model import economics, stats
 from model.flow import market_flows
 from model.paths import population
 
+# The markets that the study measures.
 MARKETS = ("BTC-USD", "ETH-USD", "SOL-USD")
-# The operator's position: 69% of each market's cap, under the utilisation trigger's level 1 (70%).
-# At launch the cap is its floor, the $10M a market #134 records as #111's outcome; at #134's
-# retained NAV ($107M) it is the genesis share of NAV where that is larger.
+# The operator's position in each market is 69% of the market's exposure cap. That is under the utilisation trigger of
+# stress level 1, which is 80% of the cap in `config/production-genesis.toml`.
 UTILISATION_L1 = 0.69
+# The exposure cap of each market in USD in the "launch" position. The study uses the $10M of the cap study for every
+# market. `config/production-genesis.toml` sets other floors, for example $31.6M for BTC-USD.
 FLOORS = {"BTC-USD": 10e6, "ETH-USD": 10e6, "SOL-USD": 10e6}
+# Each market's cap as a share of the house's net asset value. These match `house_cap_bps` in the genesis.
 CAP_SHARE = {"BTC-USD": 0.30, "ETH-USD": 0.20, "SOL-USD": 0.10}
+# The operator's position in USD in each market, in two cases. In "launch" the cap is the floor. In "retained NAV" the
+# cap is the larger of the floor and the market's `CAP_SHARE` of the retained NAV of $107M.
 POSITIONS = {
     "launch": {m: UTILISATION_L1 * FLOORS[m] for m in MARKETS},
     "retained NAV": {m: UTILISATION_L1 * max(FLOORS[m], CAP_SHARE[m] * economics.RETAINED_FLOOR) for m in MARKETS},
 }
-PAIR_NOTIONAL = 50e6  # a side, the operator's paired positions: $1M of margin at 1%
-# Detecting skimming: a one-sided 0.1% test with 90% power, against an honest node whose fills sit
-# about half the venues' gap (0.4 to 0.5 bps on the live recording) from a monitor's reference.
+# The notional in USD on each side of the operator's paired positions. At a margin of 1% it is $1M of margin.
+PAIR_NOTIONAL = 50e6
+# Detecting skimming uses a one-sided test at 0.1% with a power of 90%. The first two numbers are the normal
+# quantiles of those two levels. The third is the scatter in bps of an honest node's fills around a monitor's
+# reference. The scatter is about half the gap between the venues, which is 0.4 to 0.5 bps on the live recording.
 Z_ALPHA, Z_POWER, HONEST_SD_BPS = 3.09, 1.28, 0.5
+# The lag, the hold, the extra spread and the decision interval of the study's baseline attack.
 PRODUCTION = {"lag_s": 3.0, "hold_s": 5.0, "extra_bps": 0.0, "decide_s": 0.25}
 
+# The columns of the hourly file that hold numbers. `load` converts their values to floats.
 NUMERIC = {"lag_s", "extra_bps", "decide_s", "pnl", "gross", "spread", "fee", "positions", "units_traded", "win_share",
            "scale", "delay_s", "fills", "notional", "usd", "mean_bps", "sd_bps", "hold_s", "uses", "held", "without",
            "kill_share", "now", "spell_s", "payoff", "spells", "paying", "unpriced_s", "theta_bps", "ahead_s", "events",
@@ -43,6 +58,9 @@ NUMERIC = {"lag_s", "extra_bps", "decide_s", "pnl", "gross", "spread", "fee", "p
 
 
 def load(path: Path) -> list[dict]:
+    """Returns the rows of the gzip CSV file `path` as dictionaries. An empty field becomes `None`. The function
+    converts the columns in `NUMERIC` and the `trigger` column to floats, the values `True` and `False` to
+    booleans, and a `stratum` to an integer unless it is `stress`."""
     rows = []
     with gzip.open(path, "rt") as fh:
         for r in csv.DictReader(fh):
@@ -65,10 +83,13 @@ def load(path: Path) -> list[dict]:
 
 
 def select(rows, **match):
+    """Returns the rows whose fields equal every value in `match`."""
     return [r for r in rows if all(r.get(k) == v for k, v in match.items())]
 
 
 def by_stratum(rows, market, value):
+    """Returns the values of `value(row)` for the rows of `market`, as an array for each stratum. Rows of the
+    stress day are left out."""
     out = defaultdict(list)
     for r in rows:
         if r["market"] == market and r["stratum"] != "stress":
@@ -77,12 +98,14 @@ def by_stratum(rows, market, value):
 
 
 class Year:
-    """Year estimates over the markets' strata."""
+    """Year estimates over the markets' strata. Each method needs the hours of the year in each stratum, which
+    `__init__` reads from the sample."""
 
     def __init__(self):
         self.pop = population()
 
     def total(self, rows, value, markets=MARKETS, seed=0) -> stats.Estimate:
+        """Returns the estimate of the year's total of `value(row, market)` summed over `markets`."""
         parts = []
         for m in markets:
             vals = by_stratum(rows, m, lambda r: value(r, m))
@@ -92,6 +115,8 @@ class Year:
         return stats.combine(parts, seed)
 
     def ratio(self, rows, num, den, markets=MARKETS, seed=0) -> stats.Estimate:
+        """Returns the estimate of the ratio of the year's total of `num(row, market)` to that of `den(row, market)`,
+        over `markets`."""
         parts = []
         for m in markets:
             n = by_stratum(rows, m, lambda r: num(r, m))
@@ -103,6 +128,7 @@ class Year:
 
 
 def money(x: float) -> str:
+    """Returns `x` as dollars, with the suffix B, M or k for a value of at least a billion, a million or a thousand."""
     a = abs(x)
     if a >= 1e9:
         s = f"${a / 1e9:.2f}B"
@@ -116,22 +142,28 @@ def money(x: float) -> str:
 
 
 def day(e: stats.Estimate) -> str:
+    """Returns the estimate for a day as text, with its interval."""
     return f"{money(e.day)} ({money(e.day_lo)} to {money(e.day_hi)})"
 
 
 def year(e: stats.Estimate) -> str:
+    """Returns the estimate for a year as text, with its interval."""
     return f"{money(e.year)} ({money(e.year_lo)} to {money(e.year_hi)})"
 
 
 def interval(e: stats.Estimate, fmt="{:.2f}") -> str:
+    """Returns the year's figure of the estimate as text in the format `fmt`, with its interval."""
     return f"{fmt.format(e.year)} ({fmt.format(e.year_lo)} to {fmt.format(e.year_hi)})"
 
 
 def est_dict(e: stats.Estimate) -> dict:
+    """Returns the estimate's six fields, for a year and for a day, as a dictionary."""
     return {"year": e.year, "year_lo": e.year_lo, "year_hi": e.year_hi, "day": e.day, "day_lo": e.day_lo, "day_hi": e.day_hi}
 
 
 def write_csv(path: Path, rows: list[dict]):
+    """Writes `rows` to the CSV file `path`, with the keys of the first row as the header. The function writes an empty
+    file when there are no rows."""
     if not rows:
         path.write_text("")
         return
@@ -142,6 +174,10 @@ def write_csv(path: Path, rows: list[dict]):
 
 
 def latency_tables(rows, y: Year):
+    """Returns the latency arbitrage table and its sensitivity table. The first table has a row for each combination
+    of laundering, lag and extra spread. A row gives the operator's take in bps of position, and in USD a day at
+    each position. The second has the decision intervals of 0.1, 0.25 and 1 s, and the case without the stress
+    spreads. It also has each market, with its number of positions a day and its share of winning positions."""
     lat = select(rows, attack="latency", decide_s=0.25, stress=True)
     table = []
     for launder in (True, False):
@@ -174,6 +210,9 @@ def latency_tables(rows, y: Year):
 
 
 def skim_tables(rows, y: Year, flows):
+    """Returns the skimming table, with a row for each measure, lag, delay and flow scale. A row gives the profit in bps of
+    notional and in USD a day, and the number of fills that a monitor needs to detect the skimming. The argument `flows`
+    is not read."""
     sk = select(rows, attack="skim")
     table = []
     for kind in ("bound", "causal", "sequenced"):
@@ -182,15 +221,18 @@ def skim_tables(rows, y: Year, flows):
                 for scale in (1.0, 10.0):
                     sel = select(sk, kind=kind, lag_s=lag, delay_s=delay, scale=scale)
                     if not sel and kind != "sequenced" and scale == 10.0:
-                        # Per fill the same at any flow: ten times the notional and the dollars.
+                        # Per fill, the `bound` and `causal` measures are the same at every flow scale. The rows for
+                        # scale 10 are therefore the rows for scale 1, with ten times the notional and ten times the
+                        # dollars.
                         sel = [dict(r, usd=r["usd"] * 10, notional=r["notional"] * 10) for r in select(sk, kind=kind, lag_s=lag, delay_s=delay, scale=1.0)]
                     if not sel:
                         continue
                     usd = y.total(sel, lambda r, m: r["usd"])
                     bps = y.ratio(sel, lambda r, m: r["usd"], lambda r, m: r["notional"])
-                    # Fills a one-sided test at 0.1% needs to catch the skim nine times in ten, with an
-                    # honest node's fills scattered HONEST_SD_BPS around the venue reference too: a
-                    # count-weighted mean over the sampled hours, so a rough guide, not a bound.
+                    # The number of fills that a one-sided test at 0.1% needs to catch the skimming nine times in ten.
+                    # An honest node's fills also scatter by `HONEST_SD_BPS` around the venue reference. The figure
+                    # is the plain mean over the sampled hours whose mean profit is positive. It gives the strata no
+                    # weight, so it is a rough guide and not a limit.
                     detect = np.mean([((Z_ALPHA + Z_POWER) * np.hypot(r["sd_bps"], HONEST_SD_BPS) / r["mean_bps"]) ** 2
                                       for r in sel if r["mean_bps"] > 0])
                     table.append({"kind": kind, "lag_s": lag, "delay_s": delay, "flow": scale,
@@ -201,6 +243,9 @@ def skim_tables(rows, y: Year, flows):
 
 
 def hold_tables(rows, y: Year):
+    """Returns the held sync table, with a row for each lag and hold. A row gives the mean result of a use in bps with
+    the kill option, without it and when closing at once. It also gives the share of uses that end in a kill, and
+    the result and the kill share over the sampled hours of the top stratum."""
     hd = select(rows, attack="hold")
     table = []
     for lag in sorted({r["lag_s"] for r in hd}):
@@ -208,7 +253,8 @@ def hold_tables(rows, y: Year):
             sel = select(hd, lag_s=lag, hold_s=H)
             if not sel:
                 continue
-            # Means over the year's hours: totals over the year divided by its hours.
+            # The mean of each measure over the hours of the year in every market: its total over the year divided
+            # by the number of those hours.
             held = y.total(sel, lambda r, m: r["held"])
             without = y.total(sel, lambda r, m: r["without"])
             kill = y.total(sel, lambda r, m: r["kill_share"])
@@ -226,6 +272,9 @@ def hold_tables(rows, y: Year):
 
 
 def unprice_tables(rows, y: Year):
+    """Returns the unpricing table, with a row for each rule, spell length, trigger and margin. A row gives the payoff
+    in USD a year of `PAIR_NOTIONAL` on each side, the number of paying spells a year, and the unpriced seconds a
+    year. The BTC-USD and ETH-USD markets are added together, and SOL-USD is separate."""
     up = select(rows, attack="unprice")
     table = []
     for kind in ("best", "causal"):
@@ -245,6 +294,8 @@ def unprice_tables(rows, y: Year):
 
 
 def drift_tables(rows, y: Year):
+    """Returns the momentum table, with a row for each `theta` and time ahead. A row gives the mean continuation in bps
+    and the number of seconds a year in which the minute's move was at least `theta`."""
     dr = select(rows, attack="drift")
     table = []
     for theta in sorted({r["theta_bps"] for r in dr}):
@@ -258,6 +309,9 @@ def drift_tables(rows, y: Year):
 
 
 def stress_day(rows):
+    """Returns the results of the stress day, one for each market, hour and measure. The measures are latency
+    arbitrage at two extra spreads, skimming, the held sync, and unpriced pairs under two rules. Each result is
+    in USD. The held sync's result is the USD that one use adds for each $1M of position."""
     out = []
     for r in rows:
         if r["stratum"] != "stress":
@@ -281,21 +335,23 @@ def stress_day(rows):
 
 
 def held_per_day(rows, y: Year, market: str, kills: int, lag=3.0, hold_s=5.0) -> stats.Estimate:
-    """What the kill option adds a day on one market at `kills` restarts a day, over keeping the
-    same trades without it: as many uses as make that many kills, at the year's mean loss a kill
-    avoids per use and kill share."""
+    """Returns what the kill option adds on one market, over keeping the same trades without it, at `kills` restarts a
+    day. The `day` fields of the estimate are the USD a day. The `year` fields are 365 times that.
+
+    The number of uses that make `kills` kills is `kills` divided by the year's mean kill share of a use. Each use
+    adds the year's mean loss that a kill avoids."""
     sel = select(rows, attack="hold", lag_s=lag, hold_s=hold_s)
     held = y.total(sel, lambda r, m: (r["held"] - r["without"]) * POSITIONS["launch"][m], (market,))
     kill = y.total(sel, lambda r, m: r["kill_share"], (market,))
     uses_per_kill = 1 / max(kill.year / stats.HOURS_PER_YEAR, 1e-9)
     per_use = held.scaled(1 / stats.HOURS_PER_YEAR)
-    # `per_use.year` is the mean dollars a use; a day of `kills` kills is that many uses per kill.
+    # `per_use.year` is the mean USD that a use adds. A day of `kills` kills holds `kills * uses_per_kill` uses.
     per_day = per_use.scaled(kills * uses_per_kill)
     return stats.Estimate(per_day.year * 365, per_day.year_lo * 365, per_day.year_hi * 365)
 
 
 def headline(rows, y: Year, calibration: dict | None):
-    """Each attack at production values: the house's loss or gain a day, and the operator's take."""
+    """Each attack at production values: the house's loss or profit a day, and the operator's take."""
     from model.flow import opening_notional_by_class
 
     out = []
@@ -314,9 +370,9 @@ def headline(rows, y: Year, calibration: dict | None):
     sk = select(rows, attack="skim", kind="sequenced", lag_s=3.0, delay_s=0.0)
     for scale, flow in ((1.0, "launch"), (10.0, "10x")):
         add("skimming client fills (3 s look-back, no delay)", "house", flow, y.total(select(sk, scale=scale), lambda r, m: r["usd"]))
-    # Censoring: what holding each close 10 s adds over its worst index at arrival, on the same
-    # fills, hour by hour; closes are half the fills. Neither measure keeps one index path, so
-    # only the difference is reported, at launch flow.
+    # Censoring: what holding each close for 10 s adds, over the worst index at its arrival, on the same fills, hour by
+    # hour. Closes are half of the fills. Neither measure uses one consistent index path, so the function reports
+    # only the difference, at launch flow.
     paired = defaultdict(dict)
     for r in select(rows, attack="skim", lag_s=3.0, scale=1.0):
         if (r["kind"], r["delay_s"]) in (("causal", 10.0), ("bound", 0.0)):
@@ -327,8 +383,8 @@ def headline(rows, y: Year, calibration: dict | None):
     est = held_per_day(rows, y, "BTC-USD", 4)
     for flow in ("launch", "10x"):
         add("held sync's kill option, 4 restarts a day (BTC-USD)", "own", flow, est)
-    # The causal rule's best spell and trigger over the sample: chosen after the fact, so mildly
-    # optimistic for the operator; a rule that loses is not run, so it counts as nothing.
+    # The causal rule's best spell length and trigger over the sample. They are chosen after the fact, so the result is
+    # mildly optimistic for the operator. A rule that loses is not run, so it counts as nothing.
     up = select(rows, attack="unprice", kind="causal", margin=0.01)
     candidates = []
     for spell in sorted({r["spell_s"] for r in up}):
@@ -354,11 +410,11 @@ def headline(rows, y: Year, calibration: dict | None):
         per_year = 3e-4 * notional * 365
         add("altering Databento quotes, 3 bps a fill", "house", flow, stats.Estimate(per_year, per_year, per_year),
             "every index, commodity and share fill; below the level-1 divergence trigger")
-    # The best combination at production values: its own latency arbitrage, the held sync's
-    # addition and unpriced pairs, with skimming every client fill. Skimming moves the index only
-    # forward within its window, so the arbitrage still sees every price on the path; censoring
-    # adds nothing beyond the lag (the momentum table). Measured per hour together, so the
-    # interval is the joint one; the held sync and the pairs add their own.
+    # The best combination at production values. It is the operator's own latency arbitrage, the addition of the held
+    # sync and the unpriced pairs, together with skimming every client fill. Skimming moves the index only forward
+    # within its window, so the arbitrage still sees every price on the path. Censoring adds nothing beyond the lag,
+    # as the momentum table shows. The arbitrage and the skimming are measured together for each hour, so their
+    # interval is the joint one. The held sync and the pairs add their own intervals.
     keyed = defaultdict(dict)
     for r in select(rows, attack="latency", decide_s=0.25, stress=True, lag_s=3.0, extra_bps=0.0):
         keyed[(r["market"], r["hour"])][("lat", r["launder"])] = r["pnl"] * POSITIONS["launch"][r["market"]]
@@ -381,8 +437,9 @@ def headline(rows, y: Year, calibration: dict | None):
 
 
 def economics_table(head):
-    """The take per operating day at which extraction pays even if it is acted on the day it
-    starts, under each removal route, at a seat worth one year of the operator's share."""
+    """Returns the take per operating day at which an extraction pays, even if someone acts on it the day that it
+    starts. There is a row for each flow scale and each removal route, at a seat worth one year of the operator's
+    share. The argument `head` is not read."""
     dist = economics.honest_distributions_per_day()
     rows = []
     for scale, flow in ((1.0, "launch"), (10.0, "10x")):
@@ -396,13 +453,15 @@ def economics_table(head):
     return rows
 
 
+# The colours of the lines in a figure, in order.
 SERIES = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100")
+# The colours of the figures' text, secondary text, gridlines and background.
 INK, MUTED, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 
 def plot(results: Path, tables: dict):
-    """Two figures: latency arbitrage against an extra spread, and unpriced pairs against the
-    spell length, each with the break-even take an operating day for comparison."""
+    """Writes two figures to `results`. The first shows latency arbitrage against an extra spread, with the break-even
+    take of an operating day for comparison. The second shows unpriced pairs against the spell length."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -427,7 +486,8 @@ def plot(results: Path, tables: dict):
 
     fig, ax = plt.subplots(figsize=(7.2, 4.2), facecolor=SURFACE)
     frame(ax)
-    floor = 1e4  # below $10k a day the take is noise around zero
+    # The figure omits a take below $10k a day, which is noise around zero.
+    floor = 1e4
     for colour, lag in zip(SERIES, (0.25, 1.0, 3.0, 15.0)):
         pts = sorted((r["extra_bps"], economics.own_keep(0.0) * r["usd_day_launch"]) for r in tables["latency"]
                      if r["launder"] and r["lag_s"] == lag)
@@ -469,12 +529,15 @@ def plot(results: Path, tables: dict):
 
 
 def md_table(header: list[str], body: list[list[str]]) -> str:
+    """Returns a Markdown table with the given header and rows of cells."""
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(r) + " |" for r in body]
     return "\n".join(lines)
 
 
 def write_report(results: Path, tables: dict, summary: dict):
+    """Writes `report.md` to `results` from the tables, with a section for each attack and for the operator's
+    economics. The argument `summary` is not read."""
     t = tables
     md = ["# Rogue operator: results", "",
           "Generated by `run.py report` from `results/hourly.csv.gz`. Every year figure is a stratified "
@@ -571,7 +634,8 @@ def write_report(results: Path, tables: dict, summary: dict):
 
 
 def clamped_table(rows, y: Year):
-    """The headline measures with and without the divergence clamp, a year, on the same hours."""
+    """Returns the year's figure for each headline measure, on the sampled hours, with the index as it is and with the
+    index held where the venues diverge. The measures are those that `clamped_rows` computes."""
     out = []
     pairs = [
         ("latency laundered", select(rows, attack="latency", decide_s=0.25, stress=True, lag_s=3.0, extra_bps=0.0, launder=True),
@@ -597,6 +661,8 @@ def clamped_table(rows, y: Year):
 
 
 def main(hourly_path: Path, results: Path):
+    """Reads the hourly rows, builds every table, and writes the tables, the summary, the report and the figures to
+    `results`. The function also reads `calibration.json` in `results` when it exists."""
     rows = load(hourly_path)
     y = Year()
     flows = {s: market_flows(s) for s in (1.0, 10.0)}
