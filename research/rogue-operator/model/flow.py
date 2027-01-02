@@ -140,7 +140,7 @@ def market_flows(scale: float = 1.0, derived: Path = CAP_STUDY) -> dict[str, Mar
             per_margin[kind] = sum(float(r["notional_usd"]) for r in sel) / sum(float(r["margin_usd"]) for r in sel)
         m = margin * mix[market]
         opening = sum(m * kind_share[k] / total * per_margin[k] for k in kind_share)
-        # Each bin's size is the geometric mean of its two limits, and the first bin's size is its upper bound.
+        # Each bin's size is the geometric mean of its two limits, and the first bin's size is its upper limit.
         bounds, weights = None, 0
         for kind in kind_share:
             sel = [r for r in size_rows if r["kind"] == kind and r["mapping"] == "capped" and r["schedule"] == schedule]

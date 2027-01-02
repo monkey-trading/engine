@@ -39,9 +39,10 @@ governance, start to act on what it is doing. The cases are:
   of the operator income. On a day that it runs, it can take a whole day of any attack, and the next operator
   ends the attack.
 
-The self-bond is 0.1% of MONKEY's maximum supply, and it is locked. A fault that `FaultProof` proves slashes it.
-This study does not model a slash, so the bond deters only through what MONKEY loses in price once the extraction
-is known.
+The self-bond is 0.1% of MONKEY's maximum supply, and it is locked. The study treats it as never slashed, so the
+bond deters only through what MONKEY loses in price once the extraction is known. The contracts can slash a bond
+through `Staking.slashBond`, for a fault that `FaultProof` proves. That needs a dispute contract of the vault that
+the registry follows, and the study assumes that none applies.
 """
 
 import csv

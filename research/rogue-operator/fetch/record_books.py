@@ -12,9 +12,9 @@ The script connects to each venue's public WebSocket feed, and reconnects two se
 a message does not arrive for 30 seconds. It maintains an order book for each symbol from the feed's snapshots and
 updates. It writes a line when the best bid and ask of a symbol change, and a line for each trade.
 
-It writes one gzip file for each venue and each UTC hour, named `<venue>-<YYYYmmddHH>.txt.gz`. The hour is that
-of the local receive time. The script closes a file when it writes the first line of the next hour, so every
-finished hour can be read while the recording runs. The lines are:
+It writes one gzip file for each venue and each UTC hour, named `<venue>-<YYYYmmddHH>.txt.gz`. The hour is the UTC
+hour of the wall clock when the script writes the line. The script closes a file when it writes the first line of
+the next hour, so every finished hour can be read while the recording runs. The lines are:
 
     B <symbol> <receive ns, wall clock> <venue ms> <best bid> <best ask>   top of book changed
     T <symbol> <receive ns, wall clock> <venue ms> <price> <size> <side>   a trade

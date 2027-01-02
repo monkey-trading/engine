@@ -48,9 +48,9 @@ TRIGGERS_BPS = (16, 24)
 
 def read(path: Path):
     """Returns the recording's book mids and trade prices as two dictionaries from symbol to a list of
-    `(venue time in ms, value)` pairs. The function includes a book update only when its bid is positive and below its ask, and
-    the update's value is the midpoint. It includes a trade only when its price is positive. A line that does not have the
-    documented shape of `fetch/record_books.py`, or whose numbers do not parse, is skipped."""
+    `(venue time in ms, value)` pairs. The function includes a book update only when its bid is positive and below
+    its ask, and the update's value is the midpoint. It includes a trade only when its price is positive. The
+    function skips a `B` or `T` line that has the wrong number of fields, and a line whose numbers do not parse."""
     books, trades = defaultdict(list), defaultdict(list)
     with gzip.open(path, "rt") as fh:
         for line in fh:
