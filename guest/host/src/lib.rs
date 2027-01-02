@@ -122,6 +122,7 @@ fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
 /// - the guest's program hash is not `program`, so a proof under that guest would be of another release's guest
 /// - the input cannot be read, does not decode, or specifies a release other than `release`
 /// - the guest does not set up, the guest rejects the input, or the proof does not verify or save
+/// - the statement file cannot be written, or the proof's public values do not decode as a statement
 pub fn prove(
     elf: Elf,
     input: &Path,
@@ -146,6 +147,7 @@ pub fn prove(
 /// printed in the output line. The function does not read it.
 /// Error cases:
 /// - the guest does not set up, the guest rejects the input, or the proof does not verify or save
+/// - the statement file cannot be written, or the proof's public values do not decode as a statement
 fn prove_on<P: Prover>(prover: P, elf: Elf, input: &Path, bytes: Vec<u8>, out: &Path) -> anyhow::Result<()> {
     let began = Instant::now();
     let pk = prover.setup(elf).map_err(|e| anyhow::anyhow!("setting the guest up: {e}"))?;
@@ -186,8 +188,9 @@ fn input_held_to_release(bytes: &[u8], release: B256) -> anyhow::Result<()> {
 /// Cuts the compressed proof at `proof` into the parts that the on-chain verifier's transactions carry, writes them
 /// into the directory `out`, and prints one JSON line.
 ///
-/// The function writes the files into a staging directory first. That directory is `out` with the extension
-/// `partial`, and the function clears it if it already exists. The staging directory replaces `out` only after every
+/// The function writes the files into a staging directory first. The path of that directory is `out` with its
+/// extension replaced by `partial`, or with `partial` added when `out` has none. The function clears the directory
+/// if it already exists. The staging directory replaces `out` only after every
 /// file is written, so a reader finds `out` whole or absent.
 /// Error cases:
 /// - the proof cannot be read, is not a compressed proof, or has a count that does not fit its width
