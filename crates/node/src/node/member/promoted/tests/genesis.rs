@@ -42,10 +42,10 @@ fn follow(dir: &std::path::Path) -> Follower {
     Follower::open(dir, SEGMENT_COMMANDS, DOMAIN, signer(), [signer()].into(), None, |_| {}).unwrap()
 }
 
-/// A copy whose checkpoints the input counters held, as a launch's first hour leaves it, is cut back to the seal over its
-/// genesis credit, the rollback kept first with no root. The cut copy stands as the start requires. The promoted key's
-/// sequencer recovers from it, with the genesis closed at the seal, and records the rollback, named with the replica's
-/// root, before any other command. The log then replays under both keys.
+/// A copy whose checkpoints the input counters held, as a launch's first hour leaves it, is cut back to the seal over
+/// its genesis credit, the rollback kept first with no root. The cut copy stands as the start requires. The promoted
+/// key's sequencer recovers from it, with the genesis closed at the seal, and records the rollback, named with the
+/// replica's root, before any other command. The log then replays under both keys.
 #[tokio::test]
 async fn a_promotion_past_a_strike_that_left_no_checkpoint_goes_on_from_the_genesis_end() {
     let (dir, credit) = held_genesis_log("promoted-genesis-end", 6);
@@ -157,10 +157,10 @@ fn a_genesis_end_needs_the_configs_fresh_log_sealed_by_one_key() {
     assert!(end(&dir).is_err(), "a copy without its first segment on the host holds no genesis end");
 }
 
-/// A carried genesis's end stands as a fresh log's under the config that carries it. A promotion past a strike that left
-/// the vault no checkpoint goes on from it only while its carried source is the source vault's last accepted checkpoint,
-/// and otherwise rejects the copy. A source vault that cannot be read, and a copy that cannot be read, are tried again
-/// and reject nothing. No decision cuts the copy.
+/// A carried genesis's end stands as a fresh log's under the config that carries it. A promotion past a strike that
+/// left the vault no checkpoint goes on from it only while its carried source is the source vault's last accepted
+/// checkpoint, and otherwise rejects the copy. A source vault that cannot be read, and a copy that cannot be read, are
+/// tried again and reject nothing. No decision cuts the copy.
 #[tokio::test]
 async fn a_carried_genesis_end_stands_only_on_the_source_vaults_last_accepted_checkpoint() {
     use crate::sequencer::fixture_tests::{carrying_genesis, held_carried_genesis_log};

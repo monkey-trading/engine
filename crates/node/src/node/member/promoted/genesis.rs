@@ -2,14 +2,14 @@
 //!
 //! A strike rejects the struck epoch's checkpoints that are still inside their challenge window, and every later
 //! checkpoint. In the first hour after a launch, every checkpoint the vault holds is inside its window. A strike then
-//! leaves the vault no checkpoint, and the promotion after it fixes none. No payment was made against the commands after
-//! the genesis, because every checkpoint over them was inside its window. The promoted member therefore cuts its copy
-//! back to the genesis end and goes on from there.
+//! leaves the vault no checkpoint, and the promotion after it fixes none. No payment was made against the commands
+//! after the genesis, because every checkpoint over them was inside its window. The promoted member therefore cuts its
+//! copy back to the genesis end and goes on from there.
 //!
 //! The genesis end is the `pq` seal over the genesis's house capital credit, which is the genesis's last command. The
 //! sequencer writes that seal before any later command (`Sequencer::sequence_queued`). A cut right after the seal keeps
-//! every run end in the log sealed, in the same way as a promotion's cut back to its predecessor's last seal. A log with
-//! no such seal holds no genesis end, and the promoted start rejects it.
+//! every run end in the log sealed, in the same way as a promotion's cut back to its predecessor's last seal. A log
+//! with no such seal holds no genesis end, and the promoted start rejects it.
 //!
 //! The copy up to the genesis end must hold only what a node's start under the member's config sequences on a fresh log
 //! (`sequencer::genesis::check_genesis_prefix`). Recovery then holds the recorded client auth, access policy and

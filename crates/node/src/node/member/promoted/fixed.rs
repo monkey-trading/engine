@@ -14,8 +14,8 @@ use crate::standby_key::chain::Promotion;
 /// What a promotion past a struck epoch does with its copy (`struck_decision`).
 #[derive(Debug)]
 pub(super) enum Struck {
-    /// The copy goes on as it stands. No strike retired the outgoing signer, or the copy ends at the checkpoint that the
-    /// promotion fixed.
+    /// The copy goes on as it stands. No strike retired the outgoing signer, or the copy ends at the checkpoint that
+    /// the promotion fixed.
     Keep,
     /// The copy is cut back to this point.
     Cut(Resume),
@@ -43,8 +43,8 @@ impl Resume {
 }
 
 /// Decides what a promotion past a struck epoch does with the copy that `replica` holds in `cfg`'s log directory. It
-/// reads the copy. When it cuts back to the genesis end of a carried genesis, it also reads the source vault. It cuts
-/// nothing, so a copy that it rejects stays as it is.
+/// reads the copy. When the decision is a cut to the genesis end of a carried genesis, the function also reads the
+/// source vault. It cuts nothing, so a copy that it rejects stays as it is.
 /// Error cases:
 /// - the copy or the source vault cannot be read, which the start tries again
 pub(super) async fn struck_decision(

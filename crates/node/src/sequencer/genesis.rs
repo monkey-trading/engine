@@ -361,8 +361,8 @@ pub(crate) fn is_setup_command(cmd: &Command) -> bool {
 
 /// Checks a log's commands up to the end of its genesis against a fresh log's. The commands come as `commands`, each
 /// with its seq and without the carried parts. The fresh log is the one that a node's start sequences under a config
-/// with `genesis` and `operator`. A promoted member checks a copy this way before it goes on from the copy's genesis end
-/// (`node::member::promoted`).
+/// with `genesis` and `operator`. A promoted member checks a copy this way before it goes on from the copy's genesis
+/// end (`node::member::promoted`).
 ///
 /// Recovery accepts older forms of a genesis, which a log written under earlier rules holds. A copy that goes on from
 /// its genesis end must hold this release's form, at the version that `operator` activates (`latest_for`).

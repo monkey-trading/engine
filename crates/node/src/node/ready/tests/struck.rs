@@ -125,9 +125,10 @@ async fn a_member_promoted_past_a_strike_that_left_no_checkpoint_starts_from_the
     assert!(!cursor.exists(), "the custody cursor past the cut is dropped");
 }
 
-/// Writes the log that `cfg` specifies, in the same way as `write_log`, and returns the seq of the genesis credit. The
-/// function's sequencer holds its checkpoints until the custody watcher records the input counters, as every trading
-/// server's sequencer does. The log therefore holds no checkpoint at the genesis credit.
+/// Writes the log that `cfg` specifies, in the same way as `write_log`, and returns the seq of the genesis credit. In
+/// protocol version `V121` and later, a sequencer holds each checkpoint until the log records the input counters. A
+/// trading server's custody watcher records them, but this function runs no custody watcher. The log therefore holds no
+/// checkpoint at the genesis credit.
 async fn write_held_log(cfg: &NodeConfig) -> u64 {
     let (manifest, _) = tokio::sync::watch::channel(crate::log::Manifest::default());
     let (work, _queued) = tokio::sync::mpsc::channel(256);

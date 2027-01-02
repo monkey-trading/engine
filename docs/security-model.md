@@ -7115,12 +7115,12 @@ Known limits:
   false genesis could therefore record another admin key on the configured chain and vault.
 - The promoted member's cut drops the `init-emissions` instruction that a log without a carried
   genesis records after the genesis. The engine accepts it again only when the schedule's start time
-  is at or after the instruction's own timestamp. Once that start time has passed, the log's MONKEY
-  emissions stop until a new minter is deployed.
+  is at or after the instruction's own timestamp. When the operator sends it again after that start
+  time, the engine rejects it. The log's MONKEY emissions then stop until a new minter is deployed.
 - A genesis without `[genesis.staking]` leaves the staking configuration to `init-staking`, which
   the cut drops too. The engine accepts it again only when the staking start time is at or after
-  the instruction's own timestamp. Once that start time has passed, staking cannot start on that
-  log.
+  the instruction's own timestamp. When the operator sends it again after that start time, the
+  engine rejects it. Staking then cannot start on that log.
 - With rotation off, or with no promotable member, the next signing key's trading server rejects
   the struck log. Recovery then needs a release with new genesis times and a new log, under the
   timelock's delay.
