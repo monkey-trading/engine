@@ -25,6 +25,9 @@ Writes `<out>/quotes.npz`. For every vantage point, market, source and hour of t
 histogram of the absolute distance in basis points (`BINS`) and four counts. The counts are quotes, exact matches,
 quotes that the vantage point had no view of, and the sum of the signed distance in units of 1e-4 basis points. It holds
 the same for the index, but only the count of compared quotes and the histogram are filled for the index.
+
+The script does not record or fetch the books. `fetch/record_venues.py` records them. It does not extract the log's
+segments, which `fetch/extract_segments.py` does. It does not summarise the histograms. `model/tolerance.py` does that.
 """
 
 import gzip
@@ -44,9 +47,10 @@ STALE_MS = 5_000
 # A recording line's venue timestamp must fall between these limits, September 2020 and May 2033. A line outside them
 # is garbled, and the script skips it.
 PLAUSIBLE_MS = (1_600_000_000_000, 2_000_000_000_000)
+# The maximum age of a quote, in milliseconds, in production's price rule for every crypto market
+# (`config/production-genesis.toml`).
 MAX_AGE_MS = 1_000
-# Production's price rule for every crypto market sets `MAX_AGE_MS` above, in milliseconds, and this maximum divergence
-# between sources, in basis points (`config/production-genesis.toml`).
+# The maximum divergence between sources, in basis points, in the same price rule.
 MAX_DIVERGENCE_BPS = 25
 # The distance histogram's bins, in basis points. Each bin is 0.01 basis points wide, up to 100 basis points. One last
 # bin holds every larger distance.
@@ -54,7 +58,10 @@ BINS = np.concatenate([np.arange(0, 100.0001, 0.01), [np.inf]])
 
 
 def first_stamp(segment: Path) -> int | None:
-    """Returns the first command timestamp in a segment, or None when no line holds one that parses.
+    """Returns the first command timestamp in a segment.
+
+    Returns None when no line contains `"ts":`. Also returns None when the first line that contains it does not parse as
+    JSON with a `ts` field.
 
     `fetch/extract_segments.py` names each extract by this timestamp.
     """
@@ -133,11 +140,15 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
 class LoggedIndex:
     """Computes the index that the log holds at each quote's command timestamp, in the way the engine computes it.
 
-    The log's quotes are fed in order. The class stores one quote for each market and source. A new quote replaces the stored one
-    only when its timestamp is at or after the stored timestamp, or when the stored timestamp is later than the
-    command's timestamp (`crates/core/src/marks.rs`). A quote timestamped after its command is stored at the command's
-    timestamp. The index is the median of the stored mids whose timestamps are within `MAX_AGE_MS` of the command
-    (`crates/core/src/price.rs`). The index is NaN under the rules of `index_of`.
+    The log's quotes are fed in order. The class stores one quote for each market and source, with the timestamp
+    `min(ts, cmd_ms)`. That is the quote's timestamp capped at the command's timestamp (`crates/core/src/marks.rs`). A
+    new quote replaces the stored one in three cases. The first case is that no quote is stored for the source. The
+    second is that the new capped timestamp is at or after the stored timestamp. The third is that the stored timestamp
+    is later than the command's timestamp.
+
+    The index is the median of the stored mids whose timestamps are within `MAX_AGE_MS` of the command
+    (`crates/core/src/price.rs`). The index is NaN in two cases. The first is that fewer than two such mids exist. The
+    second is that their spread is more than `MAX_DIVERGENCE_BPS` of the median, as `index_of` computes it.
     """
 
     def __init__(self):
@@ -346,10 +357,10 @@ def hour_before(hour: str) -> str:
 
 
 def views(books, source: str, symbol: str, ts: np.ndarray):
-    """Returns `view` for many timestamps at once, as two arrays: each timestamp's newest book mid of `source`, and its
-    age.
+    """Returns `view` for many timestamps at once, as two arrays.
 
-    Where the observer has no such book, the mid is NaN and the age is infinite.
+    The arrays hold each timestamp's newest book mid of `source`, and its age. Where the observer has no such book, the
+    mid is NaN and the age is infinite.
     """
     mid = np.full(len(ts), np.nan)
     stamp = np.full(len(ts), np.iinfo(np.int64).min, dtype=np.int64)
@@ -377,11 +388,12 @@ def recorded_span(directory: Path) -> tuple[str, str] | None:
 
 
 def totals():
-    """Returns the observers' running totals.
+    """Returns the observers' running totals, as two dicts that are each keyed by vantage point, market, source and
+    hour.
 
-    The first is a histogram of absolute distances, and the second is an array of four counts. Each is kept for every
-    key. The counts are quotes, exact matches, quotes with no view, and the signed distance sum in units of 1e-4 basis
-    points.
+    The first dict holds a histogram of absolute distances. The second holds an array of four counts. The counts are
+    quotes, exact matches, quotes with no view, and the signed distance sum in units of 1e-4 basis points. For the
+    index, the source in the key is `index`.
     """
     return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
             defaultdict(lambda: np.zeros(4, dtype=np.int64)))
@@ -421,10 +433,10 @@ def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
                 counts[key] += (len(ts), int((distance == 0).sum()), int((~fresh).sum()),
                                 int(np.round(distance * 1e4).sum()))
                 hist[key] += np.histogram(np.abs(distance), BINS)[0]
-                # Compares the logged index at each command's timestamp with the observer's index at the same timestamp.
-                # The observer's index is the mean of its two sources' mids. It is used only when a logged index exists,
-                # both views are at most `MAX_AGE_MS` old, and their spread is within `MAX_DIVERGENCE_BPS` in whole basis
-                # points.
+                # Compare the logged index at each command's timestamp with the observer's index at the same timestamp.
+                # The observer's index is the mean of its two sources' mids. The comparison counts a quote only in
+                # three cases. The logged index must exist, both views must be at most `MAX_AGE_MS` old, and the
+                # views' spread must be within `MAX_DIVERGENCE_BPS` in whole basis points.
                 observed = [views(books, s, symbol, cmd_ms) for s in FEEDS]
                 both = np.all([a <= MAX_AGE_MS for _, a in observed], axis=0) & ~np.isnan(logged)
                 mids = np.array([m for m, _ in observed])

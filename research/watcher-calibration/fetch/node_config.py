@@ -13,6 +13,8 @@ segments and its checkpoints each cover 10,000 commands. Its history index keeps
 
 Usage: python -I fetch/node_config.py <config/dev.toml> <out config> <data dir>
 Then:  engine run --config <out config>
+
+The script does not start the node. It does not record the venues' books, which `fetch/record_venues.py` does.
 """
 
 import re
@@ -46,8 +48,10 @@ symbols = {CRYPTO % ("BTC/USD", "ETH/USD", "SOL/USD")}
 def node_config(text: str, data: str) -> str:
     """Returns the text of `config/dev.toml` changed as this script describes.
 
-    Raises ValueError when a line that the script replaces is not found exactly once, or when the venue connections or
-    the ETH-USD market and its close-spread ceiling are not as expected.
+    Each replacement of a single line changes the first matching line. It raises ValueError when no line matches.
+
+    The function raises ValueError when the venue connections are not Coinbase then Kraken. It raises ValueError when no
+    ETH-USD market 2 is listed. It raises ValueError unless the close-spread ceiling for market 2 appears exactly once.
     """
     def sub(pattern, replacement):
         nonlocal text

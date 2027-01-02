@@ -13,11 +13,16 @@ same key it then sends two kinds of transaction.
 - `store`, with 1, 4 and 16 fresh slots.
 
 For each receipt the script records the gas used, the part of that gas that Arbitrum charges for posting the
-transaction's data to Ethereum (`gasUsedForL1`), and the price paid. At the start of the run it also reads ArbGasInfo's
-prices and gas accounting limits on Arbitrum Sepolia and, without sending a transaction, on Arbitrum One. Arbitrum
-Sepolia charges nothing for posting data to Ethereum. The script therefore also prices each transaction's data on
-Arbitrum One, without sending it, through NodeInterface's `gasEstimateL1Component`. `model/chain.py` prices each
-transaction at Arbitrum One's prices.
+transaction's data to Ethereum (`gasUsedForL1`), and the price paid. At the start of the run the script reads
+ArbGasInfo's prices and gas accounting limits on Arbitrum Sepolia and on Arbitrum One. Both reads are calls, and neither
+sends a transaction.
+
+Arbitrum Sepolia charges nothing for posting data to Ethereum. The script therefore also prices the data of each
+`publish` and `store` transaction on Arbitrum One. It does this through NodeInterface's `gasEstimateL1Component`,
+without sending the transaction. `model/chain.py` prices each of those transactions at Arbitrum One's prices.
+
+The script does not price the probe's deployment transaction on Arbitrum One. It does not measure `postCheckpoint`,
+which `chain/checkpoint.py` measures. It does not turn the measurements into costs, which `model/chain.py` does.
 
 Usage: python -I chain/measure.py <out json> <mnemonic file> <index> [<probe address, to reuse a deployed probe>]
 The script passes only the mnemonic file's path and the key index to `cast` and `forge`, so the key never enters this

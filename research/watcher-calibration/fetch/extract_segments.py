@@ -18,6 +18,9 @@ When the node stops and restarts on a fresh log, the old log's newest `KEEP` seg
 node has stopped and with the old log's extractor loop stopped too. With `--stopped`, the script extracts every segment,
 including the newest, into the same `<quotes dir>`. It removes no segment and exits. It leaves out an unfinished last
 line, which a stopped node can leave.
+
+The script does not analyse the quotes. `derive/quotes.py` reads the extracts. The script does not remove any of the
+newest `KEEP` segments, and with `--stopped` it removes no segment.
 """
 
 import gzip
@@ -32,9 +35,12 @@ KEEP = 30
 def extract(segment: Path, out: Path, stopped: bool = False) -> int:
     """Writes the quotes of `segment` to `out`, reads the file back, and returns the number of quotes.
 
-    The function writes through a temporary file, which it renames to `out` once the line count matches. A line that is
-    not valid JSON raises an error, unless it is the unfinished last line of a stopped node's log and `stopped` is set.
-    In that case the function stops reading the segment.
+    The function parses only the lines that contain `"type":"prices"`. A parsed line that is not valid JSON raises
+    JSONDecodeError. The exception is the unfinished last line of a stopped node's log, when `stopped` is set. There the
+    function stops reading the segment.
+
+    The function writes the quotes through a temporary file, and reads that file back. It raises ValueError when the
+    number of lines read back differs from the number of quotes. Otherwise it renames the file to `out`.
     """
     rows = []
     with segment.open() as fh:

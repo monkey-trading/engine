@@ -11,6 +11,9 @@ writes it only when the answer has the documented shape. In that shape, `result[
 `[time, open, high, low, close, vwap, volume, count]` rows. The script checks that the list is not empty, that each row
 has eight fields, and that each row's open and close prices are positive. The script reads at most 16 MiB of an answer.
 It tries each pair up to five times, with a longer wait after each failure, and skips a pair that fails five times.
+
+The script does not fetch trades, which `fetch/history.py` does. It does not read the candles back, which
+`derive/references.py` does.
 """
 
 import gzip

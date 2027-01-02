@@ -7,6 +7,8 @@ replay` (`crates/node/src/sequencer/recovery_scale/bench.rs`). Each run prints a
 For each file, this script stores the run whose rate is closest to the median rate of the file's runs. It also stores
 the median rate, the number of runs and the seal-checking mode from the `BENCH replay_start` line.
 
+The script does not run the benchmark. It reads only the output that the benchmark printed.
+
 Usage: python -I derive/replay.py <out json> <name>=<bench output> [...]
 """
 

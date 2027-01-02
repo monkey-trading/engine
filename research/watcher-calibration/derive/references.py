@@ -1,9 +1,10 @@
-"""Measures how far each logged quote sits outside the range of its source's published trades around the quote's time.
+"""Measures how far each logged quote sits outside the range of its source's published trades around its time.
 
-A rule of the price vote fails a quote that is more than the tolerance outside the range of its source's published
-history within a window of the quote's effective time (`model/tolerance.py`). For crypto, that history is the venue's
-trades (`fetch/history.py`) and the one-minute candles that the trades make. For Kraken it also includes Kraken's own
-one-minute candles, saved while the endpoint served them (`fetch/kraken_ohlc.py`).
+A rule of the price vote tests each quote against its source's published history (`model/tolerance.py`). The rule looks
+at a window around the quote's effective time. It fails the quote when the quote is more than the tolerance outside the
+range of the history in that window. For crypto, that history is the venue's trades (`fetch/history.py`) and the
+one-minute candles that the trades make. For Kraken it also includes Kraken's own one-minute candles, saved while the
+endpoint served them (`fetch/kraken_ohlc.py`).
 
 For every logged quote and each window, the script records the distance outside the trade range, in basis points. The
 distance is zero inside the range. The script also records whether the window held no trade at all, in which case the
@@ -30,6 +31,9 @@ Writes `<out>/references.npz`. It holds these arrays.
 
 The script processes each hour's quotes of one market and source at once. It takes the windows' extremes from a sparse
 table and their mean from a cumulative sum.
+
+The script does not fetch the trades or the candles. `fetch/history.py` fetches the trades and `fetch/kraken_ohlc.py`
+saves Kraken's candles. It does not choose a tolerance. `model/tolerance.py` does that.
 """
 
 import gzip
@@ -149,14 +153,17 @@ def tally(hist, room, counts, k, mid, lo, hi, empty):
 
 
 def totals():
-    """Returns the running totals that `compare` adds to, in this order.
+    """Returns the running totals that `compare` adds to, as a tuple of five items in this order.
 
-    The totals are the histogram of distances, the histogram of room, the counts of quotes and of empty windows, the
-    count, sum and sum of squares of each quote's signed distance from the window's mean trade in basis points, and each
-    hour's volatility.
+    - The histogram of distances.
+    - The histogram of room.
+    - The counts of quotes and of empty windows.
+    - The count, the sum and the sum of squares of each quote's signed distance from the window's mean trade, in basis
+      points.
+    - Each hour's volatility.
     """
     return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
-            defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),  # The room: the distance to the farther edge.
+            defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),  # Room is the distance to the farther edge.
             defaultdict(lambda: np.zeros(2, dtype=np.int64)),
             defaultdict(lambda: np.zeros(3)),
             {})
@@ -182,8 +189,8 @@ def compare(quotes, raw: Path, candles: dict | None = None, into=None):
     for (hour, symbol, source), rows in sorted(groups.items()):
         history = trades(raw, source, SYMBOL[symbol], hour)
         if history is None:
-            # The hour's trades were not fetched, so the quotes have no answer yet. A fetched hour with no trade differs,
-            # because all of its windows are empty.
+            # The hour's trades were not fetched, so the quotes have no answer yet.
+            # A fetched hour with no trade differs, because all of its windows are empty.
             continue
         stamps, prices = history
         if source == "coinbase" and len(stamps):
@@ -225,7 +232,10 @@ FILL_WINDOWS_MS = WINDOWS_MS
 
 
 def fill_test(quotes, indices, raw: Path):
-    """Returns `fill_stats` for a list of quotes in log order and the logged index at each, which `FillRows` collects."""
+    """Returns `fill_stats` for a list of quotes in log order.
+
+    `indices` holds the logged index at each quote. `FillRows` collects the quotes and their indices.
+    """
     rows = FillRows()
     rows.add(quotes, indices)
     return fill_stats(rows.arrays(), raw)
@@ -234,7 +244,7 @@ def fill_test(quotes, indices, raw: Path):
 class FillRows:
     """Collects each market's command timestamp and logged index for every logged quote whose index is set.
 
-    The quotes are fed in log order a batch at a time, and are kept as arrays.
+    The quotes are fed in log order a batch at a time. The class keeps each market's (timestamp, index) pairs as arrays.
     """
 
     def __init__(self):
@@ -261,15 +271,18 @@ def fill_stats(rows: dict, raw: Path):
     The function treats each logged quote's command timestamp as the moment of a fill. The distance is the logged
     index's signed distance, in basis points, from the mean of both venues' trades within each window. The function also
     multiplies the distance by a direction. The direction is the sign of the index's move over the `MOMENTUM_MS` before
-    the command, which is the direction in which a client that chases the price trades.
+    the command. It is the direction in which a client that chases the price trades.
 
-    Each market, window and hour has six values. They are the count, the sum and the sum of squares of the distance, the
-    sum and the sum of squares of the direction-signed distance, and the sum of the absolute distance, which the
-    proposed test averages.
+    Each market, window and hour has six values.
+
+    - The count of quotes.
+    - The sum and the sum of squares of the distance.
+    - The sum and the sum of squares of the direction-signed distance.
+    - The sum of the absolute distance, which the proposed test averages.
 
     `rows` holds each market's command timestamps and logged indices, sorted by timestamp (`FillRows`). The statistic
-    leaves out a quote that has no index `MOMENTUM_MS` earlier, an hour for which either venue's trades were not
-    fetched, and a window that holds no trade.
+    leaves out three kinds of quote. The first has no index `MOMENTUM_MS` earlier. The second is in an hour for which
+    either venue's trades were not fetched. The third has a window that holds no trade.
     """
     stats = defaultdict(lambda: np.zeros(6))
     for market, (times, index) in rows.items():
@@ -309,8 +322,8 @@ def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
 
     The value is the largest gap between consecutive trades that overlaps the hour. The function joins the trades over
     each run of consecutive fetched hours, so a gap across the boundary of two hours counts whole. A gap that reaches
-    past a run, before its first trade or after its last, is not seen, because an hour that was not fetched leaves no
-    coverage to measure across. A run with fewer than two trades gives no entries.
+    past a run is not seen. Such a gap lies before the run's first trade or after its last. An hour that was not fetched
+    leaves no coverage to measure across. A run with fewer than two distinct trade times gives no entries.
     """
     hours = defaultdict(list)
     for path in sorted((raw / "history").glob("*/*/*.jsonl.gz")):

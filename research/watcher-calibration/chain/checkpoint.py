@@ -1,14 +1,20 @@
 """Measures the gas of `postCheckpoint` on Arbitrum Sepolia for a first checkpoint and for checkpoints that extend it.
 
-The script deploys the repository's `Vault` (`contracts/src/Vault.sol`) from a staging key. That key is the vault's
-checkpoint signer and its guardian. The token is staging's mock USDC, and the governance contract is staging's timelock.
-The script needs only the timelock's minimum delay, which the vault's constructor reads. The script passes seven
-constructor arguments, and the current `Vault` constructor takes ten, so it does not deploy the current vault.
+The script deploys a `Vault` (`contracts/src/Vault.sol`) from a staging key. That key is the vault's checkpoint signer
+and its guardian. The token is staging's mock USDC, and the governance contract is staging's timelock. The script reads
+nothing from the timelock. It passes the timelock's address to the constructor.
 
-The script then posts four checkpoints. It signs each over the `engine.checkpoint.v2` digest in the same way as the
-enclave (`checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`). For each post it records the receipt's gas. It
-also records the gas that Arbitrum One would charge for posting the same calldata to Ethereum, which it reads from
-NodeInterface's estimate without sending a transaction. `chain/measure.py` records the publications in the same way.
+The script matches an older `Vault` constructor, which takes seven arguments. The current `Vault` constructor takes ten.
+The script therefore fails against the current vault.
+
+The script then posts four checkpoints. It signs each over the `engine.checkpoint.v2` digest, with the same formula as
+`checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`. A version 3 digest also exists, which this script does not
+use. For each post the script records the receipt's gas. It also records the gas that Arbitrum One would charge for
+posting the same calldata to Ethereum. It reads that value from NodeInterface's estimate without sending a transaction.
+`chain/measure.py` records the publications in the same way.
+
+The script does not price the vault's deployment transaction on Arbitrum One. It records only that receipt. The script
+does not measure the publication of command ranges. `chain/measure.py` does that.
 
 Usage: python -I chain/checkpoint.py <out json> <mnemonic file> <index> <usdc> <timelock>
 The script passes only the mnemonic file's path and the key index to `cast` and `forge`, so the key never enters this

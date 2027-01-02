@@ -12,6 +12,9 @@ Usage: python -I fetch/history.py <raw dir> <first hour YYYYmmddHH> <last hour Y
 
 Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, with one `[ms, price, size]` on each line. The script keeps a
 file that already exists, so an interrupted pull resumes.
+
+The script does not pull Kraken's candles, which `fetch/kraken_ohlc.py` saves. It does not read the trades back, which
+`derive/references.py` does. It pulls Coinbase Exchange trades only, and does not pull Advanced Trade separately.
 """
 
 import importlib.util
