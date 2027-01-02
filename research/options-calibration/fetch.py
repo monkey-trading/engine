@@ -1,13 +1,24 @@
-"""Raw pulls for the options calibration (data/raw/, gitignored).
+"""This command pulls the raw data of the options calibration into `data/raw/`, which git ignores.
 
-Usage (from a virtualenv with requirements.txt, in this directory):
-    python -I fetch.py dvol                       the volatility index, hourly since 2021-04 and per minute for months
-    python -I fetch.py trades --currency BTC|ETH  option trades with IVs: two hours a day, every seventh day whole
-        [--from YYYY-MM-DD --windows-only]        from a later day, and with the two hours alone
-    python -I fetch.py index                      Coinbase one-minute candles, BTC-USD and ETH-USD, over the cap study's hours
-    python -I fetch.py hours                      Coinbase hourly candles from 2021-04 to the cap study's first hour
-    python -I fetch.py short --currency BTC|ETH   the six hours before each day's 08:00 expiry, from 2023-01
-    python -I fetch.py depth [--snapshots N --every S]  both venues' public order books, N snapshots S seconds apart
+Run it from a virtualenv with `requirements.txt`, in this directory. Each stage calls a function of `opts.fetch`.
+A stage skips the files that are already on disk, except `depth`, which adds snapshots on each run.
+
+    python -I fetch.py dvol
+        Pulls the volatility index, hourly since April 2021 and per minute since 21 May 2026.
+    python -I fetch.py trades --currency BTC|ETH [--from YYYY-MM-DD] [--windows-only]
+        Pulls option trades with their implied volatilities. Each day has two hours of trades, and every seventh day
+        is whole, counted from the first day pulled. The optional `--from` starts at a later day. The flag
+        `--windows-only` pulls the two hours alone.
+    python -I fetch.py index
+        Pulls Coinbase's one-minute candles for BTC-USD and ETH-USD over the hours of the cap study's bars.
+    python -I fetch.py hours
+        Pulls Coinbase's hourly candles from April 2021 to the first hour of the cap study's bars.
+    python -I fetch.py short --currency BTC|ETH
+        Pulls the six hours before each day's 08:00 UTC expiry, from January 2023.
+    python -I fetch.py depth [--snapshots N] [--every S]
+        Pulls the order books of both venues, N snapshots (24 by default) S seconds apart (900 by default).
+
+This command does not read the files that it pulls. `run.py` and the modules of `opts/` read them.
 """
 
 import argparse

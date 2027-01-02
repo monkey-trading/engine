@@ -1,4 +1,10 @@
-"""The `proposal` stage: surface bounds, caps and the spread, in the genesis file's format."""
+"""This module turns the studies' figures into the options proposal: the smile's bounds, the caps and the spread.
+
+It rounds the figures outward into the values proposed, and it formats them as the genesis file's section.
+
+This module does not run the studies or read their results. `run.py` reads the results of `opts.stage_bounds` and
+`opts.stage_house` and passes them to `pick`.
+"""
 
 import json
 import math
@@ -7,21 +13,32 @@ from opts.bounds import round_down, round_up
 from opts.common import CURRENCIES, RESULTS
 
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30, 60)
-SPREAD_HORIZON_H = 1  # the unhedged window the proposed spread covers; the study's table gives 4 and 24
+# The unhedged window, in hours, that the proposed spread covers. The study's table also gives 4 and 24 hours.
+SPREAD_HORIZON_H = 1
 
 
 def bps(points: float) -> int:
-    """Vol points (or percent) to basis points of 1.0: 25 points is 2,500 bps."""
+    """Returns `points` volatility points, or percent, as basis points of 1.0. For example, 25 points is 2,500 basis
+    points."""
     return int(round(points * 100))
 
 
 def tenth_bps(share: float) -> int:
-    """A share of NAV in tenths of a basis point, rounded down: a cap errs tight."""
+    """Returns a share of NAV in tenths of a basis point, rounded down. Rounding down makes a cap tighter."""
     return int(math.floor(share * 100_000))
 
 
 def pick(bounds: dict, house: dict) -> dict:
-    """Round the studies' figures outward into the values proposed, per currency."""
+    """Returns the values to propose for each currency, by rounding the figures of the studies outward.
+
+    The caps are the exception, because `tenth_bps` rounds them down, which makes them tighter.
+
+    The argument `bounds` is the content of `bounds.json`, which `opts.stage_bounds` writes, with `staleness_drift`
+    added by `run.py`. The argument `house` is the content of `house.json`, which `opts.stage_house` writes. The
+    level floor is rounded down, and the level ceiling, the steps and the spread are rounded up. The ceiling is 1.1
+    times the highest level that the study saw. The staleness is the longest candidate, in minutes, whose drift in
+    `staleness_drift` is at most the spread, or one minute when none is.
+    """
     out = {}
     for cur in CURRENCIES:
         b, h = bounds[cur], house[cur]
@@ -44,6 +61,7 @@ def pick(bounds: dict, house: dict) -> dict:
 
 
 def toml(vals: dict) -> str:
+    """Returns the proposal in genesis format. The argument `vals` is the result of `pick`."""
     lines = [
         "# Proposed by research/options-calibration (#640) for the owner's decision; not applied. The section",
         "# and its keys are a proposal: the options feature fixes the table the engine reads.",

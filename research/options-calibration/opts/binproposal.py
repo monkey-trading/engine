@@ -1,29 +1,52 @@
-"""The rules that turn the binary stages' tables into the proposal's values, and the proposal in genesis format."""
+"""This module holds the rules that turn the binary stages' tables into the proposal's values, and formats the proposal.
+
+The rules are small pure functions, such as the settlement window, the cut-off, the base spread and the payout
+ceilings. The proposal is formatted as the genesis file's section.
+
+This module does not read the stages' tables or write any file. `opts.stage_binproposal` reads the tables, calls these
+rules and writes the results.
+"""
 
 import math
 
 from opts.common import CURRENCIES
 
 KINDS = ("hourly", "daily", "weekly")
-LAUNCH_KINDS = ("daily", "weekly")  # the expiries the proposal lists: hourly is analysed here and deferred, its ceilings being a few dollars
-WEEKLY_OFFSET_OF_DAILY_RUNG = 0.5  # the weekly grid sits half a daily rung from the daily one, so that no strike is on both
+# The expiries that the proposal lists. Hourly expiries are analysed and not listed, because at a 5-minute window their
+# per-strike ceilings, about $11 for BTC and $110 for ETH, are too small to list.
+LAUNCH_KINDS = ("daily", "weekly")
+# The weekly grid sits half a daily rung from the daily grid, so that no strike is on both grids.
+WEEKLY_OFFSET_OF_DAILY_RUNG = 0.5
 LIFE_MIN = {"hourly": 60, "daily": 1440, "weekly": 10_080}
 LIFE_MS = {k: v * 60_000 for k, v in LIFE_MIN.items()}
 WINDOW_GRID_MIN = (1, 2, 5, 10, 15, 30, 60)
-OPTION_WINDOW_MIN = 30  # the option series' settlement average (#640): the daily and weekly bets settle as they do
-MAX_WINDOW_SHARE = 1 / 6  # a window longer than this share of a bet's life takes up to a ninth of its variance
-REACH = 0.25  # of a rung's spacing: the push a payout ceiling is priced at, an assumption (an attacker beside a strike needs less)
-DIVERGENCE_BPS = 25  # config/production-genesis.toml: sources further apart than this give no price
+# The settlement window of the options' series, in minutes. Daily and weekly bets use the same window.
+OPTION_WINDOW_MIN = 30
+# A settlement window may be at most this share of a bet's life. A window of this share cuts the variance of the
+# settlement average by one ninth of the variance of the bet's whole life.
+MAX_WINDOW_SHARE = 1 / 6
+# The push that a payout ceiling is priced at, as a share of a rung's spacing. This is an assumption. An attacker
+# beside a strike needs a smaller push.
+REACH = 0.25
+# The divergence limit, in basis points, of `config/production-genesis.toml`. Sources further apart than this give no
+# price.
+DIVERGENCE_BPS = 25
 BAD_QUOTE_S = 60
-CUTOFF_SPREAD = 0.10  # the widest spread, a width, the lag term may ask at the money at the median level, which sets the cut-off
-MAX_SPREAD = 0.20  # a bet whose spread would be wider is refused
-REACHES = (1 / 16, 1 / 8, 1 / 4, 1 / 2)  # of a rung, tried for how far a push must move the settlement
+# The widest spread, as a width, that the lag term may ask for at the money at the median level. It sets the cut-off.
+CUTOFF_SPREAD = 0.10
+# A bet whose spread would be wider than this is rejected.
+MAX_SPREAD = 0.20
+# The shares of a rung that a push is tried at, to see how far it must move the settlement.
+REACHES = (1 / 16, 1 / 8, 1 / 4, 1 / 2)
 BASE_SPREAD_STEP = 0.005
 BASE_SPREAD_FLOOR = 0.01
-FLOOR_FROM_K = 1.0  # a tail floor holds from this many standard deviations out; inside it the normal price stands
+# A tail floor holds from this many standard deviations out. Inside that distance the normal price stands.
+FLOOR_FROM_K = 1.0
 TICK = 0.001
-STEP_TENTHS = [10, 20, 25, 50]  # a strike step is one of these tenths times a power of ten: 1, 2, 2.5 or 5 (opts.binary.STEPS)
-LIFE_KNOTS_MS = (("hourly", 3_600_000), ("daily", 86_400_000), ("weekly", 604_800_000))  # the lives the ratios and the floor tables belong to
+# A strike step is one of these tenths times a power of ten, which is 1, 2, 2.5 or 5 (`opts.binary.STEPS`).
+STEP_TENTHS = [10, 20, 25, 50]
+# The lives, in milliseconds, that the ratios and the floor tables belong to.
+LIFE_KNOTS_MS = (("hourly", 3_600_000), ("daily", 86_400_000), ("weekly", 604_800_000))
 
 
 def bps(x: float) -> int:
@@ -31,14 +54,22 @@ def bps(x: float) -> int:
 
 
 def bad_quote_shift_bps(window_min):
-    """The most a source that is wrong by the divergence limit and live for `BAD_QUOTE_S` seconds moves an average."""
+    """Returns the most that a bad quote moves a settlement average, in basis points of the index.
+
+    The bad quote comes from one of two sources that is wrong by the divergence limit, `DIVERGENCE_BPS`, and is
+    live for `BAD_QUOTE_S` seconds. The average's window is `window_min` minutes long.
+    """
     return DIVERGENCE_BPS / 2.0 * (BAD_QUOTE_S / 60.0) / window_min
 
 
 def pick_window(kind, spacing_bps):
-    """The settlement window, minutes. Daily and weekly bets settle as the option series do. An hourly one takes the
-    shortest window within `MAX_WINDOW_SHARE` of its life under which a bad quote moves the average by no more than
-    `REACH` of a rung's spacing (`spacing_bps`, in bps of the index)."""
+    """Returns the settlement window of a bet of `kind`, in minutes.
+
+    Daily and weekly bets settle over the option series' window. An hourly bet takes the shortest window that meets
+    two conditions. The window is at most `MAX_WINDOW_SHARE` of the bet's life. Under it, a bad quote moves the
+    average by at most `REACH` of a rung's spacing. The argument `spacing_bps` is that spacing in basis points of the
+    index. When no window qualifies, the function returns the longest window that the share allows.
+    """
     if kind != "hourly":
         return OPTION_WINDOW_MIN
     allowed = [w for w in WINDOW_GRID_MIN if w <= LIFE_MIN[kind] * MAX_WINDOW_SHARE]
@@ -47,18 +78,28 @@ def pick_window(kind, spacing_bps):
 
 
 def pick_cutoff(window_min, lag_spreads):
-    """The shortest cut-off, minutes, no shorter than the window, whose lag spread at the money is within `CUTOFF_SPREAD`.
-    `lag_spreads` maps cut-off minutes to that spread."""
+    """Returns the shortest cut-off, in minutes, that is at least the window and has a lag spread at the money of at
+    most `CUTOFF_SPREAD`.
+
+    The argument `lag_spreads` maps a cut-off in minutes to that spread. When no cut-off qualifies, the function
+    returns the longest one in `lag_spreads`.
+    """
     ok = sorted(c for c, s in lag_spreads.items() if s <= CUTOFF_SPREAD and c >= window_min)
     return ok[0] if ok else max(lag_spreads)
 
 
 def base_spread(tails):
-    """The base spread of one horizon's table (a bet of a longer kind passes through every shorter table's life, so its base is the
-    largest over the horizons up to its own): twice the largest gap, inside the first floor's distance, between the normal price of a strike and
-    the share of history that finished beyond it (the mean of the two sides, so the sample's drift is not priced), rounded up,
-    and at least `BASE_SPREAD_FLOOR`. Beyond that distance the tail floors take the price to history's share. `tails` is the
-    horizon's rows of jump_tails: k, up, down and the normal's one-sided share."""
+    """Returns the base spread of one horizon's table.
+
+    The spread is twice the largest gap, at distances `k` below `FLOOR_FROM_K`, between two prices. One is
+    the normal price of a strike. The other is the share of history that finished beyond it, taken as the mean of
+    the two sides, so that the sample's drift is not priced. The result is rounded up to `BASE_SPREAD_STEP` and is
+    at least `BASE_SPREAD_FLOOR`. From `FLOOR_FROM_K` on, the tail floors take the price to history's share.
+
+    The argument `tails` is the horizon's rows of `jump_tails`, with the fields `k`, `up`, `down` and
+    `normal_one_side`, which is the normal's one-sided share. A bet of a longer kind passes through the life of
+    every shorter table, so `opts.stage_binrules` takes the largest base over the horizons up to the bet's own.
+    """
     edge = 0.0
     for r in tails:
         if r["k"] < FLOOR_FROM_K:
@@ -67,33 +108,47 @@ def base_spread(tails):
 
 
 def steps_compatible(weekly_step_usd, daily_step_usd):
-    """Whether the weekly step is a whole multiple of the daily step, which is what keeps a weekly strike a fixed distance from the
-    daily grid when the weekly grid is shifted."""
+    """Returns whether the weekly step is a whole multiple of the daily step.
+
+    A whole multiple keeps a weekly strike a fixed distance from the daily grid when the weekly grid is shifted.
+    """
     q = weekly_step_usd / daily_step_usd
     return q >= 1.0 and abs(q - round(q)) < 1e-9
 
 
 def daily_strikes_in_reach(push_usd, daily_rung_usd, offset_share=WEEKLY_OFFSET_OF_DAILY_RUNG, compatible=True):
-    """The most daily strikes a push of `push_usd` can flip beside a weekly strike it flips. The push is an interval of that length
-    (ends included) containing the weekly strike; the weekly strike lies `offset_share` of a daily rung from the daily grid, or on it
-    when the steps are not compatible (the grids may then coincide anywhere)."""
+    """Returns the most daily strikes that a push of `push_usd` can flip beside a weekly strike that it flips.
+
+    The push is an interval of that length, with its ends included, that contains the weekly strike. The weekly
+    strike lies `offset_share` of a daily rung from the daily grid. When `compatible` is false, the steps are not
+    whole multiples, the grids may coincide anywhere, and the function places the weekly strike on the daily grid.
+    """
     near = (offset_share if compatible else 0.0) * daily_rung_usd
     tol = 1e-9 * daily_rung_usd
-    points = [-near + k * daily_rung_usd for k in range(-int(push_usd // daily_rung_usd) - 2, int(push_usd // daily_rung_usd) + 3)]  # relative to the weekly strike
+    # The daily strikes' positions relative to the weekly strike.
+    points = [-near + k * daily_rung_usd for k in range(-int(push_usd // daily_rung_usd) - 2, int(push_usd // daily_rung_usd) + 3)]
     starts = [x for x in points if -push_usd - tol <= x <= tol] + [-push_usd, 0.0]
     return max(sum(1 for x in points if a - tol <= x <= a + push_usd + tol) for a in starts)
 
 
 def weekly_ceiling_net_of_daily(weekly_gross_ceiling_usdc, daily_ceiling_usdc, push_usd, daily_rung_usd, compatible=True):
-    """The weekly strike's ceiling less the daily strikes the same push can reach, each at the daily ceiling, so that the payout of
-    everything one push flips stays within what the push costs (never below zero), as two significant figures."""
+    """Returns the weekly strike's ceiling less the payouts of the daily strikes that the same push can reach.
+
+    Each daily strike counts at the daily ceiling. The result holds the payout of everything that one push flips
+    within what the push costs. It is never below zero, and it has two significant figures.
+    """
     n = daily_strikes_in_reach(push_usd, daily_rung_usd, compatible=compatible)
     return payout_ceiling(max(weekly_gross_ceiling_usdc - n * daily_ceiling_usdc, 0.0))
 
 
 def payout_ceiling(cost_usd, window_min=1):
-    """The most one strike may pay: the cheapest push that moves the settlement by `REACH` of a rung, once for each minute of
-    the window it must be held through (the book refills at least that often), rounded down to two significant figures."""
+    """Returns the most that one strike may pay, in USDC, rounded down to two significant figures.
+
+    The result is `cost_usd` times `window_min`. The argument `cost_usd` is the cost of the cheapest push that moves
+    the settlement by `REACH` of a rung, and `window_min` is the number of minutes of the window. The push must be
+    held through each minute, because the book refills at least that often. The function returns 0 when the
+    product is not positive.
+    """
     x = cost_usd * window_min
     if x <= 0:
         return 0.0
@@ -102,12 +157,15 @@ def payout_ceiling(cost_usd, window_min=1):
 
 
 def tenth_bps(share: float) -> int:
-    """A share of NAV in tenths of a basis point, rounded down: a cap errs tight."""
+    """Returns a share of NAV in tenths of a basis point, rounded down. Rounding down makes a cap tighter."""
     return int(math.floor(share * 100_000))
 
 
 def toml(p: dict) -> str:
-    """`p` is {"tick": float, "underlyings": {cur: {...}}}, built by the stage."""
+    """Returns the proposal in genesis format.
+
+    The argument `p` is `{"tick": float, "underlyings": {currency: {...}}}`, which `opts.stage_binproposal` builds.
+    """
     lines = [
         "# Proposed by research/options-calibration for the owner's decision; not applied. The section and its keys are",
         "# a proposal: the binary feature fixes the table the engine reads. A level is in basis points of 1.0 (45 vol points is",

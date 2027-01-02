@@ -1,4 +1,8 @@
-"""Readers of the raw pulls."""
+"""This module reads the raw pulls of `opts.fetch` from `data/raw/` into arrays. It also reads the cap study's hourly
+bars.
+
+This module does not fetch or write anything.
+"""
 
 import csv
 import gzip
@@ -10,6 +14,7 @@ from opts.common import RAW
 
 
 def read_rows(path):
+    """Returns the rows of a gzip-compressed CSV file as lists of strings, without the header."""
     with gzip.open(path, "rt", newline="") as fh:
         r = csv.reader(fh)
         next(r)
@@ -17,14 +22,14 @@ def read_rows(path):
 
 
 def dvol(cur: str, resolution: int):
-    """(ts_ms, open, close) of the volatility index at a resolution in seconds (3600 or 60)."""
+    """Returns `(ts_ms, open, close)` of the volatility index at a resolution of 3600 or 60 seconds."""
     rows = read_rows(RAW / "dvol" / f"{cur}_{resolution}.csv.gz")
     a = np.array([[float(r[0]), float(r[1]), float(r[4])] for r in rows])
     return a[:, 0].astype(np.int64), a[:, 1], a[:, 2]
 
 
 def trades_days(cur: str):
-    """Every day with trades: (date, path), in order."""
+    """Returns `(date, path)` for every day with a file of trades of the currency `cur`, in date order."""
     out = []
     for p in sorted((RAW / "trades" / cur).glob("*.csv.gz")):
         out.append((datetime.strptime(p.name[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc), p))
@@ -32,7 +37,8 @@ def trades_days(cur: str):
 
 
 def trades(path):
-    """(ts_ms, instrument, iv, index, amount) columns of a day's file; trades with no IV are dropped."""
+    """Returns the columns `(ts_ms, instrument, iv, index, amount)` of a day's file, without the trades that have no
+    IV."""
     rows = [r for r in read_rows(path) if r[2] not in ("", "None")]
     if not rows:
         return np.zeros(0, np.int64), [], np.zeros(0), np.zeros(0), np.zeros(0)
@@ -42,7 +48,8 @@ def trades(path):
 
 
 def index_minutes(symbol: str):
-    """(ts_s, high, low, close) of Coinbase one-minute candles, in order, de-duplicated."""
+    """Returns `(ts_s, high, low, close)` of Coinbase's one-minute candles of `symbol`, in time order, with one row
+    for each time."""
     rows = []
     for p in sorted((RAW / "index" / symbol).glob("*.csv.gz")):
         rows += read_rows(p)
@@ -53,11 +60,14 @@ def index_minutes(symbol: str):
 
 
 def hour_series(cur: str, only_cap_hours: bool = False):
-    """Hourly log returns and the volatility index at each hour's start, on one grid.
+    """Returns the hourly log returns and the volatility index at each hour's start, on one grid.
 
-    The cap study's bars (read in place) cover its 102 weeks; Coinbase hourly candles extend the grid back
-    to the index's first hour unless `only_cap_hours`. Returns (hours as ms, returns, dvol at the hour's
-    start); a missing return or index value is NaN.
+    The cap study's bars, read in place, cover 102 weeks. Unless `only_cap_hours` is set, Coinbase's hourly candles
+    extend the grid back to the first hour of the volatility index. The function returns `(hours, returns, dvol)`. The
+    hours are in milliseconds. A return is the change of the log price from the previous hour's close to the hour's
+    close. For the cap study's hours, it is the bar's gap plus the bar's close against its own open. A missing return
+    or index value is NaN. The array `dvol` has one more entry than the hours. The last entry is the index at the end
+    of the last hour.
     """
     from opts.common import CAP_BARS, HISTORY_START, HOUR_MS, ms
 
@@ -86,6 +96,6 @@ def hour_series(cur: str, only_cap_hours: bool = False):
 
 
 def short_days(cur: str):
-    """Every day of the six-hours-before-expiry pull: (date, path), in order."""
+    """Returns `(date, path)` for every day of the pull of the six hours before expiry, in date order."""
     return [(datetime.strptime(p.name[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc), p)
             for p in sorted((RAW / "short" / cur).glob("*.csv.gz"))]
