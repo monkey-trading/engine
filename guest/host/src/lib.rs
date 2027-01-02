@@ -120,7 +120,8 @@ fn judged(public: &[u8], expected: Option<&[u8]>) -> (String, Option<String>) {
 /// NVIDIA GPU. Otherwise SP1's CPU prover proves.
 /// Error cases:
 /// - the guest's program hash is not `program`, so a proof under that guest would be of another release's guest
-/// - the input cannot be read, does not decode, or specifies a release other than `release`
+/// - the input cannot be read
+/// - `release` is given and the input does not decode or specifies another release
 /// - the guest does not set up, the guest rejects the input, or the proof does not verify or save
 /// - the statement file cannot be written, or the proof's public values do not decode as a statement
 pub fn prove(
@@ -189,9 +190,9 @@ fn input_held_to_release(bytes: &[u8], release: B256) -> anyhow::Result<()> {
 /// into the directory `out`, and prints one JSON line.
 ///
 /// The function writes the files into a staging directory first. The path of that directory is `out` with its
-/// extension replaced by `partial`, or with `partial` added when `out` has none. The function clears the directory
-/// if it already exists. The staging directory replaces `out` only after every
-/// file is written, so a reader finds `out` whole or absent.
+/// extension replaced by `partial`, or with `partial` added when `out` has none. The function clears the staging
+/// directory if it already exists. The staging directory replaces `out` only after every file is written, so a
+/// reader finds `out` whole or absent.
 /// Error cases:
 /// - the proof cannot be read, is not a compressed proof, or has a count that does not fit its width
 /// - a file cannot be written, or `out` cannot be replaced
@@ -232,6 +233,7 @@ pub fn parts(proof: &Path, out: &Path) -> anyhow::Result<()> {
 /// Verifies the proof at `proof` under the guest `elf`, and prints the proof's statement. The ELF must have the program
 /// hash `program`.
 /// Error cases:
+/// - SP1 cannot set the ELF up as a program
 /// - the ELF's program hash is not `program`, so the proof would be of another release's guest
 /// - the proof does not load or verify
 /// - the native statement file `native` is given and cannot be read
