@@ -21,7 +21,7 @@ measures are:
   achievable, but it is not the most that the operator can take.
 - `causal`: the operator cannot know the window's worst moment until the window has passed, when the delay is
   longer than the lag. It therefore waits the whole delay, and takes the worst index of the last `lag`. With
-  `delay = 0` this is `bound` for that order. A martingale index gains nothing from waiting beyond the lag.
+  `delay = 0` this is `bound` for that order. A martingale index yields no profit from waiting beyond the lag.
   Momentum would.
 
 `arrivals` draws the times and sides of client orders. This module does not decide the flow or the sizes of the

@@ -17,7 +17,7 @@ Costs, for each unit traded, are a share of the mid. They are the sum of these p
 - an optional extra spread, which the parameter sweep varies;
 - for an account that does not launder its toxicity score, the 3 bps of the top toxicity tier.
 
-The size spread is zero below the first tier. An operator stays under that tier with one account for each $2M of
+The size spread is zero below the first tier. An operator stays under the first tier with one account for each $2M of
 position in BTC-USD. The profit fee takes 10% of each position's positive realised profit and loss, including the
 spreads. Losses pay no fee.
 

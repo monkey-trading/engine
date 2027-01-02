@@ -1,7 +1,7 @@
 """The stratified estimator: a year's total from hours that are sampled by volatility stratum.
 
 Each market's year of hours is split into strata by hourly volatility (`derive/sample.py`), and a few hours are
-drawn from each. The estimator takes a quantity `y` that is measured on each sampled hour. It estimates the
+drawn from each. The estimator receives a quantity `y` that is measured on each sampled hour. It estimates the
 year's total as `sum_k N_k * mean(y_k)`, where `N_k` is the number of hours in stratum `k`. This estimate is
 unbiased whatever the strata are. It is much tighter than a simple random sample when `y` is concentrated in the
 busiest hours. The total is then scaled from the hours that the candles cover to a whole year of `HOURS_PER_YEAR`

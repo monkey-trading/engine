@@ -221,8 +221,9 @@ def skim_tables(rows, y: Year, flows):
                 for scale in (1.0, 10.0):
                     sel = select(sk, kind=kind, lag_s=lag, delay_s=delay, scale=scale)
                     if not sel and kind != "sequenced" and scale == 10.0:
-                        # Per fill, these measures are the same at every flow scale. The rows for scale 10 are therefore
-                        # the rows for scale 1 with ten times the notional and ten times the dollars.
+                        # Per fill, the `bound` and `causal` measures are the same at every flow scale. The rows for
+                        # scale 10 are therefore the rows for scale 1, with ten times the notional and ten times the
+                        # dollars.
                         sel = [dict(r, usd=r["usd"] * 10, notional=r["notional"] * 10) for r in select(sk, kind=kind, lag_s=lag, delay_s=delay, scale=1.0)]
                     if not sel:
                         continue

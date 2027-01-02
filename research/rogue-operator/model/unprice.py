@@ -20,7 +20,7 @@ at a reading of 75 bps, and 10 bps at a reading of 200 bps. The pair pays once `
 is 1.1% at 100x. Opening the pair pays the stress level's minimum spread on both legs, at the market's level at
 that time (`model/stress.py`). In a crash, this makes each new pair cost money.
 
-Any trader who holds a pair when the market goes unpriced across a move gains in the same way. A quiet venue can
+Any trader who holds a pair when the market goes unpriced across a move profits in the same way. A quiet venue can
 leave a market with no price. The operator chooses when.
 
 There are two measures for each hour, in units of notional on one side, for an unpriced spell of at most `spell`
