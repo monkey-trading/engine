@@ -28,7 +28,7 @@ pub(crate) fn held_genesis_log(name: &str, ticks: usize) -> (std::path::PathBuf,
 }
 
 /// The node's reference log whose genesis carries the reference session's state. The log's last checkpoint is the
-/// source that the carried fixture carries from.
+/// source that `held_carried_genesis_log` carries from.
 const CARRIED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/v90-carried.jsonl");
 
 /// The dev genesis with staking, which a carried genesis needs before its parts. The staking starts on 2100-01-01, in

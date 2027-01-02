@@ -43,8 +43,8 @@ impl Resume {
 }
 
 /// Decides what a promotion past a struck epoch does with the copy that `replica` holds in `cfg`'s log directory. It
-/// reads the copy. For a carried genesis, it also reads the source vault. It cuts nothing, so a copy that it rejects
-/// stays as it is.
+/// reads the copy. When it cuts back to the genesis end of a carried genesis, it also reads the source vault. It cuts
+/// nothing, so a copy that it rejects stays as it is.
 /// Error cases:
 /// - the copy or the source vault cannot be read, which the start tries again
 pub(super) async fn struck_decision(

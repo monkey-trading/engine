@@ -607,11 +607,13 @@ nothing and pauses nothing.
    instruction's own timestamp. It accepts `init-staking` only when the staking start time is at or
    after the instruction's own timestamp.
 
-   The promoted member's instructions already run at the current time. When the engine rejects
-   `init-emissions` because its start time has passed, the log's MONKEY emissions stop. They resume
-   only under a new minter, as [Deploy and rollback](deploy-and-rollback.md) describes. When the
-   engine rejects `init-staking` because its start time has passed, staking cannot start on this
-   log.
+   The trading server timestamps each instruction when it processes it, so a resent instruction
+   carries the current time.
+
+   When the engine rejects `init-emissions` because its start time has passed, the log's MONKEY
+   emissions stop. They resume only under a new minter, as
+   [Deploy and rollback](deploy-and-rollback.md) describes. When the engine rejects `init-staking`
+   because its start time has passed, staking cannot start on this log.
 
    With rotation off, or with no promotable member, the next enclave's start rejects the struck log
    with `takeover_without_checkpoint`. Recovery then takes a new log under a new release. A new log
