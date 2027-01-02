@@ -719,7 +719,7 @@ areas = ["@api", "attestation_verifier", "daily_rotation", "recovery_scale", "sh
 [[rules]]
 # The payouts, their reissue and the withdrawal queue, custody's reads.
 paths = [
-  "crates/node/src/api/payouts.rs", "crates/node/src/api/reissue.rs", "crates/node/src/api/withdrawal_queue.rs",
+  "crates/node/src/api/payouts.rs", "crates/node/src/api/reissue/*", "crates/node/src/api/withdrawal_queue.rs",
 ]
 areas = [
   "vault_deposits", "sub_accounts", "scenario_tests", "production_secrets", "log_heads", "watch", "snapshot_restart",

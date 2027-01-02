@@ -776,4 +776,11 @@ pub enum ProtocolVersion {
     /// in each unit. It moves the market's notice when the market has one. Nothing that a command does or emits
     /// changes.
     V127,
+    /// Logged payout reissues (`request_limits::reissue`). A payout reissue request that reaches the trading server ends
+    /// in a logged command, except for the few outcomes that the node decides with nothing logged. The engine decides
+    /// the request from the approvals it stores and the expiry of the approval's latest authorization, which the
+    /// command carries as the node's log holds it. A request that the engine queues is logged in full, with its
+    /// screening and no signature. It spends a token of its account's own request bucket. A request that the engine
+    /// rejects before it is screened is a compact record, which spends the refusal allowance.
+    V128,
 }

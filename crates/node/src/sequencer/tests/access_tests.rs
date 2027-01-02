@@ -217,7 +217,7 @@ fn a_reissue_needs_the_screening_a_withdrawal_gets_and_a_refused_account_stays_h
     clock.advance(Duration::from_secs(crate::withdrawals::LIFETIME_SECONDS));
     seq.trust(sample_around(clock.as_ref())).unwrap();
     let now = clock.as_ref().true_ms();
-    let hash = crate::api::reissue::reissue_hash(&seq.engine.access_domain().unwrap(), account, 1, expires_at);
+    let hash = engine_core::eip712::reissue_hash(&seq.engine.access_domain().unwrap(), account, 1, expires_at);
     let domain = seq.engine.access_domain().unwrap();
     let AccessEvidence::Screened(clear) = access::proof(&seq.engine, hash, Some(account), None) else { unreachable!() };
     let screened = |edit: &dyn Fn(&mut Screening)| {

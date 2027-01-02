@@ -30,6 +30,11 @@ pub(in crate::sequencer) type Payouts =
     (Vec<((AccountId, u64), usize)>, BTreeSet<(AccountId, u64)>, BTreeMap<(AccountId, u64), SignedWithdrawal>);
 
 impl Cached {
+    /// Returns the latest authorization of the approval `key` that the log held at the cache's checkpoint, if any.
+    pub(in crate::sequencer) fn authorized(&self, key: &(AccountId, u64)) -> Option<&SignedWithdrawal> {
+        self.authorized.get(key)
+    }
+
     /// The payout state a whole replay holds where `replay`, from the cache, stands: this state, with what the
     /// replay took after the checkpoint.
     pub(in crate::sequencer) fn whole(&self, replay: &Replay) -> Payouts {

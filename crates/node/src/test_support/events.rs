@@ -130,6 +130,9 @@ pub fn every_event() -> Vec<Event> {
             | Reject::RateLimited { .. }
             | Reject::SetupBudget
             | Reject::NotDeclared
+            | Reject::UnknownPayout
+            | Reject::ReissueStale { .. }
+            | Reject::AuthorizationUsable { .. }
             | Reject::SubAccountsUnavailable
             | Reject::SubAccountRefused
             | Reject::NotCredited
@@ -488,6 +491,7 @@ pub fn every_event() -> Vec<Event> {
         }),
         BinaryPayoutRow { account, market: 1 << 30, qty: amount, payout: amount }.event(),
     ]);
+    events.extend(refusals::reissues(account));
     covered::every_variant(&events);
     events
 }

@@ -1,7 +1,9 @@
 //! A withdrawal entry's replay: its signature against the authority the log and the replay's trust give,
-//! and the approval it releases.
+//! and the approval it releases. In protocol version `V128` and later, it also checks the latest authorization that
+//! each payout reissue command carries against the log's own withdrawal entries.
 
 use anyhow::{Context, bail, ensure};
+use engine_core::command::Command;
 
 use crate::log::CheckpointDomain;
 use crate::sequencer::SignedWithdrawal;
@@ -94,5 +96,64 @@ impl Replay {
         self.legacy_approvals.signed(w.account, w.amount, w.nonce);
         self.signed.insert((w.account, w.nonce));
         Ok(())
+    }
+
+    /// Checks that the payout reissue command `cmd`, at `seq`, carries the expiry of its approval's latest authorization
+    /// as the log holds it before the command. That is the expiry of the latest withdrawal entry that carries an
+    /// authorization for the approval, or none when the log holds no such entry. The engine decides the request from that
+    /// expiry (`engine_core::request_limits::reissue`). A false expiry would let the node reject a request for a reason
+    /// that its own log disproves. Any other command passes.
+    ///
+    /// An approval that the engine does not hold has no authorization, so its request must carry none. For an approval
+    /// that the engine holds, the replay cannot see every authorization in two cases, and then checks less:
+    /// - A gap that holds the approval's command, or a command between it and the reissue, may hold authorizations that
+    ///   the log lacks. The replay then checks nothing.
+    /// - A replay that starts from a cache with no replay state, or from a checkpoint inside the log, holds only some
+    ///   authorizations of the approvals made before its start. For such an approval, the replay checks the request only
+    ///   when it holds an authorization.
+    ///
+    /// Error cases:
+    /// - the command carries an expiry other than that of the log's latest authorization
+    pub(super) fn check_reissue(&self, seq: u64, cmd: &Command) -> anyhow::Result<()> {
+        let (request, carried) = match cmd {
+            Command::AccessReissue { request, latest_expires_at, .. }
+            | Command::RefusedReissue { request, latest_expires_at } => (request, *latest_expires_at),
+            _ => return Ok(()),
+        };
+        let (account, nonce) = (request.account, request.nonce);
+        let held = match self.engine.withdrawal_approval(account, nonce) {
+            None => None,
+            Some(approval) => {
+                if self.gaps.holds_between(approval.approved_seq, seq) {
+                    return Ok(());
+                }
+                let key = (account, nonce);
+                let cached = self.cached.as_ref().and_then(|cached| cached.authorized(&key));
+                let latest =
+                    self.authorized.get(&key).or(cached).and_then(|withdrawal| withdrawal.authorization.as_ref());
+                let held = latest.map(|authorization| authorization.expires_at);
+                if held.is_none() && !self.sees_every_authorization_of(approval.approved_seq) {
+                    return Ok(());
+                }
+                held
+            }
+        };
+        ensure!(
+            carried == held,
+            "seq {seq}'s payout reissue of {account} nonce {nonce} carries {carried:?} as its latest authorization's \
+             expiry, but the log's latest authorization expires at {held:?}"
+        );
+        Ok(())
+    }
+
+    /// Returns whether the replay has seen every withdrawal entry of the approval made by the command at `approved_seq`.
+    /// A replay of the whole log, or one that carries the replay state of its start, sees every entry. A replay that
+    /// starts at a checkpoint inside the log without that state sees the entries of the approvals made after its start.
+    fn sees_every_authorization_of(&self, approved_seq: u64) -> bool {
+        if self.folds() {
+            return true;
+        }
+        let start = self.range.as_ref().and_then(|range| range.start).or(self.resumed_after.map(|offset| offset.seq));
+        start.is_some_and(|start| approved_seq > start)
     }
 }

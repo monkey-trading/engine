@@ -2,10 +2,14 @@
 //! sender is gone or an admitted handover stop ends it, then the drain's final checkpoint.
 
 use engine_core::command::Command;
+use engine_core::request_limits::{LOGGED_REISSUES, ReissueRequest};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::sequencer::{Batch, HandoverGate, MAX_BATCH, Query, Refused, Request, SHUTDOWN_CAPTURE_WAIT, Sequencer};
+use crate::sequencer::{
+    Batch, HandoverGate, MAX_BATCH, Query, Refused, Reissue, ReissueScreening, Request, SHUTDOWN_CAPTURE_WAIT,
+    Sequencer,
+};
 
 impl Sequencer {
     /// Sequences requests until every sender is gone or an admitted handover stop ends the loop,
@@ -64,7 +68,29 @@ impl Sequencer {
                     Request::Sync(reply) => batch.syncs.push(reply),
                     Request::WatchBenchmarkSchedule(reply) => batch.watches.push(reply),
                     Request::ReissueWithdrawal { account, nonce, replaces, screening, reply } => {
-                        let answer = self.request_reissue(account, nonce, replaces, screening.as_ref());
+                        let answer = match screening {
+                            // The API may admit a request while the log runs `V127`, and the log may reach `V128`
+                            // before the request arrives here. The sequencer then logs the request under `V128`.
+                            Some(ReissueScreening { evidence, .. })
+                                if self.engine.protocol_version() >= LOGGED_REISSUES =>
+                            {
+                                let request = ReissueRequest { account, nonce, replaces_expires_at: replaces };
+                                self.log_reissue(request, Some(evidence))?
+                            }
+                            screening => self.request_reissue(account, nonce, replaces, screening.as_ref()),
+                        };
+                        sequenced |= matches!(answer, Reissue::Logged(_));
+                        batch.later.push(Box::new(move || _ = reply.send(answer)));
+                    }
+                    // Each answer goes out once the batch is synced, so it names nothing that a crash could take back.
+                    Request::ReissueView { request, now, reply } => {
+                        let answer = self.reissue_view(&request, now);
+                        batch.later.push(Box::new(move || _ = reply.send(answer)));
+                    }
+                    Request::LogReissue { request, evidence, reply } => {
+                        let answer = self.log_reissue(request, evidence)?;
+                        // A request that logged nothing adds no batch to the latency metric.
+                        sequenced |= matches!(answer, Reissue::Logged(_));
                         batch.later.push(Box::new(move || _ = reply.send(answer)));
                     }
                     Request::AccountPayouts { account, after, limit, reply } => {

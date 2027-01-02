@@ -4,7 +4,7 @@ use crate::protocol::ProtocolVersion;
 
 impl ProtocolVersion {
     /// The newest version this build implements.
-    pub const LATEST: ProtocolVersion = ProtocolVersion::V127;
+    pub const LATEST: ProtocolVersion = ProtocolVersion::V128;
 
     /// The first version in which each market's pending listing notice has a leaf of its own
     /// (`merkle::Lodging::ListingNotice`).

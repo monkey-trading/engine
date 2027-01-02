@@ -242,4 +242,12 @@ sol! {
         int128 amount;
         bool whole;
     }
+
+    /// A payout reissue request (`request_limits::reissue`): the approval's payout nonce, and the expiry, in Unix
+    /// seconds, of the authorization that the request replaces, or zero for an approval that was never signed.
+    struct ReissueRequest {
+        address account;
+        uint64 payoutNonce;
+        uint64 replacesExpiresAt;
+    }
 }

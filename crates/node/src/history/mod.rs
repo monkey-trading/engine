@@ -483,7 +483,9 @@ pub fn account_of(event: &Event) -> Option<AccountId> {
         Event::NotesRedemptionQueued(queued) => Some(queued.account),
         Event::NotesRedeemed(redeemed) => Some(redeemed.account),
         Event::NotesRejected { account, .. } => Some(*account),
-        Event::RequestRefused { account, .. } => Some(*account),
+        Event::RequestRefused { account, .. }
+        | Event::ReissueQueued { account, .. }
+        | Event::ReissueRefused { account, .. } => Some(*account),
         Event::HouseCapitalMoved { .. }
         | Event::CorporateActionScheduled { .. }
         | Event::CorporateEntitlementsCaptured { .. }

@@ -42,7 +42,9 @@ use crate::protocol::ProtocolVersion;
 use crate::types::{AccountId, Millis};
 
 mod bucket;
+mod reissue;
 pub use bucket::{Bucket, Rate};
+pub use reissue::{LOGGED_REISSUES, ReissueRequest};
 
 /// The first protocol version in which the engine logs refusals and stores request buckets.
 pub const LOGGED_REFUSALS: ProtocolVersion = ProtocolVersion::V126;
@@ -188,8 +190,15 @@ impl Engine {
             let setup = self.request_budgets.unwrap_or_default().setup;
             return (!setup.holds(now, SETUP)).then_some(Reject::SetupBudget);
         }
-        let buckets = self.request_buckets.get(&account).copied().unwrap_or_default();
         let own = self.request_sequence(account, signer) == account;
+        self.bucket_refusal(account, own, now)
+    }
+
+    /// Returns `Reject::RateLimited` when the bucket of credited `account` contains no token at `now`. The bucket is
+    /// the account's own when `own` is true, and its session keys' otherwise. The result is `None` when the bucket
+    /// contains a token.
+    fn bucket_refusal(&self, account: AccountId, own: bool, now: Millis) -> Option<Reject> {
+        let buckets = self.request_buckets.get(&account).copied().unwrap_or_default();
         let bucket = if own { buckets.own } else { buckets.session };
         let (tier, per_second, rate) = self.request_rate(account);
         let per_second = u32::try_from(per_second).unwrap_or(u32::MAX);
@@ -264,10 +273,16 @@ impl Engine {
             self.request_budgets.get_or_insert_with(RequestBudgets::default).setup.spend(now, SETUP);
             return;
         }
+        self.spend_bucket(account, sequence == account);
+    }
+
+    /// Spends a token of a bucket of credited `account`, if the bucket contains one. The bucket is the account's own
+    /// when `own` is true, and its session keys' otherwise.
+    fn spend_bucket(&mut self, account: AccountId, own: bool) {
         let (_, _, rate) = self.request_rate(account);
         let mut buckets = self.request_buckets.get(&account).copied().unwrap_or_default();
-        let bucket = if sequence == account { &mut buckets.own } else { &mut buckets.session };
-        if bucket.take(now, rate) {
+        let bucket = if own { &mut buckets.own } else { &mut buckets.session };
+        if bucket.take(self.now, rate) {
             self.request_buckets.insert(account, buckets);
         }
     }

@@ -28,6 +28,7 @@ use crate::sequencer::{CheckWait, Reissue, ReissueScreening, Sequencer, SignedWi
 use crate::withdrawals::{Authorization, LIFETIME_SECONDS};
 
 mod backlog;
+mod reissues;
 mod times;
 
 pub(super) use crate::sequencer::payouts::backlog::Backlog;
@@ -46,6 +47,9 @@ pub(super) struct Payout {
     pub recovered: bool,
     /// Its account's screened request for a fresh authorization waits to be signed.
     pub requested: bool,
+    /// The log holds the queued request that `requested` marks, in protocol version `V128` and later. A request that the
+    /// node queued in protocol versions up to `V127` is not in the log.
+    pub queued_in_log: bool,
     /// The logged authorization's proof could not be reused, so the next authorization proves against the
     /// checkpoint a start found and waits that checkpoint's window and cap again.
     pub reproved: bool,
@@ -63,6 +67,7 @@ impl Payout {
             observed_epoch: None,
             recovered: false,
             requested: false,
+            queued_in_log: false,
             reproved: false,
         }
     }
@@ -106,6 +111,9 @@ impl Sequencer {
                 .context("immutable approval lacks its validated event order")?;
             let mut payout = Payout::new(approval, index);
             payout.recovered = true;
+            // A reissue request that the log queued while the approval waited to load makes it due.
+            payout.requested = gate.backlog.take_request(&key);
+            payout.queued_in_log = payout.requested;
             if let Some(latest) = latest {
                 payout.authorize(latest);
             }
@@ -123,7 +131,7 @@ impl Sequencer {
             // epoch other than the latest observed, is due. The epoch scan cannot see an approval
             // loaded behind its position.
             let retired = released.is_none_or(|(epoch, _)| gate.schedule.epoch().is_some_and(|latest| latest != epoch));
-            gate.schedule.insert(payout.order, key, retired);
+            gate.schedule.insert(payout.order, key, retired || payout.requested);
             let unproved = payout.proof.is_none();
             gate.payouts.insert(key, payout);
             if unproved {
@@ -341,6 +349,7 @@ impl Sequencer {
             let named = payout.checkpoint_seq();
             payout.authorize(withdrawal);
             payout.requested = false;
+            payout.queued_in_log = false;
             payout.reproved = false;
             gate.times.rename(named, payout.checkpoint_seq())?;
             info!(account = %approval.account, nonce = approval.nonce, approval_seq = approval.approved_seq, "durable withdrawal authorization issued");
@@ -361,7 +370,8 @@ impl Sequencer {
     /// checks a new withdrawal gets, at this time; a refused account gets no fresh authorization and
     /// its approval stays unpaid. `replaces` must be the expiry of the latest authorization, so one
     /// signed request is good for one reissue. Expiry alone never reissues, so unclaimed approvals
-    /// cost nothing until their holder asks.
+    /// cost nothing until their holder asks. This is the rule in protocol versions up to `V127`. In `V128` and later,
+    /// the engine decides each request, which the log holds (`log_reissue`).
     pub(super) fn request_reissue(
         &mut self,
         account: AccountId,
@@ -381,9 +391,8 @@ impl Sequencer {
                 return Reissue::Refused { reason };
             }
         }
-        let Some(gate) = &mut self.gate else { return Reissue::Unavailable };
-        let Some(payout) = gate.payouts.get_mut(&(account, nonce)) else { return Reissue::Unknown };
-        let order = payout.order;
+        let Some(gate) = &self.gate else { return Reissue::Unavailable };
+        let Some(payout) = gate.payouts.get(&(account, nonce)) else { return Reissue::Unknown };
         let current = payout.released.map_or(0, |(_, expires_at)| expires_at);
         if replaces != current {
             return Reissue::Stale { current };
@@ -395,11 +404,7 @@ impl Sequencer {
         {
             return Reissue::StillValid { expires_at };
         }
-        payout.requested = true;
-        if !gate.schedule.is_pending(order) {
-            gate.schedule.request(order);
-            info!(%account, nonce, "withdrawal reissue requested");
-        }
+        self.queue_reissue(account, nonce);
         Reissue::Queued
     }
 
@@ -419,8 +424,9 @@ impl Sequencer {
         self.usable_until(gate, released).is_some()
     }
 
-    /// When an authorization released as `released` stops being usable (`usable`), while it is; a reissue
-    /// of it is refused until then.
+    /// When an authorization released as `released` stops being usable (`usable`), while it is. In protocol versions
+    /// up to `V127`, a reissue of it is refused until then. In `V128` and later, the engine refuses a reissue of any
+    /// authorization until it expires, whatever its signer epoch (`Engine::reissue_standing`).
     pub(super) fn usable_until(&self, gate: &Gate, released: Option<(u64, u64)>) -> Option<u64> {
         let now = u64::try_from(self.last_ts / 1_000).unwrap_or_default();
         released

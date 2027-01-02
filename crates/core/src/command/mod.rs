@@ -27,7 +27,7 @@ use crate::params::{NotionalWeighting, ProtocolParams};
 use crate::pre_open::Rollback;
 use crate::price::SourceQuote;
 use crate::protocol::ProtocolVersion;
-use crate::request_limits::RefusedRequest;
+use crate::request_limits::{RefusedRequest, ReissueRequest};
 use crate::staking::{StakeSlash, StakingConfig};
 use crate::sub_accounts::{OpenSubAccountRequest, SubAccountFactory, TransferRequest};
 use crate::turns::{RegistryRotationSet, RegistryTurn};
@@ -295,6 +295,23 @@ pub enum Command {
     /// The compact record of a signed client request whose refusal changes no state (`request_limits`). The engine
     /// rejects it for the reason that it finds. Nodes send it in protocol version `V126` and later.
     RefusedRequest(RefusedRequest),
+    /// A payout reissue request logged in full, with the API's actual screening input (`request_limits::reissue`).
+    /// `latest_expires_at` is the expiry of the approval's latest authorization as the node's log holds it, in Unix
+    /// seconds, or `None` when the log holds none. Nodes send it in protocol version `V128` and later.
+    AccessReissue {
+        request: ReissueRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latest_expires_at: Option<u64>,
+        evidence: AccessEvidence,
+    },
+    /// The compact record of a payout reissue request that the engine rejects with no change of state but the refusal
+    /// allowance (`request_limits::reissue`). `latest_expires_at` is as in `AccessReissue`. Nodes send it in protocol
+    /// version `V128` and later.
+    RefusedReissue {
+        request: ReissueRequest,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        latest_expires_at: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

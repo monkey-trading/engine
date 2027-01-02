@@ -48,6 +48,9 @@ impl Engine {
             Command::AccessTransferFunds { request, evidence } => self.transfer_funds(request, evidence, events),
             Command::AccessSubscribeNotes { request, evidence } => self.subscribe_notes(request, evidence, events),
             Command::AccessRedeemNotes { request, evidence } => self.redeem_notes(request, evidence, events),
+            Command::AccessReissue { request, latest_expires_at, evidence } => {
+                self.access_reissue(request, *latest_expires_at, evidence, events)
+            }
             Command::AccessWithdraw { request, evidence, payout_available } => self.withdraw(
                 request.account,
                 request.amount,
@@ -104,8 +107,8 @@ impl Engine {
     /// freshness, account sanctions and peer jurisdiction) give `evidence` for `account`'s signed
     /// request with digest `request_hash`, judged at `now`: before `V85` the evidence must name that
     /// request, and from `V85` it names none and covers the account, or names that request. A
-    /// read-only check that sequences nothing, for a node action no command carries, such as signing a
-    /// payout again.
+    /// read-only check that sequences nothing. In protocol versions up to `V127`, the node screens a payout
+    /// reissue with it, with no command. In `V128` and later, `Command::AccessReissue` screens with it too.
     pub fn client_screening_refusal(
         &self,
         account: AccountId,

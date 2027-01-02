@@ -346,6 +346,9 @@ impl Engine {
                 self.revoke_session_key(*account, *session_key, auth.as_ref(), events)
             }
             Command::RefusedRequest(request) => self.refuse_request(request, events),
+            Command::RefusedReissue { request, latest_expires_at } => {
+                self.refuse_reissue(request, *latest_expires_at, events)
+            }
             // The access variants always dispatch to `access_dispatch` first.
             _ => unreachable!("access command dispatched above"),
         }
