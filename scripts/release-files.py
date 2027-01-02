@@ -1,45 +1,55 @@
 """Writes a release's configurations and manifest into <out-dir>, for .github/workflows/release-build.yaml.
 
-Each configuration under config/release/, production's, staging's and any other deployment's, is
-written as its own name, followed by config/benchmark-publishers.toml and config/production-genesis.toml.
-The manifest, release.toml, is the format-2 manifest `engine verify-attestation` reads: the image's
-launch digest, policy and guest features from its measurement.json, the production configuration's
-[[tee.cpu_models]], and the SHA-256 of each configuration that takes those models. A verifier and a
-peer enclave must take the same models at the same floors, so configurations whose [[tee.cpu_models]]
-differ from production's get a manifest of their own, release-<name>.toml, named after the first of them:
-staging's, while its host's firmware is below production's floor.
+The script writes each configuration under `config/release/` as a file of the same name, in `<out-dir>`. That includes
+production's configuration, staging's and any other deployment's. Each written file is the configuration followed by
+`config/benchmark-publishers.toml` and `config/production-genesis.toml`.
 
-Every manifest describes the release's replay dispute guest in its [guest] table:
-- `program`, the program hash that `engine-guest program` printed for the guest's ELF, which the
-  timelock records for the release (`ReleasePrograms`);
-- `elf_sha256`, the ELF's SHA-256;
-- `prover_image`, the digest of the prover image that holds the guest, as
-  `scripts/build-prover-image.sh` printed it.
+The manifest, `release.toml`, is the format-2 manifest that `engine verify-attestation` reads. It holds these values:
+- The image's launch digest, policy and guest features, from its `measurement.json`.
+- The production configuration's `[[tee.cpu_models]]`, which the manifest writes as `[[cpu_models]]`.
+- The SHA-256 of each configuration that takes those models.
 
-Every manifest also records the digest of the watcher image as `image` in its [watcher] table. The watcher
-image runs the release's `engine watch`, and `scripts/build-watcher-image.sh` prints its digest.
+A verifier and a peer enclave must take the same models at the same floors. A configuration whose `[[tee.cpu_models]]`
+differ from production's therefore gets a manifest of its own, `release-<configuration>.toml`. That manifest is named
+after the first such configuration in alphabetical order. Staging's configurations are an example, while their host's
+firmware is below production's floor.
 
-It rejects:
-- a measurement of an image other than the production variant, or one whose guest features lack
-  SNPActive and SecureTSC;
-- a program hash that is not 32 bytes of hex;
-- an image digest, the prover image's or the watcher image's, that is not `sha256:` followed by 32 bytes
-  of lower-case hex;
-- configurations of one vault whose [[tee.cpu_models]] differ, since the members of a deployment
-  check each other's quotes;
-- a configuration whose [custody.sub_accounts] pins other runtime code than
-  contracts/test/fixtures/sub_account_code.json holds for this tree's contracts.
+Every manifest describes the release's replay dispute guest in its `[guest]` table:
+- `program` is the program hash that `engine-guest program` printed for the guest's ELF. The timelock records it for
+  the release (`ReleasePrograms`).
+- `elf_sha256` is the SHA-256 of the ELF.
+- `prover_image` is the digest of the prover image that holds the guest, as `scripts/build-prover-image.sh` printed
+  it.
 
-With --final, for a tag, it also rejects a configuration that still carries an owner or replace marker;
-without it, it prints each as a warning.
+Every manifest also records the digest of the watcher image as `image` in its `[watcher]` table. The watcher image
+runs the release's `engine watch`, and `scripts/build-watcher-image.sh` prints its digest.
 
-With --staging, for a pre-release, it writes only the configurations other than production's, and the
-manifests that pin them, never release.toml. Production's configuration is still read, to hold a staging
-configuration on production's vault to production's CPU models. --final then refuses a marker left in a
-staging configuration's own file under config/release/ and ignores those in production's file and in the
-appended genesis, which is shared with production and is not yet fully set.
-crates/node/tests/release_files.rs runs it and loads what it writes. It needs Python 3.11 or later, for
-tomllib.
+The script rejects these inputs:
+- A measurement of an image other than the production variant.
+- A measurement whose guest features lack SNPActive and SecureTSC.
+- A `launch_digest` that is not 48 bytes of hexadecimal, or a `policy` or `guest_features` value that is not
+  hexadecimal.
+- A program hash that is not `0x` followed by 32 bytes of lower-case hexadecimal.
+- An image digest, the prover image's or the watcher image's, that is not `sha256:` followed by 32 bytes of
+  lower-case hexadecimal.
+- A release name that has a character other than a letter, a digit, a dot, a dash or an underscore.
+- A `config/release/` directory that has no `production.toml`.
+- Configurations of one vault whose `[[tee.cpu_models]]` differ, because the members of a deployment check each
+  other's quotes.
+- A configuration whose `[custody.sub_accounts]` pins other runtime code than the code that
+  `contracts/test/fixtures/sub_account_code.json` holds for this tree's contracts.
+
+With `--final`, for a tag, the script also rejects a configuration that still has an `# OWNER` or `# REPLACE` marker.
+Without `--final`, it prints each marker as a warning.
+
+With `--staging`, for a pre-release, the script writes only the configurations other than production's, and the
+manifests that pin them. It never writes `release.toml`. It still reads production's configuration, so that it can
+hold a staging configuration on production's vault to production's CPU models. With `--final`, it rejects a marker in
+a staging configuration's own file under `config/release/`. It ignores the markers in production's file and in the
+appended files, which every configuration shares.
+
+`crates/node/tests/release_files.rs` runs the script and loads what it writes. The script needs Python 3.11 or later,
+for `tomllib`.
 
 Usage: python3 -I scripts/release-files.py [--final] [--staging] [--repo <dir>] --guest <elf> --guest-program <hash>
     --prover-image <digest> --watcher-image <digest> <name> <measurement.json> <out-dir>
@@ -56,7 +66,7 @@ from pathlib import Path
 APPENDED = ("config/benchmark-publishers.toml", "config/production-genesis.toml")
 CODE = "contracts/test/fixtures/sub_account_code.json"
 MARKERS = ("# OWNER", "# REPLACE")
-# SNPActive (bit 0) and SecureTSC (bit 9), which a verifier requires.
+# The guest features that a verifier requires: SNPActive (bit 0) and SecureTSC (bit 9).
 REQUIRED_FEATURES = 0x201
 
 
@@ -120,7 +130,7 @@ def main():
     for image, digest in (("prover", args.prover_image), ("watcher", args.watcher_image)):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
             fail(f"the {image} image's digest is 32 bytes of lower-case hex after sha256: {digest!r}")
-    # The [guest] and [watcher] tables close every manifest.
+    # The `[guest]` and `[watcher]` tables are the last tables of every manifest.
     images = (
         "\n[guest]\n"
         f'program = "{args.guest_program}"\n'
@@ -158,18 +168,19 @@ def main():
         pinned = config.get("custody", {}).get("sub_accounts")
         if pinned is not None:
             check_code(args.repo, file, pinned)
-        # A pre-release holds a staging configuration to its own file's values only.
+        # Under `--staging`, only the configuration's own file under `config/release/` is scanned for markers.
         scanned = text if not args.staging else (args.repo / parts[0]).read_bytes()
         for number, line in enumerate(scanned.decode().splitlines(), 1):
             if released and any(marker in line for marker in MARKERS):
                 markers.append(f"{file}:{number}: {line.strip()}")
 
-    # Production first, so a configuration on production's vault is held to production's models.
+    # Production is first in the list, so that a configuration on production's vault is held to production's models.
     for environment in environments:
         first = next(other for other in ["production", *environments] if vaults[other] == vaults[environment])
         if environment != first and models[environment] != models[first]:
             fail(f"{environment}.toml's [[tee.cpu_models]] differ from {first}.toml's, which names the same vault")
-    # Each set of models, production's first, and the configurations that take it.
+    # Groups the configurations by their set of models. Production's set comes first, unless `--staging` leaves
+    # production out. Each group lists the configurations that take its set.
     manifests = {} if args.staging else {"production": []}
     for environment in environments:
         if args.staging and environment == "production":
@@ -179,7 +190,7 @@ def main():
     if markers:
         if args.final:
             fail("a release names no configuration with a marker left:\n" + "\n".join(markers))
-        # One workflow annotation for the run's summary, then each marker in the log.
+        # Prints one workflow annotation for the run's summary, and then each marker for the log.
         print(f"::warning::{len(markers)} markers are left in the configurations; a tag would be refused")
         for marker in markers:
             print(f"warning: a marker is left in {marker}", file=sys.stderr)

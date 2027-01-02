@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# Regenerates contracts/test/fixtures/seed-relay/<network>.json, the recorded data the SeedRelay tests
-# prove against, from a named epoch of Ethereum mainnet or Sepolia:
-#   scripts/seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]
-# The epoch must be one SeedSchedule fixes for some turn under the network's genesis time, and within
-# the 65,536 epochs before the finalized state. The script downloads that state (SSZ: about 340 MB on
-# mainnet, 4 MB on Sepolia) from a checkpoint-sync server, which must name it a Fulu or a Gloas state,
-# builds the witnesses with the seed relayer's own code (crates/node/examples/seed_witness.rs) in that
-# fork's layout, and checks every mix two ways that do not use it: the beacon API's randao read, and
-# the prevRandao of the first execution block after the epoch. It also records an epoch whose next
-# epoch's first slot was missed (the latest before the state unless named): the last block before that
-# slot, whose EIP-4788 entry is the first block after the gap.
-# Overrides: BEACON_API (headers, blocks, randao), STATE_API (the finalized state), EXECUTION_RPC.
-# Needs curl, jq, python3 and Cargo. Reads public endpoints only; writes only the fixture.
+# This script regenerates `contracts/test/fixtures/seed-relay/<network>.json`. That file holds the recorded data that
+# the SeedRelay tests prove against. The script builds the fixture from a named epoch of Ethereum mainnet or Sepolia:
+#
+#     scripts/seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]
+#
+# The epoch must be one that `SeedSchedule` fixes for a turn from 18000 to 39999, under the network's genesis time. It
+# must also be within the 65,536 epochs before the finalized state.
+#
+# The script downloads the finalized state, in SSZ, from a checkpoint-sync server. The state is about 340 MB on mainnet
+# and 4 MB on Sepolia. The server must name the state a Fulu or a Gloas state. The script builds the witnesses with the
+# seed relayer's own code, `crates/node/examples/seed_witness.rs`, in the layout of that fork. It then checks every mix
+# in two ways that do not use the relayer's code. One is the beacon API's randao for the epoch. The other is the
+# `prevRandao` of the first execution block after the epoch.
+#
+# The script also records an epoch whose next epoch's first slot was missed. It uses the epoch named by `missed-epoch`.
+# When none is named, it searches downward from two epochs before the state, for up to 5,000 epochs. It records the last
+# block before the missed slot. The EIP-4788 entry of the first block after the gap holds that block's root.
+#
+# Overrides: `BEACON_API` for headers, blocks and randao, `STATE_API` for the finalized state, and `EXECUTION_RPC`.
+#
+# The script needs curl, jq, python3 and Cargo. It reads public endpoints only. The only output that it keeps is the
+# fixture, apart from Cargo's build output. Its downloads go to a temporary directory that it removes when it exits.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 usage="usage: seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]"
@@ -42,9 +51,9 @@ rpc_block() {
   get -X POST -H 'content-type: application/json' \
     --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[\"$2\",false]}" "$rpc" | jq -c '.result'
 }
-# The execution block of the beacon block at `slot`, which must be canonical: the payload in a Fulu
-# block, or the one a Gloas block's bid commits to, which its builder must have revealed and the next
-# block must have kept.
+# Prints the execution block of the beacon block at slot `$1`, and exits unless that block is on the canonical
+# execution chain. In a Fulu block, the execution block is the payload's. In a Gloas block, it is the block that the
+# block's bid commits to. A Gloas bid's block is canonical only if its builder revealed it and the next block kept it.
 execution_at_slot() {
   local hash block
   hash="$(get "$beacon/eth/v2/beacon/blocks/$1" |
@@ -54,7 +63,7 @@ execution_at_slot() {
     { echo "slot $1's execution block $hash is not on the canonical execution chain" >&2; exit 1; }
   echo "$block"
 }
-# The first existing slot at or after `$1`, within an epoch of it.
+# Prints the first slot with a block among the 32 slots that start at `$1`, and exits when none of them has one.
 first_block_from() {
   local slot="$1"
   until get -o /dev/null "$beacon/eth/v1/beacon/headers/$slot" 2>/dev/null; do
@@ -63,8 +72,10 @@ first_block_from() {
   done
   echo "$slot"
 }
-# The mix at the end of `$1`, read without the relayer's code: the beacon API's, and the first
-# execution block after it's prevRandao (`mixHash`).
+# Checks the witness's seed `$2` for epoch `$1` against two mixes that do not use the relayer's code. One is the beacon
+# API's randao for the epoch. The other is the `mixHash`, which is the `prevRandao`, of the first execution block after
+# the epoch. The function exits with an error when either differs from `$2`. Otherwise it prints that block's slot and
+# number, its `prevRandao` and the API's randao, as JSON.
 check_mix() {
   local epoch="$1" seed="$2" api first execution
   # Any state past the epoch, and within 65,536 epochs of it, holds the same final mix.
@@ -86,7 +97,8 @@ turns = [t for t in range(18000, 40000) if (t * 86400 + 81000 - 86400 - 172800 -
 print(turns[0] if turns else '')" "$epoch" "$genesis")"
 [ -n "$scheduled" ] || { echo "epoch $epoch seeds no turn under $network's genesis time" >&2; exit 1; }
 
-# The finalized state, and its block's header and root.
+# Downloads the finalized state, and reads its fork from the response headers. Then reads the state's slot from bytes 40
+# to 47 of the SSZ file, and fetches the header and root of the state's block.
 curl -sSf --max-time 1200 -H 'Accept: application/octet-stream' -D "$work/state.headers" -o "$work/state.ssz" \
   "$state_api/eth/v2/debug/beacon/states/finalized"
 fork="$(tr -d '\r' < "$work/state.headers" | sed -n 's/^[Ee]th-[Cc]onsensus-[Vv]ersion: *//p')"
@@ -105,14 +117,16 @@ witness() {
 witness "$epoch" > "$work/witness.json"
 first="$(check_mix "$epoch" "$(jq -er '.seed' "$work/witness.json")")"
 
-# The EIP-4788 entry that holds the state's block root: the next block's execution payload.
+# The EIP-4788 entry that holds the state's block root is in the execution payload of the next block. The script finds
+# that block, checks that its parent beacon block root is the state's block root, and records its timestamp.
 child_slot="$(first_block_from $((state_slot + 1)))"
 child="$(execution_at_slot "$child_slot")"
 [ "$(jq -er '.parentBeaconBlockRoot' <<< "$child")" = "$beacon_root" ] ||
   { echo "slot $child_slot's execution block does not name $beacon_root" >&2; exit 1; }
 timestamp="$(($(jq -er '.timestamp' <<< "$child")))"
 
-# An epoch whose next epoch starts with a missed slot.
+# Finds an epoch whose next epoch starts with a missed slot, unless `missed-epoch` names one, and checks that the slot
+# was missed.
 if [ -z "$missed" ]; then
   missed=$((state_slot / 32 - 2))
   until ! get -o /dev/null "$beacon/eth/v1/beacon/headers/$(((missed + 1) * 32))" 2>/dev/null; do

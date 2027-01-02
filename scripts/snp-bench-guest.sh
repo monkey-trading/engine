@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# Builds and runs the benchmark guest (ops/runbooks/sev-snp-host.md, "Measure inside the guest"): the
-# engine's benchmark and load tests as static x86_64 binaries built with the release profile, with the
-# musl libc and allocator of the image's own engine, run inside an SEV-SNP guest that boots the image's
-# firmware and kernel, and the same binaries run on the host outside it.
-#   build <out-dir> <bench-list>  builds the binaries the list names into <out-dir>/initramfs/bench/,
-#                                 then writes <out-dir>/bench-initramfs.cpio.gz (busybox, the binaries
-#                                 and an init that runs the list and powers off) and <out-dir>/disk/
-#                                 (HEAD's tree, which the tests read at the path they were built at,
-#                                 and the list), from which the guest's data disk is made
-#   host <out-dir> <cpus>         runs the list on this host, pinned to taskset's CPU list <cpus>,
-#                                 writing <out-dir>/host-results/<name>.txt
+# This script builds and runs the benchmark guest (`ops/runbooks/sev-snp-host.md`, "Measure inside the guest"). The
+# guest runs the engine's benchmark and load tests as static x86_64 binaries. The script builds them with the release
+# profile, with the musl libc and allocator of the image's own engine. The guest is an SEV-SNP guest that boots the
+# image's firmware and kernel. The script also runs the same binaries on the host, outside the guest.
 #
-# A bench list has one benchmark a line: its name, then a command that runs a binary under /bench/
-# with its arguments, optionally after environment assignments. A binary is named after its test
-# target: engine_node for engine-node's library tests, engine_core for engine-core's, and any other
-# name for the engine-core integration test of that name, such as hot_path_benchmark. Blank lines and
-# lines starting with # are skipped.
+#   build <out-dir> <bench-list>  Builds the binaries that the list names into `<out-dir>/initramfs/bench/`. Then writes
+#                                 `<out-dir>/bench-initramfs.cpio.gz`, which holds busybox, the binaries and an init
+#                                 that runs the list and powers off. Also writes `<out-dir>/disk/`, which holds HEAD's
+#                                 tree and the list. The tests read the tree at the path that they were built at. The
+#                                 guest's data disk is made from `disk/`.
+#   host <out-dir> <cpus>         Runs the list on this host, pinned to the CPUs in taskset's list <cpus>. Writes
+#                                 `<out-dir>/host-results/<name>.txt` for each benchmark.
 #
-# Needs a checkout with no uncommitted changes, cargo with the x86_64-unknown-linux-musl target,
-# musl-gcc (Debian's musl-tools), a static busybox (BUSYBOX, /bin/busybox from busybox-static), jq,
-# GNU cpio and gzip; `host` needs taskset.
+# A bench list has one benchmark on each line. The line holds the benchmark's name, and then a command that runs a
+# binary under `/bench/` with its arguments. Environment assignments may come before the binary. A binary is named after
+# its test target. `engine_node` is `engine-node`'s library tests. `engine_core` is `engine-core`'s library tests. Any
+# other name is the `engine-core` integration test of that name, such as `hot_path_benchmark`. The script skips blank
+# lines and lines that start with `#`.
+#
+# The script needs a checkout with no uncommitted changes. It also needs cargo with the `x86_64-unknown-linux-musl`
+# target, `musl-gcc` (Debian's `musl-tools`), a static busybox, jq, git, tar, GNU cpio and gzip. The variable `BUSYBOX`
+# names the busybox, and is `/bin/busybox` from `busybox-static` by default. The `host` command also needs taskset.
 #
 # Usage: scripts/snp-bench-guest.sh build <out-dir> <bench-list>
 #        scripts/snp-bench-guest.sh host <out-dir> <cpus>
@@ -36,15 +37,16 @@ die() {
   echo "$*" >&2
   exit 1
 }
-# Refuses a checkout with changes or untracked files: the binaries and the guest's tree are HEAD's.
+# Exits unless the checkout has no changes and no untracked files. The binaries and the guest's tree are HEAD's, so a
+# change would not be in them.
 clean_tree() {
   [[ -z "$(git -C "$root" status --porcelain)" ]] || die "commit or stash your changes first: the guest's disk holds HEAD's tree"
 }
-# The bench list's benchmarks, as `<name> <command>` lines.
+# Prints the benchmarks of bench list $1 as `<name> <command>` lines, without blank lines and comment lines.
 benchmarks() { awk '!/^[[:space:]]*(#|$)/' "$1"; }
 
-# Builds the test binaries for `$@` (cargo's package and target options) and copies each into $bench
-# under its target's name.
+# Builds the test binaries for the cargo package and target options in `$@`, and copies each into `$bench` under its
+# target's name.
 build_tests() {
   CC_x86_64_unknown_linux_musl=musl-gcc cargo test --locked --release --no-run --target x86_64-unknown-linux-musl \
     --manifest-path "$root/Cargo.toml" --message-format=json "$@" |
@@ -57,7 +59,8 @@ build_tests() {
 build() {
   local out="$1" list="$2" busybox="${BUSYBOX:-/bin/busybox}" target core_args=() node=
   clean_tree
-  # ldd fails on a static binary, saying so.
+  # The `ldd` command exits with an error on a static binary, and its message says that the binary is static. The
+  # check looks for that message.
   { ldd "$busybox" 2>&1 || true; } | grep -qE 'not a dynamic executable|statically linked' || die "$busybox is not a static binary"
   mkdir -p "$out"
   out="$(cd "$out" && pwd)"
@@ -80,8 +83,10 @@ build() {
   done
 
   cp "$busybox" "$out/initramfs/bin/busybox"
-  # The benchmarks read their own resident memory and CPU time with `ps -o rss=,time= -p <pid>`, which
-  # busybox's ps does not take: this ps answers those fields from /proc and hands anything else to busybox.
+  # The benchmarks read their own resident memory and CPU time with `ps -o rss=,time= -p <pid>`. Busybox's `ps` does not
+  # accept those options. The `ps` below answers `-o` and `-p` from `/proc`. It runs busybox's `ps` for any other
+  # argument, and with no arguments when `-o` or `-p` is missing. It exits with an error for a field other than `rss`
+  # or `time`, and when `/proc/<pid>/stat` cannot be read.
   cat > "$out/initramfs/usr/local/bin/ps" << 'PS'
 #!/bin/busybox sh
 fields= pid=

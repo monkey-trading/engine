@@ -1,25 +1,36 @@
 #!/usr/bin/env bash
-# Sets up one SEV-SNP guest's deployment on a local Anvil chain, as a first deployment does on a real
-# one (ops/runbooks/sev-snp-host.md, ops/runbooks/deploy-and-rollback.md):
-#   prepare   deploys a mock USDC, a timelock with a one-second delay, the ML-DSA-65 verifier, its key
-#             store and `PqVerifier`, the exit verifier's blueprint, a vault whose signer pair is a placeholder, and the MONKEY minter; writes the guest's node.toml from config/anvil.toml with real attestation,
-#             paths under /data and the chain reached over TLS at <rpc-host> (snp-node-config.py);
-#             has the timelock name the release (the image's launch digest and the config's
-#             SHA-256); and writes release.toml, a fresh operator key, chain.env and the data disk's
-#             files under disk/;
-#   register  deploys the blob of <pq-public-key> into the key store and has the timelock install it with
-#             <enclave-address>, the pair the guest's verified attestation names, as the vault's signer.
-# The chain holds nothing of value, and the keys that sign on it are Anvil's published ones. The
-# guest reads the chain only over HTTPS with a publicly trusted certificate, since a node with real
-# attestation refuses plain HTTP off its own machine: <rpc-host> is a DNS name for this host whose
-# ports RPC_PORTS reach Anvil through a TLS proxy.
+# This script sets up the deployment of one SEV-SNP guest on a local Anvil chain. It sets the deployment up in the way
+# that a first deployment does on a real chain (`ops/runbooks/sev-snp-host.md`, `ops/runbooks/deploy-and-rollback.md`).
+# The script has two commands.
 #
-# Needs anvil running with --slots-in-an-epoch 1, forge, cast, jq, python3 and the contract
-# dependencies (`forge soldeer install` in contracts/). RPC is the Anvil URL on this host
-# (http://127.0.0.1:8545); RPC_PORTS the proxy's ports for the three custody providers and the
-# checkpoint endpoint ("18545 18546 18547 18548"); RELAYER_INDEX the Anvil account that posts this
-# guest's checkpoints (3), one per guest; PROCESSOR the guest's tee.processor (Genoa); PRODUCT_NAME
-# the product name the host's VCEK carries (Genoa, the product line alone, as a Siena VCEK names it).
+# `prepare` does these things:
+#   - It deploys a mock USDC, a timelock with a one-second delay, the Keccak-f[1600] helper, the ML-DSA-65 verifier,
+#     its key store and `PqVerifier`. It also deploys the exit verifier's blueprint, a vault whose signer pair is a
+#     placeholder, and the MONKEY minter.
+#   - It writes the guest's `node.toml` from `config/anvil.toml`, with real attestation, paths under `/data` and the
+#     chain reached over TLS at <rpc-host> (`scripts/snp-node-config.py`).
+#   - It has the timelock name the release, which is the image's launch digest and the config's SHA-256.
+#   - It writes `release.toml`, a fresh operator key, `chain.env`, and the files of the data disk under `disk/`.
+#
+# `register` deploys the blob of <pq-public-key> into the key store. It then has the timelock install <enclave-address>
+# and the key's id as the vault's signer. <enclave-address> and <pq-public-key> are the pair that the guest's verified
+# attestation names.
+#
+# The chain holds nothing of value, and the keys that sign on it are Anvil's published ones. The guest reads the chain
+# only over HTTPS, with a publicly trusted certificate, because a node with real attestation rejects plain HTTP off
+# its own machine. <rpc-host> is therefore a DNS name for this host. The ports in `RPC_PORTS` reach Anvil through a TLS
+# proxy.
+#
+# The script needs anvil running with `--slots-in-an-epoch 1`, forge, cast, jq, python3, xxd, sha256sum and the
+# contract dependencies (`forge soldeer install` in `contracts/`). These variables set its inputs:
+#   - `RPC` is the Anvil URL on this host. It is `http://127.0.0.1:8545` by default.
+#   - `RPC_PORTS` lists the proxy's ports for the three custody providers and the checkpoint endpoint. It is
+#     "18545 18546 18547 18548" by default.
+#   - `RELAYER_INDEX` is the Anvil account that posts this guest's checkpoints, one account for each guest. It is 3 by
+#     default.
+#   - `PROCESSOR` is the guest's `tee.processor`. It is `Genoa` by default.
+#   - `PRODUCT_NAME` is the product name that the host's VCEK carries. It is `Genoa` by default. That is the product
+#     line alone, as a Siena VCEK names it.
 #
 # Usage: scripts/snp-local-chain.sh prepare <guest-dir> <image-dir> <rpc-host>
 #        scripts/snp-local-chain.sh register <guest-dir> <enclave-address> <pq-public-key in base64>
@@ -31,9 +42,11 @@ rpc="${RPC:-http://127.0.0.1:8545}"
 read -r -a rpc_ports <<< "${RPC_PORTS:-18545 18546 18547 18548}"
 mnemonic="test test test test test test test test test test test junk"
 key() { cast wallet private-key --mnemonic "$mnemonic" --mnemonic-index "$1"; }
-# Anvil's account 0 deploys the token, the Keccak-f[1600] helper, the ML-DSA-65 verifier, the key store,
-# `PqVerifier`, the vault and the minter, and sends each guest's key blob; 1 is the placeholder signer, guardian
-# and the timelock's proposer, and 2 deploys the timelock and the exit verifier's blueprint.
+# Anvil's accounts have these roles:
+#   - Account 0 deploys the token, the Keccak-f[1600] helper, the ML-DSA-65 verifier, the key store, `PqVerifier`, the
+#     vault and the minter. It also sends each guest's key blob.
+#   - Account 1 is the placeholder signer, the guardian and the timelock's proposer.
+#   - Account 2 deploys the timelock and the exit verifier's blueprint.
 deployer_key="$(key 0)"
 proposer_key="$(key 1)"
 proposer="$(cast wallet address --private-key "$proposer_key")"
@@ -48,15 +61,17 @@ die() {
   exit 1
 }
 
-# Sends `$1` with the remaining arguments to the timelock as its proposer, and dies unless the receipt's status is 1:
-# a mined receipt exits 0 whether the call took effect or reverted.
+# Calls the timelock function `$1`, with the remaining arguments, as the timelock's proposer. The function dies unless
+# the receipt's status is 1, because `cast send` exits with status 0 for a mined transaction whether the call took
+# effect or reverted.
 timelock_send() {
   local out
   out="$(cast send "$timelock" "$@" --private-key "$proposer_key" --rpc-url "$rpc" --json)" || die "cast send $1 failed"
   [[ "$(jq -r .status <<<"$out")" == 0x1 ]] || die "cast send $1 reverted in $(jq -r .transactionHash <<<"$out")"
 }
 
-# Schedules `$2` on target `$1` through the timelock in $timelock, waits out its delay and executes it.
+# Schedules the call data `$2` on the target `$1` through the timelock in `$timelock`. It advances the chain past the
+# timelock's delay, and then executes the call.
 timelock_call() {
   local target="$1" data="$2" salt delay op
   salt="$(cast keccak "snp-local-chain $(date +%s) $RANDOM$RANDOM $data")"
@@ -67,7 +82,7 @@ timelock_call() {
   cast rpc anvil_mine 1 --rpc-url "$rpc" > /dev/null
   [[ "$(cast call "$timelock" 'isOperationReady(bytes32)(bool)' "$op" --rpc-url "$rpc")" == true ]] || die "timelock operation $op is not ready"
   timelock_send 'execute(address,uint256,bytes,bytes32,bytes32)' "$target" 0 "$data" "$zero32" "$salt"
-  # Three more blocks make the call's block finalized under --slots-in-an-epoch 1.
+  # Under `--slots-in-an-epoch 1`, three more blocks make the call's block finalized.
   cast rpc anvil_mine 3 --rpc-url "$rpc" > /dev/null
 }
 
@@ -89,7 +104,8 @@ prepare() {
   usdc="$(create "$deployer_key" test/mocks/MockUSDC.sol:MockUSDC)"
   timelock="$(create "$(key 2)" dependencies/@openzeppelin-contracts-5.7.0/governance/TimelockController.sol:TimelockController \
     --constructor-args 1 "[$proposer]" '[0x0000000000000000000000000000000000000000]' 0x0000000000000000000000000000000000000000)"
-  # The Keccak-f[1600] helper's runtime as it is, which the verifier and the key store bind by code hash.
+  # Deploys the Keccak-f[1600] helper with its runtime code unchanged, because the verifier and the key store bind it
+  # by code hash.
   local runtime
   runtime="$(tr -d '\n' < src/pq/f1600/f1600_170.hex)"
   helper="$(cast send --private-key "$deployer_key" --rpc-url "$rpc" --json \
@@ -97,7 +113,8 @@ prepare() {
   verifier="$(create "$deployer_key" src/pq/zknox/ZKNOX_dilithium65.sol:ZKNOX_dilithium65 --constructor-args "$helper")"
   pq_key_store="$(create "$deployer_key" src/pq/PqKeyStore.sol:PqKeyStore --constructor-args "$helper")"
   pq_verifier="$(create "$deployer_key" src/PqVerifier.sol:PqVerifier --constructor-args "$verifier" "$pq_key_store")"
-  # The blueprint the vault creates its exit verifier from: the byte 0xfe, then `ExitVerifier`'s creation code.
+  # The blueprint that the vault creates its exit verifier from. It is the byte 0xfe followed by `ExitVerifier`'s
+  # creation code.
   local blueprint
   blueprint="fe$(forge inspect src/ExitVerifier.sol:ExitVerifier bytecode | sed 's/^0x//')"
   exit_verifier_blueprint="$(cast send --private-key "$(key 2)" --rpc-url "$rpc" --json \
@@ -105,14 +122,14 @@ prepare() {
   vault="$(create "$deployer_key" src/Vault.sol:Vault \
     --constructor-args "$usdc" "$proposer" "$(cast keccak 'vault placeholder ML-DSA key')" \
     "$pq_verifier" "$exit_verifier_blueprint" "$timelock" "$proposer" "(2592000,2592000,2592000)" "(900,1,10000,86400,0x0000000000000000000000000000000000000000,1048576)" "[]")"
-  # The MONKEY period budget, 1 MONKEY, and the emission schedule's start, the chain's time now, are
-  # development values, not approved production parameters.
+  # The MONKEY period budget is 1 MONKEY, and the emission schedule starts at the chain's current time. These are
+  # development values, and not approved production parameters.
   minter="$(create "$deployer_key" src/MonkeyMinter.sol:MonkeyMinter --constructor-args "$timelock" 1000000000000000000 \
     "$(cast block latest --field timestamp --rpc-url "$rpc")")"
   cd "$root"
 
-  # The operator's admin key: a fresh one, since a node with real attestation refuses the published
-  # test keys. Only `engine admin` reads it.
+  # The operator's admin key is a fresh key, because a node with real attestation rejects the published test keys. Only
+  # `engine admin` reads it.
   operator_json="$(cast wallet new --json)"
   operator_key="$(jq -er '(.data // .)[0].private_key' <<< "$operator_json")"
   public_key="0x04$(cast wallet public-key --private-key "$operator_key" | sed 's/^0x//')"

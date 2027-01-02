@@ -1,27 +1,36 @@
 #!/usr/bin/env bash
-# Launches the enclave image as an AMD SEV-SNP guest with Secure TSC (ops/runbooks/sev-snp-host.md).
-# The vCPU count and type, guest policy and kernel command line come from the image's
-# measurement.json, which the launch digest was computed for, so the guest's attestation report
-# carries measurement.json's launch_digest. The image's files are checked against its SHA256SUMS
-# first. QEMU runs in the foreground with the guest's serial console on standard output, and exits
-# when the guest powers off, which it does when the engine exits.
+# This script launches the enclave image as an AMD SEV-SNP guest with Secure TSC (`ops/runbooks/sev-snp-host.md`).
+#
+# The vCPU count and type, the guest policy and the kernel command line come from the image's `measurement.json`. The
+# launch digest was computed for those values, so the guest's attestation report carries the `launch_digest` of
+# `measurement.json`. Before the script reads `measurement.json`, it checks the image's files against the image's
+# `SHA256SUMS`. QEMU runs in the foreground, with the guest's serial console on standard output. QEMU exits when the
+# guest powers off, which the guest does when the engine exits.
+#
+# The script does not build the image, which `scripts/build-image.sh` does. It does not create the disks, which must
+# exist. It does not check the host, which `scripts/snp-host-check.sh` does.
 #
 # Usage: scripts/snp-launch.sh [options] <image-dir> <data-disk> <log-disk>
-# The log disk is the guest's second virtio disk, which init mounts at /data/log, apart from the data disk's
-# device. With --initrd, whose own init mounts what it needs, the log disk is optional: the benchmark guest
-# mounts it at /log when it is given.
-#   --memory <size>          guest memory in QEMU's syntax (4G); the launch digest does not cover it
-#   --forward <host>:<guest> forward TCP from [address:]port on the host (address 127.0.0.1 unless
-#                            given) to the guest's port; repeatable
-#   --tap <ifname>,<mac>     attach the guest to the host's TAP device with this MAC instead of QEMU's
-#                            user networking, so the guest has an address of its own and sees each
-#                            peer under its own; the host's DHCP server gives the address
-#   --initrd <file>          boot this initramfs instead of the image's, as the benchmark guest does;
-#                            the launch digest then differs from measurement.json
-#   --smp <count>            with --initrd: this many vCPUs instead of measurement.json's
-#   --dry-run                print the QEMU command instead of running it
-# QEMU names the QEMU binary (qemu-system-x86_64), which needs the sev-snp-guest object's secure-tsc
-# property (scripts/snp-host-check.sh checks it).
+#
+# The log disk is the guest's second virtio disk. The image's init mounts it at `/data/log`, apart from the data disk's
+# device. With `--initrd`, the initramfs has its own init, which mounts what it needs. The log disk is then optional.
+# The benchmark guest mounts it at `/log` when it is given.
+#
+# Options:
+#   --memory <size>          The guest's memory, in QEMU's syntax. It is 4G by default. The launch digest does not
+#                            cover the memory.
+#   --forward <host>:<guest> Forwards TCP from `[address:]port` on the host to the guest's port. The address is
+#                            127.0.0.1 unless given. The option may be repeated. It cannot be combined with `--tap`.
+#   --tap <ifname>,<mac>     Attaches the guest to the host's TAP device with this lower-case MAC, in place of QEMU's
+#                            user networking. The guest then has an address of its own, and sees each peer under the
+#                            peer's own address. The host's DHCP server gives the address.
+#   --initrd <file>          Boots this initramfs in place of the image's, as the benchmark guest does. The launch
+#                            digest then differs from `measurement.json`'s.
+#   --smp <count>            Sets the vCPU count in place of `measurement.json`'s. It needs `--initrd`.
+#   --dry-run                Prints the QEMU command and does not run it.
+#
+# The variable `QEMU` names the QEMU binary, which is `qemu-system-x86_64` by default. The binary needs the
+# `secure-tsc` property on its `sev-snp-guest` object, which `scripts/snp-host-check.sh` checks.
 
 set -euo pipefail
 
@@ -60,13 +69,13 @@ if [[ (-z "$initrd" || -n "$log_disk") && ! -f "$log_disk" ]]; then
   exit 1
 fi
 
-# Every file the launch reads must be the one the image's build hashed.
+# Checks every file that SHA256SUMS lists, so that the launch reads the files that the image's build hashed.
 (cd "$image" && sha256sum --quiet -c SHA256SUMS) || { echo "the files in $image do not match its SHA256SUMS" >&2; exit 1; }
 
 measurement="$image/measurement.json"
 field() { jq -er ".$1" "$measurement"; }
 [[ "$(field vmm_type)" == QEMU ]] || { echo "measurement.json is for VMM $(field vmm_type), not QEMU" >&2; exit 1; }
-# SEV_FEATURES 0x201 is SNPActive and SecureTSC, which secure-tsc=on gives each vCPU.
+# The SEV features value 0x201 sets SNPActive and SecureTSC. The option `secure-tsc=on` gives each vCPU Secure TSC.
 [[ "$(field guest_features)" == 0x201 ]] || { echo "measurement.json's guest_features are $(field guest_features), not 0x201" >&2; exit 1; }
 vcpus=$(field vcpus)
 vcpu_type=$(field vcpu_type)
