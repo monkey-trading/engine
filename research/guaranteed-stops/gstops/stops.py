@@ -1,13 +1,17 @@
-"""Trigger rates and expected shortfalls of guaranteed stops, per market, entry mode and distance.
+"""Computes the trigger rates and expected shortfalls of guaranteed stops, for each market, entry mode and distance.
 
-`simulate` (gstops.sim) gives each entry's trigger and shortfall. This module sums them by week,
-so a bootstrap over weeks keeps the clustering of gaps within a week and the overlap between
-entries, and reads the statistics the premium needs:
+`gstops.sim.simulate` gives the trigger and the shortfall of each entry. This module sums them by week. A
+bootstrap over weeks then keeps two properties of the data. Gaps cluster within a week, and entries overlap.
 
-    hazard           triggers per day a stop is held
-    es_given_trig    expected shortfall past the level given a trigger (the premium per trigger that
-                     makes expected premium income equal to expected gap cost)
+The module computes the statistics that the premium needs:
+
+    hazard           triggers per day that a stop is held
+    es_given_trig    expected shortfall past the level, given a trigger. This is the premium per trigger
+                     that makes the expected premium income equal to the expected gap cost.
     boot90           the 90th percentile of es_given_trig over 400 resamples of the weeks
+
+The module does not simulate stops or choose a premium. `sim.py` simulates stops, and `premium.py` chooses the
+premium.
 """
 
 from dataclasses import dataclass
@@ -17,29 +21,39 @@ import numpy as np
 from gstops import sim
 from gstops.tracks import Track
 
-SEED = 636
-RESAMPLES = 400
-MIN_TRIGGERS = 8
+SEED = 636        # The seed of the bootstrap's random number generator, which makes the results repeatable.
+RESAMPLES = 400  # The number of resamples of the weeks in the bootstrap.
+MIN_TRIGGERS = 8  # The fewest triggers that a distance needs to be estimable.
 
 
 @dataclass
 class Agg:
-    """Per-week sums for one (track, mode, side): shape (weeks, distances) unless noted."""
+    """The sums by week of one track, mode and side.
 
-    weeks: np.ndarray              # calendar week ids, (weeks,)
-    n_entries: np.ndarray          # (weeks,)
-    triggers: np.ndarray
-    shortfall: np.ndarray
-    days: np.ndarray
-    gap_triggers: np.ndarray       # triggers that were a gap or a jump
-    shortfall_max: np.ndarray      # (distances,)
+    Each array has the shape (weeks, distances), unless its comment says otherwise.
+    """
+
+    weeks: np.ndarray              # The calendar week ids, with shape (weeks,).
+    n_entries: np.ndarray          # The number of entries in each week, with shape (weeks,).
+    triggers: np.ndarray           # The number of triggers.
+    shortfall: np.ndarray          # The sum of the shortfalls.
+    days: np.ndarray               # The sum of the days that the stops were held.
+    gap_triggers: np.ndarray       # The number of triggers that were a gap or a jump.
+    shortfall_max: np.ndarray      # The largest shortfall over all weeks, with shape (distances,).
 
     def totals(self):
+        """Returns the triggers, the shortfalls and the days, each summed over the weeks."""
         return self.triggers.sum(0), self.shortfall.sum(0), self.days.sum(0)
 
 
 def aggregate(track: Track, mode: str, side: str, mask_fn=None, distances=None, scale: float = 1.0) -> Agg | None:
-    """Per-week sums; `distances` replaces the grid, and `scale` divides each shortfall (to pool markets in their own units)."""
+    """Returns the sums by week for the entries of `mode` on `side`, or `None` when there are no entries.
+
+    The argument `distances` replaces the grid `sim.DISTANCES`. The argument `scale` divides each shortfall, so
+    that the markets of one group can be pooled in their own units. The function `mask_fn(track, entries)`, when
+    given, returns a flag for each entry, and only the entries with a true flag are selected. A stop whose `mode` is
+    not `all` triggers at its last step only through a gap.
+    """
     entries, limit = sim.entries_for(track, mode)
     if mask_fn is not None:
         keep = mask_fn(track, entries)
@@ -62,7 +76,11 @@ def aggregate(track: Track, mode: str, side: str, mask_fn=None, distances=None, 
 
 
 def pool(aggs: list[Agg]) -> Agg:
-    """The sum of several markets' aggregates over calendar weeks, which a shared grid aligns."""
+    """Returns the sum of several markets' aggregates over calendar weeks.
+
+    The week ids of the markets align when the tracks start in the same calendar week, as the tracks of one
+    pooled group do. The largest shortfall is the largest over the markets.
+    """
     weeks = np.array(sorted({int(w) for a in aggs for w in a.weeks}))
     pos = {int(w): i for i, w in enumerate(weeks)}
     n_d = aggs[0].shortfall.shape[1]
@@ -77,12 +95,16 @@ def pool(aggs: list[Agg]) -> Agg:
 
 
 def es_given_trig(shortfall: np.ndarray, triggers: np.ndarray) -> np.ndarray:
+    """Returns the shortfall divided by the triggers, and NaN where there are no triggers."""
     with np.errstate(invalid="ignore", divide="ignore"):
         return np.where(triggers > 0, shortfall / triggers, np.nan)
 
 
 def bootstrap(agg: Agg, rng: np.random.Generator) -> np.ndarray:
-    """(RESAMPLES, distances) of es_given_trig over resamples of the weeks."""
+    """Returns an array of shape (`RESAMPLES`, distances) of `es_given_trig` over resamples of the weeks.
+
+    Each resample draws as many weeks as there are, with replacement.
+    """
     w = len(agg.n_entries)
     out = np.empty((RESAMPLES, agg.shortfall.shape[1]))
     for b in range(RESAMPLES):
@@ -92,6 +114,12 @@ def bootstrap(agg: Agg, rng: np.random.Generator) -> np.ndarray:
 
 
 def rows(symbol: str, source: str, mode: str, side: str, agg: Agg, grid=None) -> list[dict]:
+    """Returns one row of statistics for each distance of `grid`, which defaults to `sim.DISTANCES`.
+
+    A distance is estimable when it has at least `MIN_TRIGGERS` triggers and more than 90% of the resamples have
+    a value. The value `boot90_bps` is NaN where the distance is not estimable. The column `hazard_per_day` is in
+    triggers per day. The columns `trigger_share` and `gap_share_of_triggers` are fractions.
+    """
     trig, short, days = agg.totals()
     est = es_given_trig(short, trig)
     boot = bootstrap(agg, np.random.default_rng(SEED))

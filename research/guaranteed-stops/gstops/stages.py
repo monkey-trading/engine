@@ -1,4 +1,11 @@
-"""The study's stages: each reads committed data and earlier stages' results and writes `results/`."""
+"""Runs the study's stages. Each stage reads committed data and the results of earlier stages, and writes `results/`.
+
+`run.py` calls the functions named `stage_<name>`. The other functions in this module are the helpers of those
+stages.
+
+The module does not simulate a single stop, build a track or format a table. `sim.py`, `tracks.py` and `report.py`
+do those.
+"""
 
 import csv
 
@@ -7,10 +14,14 @@ import numpy as np
 from gstops import caps, gaps, inputs, io, premium, sim, stops, tracks
 from gstops.common import FUTURES, MIX, SHARES, genesis, launch_markets
 
-CONTINUOUS = ("crypto",)
+CONTINUOUS = ("crypto",)  # The asset classes that never close, so they have no gap-timed entries.
 
 
 def stage_gaps() -> None:
+    """Writes the closure gaps, the tail ratios, the roll flags and the intraday jumps.
+
+    The files are `gaps.csv`, `tail_ratio.csv`, `roll_flags.csv` and `jumps.csv`.
+    """
     hourly = tracks.hourly_tracks()
     daily = inputs.share_tracks()
     rows = gaps.hourly_table([t for t in hourly if t.symbol not in SHARES]) + gaps.share_table(daily)
@@ -38,6 +49,13 @@ def stage_gaps() -> None:
 
 
 def stage_stops() -> None:
+    """Writes the trigger rates and shortfalls of stops for each market, and for the pooled groups of markets.
+
+    Each market gets its hourly `all` rows. A market that is neither a crypto market nor a share also gets its
+    hourly `gap` rows. The pooled groups are the shares' daily tracks, with the `gap` and `earnings` modes, and the fx, index
+    and commodity hourly tracks, with the `gap` mode. A pooled group uses the distances `Z` times each market's own
+    closure-gap sigma. The files are `stops.csv` and `gap_sigma.csv`.
+    """
     rows = []
     for t in tracks.hourly_tracks():
         modes = ["all"] + ([] if t.asset_class in CONTINUOUS or t.symbol in SHARES else ["gap"])
@@ -59,20 +77,30 @@ def stage_stops() -> None:
     io.write_rows("gap_sigma.csv", [{"symbol": s, "sigma_gap_bps": v * 1e4} for s, v in sigma.items()])
 
 
-Z = np.array([0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0])  # pooled distances, in standard deviations of each market's own closure gap
+Z = np.array([0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0])  # The pooled distances, in standard deviations of each market's own closure gap.
 
 
-POOLED_CLASSES = ("fx", "index", "commodity")
+POOLED_CLASSES = ("fx", "index", "commodity")  # The asset classes whose hourly gap-timed stops are pooled.
 
 
 def gap_sigma(t) -> float:
-    """The standard deviation of a market's closure gaps (a daily break is not one), earnings releases included, in log terms."""
+    """Returns the standard deviation of a market's closure gaps in log terms.
+
+    A daily break is not a closure. Earnings releases are included.
+    """
     return float(np.std([t.open[k] - t.close[t.reopen[k]] for k in np.flatnonzero(t.reopen >= 0) if t.kind[k] != "break"]))
 
 
 def pooled_curve(index: dict, mode: str, group: str, sigma: float, spread: float) -> tuple[np.ndarray, np.ndarray]:
-    """A market's premium curve in bps and trigger chance over the distance grid from its group's pooled curve in
-    units of the members' closure-gap sigma: `sigma x E[shortfall | trigger]` at `d / sigma`, interpolated in log distance."""
+    """Returns a market's premium curve in bps and its trigger chance, over the distance grid.
+
+    Both come from the pooled curve of the market's group, which is in units of the members' closure-gap sigma.
+    At a distance `d`, the function reads the value `boot90_bps` of each side at `d / sigma`, and interpolates in
+    log distance. A side with fewer than two priced points around `d / sigma` gives no value. The cost is `sigma`
+    times the larger of the values, plus the closing spread. It is unpriced when neither side gives a value.
+    The chance is the larger of the two sides' interpolated `trigger_share` values. A distance outside the pooled
+    grid has an unpriced cost and a chance of 0.
+    """
     by_side = index[(group, "pooled", mode)]
     cost = np.full(len(sim.DISTANCES), np.nan)
     chance = np.zeros(len(sim.DISTANCES))
@@ -95,8 +123,11 @@ def pooled_curve(index: dict, mode: str, group: str, sigma: float, spread: float
 
 
 def curves_for(symbol: str, group: str, index: dict, spread: float, sigma: float | None = None) -> dict[str, np.ndarray]:
-    """The curves a market has, in bps over the grid: `average` (random entries) and `gap` (entries timed to a
-    closure), for a share also `earnings`, each with its trigger chance as `<name>_p`."""
+    """Returns the curves that a market has, in bps over the grid, each with its trigger chance as `<name>_p`.
+
+    The curve `average` is for random entries. The curve `gap` is for entries timed to a closure, and a market in a
+    pooled class or a share has it. A share also has the curve `earnings`. Any other market has only `average`.
+    """
     by_side = index[(symbol, "hourly", "all")]
     out = {"average": premium.premium_curve(by_side, spread), "average_p": premium.trigger_curve(by_side)}
     if group == "SHARES":
@@ -108,25 +139,36 @@ def curves_for(symbol: str, group: str, index: dict, spread: float, sigma: float
 
 
 def load(curve, kappa: float, spread: float):
-    """A premium curve with the tail ratio on its shortfall part: the closing spread is a fact, not an estimate."""
+    """Returns a premium curve with the tail ratio `kappa` on its shortfall part.
+
+    The closing spread is not multiplied, because it is a fact and not an estimate.
+    """
     return kappa * (np.asarray(curve) - spread) + spread
 
 
 SHARES_OF_DISTANCE = (0.15, 0.20, 0.25, premium.SHARE_OF_DISTANCE, 0.50)
-FALLBACK_SHARES = (0.5, 0.75, 1.0)    # tried in turn for a market no priced distance holds to a third
-SELECTION = 0.25                      # the share of stops timed to a gap, in the proposal
+FALLBACK_SHARES = (0.5, 0.75, 1.0)    # The shares of the distance that `proposed_row` tries in turn for a market with no priced distance within a third.
+SELECTION = 0.25                      # The share of stops that are timed to a gap, in the proposal.
 SELECTIONS = (0.0, 0.10, SELECTION, 0.50, 1.0)
 
 
-def selected(curves: dict, selection: float) -> np.ndarray:  # the mix of the two modes' premiums, spread included
+def selected(curves: dict, selection: float) -> np.ndarray:
+    """Returns the mix of the random-entry and gap-timed premiums, spread included.
+
+    The result is the random-entry premium alone when there is no gap curve.
+    """
     if "gap" not in curves:
         return curves["average"]
     return premium.mixture(curves["average"], curves["average_p"], curves["gap"], curves["gap_p"], selection)
 
 
 def loaded_curves(curves: dict, kappa: float, spread: float, group: str) -> dict:
-    """The curves with the tail ratio on the parts the hourly window supplies: the random-entry curve, and the
-    gap-timed ones except the shares', which the daily history from 2016 supplies and the ratio already describes."""
+    """Returns the curves with the tail ratio on the parts that the hourly window supplies.
+
+    Those parts are the random-entry curve and the gap-timed curves. The gap-timed curves of the shares are an
+    exception. They come from the daily history from 2016, which is the long history that the ratio describes, so
+    the function leaves them unchanged.
+    """
     gap_kappa = 1.0 if group == "SHARES" else kappa
     out = {"average": load(curves["average"], kappa, spread), "average_p": curves["average_p"]}
     for name in ("gap", "earnings"):
@@ -136,8 +178,11 @@ def loaded_curves(curves: dict, kappa: float, spread: float, group: str) -> dict
 
 
 def market_premium(m: dict, loaded: np.ndarray, share: float, lc: dict) -> dict:
-    """A market's minimum distance, premium, and what the premium does at the distances the data prices;
-    `lc` is its loaded curves."""
+    """Returns a market's minimum distance and premium, and what that premium does at the distances that the data prices.
+
+    The argument `lc` holds the market's loaded curves. The function returns an empty dictionary when no distance
+    at or above the market's minimum level distance has a priced premium within `share` of the distance.
+    """
     at = premium.minimum_distance(loaded, share, m["min_level_distance_bps"] / 1e4)
     if at is None:
         return {}
@@ -157,7 +202,11 @@ def market_premium(m: dict, loaded: np.ndarray, share: float, lc: dict) -> dict:
 
 
 def proposed_row(m: dict, loaded: np.ndarray, lc: dict) -> dict:
-    """The row a market proposes: at a third of the distance, or the first wider share that has a priced distance."""
+    """Returns the row that a market proposes, with the `share_used` of the distance.
+
+    The share is a third of the distance. When no distance meets it, the function tries the shares of
+    `FALLBACK_SHARES` in turn. It returns an empty dictionary when none has a priced distance.
+    """
     for share in (premium.SHARE_OF_DISTANCE, *FALLBACK_SHARES):
         row = market_premium(m, loaded, share, lc)
         if row:
@@ -166,6 +215,11 @@ def proposed_row(m: dict, loaded: np.ndarray, lc: dict) -> dict:
 
 
 def build_premium(index: dict, tail: list[dict], sigma: dict) -> dict[str, list[dict]]:
+    """Returns the rows of every premium file, from the indexed `stops.csv` rows, the tail ratios and the sigmas.
+
+    The keys are `curves`, `summary`, `sensitivity` and `selection`. Each holds one row for each market, or for
+    each market and distance, share of distance or share of gap-timed stops.
+    """
     markets = launch_markets()
     spread = inputs.spreads_bps(markets)
     out = {"curves": [], "summary": [], "sensitivity": [], "selection": []}
@@ -188,6 +242,7 @@ def build_premium(index: dict, tail: list[dict], sigma: dict) -> dict[str, list[
 
 
 def stage_premium() -> None:
+    """Writes `premium_curves.csv`, `premium.csv`, `premium_sensitivity.csv` and `premium_selection.csv`."""
     index = premium.index_rows(io.read_rows("stops.csv"))
     sigma = {r["symbol"]: r["sigma_gap_bps"] / 1e4 for r in io.read_rows("gap_sigma.csv")}
     built = build_premium(index, io.read_rows("tail_ratio.csv"), sigma)
@@ -197,12 +252,17 @@ def stage_premium() -> None:
     io.write_rows("premium_selection.csv", built["selection"])
 
 
-HOLDS = (1.0, 2.0, 10.0)   # days a random entry is held, beside the proposal's five
+HOLDS = (1.0, 2.0, 10.0)   # The numbers of days, besides the proposal's five, that a random entry is held.
 
 
 def stage_hold() -> None:
-    """The premium and minimum distance with random entries held for other numbers of days; the gap-timed
-    costs end at a reopening and do not depend on the hold."""
+    """Writes `premium_hold.csv`, the premium and minimum distance for several holds of random entries.
+
+    The holds are the proposal's hold, `sim.HOLD_DAYS`, and each number of days in `HOLDS`.
+
+    The gap-timed costs end at a reopening, so they do not depend on the hold. The function reuses the pooled
+    rows of `stops.csv`. It sets `sim.HOLD_DAYS` for each hold and restores it afterwards.
+    """
     sigma = {r["symbol"]: r["sigma_gap_bps"] / 1e4 for r in io.read_rows("gap_sigma.csv")}
     tail = io.read_rows("tail_ratio.csv")
     pooled = [r for r in io.read_rows("stops.csv") if r["source"] == "pooled"]
@@ -226,12 +286,15 @@ def stage_hold() -> None:
     io.write_rows("premium_hold.csv", rows)
 
 
-STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # level 1 fires in under 2% of open hours (launch-caps), level 2 in a rarer few
+STRESS_QUANTILES = {1: 0.98, 2: 0.995}   # The quantile of open-step ranges that stands for each stress level. The launch-caps study keeps the fire rate of level 1 under 2% of open hours.
 
 
 def stress_mask(quantile: float):
-    """Entries whose step, or one of the three before it, had a range in the market's top `1 - quantile`
-    of open steps: the hours after a fast move, where the engine's stress levels act."""
+    """Returns a function that selects the entries that follow a fast move, which is where the engine's stress levels act.
+
+    An entry is selected when its step, or one of the three steps before it, has a range at or above the
+    `quantile` of the market's open-step ranges.
+    """
     def mask(track, entries):
         rng = np.where(track.is_open, track.high - track.low, np.nan)
         trailing = np.nanmax(np.stack([np.roll(np.nan_to_num(rng, nan=0.0), k) for k in range(4)]), axis=0)
@@ -240,8 +303,11 @@ def stress_mask(quantile: float):
 
 
 def point_curve(track, mask_fn, spread_bps: float) -> tuple[np.ndarray, int]:
-    """E[shortfall | trigger] + the closing spread, in bps over the grid, the dearer side, for `all` entries
-    under `mask_fn`; and the number of entries."""
+    """Returns `E[shortfall | trigger]` plus the closing spread, in bps over the grid, and the number of entries.
+
+    The curve is the dearer of the two sides, for the `all` entries that `mask_fn` selects. It is NaN at a distance
+    where neither side has `stops.MIN_TRIGGERS` triggers. The function does not bootstrap.
+    """
     best = np.full(len(sim.DISTANCES), np.nan)
     n = 0
     for side in ("long", "short"):
@@ -254,18 +320,27 @@ def point_curve(track, mask_fn, spread_bps: float) -> tuple[np.ndarray, int]:
 
 
 def proposed_maxima() -> dict:
-    """Each market's proposed maximum distance in bps, from `slope`."""
+    """Returns each market's proposed maximum distance in bps, read from `slope.csv`."""
     return {r["symbol"]: r["max_distance_bps"] for r in io.read_rows("slope.csv")}
 
 
 def refused(priced: bool, widened: float, top: float) -> bool:
-    """A stop is refused at a stress level when no distance the data price meets the share, or the widened minimum is above the maximum."""
+    """Returns whether a stop is rejected at a stress level.
+
+    A stop is rejected when the data prices no distance that meets the share, or when the widened minimum distance
+    is above the maximum distance.
+    """
     return not priced or widened > top
 
 
 def stage_stress() -> None:
-    """The minimum distance that holds the premium within its share of the distance when the market's cost per trigger
-    is what it was after the hours the engine's stress levels act in: the loaded curve times the stressed-to-normal ratio."""
+    """Writes `stress_widening_markets.csv` and `stress_widening.csv`, the widening of the minimum distance at stress levels.
+
+    The widened minimum distance is the smallest distance whose premium is within its share of the distance. The
+    distance is also at or above the market's minimum level distance. The premium used is the loaded curve, with its
+    shortfall part multiplied by the stressed-to-normal ratio. The ratio comes from the hours in which the engine's
+    stress levels act, and it is at least 1.
+    """
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
     top = proposed_maxima()
     curves = {}
@@ -282,10 +357,10 @@ def stage_stress() -> None:
             stressed, n = point_curve(t, stress_mask(q), 0.0)
             with np.errstate(invalid="ignore", divide="ignore"):
                 ratio = np.where(np.isfinite(stressed) & np.isfinite(normal), stressed / normal, np.nan)
-            filled = np.where(np.isfinite(ratio), ratio, np.nanmedian(ratio) if np.isfinite(ratio).any() else 1.0)  # an unpriced ratio takes the median's
+            filled = np.where(np.isfinite(ratio), ratio, np.nanmedian(ratio) if np.isfinite(ratio).any() else 1.0)  # An unpriced ratio takes the median ratio, or 1 when none is priced.
             at = premium.minimum_distance((loaded - sp) * np.maximum(filled, 1.0) + sp, prem[t.symbol]["share_used"], floors[t.symbol])
             base = prem[t.symbol]["min_distance_bps"]
-            widened = float(sim.DISTANCES[at] * 1e4) if at is not None else float(sim.DISTANCES[-1] * 1e4)  # unpriced: at least the grid's widest
+            widened = float(sim.DISTANCES[at] * 1e4) if at is not None else float(sim.DISTANCES[-1] * 1e4)  # When no distance is priced, the widened distance is set to the grid's widest, which is a lower limit.
             rows.append({"symbol": t.symbol, "asset_class": t.asset_class, "level": level, "stress_entries": n,
                          "median_cost_ratio": float(np.nanmedian(filled)), "priced": at is not None,
                          "min_distance_bps": widened, "normal_min_distance_bps": base, "multiple": widened / base,
@@ -299,22 +374,27 @@ def stage_stress() -> None:
             out.append({"asset_class": cls, "level": level, "markets": len(m), "unpriced": sum(not r["priced"] for r in sel),
                         "refused": sum(r["refused"] for r in sel), "median_multiple": float(np.median(m)), "max_multiple": float(max(m)),
                         "proposed_multiple": float(np.ceil(np.median(m) * 2) / 2)})
-    for r in out:  # a deeper level never widens less than a shallower one
+    for r in out:  # A deeper stress level never widens the distance less than a shallower one.
         if r["level"] == 2:
             one = next(x for x in out if x["asset_class"] == r["asset_class"] and x["level"] == 1)
             r["proposed_multiple"] = max(r["proposed_multiple"], one["proposed_multiple"])
-    for r in out:  # what the proposed class multiple refuses: stops whose widened minimum is above the market's maximum
+    for r in out:  # Counts what the proposed class multiple rejects, which is the markets whose widened minimum distance is above their maximum distance.
         sel = [x for x in rows if x["asset_class"] == r["asset_class"] and x["level"] == r["level"]]
         r["refused_at_proposed"] = sum(x["normal_min_distance_bps"] * r["proposed_multiple"] > x["max_distance_bps"] for x in sel)
     io.write_rows("stress_widening.csv", out)
 
 
+# The house NAVs, in dollars, at which the caps are evaluated.
 NAVS = (30_500_000, 61_000_000, 122_000_000, 244_000_000, 1_000_000_000)
+# The shares of positions that carry a guaranteed stop, at each of which the caps are evaluated.
 BOOK_SHARES = (0.10, caps.BOOK_SHARE, 0.50)
 
 
 def mix_shares(markets: list[dict]) -> dict[str, float]:
-    """The cap study's volume-weighted market mix, kept to the launch markets and made to sum to one."""
+    """Returns the cap study's market mix, which weights each market by its daily volume, for the launch markets.
+
+    The shares are scaled to sum to one.
+    """
     with MIX.open() as fh:
         raw = {r["symbol"]: float(r["share"]) for r in csv.DictReader(fh)}
     kept = {m["symbol"]: raw[m["symbol"]] for m in markets}
@@ -323,20 +403,27 @@ def mix_shares(markets: list[dict]) -> dict[str, float]:
 
 
 def house_cap(m: dict, nav: float) -> float:
+    """Returns a market's house exposure cap at `nav`, which is its share of `nav` or its dollar floor, whichever is larger."""
     return max(m["house_cap_bps"] / 1e4 * nav, float(m["house_cap_floor"]))
 
 
 def total_cap(g: dict, nav: float) -> float:
+    """Returns the total house exposure cap at `nav`, which is its share of `nav` or its dollar floor, whichever is larger."""
     return max(g["params"]["house_total_cap_bps"] / 1e4 * nav, float(g["params"]["house_total_cap_floor"]))
 
 
 def level_one(g: dict) -> float:
+    """Returns the utilisation trigger of stress level 1, as a fraction of the cap."""
     return g["params"]["stress_levels"][1]["trigger"]["utilisation_bps"] / 1e4
 
 
 def weekly_tables(markets, hourly, daily, d_min, kappa) -> dict:
-    """Per market and side, the weekly shortfall at its minimum distance in the hourly window and over the long history,
-    and the ordinary position's whole-gap loss the same weeks (distance 0)."""
+    """Returns the weekly shortfalls, keyed by market, side, label and span.
+
+    The label `gs` is a stop at the market's minimum distance. The label `ordinary` is an ordinary position's
+    whole-gap loss in the same weeks, which is a stop at distance 0. The span `window` is the hourly window, and
+    `long` is the long history.
+    """
     dates, symbols, x = gaps.load_daily()
     window = {t.symbol: t for t in hourly}
     long_ = {t.symbol: t for t in daily}
@@ -355,7 +442,10 @@ def weekly_tables(markets, hourly, daily, d_min, kappa) -> dict:
 
 
 def joint(weekly: dict, weights: dict[str, float], side: str, label: str, span: str) -> dict:
-    """Per calendar week, the sum over markets of weight x the market's weekly shortfall; `side` 'adverse' takes each market's worse side."""
+    """Returns, for each calendar week, the sum over markets of the weight times the market's weekly shortfall.
+
+    The `side` is `long`, `short` or `adverse`. The side `adverse` takes each market's worse side.
+    """
     weeks = set()
     for (s, sd, lb, sp), v in weekly.items():
         if lb == label and sp == span:
@@ -371,6 +461,10 @@ def joint(weekly: dict, weights: dict[str, float], side: str, label: str, span: 
 
 
 def stage_caps() -> None:
+    """Writes the caps of each market and of the total, and the worst joint weeks.
+
+    The files are `caps_market.csv`, `caps_joint_weeks.csv`, `caps_nav.csv` and `caps_total.json`.
+    """
     g = genesis()
     markets = launch_markets()
     prem = {r["symbol"]: r for r in io.read_rows("premium.csv")}
@@ -397,7 +491,7 @@ def stage_caps() -> None:
                      "worst_shortfall_bps": h[side] * 1e4, "worst_side": side, "cap_over_house_cap": ratio})
     io.write_rows("caps_market.csv", rows)
     ratio_m = {r["symbol"]: r["cap_over_house_cap"] for r in rows}
-    # the total: the same acceptance over the launch mix's worst joint week of the long history
+    # The total cap is the same calculation over the worst joint week of the launch market mix, in the long history.
     ord_week = joint(weekly, mix, "adverse", "ordinary", "long")
     gs_week = joint(weekly, mix, "adverse", "gs", "long")
     total_ratio = min(1.0, w * u1 * max(ord_week.values()) / max(gs_week.values()))
@@ -428,6 +522,7 @@ CHECKED_SHARE = "MSFT"   # the share whose row the study checks against its larg
 
 
 def stage_events() -> None:
+    """Writes `earnings_window.csv` for every share, and `largest_gaps.csv` and `gap_sensitivity.csv` for `CHECKED_SHARE`."""
     from gstops import events
 
     io.write_rows("earnings_window.csv", events.earnings_window(inputs.share_tracks()))
@@ -438,8 +533,10 @@ def stage_events() -> None:
 
 
 def slope_rows(premium_rows: list[dict], curve_rows: list[dict]) -> list[dict]:
-    """The slope and maximum distance of each market in `premium_rows`, from its loaded cost per trigger at each
-    grid distance in `curve_rows`."""
+    """Returns the slope and the maximum distance of each market in `premium_rows`.
+
+    They come from the market's loaded cost per trigger at each grid distance in `curve_rows`.
+    """
     from gstops import slope
 
     grid = sim.DISTANCES * 1e4
@@ -463,17 +560,19 @@ def slope_rows(premium_rows: list[dict], curve_rows: list[dict]) -> list[dict]:
 
 
 def stage_slope() -> None:
-    """Per market, the premium's slope and the maximum distance it allows (results/slope.csv)."""
+    """Writes `slope.csv`, with the premium's slope and the maximum distance that it allows for each market."""
     io.write_rows("slope.csv", slope_rows(io.read_rows("premium.csv"), io.read_rows("premium_curves.csv")))
 
 
-def stage_proposal() -> None:  # results/proposal.toml
+def stage_proposal() -> None:
+    """Writes `proposal.toml`."""
     from gstops import proposal
 
     (proposal.RESULTS / "proposal.toml").write_text(proposal.proposal_toml())
 
 
 def stage_report() -> None:
+    """Writes `report.md`."""
     from gstops import report
 
     report.write()

@@ -1,3 +1,5 @@
+"""Tests `gstops.slope`. The tests cover the fitted slope, the maximum distance, the rounding of the premium, and the slope stage on a small fixture."""
+
 import numpy as np
 
 from gstops import slope
@@ -11,7 +13,10 @@ def loaded_from(costs: list[float]) -> np.ndarray:
 
 
 def covered(loaded, at, top, base, milli) -> bool:
-    """Every priced distance in (dmin, top] has premium x 1.25 at or above its cost, with the continuous premium."""
+    """Returns whether every priced distance above the distance at index `at` and up to the distance at index `top` has a premium times 1.25 at or above its cost.
+
+    The premium here is the continuous one, which is not rounded to a tenth of a bp.
+    """
     for i in range(at + 1, top + 1):
         p = base + milli / 1e4 * (GRID[i] - GRID[at])
         if p * 1.25 < loaded[i] - 1e-9:
@@ -41,14 +46,14 @@ def test_slope_rounds_up_to_an_integer_and_floors_at_one():
     assert slope.milli_up(0.12001) == 1201
     assert slope.milli_up(0.00001) == 1
     assert slope.milli_up(0.0) == 1
-    loaded = loaded_from([4, 5, 5.2, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0])  # costs fall below the base
+    loaded = loaded_from([4, 5, 5.2, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0, 5.0])  # The costs fall below the base premium.
     assert slope.fit_slope(GRID, loaded, 2, 10, BASE) == 1
 
 
 def test_premium_arithmetic_is_the_proposed_engine_form():
     assert slope.premium_tenth(8.1, 2127, 30, 30) == 81
-    assert slope.premium_tenth(8.1, 2127, 130, 30) == 81 + 213  # ceil(212.7)
-    assert slope.premium_tenth(8.1, 1, 31, 30) == 82            # any rise rounds up to a tenth
+    assert slope.premium_tenth(8.1, 2127, 130, 30) == 81 + 213  # The slope term is 212.7 tenths of a bp, which rounds up to 213.
+    assert slope.premium_tenth(8.1, 1, 31, 30) == 82            # Any rise in distance rounds up to a tenth of a bp.
 
 
 def test_max_distance_stops_at_the_first_unpriced_distance():
@@ -58,7 +63,7 @@ def test_max_distance_stops_at_the_first_unpriced_distance():
 
 
 def test_max_distance_stops_at_one_third_of_the_distance():
-    # costs rise steeply: the slope needed at 200 puts its premium over a third of 200
+    # The costs rise steeply, so the slope that is needed at 200 bps puts the premium above a third of 200 bps.
     loaded = loaded_from([4, 5, 5.2, 8, 12, 20, 40, 120, 200, 300, 400])
     f = slope.fit(GRID, loaded, 2, BASE)
     top = GRID[f["top"]]
@@ -74,26 +79,26 @@ def test_max_distance_stops_at_the_premium_ceiling():
     f = slope.fit(grid, loaded, 0, 5.0, share=10.0, ceiling=7.0)
     assert grid[f["top"]] == 500 and f["premium_tenth"] / 10 <= 7.0
     f = slope.fit(grid, np.array([5.0, 6, 7, 3000, 9]), 0, 5.0, share=10.0)
-    assert grid[f["top"]] == 1000  # the ceiling of 1,000 bps ends it before 2,000
+    assert grid[f["top"]] == 1000  # At 2,000 bps the cost needs a premium of 2,400 bps, which is above the premium ceiling of 1,000 bps, so the maximum distance stays at 1,000 bps.
 
 
 def test_fallback_is_the_minimum_distance_with_slope_one():
     loaded = loaded_from([4, 5, 5.2, np.nan, 6, 7, 8, 9, 10, 11, 12])
     f = slope.fit(GRID, loaded, 2, BASE)
     assert f["top"] == 2 and f["slope_milli"] == 1
-    loaded = loaded_from([4, 5, 5.2, 900, 900, 900, 900, 900, 900, 900, 900])  # every wider distance costs too much
+    loaded = loaded_from([4, 5, 5.2, 900, 900, 900, 900, 900, 900, 900, 900])  # Every wider distance costs too much.
     f = slope.fit(GRID, loaded, 2, BASE)
     assert f["top"] == 2 and f["slope_milli"] == 1 and f["premium_tenth"] == 50
 
 
 def test_qualification_uses_the_rounded_premium():
-    # slope 5825: the continuous premium at 50 is 16.65, within 50 / 3 = 16.667, but the proposed engine form gives 16.7, over it
+    # At slope 5825, the continuous premium at 50 bps is 16.65, which is within 50 / 3 = 16.667. The engine form gives 16.7, which is above it.
     grid, loaded = np.array([30.0, 50]), np.array([5.0, 20.8125])
     f = slope.fit(grid, loaded, 0, 5.0)
     assert f["top"] == 0
     assert slope.fit_slope(grid, loaded, 0, 1, 5.0) == 5825
     assert slope.premium_tenth(5.0, 5825, 50, 30) == 167
-    # a loaded cost a little lower qualifies: slope 5800, engine premium 16.6
+    # A slightly lower loaded cost qualifies, at slope 5800 and an engine premium of 16.6.
     f = slope.fit(grid, np.array([5.0, 20.75]), 0, 5.0)
     assert f["top"] == 1 and f["premium_tenth"] == 166
 
@@ -111,18 +116,18 @@ def test_slope_rows_on_a_three_market_fixture():
     costs = {"AAA": {30: 8.00063, 50: 9.0, 75: 12.0}, "BBB": {30: 8.0, 50: 9.0}, "CCC": {150: 30.0, 175: 31.0}}
     rows = []
     for sym, c in costs.items():
-        for d in grid:  # the committed CSV holds 175 where the grid holds 175.00000000000003
+        for d in grid:  # The committed CSV holds 175 where the grid holds 175.00000000000003.
             rows.append({"symbol": sym, "distance_bps": int(round(d)), "loaded_bps": c.get(int(round(d)), "")})
     premium_rows = [{"symbol": s, "asset_class": "x", "min_distance_bps": m, "premium_bps": p, "max_distance_bps": m}
                     for s, m, p in (("AAA", 30.0, 8.00063), ("BBB", 30.0, 8.0), ("CCC", 150.0, 30.0))]
     out = {r["symbol"]: r for r in stages.slope_rows(premium_rows, rows)}
     a, b, c = out["AAA"], out["BBB"], out["CCC"]
-    # AAA: the base rounds up to 8.1; 75 binds, (12 / 1.25 - 8.1) / 45 = 0.0333 -> 334 milli (356 on the unrounded base)
+    # AAA: the base premium rounds up to 8.1. The distance 75 bps binds, with (12 / 1.25 - 8.1) / 45 = 0.0333, which gives 334 milli. The unrounded base would give 356.
     assert a["base_premium_bps"] == 8.1 and a["slope_milli"] == 334 and a["max_distance_bps"] == 75.0
     assert a["premium_at_max_bps"] == 9.7 and a["priced_distances_used"] == 2
-    # BBB: unpriced after 50, costs under the base, so the floor slope
+    # BBB: the distances after 50 bps are unpriced, and the costs are under the base premium, so the slope is the minimum.
     assert b["slope_milli"] == 1 and b["max_distance_bps"] == 50.0 and b["priced_distances_used"] == 1
-    # CCC: its 175 bps cell is found whatever the float spelling of the grid distance
+    # CCC: the cell at 175 bps is found whichever way the floating-point grid distance is written.
     assert round(c["max_distance_bps"], 6) == 175.0 and c["slope_milli"] == 1 and c["priced_distances_used"] == 1
     assert c["premium_at_max_bps"] == 30.1 and c["fixed_premium_max_distance_bps"] == 150.0
 
