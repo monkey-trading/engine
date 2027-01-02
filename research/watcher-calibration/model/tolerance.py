@@ -1,12 +1,21 @@
-"""Each class's price tolerance, from how far honest quotes sit from what an observer and a voter can check.
+"""The crypto price tolerance, from how far honest quotes sit from what an observer and a voter can check.
 
-`derive/quotes.py` gives each vantage point's distance from the node's logged quotes at the same stamps, and
-`derive/references.py` each logged quote's distance outside its source's published trade range for each window.
-Both are honest distances: the node logged what the venues sent. A rule's tolerance must exceed the largest honest
-distance it sees, or an honest quote fails a vote; the room a skewed quote gets is that tolerance plus the half of
-the range it can sit beyond. Hours are split into the cap study's strata by their Parkinson volatility against the
-rogue-operator study's year of BTC-USD, ETH-USD and SOL-USD candles (`research/rogue-operator/data/derived/sample.json`):
-the calm half and the top 1%.
+`derive/quotes.py` gives each vantage point's distance from the node's logged quotes at the same timestamps.
+`derive/references.py` gives, for each window, each logged quote's distance outside its source's published trade
+range. Both are honest distances, because the node logged what the venues sent.
+
+A rule's tolerance must exceed the largest honest distance that the rule sees, or an honest quote fails a vote. A
+skewed quote gets room equal to that tolerance plus the distance from the quote to the farther edge of the range.
+
+`derive/references.py` records each hour's Parkinson volatility. The module classifies each hour into the cap
+study's strata by comparing that volatility with the strata edges in the rogue-operator study's
+`research/rogue-operator/data/derived/sample.json`. The edges come from a year of BTC-USD, ETH-USD and SOL-USD
+candles. `group` reports three bands of hours: all, the calm half, and the top 1%. `aggregate` and `applied` report
+the strata that they have data for, numbered 0 to 4.
+
+This module also sets the hourly fill test's bound for each market and stratum. In this module, a bound is the limit
+that an hour's fill statistic must stay under. It does not fetch data or write
+results. `run.py` calls it, and `derive/quotes.py` and `derive/references.py` produce its inputs.
 """
 
 import json
@@ -22,6 +31,10 @@ SYMBOLS = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
 
 
 def quantile(hist: np.ndarray, bins: np.ndarray, q: float) -> float:
+    """Returns the upper edge of the bin, rounded to two places, in which a histogram reaches quantile `q`.
+
+    The result is NaN for an empty histogram.
+    """
     n = hist.sum()
     if n == 0:
         return math.nan
@@ -30,23 +43,32 @@ def quantile(hist: np.ndarray, bins: np.ndarray, q: float) -> float:
 
 
 def largest(hist: np.ndarray, bins: np.ndarray) -> float:
+    """Returns the upper edge of the last bin that has a count, rounded to two places, or NaN when all are empty."""
     nonzero = np.nonzero(hist)[0]
     return round(float(bins[nonzero[-1] + 1]), 2) if len(nonzero) else math.nan
 
 
 def strata(path: Path = SAMPLE) -> dict[str, list[tuple[float, float]]]:
+    """Returns each market's strata as (lowest, highest) volatility pairs, from the rogue-operator sample."""
     sample = json.loads(path.read_text())
     return {m: [(s["vol_from"], s["vol_to"]) for s in v["strata"]] for m, v in sample["markets"].items()}
 
 
 def stratum_shares(path: Path = SAMPLE) -> dict[str, list[float]]:
-    """Each stratum's share of the year's hours, by market: the calm half, the next 30%, 15%, 4% and the top 1%."""
+    """Returns each market's share of the year's hours in each stratum.
+
+    The strata are the calm half, the next 30%, 15% and 4%, and the top 1%.
+    """
     sample = json.loads(path.read_text())
     return {m: [s["rank_to"] - s["rank_from"] for s in v["strata"]] for m, v in sample["markets"].items()}
 
 
 def stratum_of(vol: float, edges: list[tuple[float, float]]) -> int | None:
-    """The stratum whose volatility range holds `vol`; the year's strata are contiguous and ascending."""
+    """Returns the index of the stratum that holds the volatility `vol`, or None when `vol` is not finite.
+
+    The year's strata are contiguous and ascending. A volatility above the last stratum's upper edge gets the last
+    stratum.
+    """
     if not math.isfinite(vol):
         return None
     for i, (_, hi) in enumerate(edges):
@@ -56,6 +78,7 @@ def stratum_of(vol: float, edges: list[tuple[float, float]]) -> int | None:
 
 
 def hour_strata(refs) -> dict[tuple[str, str], int]:
+    """Returns the stratum of each (symbol, hour) that `refs` has a volatility for."""
     edges = strata()
     out = {}
     for key, vol in zip(refs["vol_keys"], refs["vol"]):
@@ -67,8 +90,13 @@ def hour_strata(refs) -> dict[tuple[str, str], int]:
 
 
 def group(keys, arrays, stratum_by_hour, symbol_at: int):
-    """Sums each array's rows over hours, by the key without its hour and by the hour's stratum: `all`, `calm`
-    (the quietest half of the year's hours) and `top 1%`."""
+    """Sums each array's rows over hours, by the key without its hour and by the hour's stratum.
+
+    The last key part is the hour. The bands are `all`, `calm` (the quietest half of the year's hours) and `top 1%`.
+    The `all` band exists for every key. A key has a `calm` or `top 1%` band only when at least one of its hours
+    falls in that stratum. `symbol_at` is the index of the symbol in the key, which is used to find the hour's
+    stratum.
+    """
     out = defaultdict(lambda: [np.zeros(a.shape[1], dtype=np.int64) for a in arrays])
     for i, key in enumerate(keys):
         parts = str(key).split("|")
@@ -83,6 +111,19 @@ def group(keys, arrays, stratum_by_hour, symbol_at: int):
 
 
 def summarise(quotes_path: Path, references_path: Path) -> dict:
+    """Returns every table that the tolerance stage reports, read from the two derived files.
+
+    The result has these entries.
+    - `observers`: the observers' distances.
+    - `rules`: each rule's distances and room.
+    - `proposal`: the proposed tolerance.
+    - `aggregate`: the hourly fill test's bounds, for launch flow and for ten times launch flow.
+    - `fill_test_rule` and `fill_test_empty`: the fill test's reference window and each window's empty share.
+    - `hours`: the stratum of each symbol and hour.
+    - `trade_gaps`: the gaps between published trades.
+    - `halts`: the hours that a halt overlaps.
+    - `largest_outside_halts`: each trade rule's largest distance outside the range, leaving out the halt hours.
+    """
     q = np.load(quotes_path)
     r = np.load(references_path)
     bins = q["bins"]
@@ -119,21 +160,28 @@ def summarise(quotes_path: Path, references_path: Path) -> dict:
             "largest_outside_halts": outside_halts(r, bins)}
 
 
-# A gap between a venue's published trades this long is a halt, not a quiet market.
+# A gap of this many milliseconds or more between a venue's published trades counts as a halt, not a quiet market.
 HALT_MS = 300_000
 
 
 def halt_hours(refs) -> set[tuple[str, str, str]]:
-    """The (market, venue, hour)s a gap of `HALT_MS` or more between the venue's published trades of the market
-    overlaps (`derive/references.py`, `gaps`)."""
+    """Returns the (market, venue, hour) triples whose hour a halt overlaps.
+
+    A halt is a gap of `HALT_MS` or more between the venue's published trades of the market. A halt that starts in
+    an earlier hour counts for the hours that it overlaps. `derive/references.py` records the gaps. The result is
+    empty when the file has no gaps.
+    """
     if "gap_keys" not in refs.files:
         return set()
     return {tuple(str(key).split("|")) for key, gap in zip(refs["gap_keys"], refs["gaps"]) if gap >= HALT_MS}
 
 
 def trade_gaps(refs) -> list[dict]:
-    """The longest each venue went without a published trade of each market, over every fetched hour and over the
-    hours no halt overlaps (`halt_hours`), in seconds."""
+    """Returns, for each venue and market, the longest time in seconds without a published trade.
+
+    Each row gives that time over every fetched hour (`longest_s`), and over the hours in which no halt occurs
+    (`longest_outside_halts_s`).
+    """
     if "gap_keys" not in refs.files:
         return []
     longest = {}
@@ -146,8 +194,10 @@ def trade_gaps(refs) -> list[dict]:
 
 
 def outside_halts(refs, bins: np.ndarray) -> dict[str, dict[str, float]]:
-    """Each trade rule's largest honest distance outside the range, by market and source, over the hours in which no
-    halt of the source's venue (`halt_hours`) falls."""
+    """Returns each trade rule's largest honest distance outside the range, by market and source.
+
+    The distance is taken over the hours in which no halt of the source's venue occurs (`halt_hours`).
+    """
     halts = halt_hours(refs)
     hists = {}
     for key, hist in zip(refs["keys"], refs["hist"]):
@@ -163,16 +213,23 @@ def outside_halts(refs, bins: np.ndarray) -> dict[str, dict[str, float]]:
 
 
 def supported(rule: str) -> bool:
-    """Whether the whole pipeline can run on a reference rule: the hourly fill test (`derive/references.py`,
-    `fill_test`) takes its statistics from a window of published trades, so a candle rule has none."""
+    """Returns whether the whole pipeline can run on a reference rule.
+
+    The hourly fill test (`fill_test` in `derive/references.py`) takes its statistics from a window of published
+    trades, so a candle rule has none.
+    """
     return rule.startswith("trades±")
 
 
 def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
-    """Crypto's tolerance: of the supported trade-range rules (`supported`) judged over every market and source the
-    recording holds, whose windows are empty for at most `max_empty` of quotes in each, the one leaving a skew the
-    least room (its tolerance plus the median room), its tolerance the largest honest distance outside the range,
-    rounded up to a whole bp."""
+    """Returns crypto's proposed tolerance, its rule and its room, or an empty dictionary when no rule qualifies.
+
+    A rule qualifies when it meets three conditions. It is a supported trade-range rule (`supported`). It has rows
+    for every market and source in the recording. Its windows are empty for at most `max_empty` of the quotes in
+    each row. Of the rules that qualify, the proposal is the one that leaves a skew the least room. A rule's
+    tolerance is its largest honest distance outside the range, rounded up to a whole bp. Its room is that
+    tolerance plus the largest median room among its rows.
+    """
     everything = {(r["symbol"], r["source"]) for r in rules if r["hours"] == "all" and r["quotes"]}
     best = None
     for rule in sorted({r["rule"] for r in rules if supported(r["rule"])}):
@@ -189,17 +246,20 @@ def propose(rules: list[dict], max_empty: float = 0.01) -> dict:
 
 
 def window_ms(rule: str) -> int:
-    """A trade window rule's half-width in ms: `trades±5s` is 5,000."""
+    """Returns a trade window rule's half-width in milliseconds. For example, `trades±5s` is 5,000."""
     return int(rule.removeprefix("trades±").removesuffix("s")) * 1000
 
 
 def propose_fill_window(refs, max_empty: float = 0.01) -> tuple[str | None, dict]:
-    """The hourly fill test's reference window, apart from the per-quote rule's: the shortest window of both venues'
-    trades that holds a trade for all but `max_empty` of each market's stamps, counted against the widest window's.
-    A stamp whose window holds no trade is left out of its hour's statistic, so the test cannot see a skew there; a
-    shorter window follows the index more closely, so honest hours vary less and the bound is tighter.
+    """Returns the hourly fill test's reference window, which is chosen apart from the per-quote rule.
 
-    Returns the rule, or None when no window qualifies, and each window's empty share by market."""
+    The window is the shortest window of both venues' trades that holds a trade for all but `max_empty` of each
+    market's timestamps. The share is counted against the widest window's timestamps. A timestamp whose window holds
+    no trade is left out of its hour's statistic, so the test cannot see a skew there. A shorter window follows the
+    index more closely, so honest hours vary less and the bound is tighter.
+
+    Returns the rule, or None when no window qualifies, and each window's empty share by market.
+    """
     stamps = defaultdict(float)
     for key, f in zip(refs["fill_keys"], refs["fills"]):
         symbol, rule, _ = str(key).split("|")
@@ -214,8 +274,11 @@ def propose_fill_window(refs, max_empty: float = 0.01) -> tuple[str | None, dict
 
 
 def market_flows(scale: float = 1.0) -> dict:
-    """Each crypto market's client flow at `scale` times launch flow, from the rogue-operator study's fill sizes on
-    the cap study's flow (`research/rogue-operator/model/flow.py`), by base symbol."""
+    """Returns each crypto market's client flow at `scale` times launch flow, keyed by base symbol.
+
+    The flow is the rogue-operator study's fill sizes applied to the cap study's flow, from
+    `research/rogue-operator/model/flow.py`. The function loads that module by path.
+    """
     import importlib.util
 
     path = Path(__file__).resolve().parents[2] / "rogue-operator" / "model" / "flow.py"
@@ -226,26 +289,34 @@ def market_flows(scale: float = 1.0) -> dict:
 
 
 def fills_per_hour(scale: float = 1.0) -> dict[str, float]:
-    """Each crypto market's client fills an hour at `scale` times launch flow."""
+    """Returns each crypto market's client fills for one hour at `scale` times launch flow."""
     return {s: f.fills_per_second * 3600 for s, f in market_flows(scale).items()}
 
 
 def effective_fills(fills: float, mean_size: float, second_moment: float, window_h: float = 1.0) -> float:
-    """How many equally weighted, independent fills a window's notional-weighted mean is worth. Fills within one
-    `INDEPENDENT_FILL_S` slot share an index error, so each slot weighs the notional its fills carry: with `fills`
-    spread at random over K slots, sizes of mean m and second moment m2, K / (1 + K m2 / (fills m^2))."""
+    """Returns how many equally weighted, independent fills a window's notional-weighted mean is worth.
+
+    Fills within one `INDEPENDENT_FILL_S` slot share an index error, so each slot weighs the notional that its fills
+    carry. The window holds K slots, and K is `window_h * 3600 / INDEPENDENT_FILL_S`. Take `fills` spread at random
+    over the K slots, with sizes of mean m and second moment m2. The result is K / (1 + K m2 / (fills m^2)).
+    """
     slots = window_h * 3600 / INDEPENDENT_FILL_S
     return slots / (1 + slots * second_moment / (fills * mean_size * mean_size))
 
 
-# One honest failure a year across the three crypto markets' hours, one-sided.
+# The number of honest failures a year that the bound allows across the three crypto markets' hours. The bound is
+# one-sided.
 FALSE_FAILURES_PER_YEAR = 1.0
-# Fills closer together than this share one index error, so an hour holds at most 3600 / this independent fills.
+# Fills closer together than this many seconds share one index error. An hour therefore holds at most 3600 divided
+# by this many independent fills.
 INDEPENDENT_FILL_S = 10
 
 
 def z_for(false_failures_per_year: float, markets: int = 3, window_h: float = 1.0) -> float:
-    """The one-sided normal quantile for `false_failures_per_year` across `markets` markets' windows of `window_h`."""
+    """Returns the one-sided normal quantile for `false_failures_per_year` across `markets` markets' windows.
+
+    Each window is `window_h` hours long. The function finds the quantile by bisection.
+    """
     p = false_failures_per_year / (markets * 8760 / window_h)
     lo, hi = 0.0, 10.0
     for _ in range(100):
@@ -258,11 +329,17 @@ def z_for(false_failures_per_year: float, markets: int = 3, window_h: float = 1.
 
 
 def bound_for(a: dict, window_h: float = 1.0) -> dict:
-    """The test's bound over windows of `window_h` hours for one market's honest statistics (`aggregate`): the honest
-    hours' mean plus `z` standard deviations of a window's statistic, from the spread of the honest hourly means, kept
-    whole for longer windows since it may not average out, and the sampling noise of the window's fills. Also how many
-    times as often honest windows fail the bound if the true spread of hourly means is `WIDER_SPREAD` times the
-    measured one (`failures_if_spread_wider`)."""
+    """Returns the fill test's bound over windows of `window_h` hours for one market's honest statistics.
+
+    The statistics come from `honest_statistics`. The bound is the honest hours' mean plus `z` standard deviations
+    of a window's statistic. Here `z` is the quantile that `z_for` returns.
+
+    The standard deviation combines two parts. One is the spread of the honest hourly means, which stays whole for
+    longer windows because it may not average out. The other is the sampling noise of the window's fills.
+
+    The result also gives `failures_if_spread_wider`. That is how many times as often honest windows fail the
+    bound if the true spread of hourly means is `WIDER_SPREAD` times the measured one.
+    """
     independent = effective_fills(a["fills_per_hour"] * window_h, a["mean_fill"], a["fill_second_moment"], window_h)
     z = z_for(FALSE_FAILURES_PER_YEAR, window_h=window_h)
     sampling = a["sd_size_bps"] ** 2 / independent
@@ -273,18 +350,27 @@ def bound_for(a: dict, window_h: float = 1.0) -> dict:
             "failures_if_spread_wider": math.erfc(wider / math.sqrt(2)) / math.erfc(z / math.sqrt(2))}
 
 
-# A spread of hourly means this many times the measured one, against which each bound's failure rate is reported.
+# The factor by which the true spread of hourly means may exceed the measured one. Each bound's failure rate is
+# reported against a spread that wide.
 WIDER_SPREAD = 1.25
 
 
-# The hours a volatility stratum needs before it takes a bound of its own; with fewer, the spread of its hourly means
-# is too rough to set one, and its hours wait.
+# The number of hours that a volatility stratum needs before it takes a bound of its own. With fewer hours, the
+# spread of its hourly means is too rough to set a bound. Its hours then use the bound of the nearest more volatile
+# stratum that has one, and they are untested when no such stratum exists.
 MIN_STRATUM_HOURS = 10
 
 
 def honest_statistics(hours: list[np.ndarray], flow) -> dict:
-    """The fill test's honest statistics over some hours' rows (`derive/references.py`, `fill_stats`): the distance's
-    mean and sd over every stamp, the hourly means of its size, their mean and spread, and the flow's fills."""
+    """Returns the fill test's honest statistics over some hours' rows.
+
+    The rows come from `fill_stats` in `derive/references.py`.
+
+    The statistics are the distance's mean and standard deviation over every timestamp (`mean_bps`, `sd_bps`). They
+    include the standard deviation of its size (`sd_size_bps`). They include the hourly means of its size, and
+    their mean, spread and largest value (`hourly_mean_size_bps`, `hourly_spread_bps`, `largest_hourly_size_bps`).
+    They also include the flow's fills.
+    """
     n, s, ss, _, _, size = np.sum(hours, axis=0)
     mean, mean_size = s / n, size / n
     means = np.array([f[5] / f[0] for f in hours])
@@ -299,19 +385,25 @@ def honest_statistics(hours: list[np.ndarray], flow) -> dict:
 
 
 def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0, strata_by_hour: dict | None = None) -> dict:
-    """The hourly fill test's bound by market, from the honest log (`derive/references.py`, `fill_test`): over an
-    hour's fills, weighted by notional, the mean size of the index's distance from the mean trade. A skew in either
-    direction raises it, so no fill, the signer's own included, offsets another. The bound is `bound_for` an hour:
-    the honest hours' mean plus `z_for(FALSE_FAILURES_PER_YEAR)` standard deviations of an hour's statistic, the
-    spread of the honest hourly means and the sampling noise of an hour's fills, as many as `effective_fills` gives
-    for the flow's sizes. With fewer than two hours the spread is unknown and the bound is not set.
+    """Returns the hourly fill test's bound for each market, from the honest log.
 
-    The distance widens as the price moves faster, so the bound is set per volatility stratum too (`strata`): each
-    stratum holding `MIN_STRATUM_HOURS` hours or more takes a bound from its own hours, which applies to an hour whose
-    published trades put it in that stratum. A stratum with fewer takes the bound of the nearest more volatile stratum
-    that has one, which holds a calmer hour no tighter than its own would; a stratum more volatile than every one with
-    a bound has none, and its hours are untested (`applied`, by stratum). The pooled bound covers only the strata the
-    hours fall in."""
+    The log comes from `fill_test` in `derive/references.py`. The statistic of an hour is the mean size of the
+    index's distance from the mean trade, over the hour's fills, weighted by notional. A skew in either direction
+    raises it, so no fill offsets another, and that includes the signer's own fills.
+
+    The bound comes from `bound_for`, applied to one hour's statistic. It is the honest hours' mean plus `z`
+    standard deviations of an hour's statistic. Here `z` is the quantile that `z_for(FALSE_FAILURES_PER_YEAR)`
+    returns. The standard deviation combines the spread of the honest hourly means with
+    the sampling noise of an hour's fills. The number of independent fills is `effective_fills` for the flow's
+    sizes. With fewer than two hours, the spread is unknown, and the bound is NaN.
+
+    The distance widens as the price moves faster, so the function also sets a bound for each volatility stratum
+    (`strata`). A stratum with `MIN_STRATUM_HOURS` hours or more takes a bound from its own hours. That bound applies
+    to an hour whose published trades put it in that stratum. A stratum with fewer hours takes the bound of the
+    nearest more volatile stratum that has one. A stratum more volatile than every stratum with a bound has none,
+    and its hours are untested. The `applied` entry gives the result for each stratum. The pooled bound uses every
+    hour of the market that has at least one counted timestamp under the rule.
+    """
     hourly = defaultdict(list)
     by_stratum = defaultdict(lambda: defaultdict(list))
     for key, f in zip(refs["fill_keys"], refs["fills"]):
@@ -335,8 +427,12 @@ def aggregate(refs, rule: str = "trades±10s", scale: float = 1.0, strata_by_hou
 
 
 def applied(strata_out: dict, count: int) -> dict:
-    """The bound each of `count` strata's hours are held to: its own, or the nearest more volatile stratum's, as
-    {stratum: {"from": the stratum that set it, "catches_bps": the bound}}; a stratum with none is left out."""
+    """Returns the bound that each of `count` strata's hours are held to.
+
+    A stratum is held to its own bound, or to the bound of the nearest more volatile stratum that has one. The result
+    maps each stratum to {"from": the stratum that set the bound, "catches_bps": the bound}. A stratum with no bound
+    is left out.
+    """
     out = {}
     for k in range(count):
         source = next((j for j in range(k, count) if "catches_bps" in strata_out.get(str(j), {})), None)

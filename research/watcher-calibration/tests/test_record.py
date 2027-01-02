@@ -1,5 +1,8 @@
-"""The recorder's books against frames the trading server's adapter tests recorded from the venues
-(`crates/node/src/feeds/`), and the recording node's config against `config/dev.toml`."""
+"""Tests of the venue recorder, the recording node's config and the extraction of log segments into quotes.
+
+The recorder's books are checked against frames that the trading server's adapter tests recorded from the venues
+(`crates/node/src/feeds/`). The recording node's config is checked against `config/dev.toml`.
+"""
 
 import json
 from pathlib import Path
@@ -13,6 +16,8 @@ REPO = Path(__file__).resolve().parents[3]
 
 
 class Lines:
+    """A stand-in for the recorder's writer that stores each written line as a list of its fields."""
+
     def __init__(self):
         self.lines = []
 
@@ -21,6 +26,7 @@ class Lines:
 
 
 def state():
+    """Returns the state of a new connection."""
     return rv.fresh_state()
 
 
@@ -31,7 +37,7 @@ def test_kraken_checksums_hold_through_the_recorded_updates():
         rv.kraken_handle(update, 2, s, out)
     tops = [(line[4], line[5]) for line in out.lines if line[0] == "B"]
     assert tops[0] == ("2387.34", "2387.35")
-    # Every recorded update matched Kraken's checksum, so the book kept its ten levels a side.
+    # Every recorded update matched Kraken's checksum, so the book kept ten levels on each side.
     assert len(s["books"]["ETH"].bids.levels) == 10 and len(s["books"]["ETH"].asks.levels) == 10
 
 
@@ -48,7 +54,7 @@ def test_coinbase_writes_the_top_at_the_latest_event_time_and_resets_on_a_gap():
     rv.coinbase_handle(FRAMES["coinbase_snapshot"], 1, s, out)
     assert out.lines[-1][:6] == ["B", "ETH", "1", str(rv.iso_ms("2026-10-20T09:51:15.714274Z")), "2376.8", "2376.81"]
     rv.coinbase_handle(FRAMES["coinbase_update"], 2, s, out)
-    # The update adds bids below the top: the top is unchanged, so nothing more is written.
+    # The update adds bids below the top. The top is unchanged, so nothing more is written.
     assert len(out.lines) == 1
     with pytest.raises(rv.Reset):
         rv.coinbase_handle(FRAMES["coinbase_update"].replace('"sequence_num":12', '"sequence_num":14'), 3, s, out)
@@ -58,12 +64,12 @@ def test_a_book_frame_that_fails_part_way_resets_the_connection():
     s, out = state(), Lines()
     out.skipped = 0
     rv.handle_frame(rv.exchange_handle, FRAMES["exchange_snapshot"], 1, s, out)
-    # The first change applies, the second's size is not a number: the book is half updated.
+    # The first change applies. The second change's size is not a number, so the book is half updated.
     bad = json.dumps({"type": "l2update", "product_id": "BTC-USD", "time": "2026-10-20T09:51:15.714274Z",
                       "changes": [["buy", "64979.20", "1.0"], ["sell", "64979.30", "lots"]]})
     with pytest.raises(rv.Reset):
         rv.handle_frame(rv.exchange_handle, bad, 2, s, out)
-    # A frame of no book that fails is only skipped.
+    # A frame that fails while no book is being updated is skipped, and the connection does not reset.
     s = state()
     rv.handle_frame(rv.exchange_handle, json.dumps({"type": "match", "product_id": "BTC-USD"}), 3, s, out)
     assert out.skipped == 2 and s["updating"] is None
@@ -143,24 +149,24 @@ def test_a_stopped_logs_newest_segments_are_taken_in_one_pass(tmp_path):
     for i in range(extract_segments.KEEP + 2):
         (log / f"{i:06}.jsonl").write_text(prices(1000 + i, "100.5") + "\n")
     (log / "manifest.jsonl").write_text("{}\n")
-    # The segment the stopped node was writing ends mid-line.
+    # The segment that the stopped node was writing ends in the middle of a line.
     last = log / f"{extract_segments.KEEP + 2:06}.jsonl"
     last.write_text(prices(5000, "101.5") + "\n" + prices(5001, "101.6")[:-10])
 
-    # The running loop's pass keeps the newest KEEP segments back and removes what it extracts.
+    # The running loop's pass leaves the newest KEEP segments alone, and removes each segment that it extracts.
     assert extract_segments.sweep(log, quotes) == 3
     assert len(list(log.glob("0*.jsonl"))) == extract_segments.KEEP
-    # The stopped pass takes every one that is left, the unfinished line left out, and removes none.
+    # The stopped pass extracts every segment that is left, without the unfinished line, and removes none.
     assert extract_segments.sweep(log, quotes, stopped=True) == extract_segments.KEEP
     assert len(list(log.glob("0*.jsonl"))) == extract_segments.KEEP
     assert len(list(quotes.glob("*.tsv.gz"))) == extract_segments.KEEP + 3
     with gzip.open(quotes / f"5000-{last.stem}.tsv.gz", "rt") as fh:
         assert fh.read().splitlines() == ["5000\t1\tkraken\t4995\t101.5"]
-    # The running loop refuses a damaged line, which only a stopped node leaves at a log's end.
+    # The running loop's extraction raises on a damaged line. Only a stopped node leaves one, at the end of a log.
     with pytest.raises(json.JSONDecodeError):
         extract_segments.extract(last, tmp_path / "x.tsv.gz")
-    # A newest segment holding only an unfinished line has no first stamp and is passed over.
+    # A newest segment that holds only an unfinished line has no first timestamp, so the pass skips it.
     (log / f"{extract_segments.KEEP + 3:06}.jsonl").write_text(prices(6000, "1.0")[:20])
     assert extract_segments.sweep(log, quotes, stopped=True) == 0
-    # A second stopped pass finds every segment already extracted.
+    # A second stopped pass finds that every segment is already extracted.
     assert extract_segments.sweep(log, quotes, stopped=True) == 0
