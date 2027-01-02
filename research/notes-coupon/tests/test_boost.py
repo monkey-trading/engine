@@ -15,7 +15,7 @@ def test_a_tier_costs_its_volume_each_thirty_days_at_the_farming_rate():
 
 
 def test_the_boost_is_the_most_whose_extra_coupon_the_farming_cost_covers():
-    # A volume of $250M at 0.5 basis points costs $15,208 a year. On a principal of $10M at 8%, the boost adds principal * 0.08 * b, so b is 19.0%.
+    # A volume of $250M at 0.5 basis points costs $152,083 a year. On a principal of $10M at 8%, the boost adds principal * 0.08 * b, so b is 19.0%.
     b = boost.max_boost_bps(250e6, 0.5, 10e6, 800.0)
     assert b == 1901
     assert 10e6 * 0.08 * b / 1e4 <= boost.annual_cost(250e6, 0.5) < 10e6 * 0.08 * (b + 1) / 1e4
