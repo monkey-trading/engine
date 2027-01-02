@@ -17,9 +17,13 @@ Each row gives the following columns:
 The line at 100,000 accounts assumes that the accounts given grow in proportion to the book's accounts.
 
 A case is left out when its witness at 1,000 accounts is missing or is not `ok`. A cell is empty when the
-results do not hold its value. The per-account and 100,000-account cells are also empty in three cases. They
-are empty when either SP1 cycle count is missing. They are empty when the 4,000-account witness is missing.
-They are also empty when the two books give the same number of accounts.
+results do not hold its value.
+
+The per-account and the 100,000-account cells are empty when:
+
+- the SP1 cycle count at 1,000 accounts is missing;
+- the SP1 cycle count at 4,000 accounts is missing;
+- the two books give the same number of accounts.
 
 The script does not run the executions. `scripts/execute.sh` does.
 """

@@ -5,8 +5,8 @@ cost, the rate it achieves, and an estimate for every command measured at 100,00
 
 Each line of the proofs file is one run of `scripts/measure.py`. A run that finished has `exit` 0.
 
-The cycles of an SP1 proof come from the step's execution in `exec-a100k.jsonl`, on the line of the
-`sp1-keccak` guest. A RISC Zero proof reports its own cycles, `user_cycles` and `total_cycles`. The
+The cycles of an SP1 proof come from the `sp1-keccak` rows of `exec-a100k.jsonl`, which hold the step's
+execution. A RISC Zero proof reports its own cycles, `user_cycles` and `total_cycles`. The
 `total_cycles` count includes the padding of each segment to a power of two. The CPU time is the user time
 plus the system time of every thread of the prover.
 

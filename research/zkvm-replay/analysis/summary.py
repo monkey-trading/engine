@@ -67,8 +67,8 @@ def main():
                 continue
             (x0, total0, y0), (x1, _, y1) = points[0], points[-1]
             slope = (y1 - y0) / (x1 - x0)
-            # The accounts given are assumed to grow in proportion to the book. This takes the smaller book's
-            # share of the accounts at 100,000 accounts.
+            # The accounts given are assumed to grow in proportion to the book. The smaller book gives `x0`
+            # accounts out of `total0`. At 100,000 accounts, the same share gives `x0 * 100_000 / total0` accounts.
             at_100k = y0 + slope * (x0 * 100_000 / total0 - x0)
             print(f"| {case} | {variant} | {zkvm} | {slope:,.0f} | {at_100k / 1e9:,.1f}B |")
 

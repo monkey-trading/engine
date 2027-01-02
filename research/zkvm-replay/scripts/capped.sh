@@ -5,7 +5,7 @@
 # Each second, the script sums the memory of the command, its children and its grandchildren, as
 # `footprint.py` measures it. On macOS that is the physical footprint, which includes compressed pages.
 # When the sum passes <limit MiB>, the script prints the memory of each process to stderr and sends each of
-# them SIGTERM. When the command ends, the script prints the highest sum to stderr as `peak_footprint_mib=<n>`
+# them SIGTERM. When the command ends, the script prints the highest sum, in MiB, to stderr as `peak_footprint_mib=<n>`
 # and exits with the command's exit status.
 # The script does not count processes deeper than grandchildren. `measure.py` counts every descendant.
 limit_kib=$(( $1 * 1024 ))

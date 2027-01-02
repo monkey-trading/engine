@@ -21,8 +21,9 @@ when its wall time passes the seconds in `MEASURE_TIMEOUT_S`, if that variable i
 command runs, the script stops the command and records `sampler_failed`, because neither limit holds without
 the sampler.
 
-The script exits with 1 when it stopped the command or the sampler failed. Otherwise it exits with the
-command's own exit code. The script does not prove anything itself. The command does.
+The script exits with 1 when it stopped the command or the sampler failed, and when `pgrep` or `ps` is
+missing. Otherwise it exits with the command's own exit code. A command that a signal killed has a negative
+`exit` in the record. The script does not prove anything itself. The command does.
 """
 
 import json
