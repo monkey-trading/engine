@@ -16,11 +16,17 @@
 # Then the promotion on real nodes: A, B and C run the node binary's own start as child processes on a
 # chain running on true time, the turn in effect drawn for A. A holds it, posting heads at the seqs B
 # and C confirm, takes a deposit, fills an order and authorizes a withdrawal, and is killed; the
-# callers promote the next member, whose node starts from its copy under its standby key, fills an
-# order within its start budget (printed), posts its first checkpoint once the promotion is final, under both halves
-# of the standby key pair the promotion installed, vouches for its replacement standby key pair with its own signer
-# pair in a registration its candidate sends as written, storing the key's ML-DSA-65 blob, and reissues A's
-# authorization, which pays once while A's reverts, and its log replays across the change of signer. Then the strike
+# callers promote the next member, whose node starts from its copy under its standby key. Before the
+# node starts, it drops the last commands of its copy. The promoted member's notice reports this
+# rollback. After the rollback, every market is in its pre-open window. The scenario waits up to 60 s
+# for the promoted member to accept an order. It prints how long after the promotion the order came.
+# The order fills nothing, because its market is still in its pre-open window. Once the promotion is
+# final, the promoted member posts its first checkpoint, signed with both halves of the standby key
+# pair that the promotion installed. The promoted member vouches for its replacement standby key pair
+# with its own signer pair. Its candidate sends the registration as the node wrote it, and the
+# registration stores the key's ML-DSA-65 blob. The promoted member reissues A's authorization, which
+# pays once while A's own authorization reverts. The promoted member's log replays across the change
+# of signer. Then the strike
 # leg runs the same until the other member follows the promoted one, waits for the third member's node to have its
 # standby key vouched for under the promoted epoch beside the first, proves that the promoted member's key signed two
 # histories, and checks that the struck member refuses orders and that the third member, promoted in the strike,

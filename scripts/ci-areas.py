@@ -28,6 +28,8 @@ so a new dependency between members widens a lane with no edit to the table. A l
 members that reach a package whose entry changed without passing through another member, and the lanes above them.
 A lockfile that changed and reaches no member is linted whole, since `--locked` refuses it in every job. The script
 exits 2 on a table it cannot use, which fails the `changes` job and so the run.
+
+The script reads TOML with `tomllib`, so it needs Python 3.11 or later.
 """
 
 import fnmatch

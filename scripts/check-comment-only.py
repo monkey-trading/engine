@@ -38,7 +38,9 @@ comments are a shebang, an `SPDX-License-Identifier` line, and the directives th
 Rust source includes with `include_str!` or `include_bytes!` is not proven, because a test may assert on its comments.
 The same holds for a file whose path a Rust source names in a string, because a test can read it at run time. Neither
 is a file that `COMPARED_AS_TEXT` lists, which a job compares with a generator's output. A file added, removed or
-renamed is not proven.
+renamed is not proven. A file whose mode changed, such as one made executable, is not proven either.
+
+The script reads TOML with `tomllib`, so it needs Python 3.11 or later.
 """
 
 import ast
