@@ -1,21 +1,28 @@
-"""Options calibration (#640, groundwork): the volatility source, the smile's bounds, the house's risk
-budget, the settlement average and the maths reference.
+"""This command runs the stages of the options calibration, one at a time, and writes their results into `results/`.
 
-Usage (from a virtualenv with requirements.txt, in this directory, after `python -I fetch.py ...`):
+The first group of stages is the options study. It covers the volatility source, the smile's limits, the house's risk
+budget, the settlement average and the maths reference. The second group is the binary options study.
+
+Run it from a virtualenv with `requirements.txt`, in this directory, after `python -I fetch.py ...`.
+
     python -I run.py smiles                  daily and hourly smile fits from the raw trades
-    python -I run.py bounds                  level, step and staleness bounds and how often history hit them
+    python -I run.py bounds                  level, step and staleness limits and how often history hit them
     python -I run.py house                   the house book's Monte Carlo and the delta, gamma and vega caps
     python -I run.py settle                  the 30-minute settlement average against a single print
     python -I run.py mathvec                 the known-answer vectors for exp, ln, the normal CDF and Black-Scholes
     python -I run.py proposal                results/proposal.toml, the genesis-format proposal
 
-Binary options, in this order, after `fetch.py short`, `fetch.py depth` and the stages above:
-    python -I run.py shortvol                short-dated levels, bounds and the index's tails by horizon
+The binary options stages run in this order, after `fetch.py short`, `fetch.py depth` and the stages above:
+
+    python -I run.py shortvol                short-dated levels, limits and the index's tails by horizon
     python -I run.py ladder [--spot BTC=P --spot ETH=P]   strike spacing and length for each expiry, at the index given
     python -I run.py window                  the settlement average's lag, flips and what moving it costs
     python -I run.py binrules                window, cut-off, base spread and payout ceiling for each expiry
     python -I run.py binhouse                the house's day against client flow, and the payout caps
     python -I run.py binproposal             results/binary_proposal.toml, the genesis-format proposal
+
+This command does not fetch data. `fetch.py` does. It does not compute anything itself. Each stage's module in
+`opts/` does.
 """
 
 import argparse
@@ -37,7 +44,7 @@ def stage_smiles(args):
     for cur in CURRENCIES:
         fits.write(DERIVED / f"daily_{cur}.csv", fits.daily(cur))
         f, a = fits.hourly(cur)
-        if not f:  # a pull with the two-hour windows alone holds no whole day: the hourly fits and quote ages need them
+        if not f:  # A pull of the two-hour windows alone holds no whole day, and the hourly fits and the quote ages need whole days.
             print(f"{cur}: no day fetched whole; hourly fits and quote ages skipped")
             continue
         fits.write(DERIVED / f"hourly_{cur}.csv", f)

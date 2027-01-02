@@ -1,4 +1,12 @@
-"""The `bounds` stage: level, step and staleness bounds for the smile, and how often history hit each."""
+"""This module is the `bounds` stage. It derives the smile's limits on level, step and staleness, and counts how often
+history hit each.
+
+The stage reads the daily and hourly smile fits, the quote ages and the volatility index. It writes the tables
+`level_quantiles.csv`, `level_hits.csv`, `shape_quantiles.csv`, `step_quantiles.csv`, `staleness_gaps.csv` and
+`staleness_drift.csv`, and `bounds.json`, into `results/`. It also holds the CSV helpers that the other stages use.
+
+This module does not compute the statistics. `opts.bounds` does. It does not fit the smile. `opts.fits` does.
+"""
 
 import csv
 import json
@@ -14,10 +22,13 @@ CEILINGS = (100, 125, 150, 175, 200, 250, 300)
 MINUTE_WINDOWS = (1, 5, 15, 30, 60)
 HOUR_WINDOWS = (1, 4, 24)
 GAP_LIMITS_S = (10, 30, 60, 120, 300, 600, 900, 1800, 3600)
-MAX_FIT_RMSE = 10.0  # a fit worse than this many vol points is a market in motion within its window, not a level
+# A daily fit whose root mean square error is over this many vol points is a market in motion within its window, and
+# not a level. The stage drops such a fit.
+MAX_FIT_RMSE = 10.0
 
 
 def _num(v):
+    """Returns `v` as a float, or unchanged when it is not a number."""
     try:
         return float(v)
     except ValueError:
@@ -25,12 +36,13 @@ def _num(v):
 
 
 def read_csv(path):
-    """Rows as dicts, numbers as floats and everything else as text."""
+    """Returns the rows of a CSV file as dicts, with numbers as floats and everything else as text."""
     with path.open() as fh:
         return [{k: _num(v) for k, v in r.items()} for r in csv.DictReader(fh)]
 
 
 def write_csv(path, rows):
+    """Writes `rows`, a non-empty list of dicts with the same keys, as a CSV file at `path`."""
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
@@ -38,6 +50,7 @@ def write_csv(path, rows):
 
 
 def run(derived):
+    """Derives the limits for each currency, writes the tables and `bounds.json`, and returns the results."""
     out, level_q, hits, shape_q, steps, stale, drift = {}, [], [], [], [], [], []
     for cur in CURRENCIES:
         daily = read_csv(derived / f"daily_{cur}.csv")
@@ -60,13 +73,13 @@ def run(derived):
                 shape_q.append({"currency": cur, "class": cls, "parameter": key, "n": len(x)} | B.quantiles(x))
         out[cur] = {"fits_dropped_for_rmse": len(daily) - len(good), "daily_fits": len(good)}
 
-        # one index point a minute for months, one an hour for five years
+        # The index has one point a minute for some months and one point an hour for five years.
         for w, d in B.step_table(close_m, 1, MINUTE_WINDOWS, ts=ts_m, ts_step=60_000).items():
             steps.append({"currency": cur, "series": "dvol", "window_min": w, "source": "minute"} | d)
         for w, d in B.step_table(open_h, 1, HOUR_WINDOWS).items():
             steps.append({"currency": cur, "series": "dvol", "window_min": w * 60, "source": "hourly"} | d)
 
-        # the weekly class's hourly change, between fits of one expiry in consecutive hours
+        # The weekly class's hourly change, between the fits of one expiry in consecutive hours.
         by_exp = {}
         for r in hourly_fits:
             by_exp.setdefault(r["expiry_ms"], {})[int(r["ts_ms"])] = r
@@ -84,7 +97,7 @@ def run(derived):
         out[cur]["weekly_over_dvol_step_ratio_q99"] = ratio
         out[cur]["weekly_hourly_fit_pairs"] = len(wk)
 
-        # quote ages on the tape and the drift an age allows
+        # The ages of quotes on the tape, and the drift that an age allows.
         gaps = np.array([r["gap_s"] for r in ages])
         for lim, share, n in B.gap_table(gaps, GAP_LIMITS_S):
             stale.append({"currency": cur, "gap_limit_s": lim, "share_of_gaps_over": share, "gaps_over": n, "gaps": len(gaps)})
@@ -106,7 +119,9 @@ def run(derived):
 
 
 def proposal_hits(derived, vals, bounds):
-    """How often history would have met each proposed bound, per currency."""
+    """Returns one row for each proposed limit and currency, with the number of observations in which history went
+    beyond it.
+    """
     rows = []
     for cur, v in vals.items():
         daily = [r for r in read_csv(derived / f"daily_{cur}.csv") if r["rmse"] <= MAX_FIT_RMSE]

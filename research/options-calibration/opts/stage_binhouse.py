@@ -1,4 +1,13 @@
-"""The `binhouse` stage: payout caps for the binary book of both markets against the same days of client flow."""
+"""This module is the `binhouse` stage. It sizes the payout caps of the binary book of both markets against the same
+days of client flow.
+
+The stage simulates the house's day, with `opts.binhouse`, for the daily and weekly series of BTC and ETH together. It
+then sizes the caps so that the loss of the whole book meets the budget, and it repeats the sizing under other flows. It
+writes `binary_ratio.csv`, `binary_cases.csv`, `binary_flows.csv` and `binary_house.json` into `results/`.
+
+This module does not model a day. `opts.binhouse` does that. It does not choose the window, the cut-off or the base
+spread. `opts.stage_binrules` does that.
+"""
 
 import json
 import math
@@ -14,25 +23,37 @@ from opts.stage_bounds import read_csv, write_csv
 
 PATHS = 20_000
 CHUNK = 4_000
-BUDGET = 0.05  # of NAV, at the 99.9th percentile of the day's loss on both markets together: the options' budget for one
+# The loss budget, as a share of NAV, for the day's loss at the 99.9th percentile on both markets together. It equals
+# the options' budget, `opts.stage_house.LOSS_BUDGET`.
+BUDGET = 0.05
 QUANTILE = 0.999
-STRIKE_BINDS_MAX = 0.10  # the share of series a strike cap may bind in: it is there for a concentrated book, not an ordinary one
-RATIOS = (0.0625, 0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0)  # per-expiry cap over per-strike cap
+# The largest share of series in which a strike cap may bind. A strike cap is there for a concentrated book, not an
+# ordinary one.
+STRIKE_BINDS_MAX = 0.10
+# The ratios tried, of the per-expiry cap over the per-strike cap.
+RATIOS = (0.0625, 0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0)
 FLOW_CASES = ("base", "flow leans harder (tilt Beta(2 2))", "no longshot habit", "strong longshot habit", "flow on the near strikes",
               "flow on all strikes alike", "half the trades a series", "twice the trades a series")
 
 
 def widest_weekly_step(cur):
-    """The widest weekly strike step in dollars the ladder lists for `cur` at the levels it tried at the proposal's spacing."""
+    """Returns the widest weekly strike step in dollars that the ladder lists for `cur`, over the levels that it tried.
+
+    The ladder used the proposal's spacing and length.
+    """
     return max(r["step_usd"] for r in read_csv(RESULTS / "ladder.csv")
                if r["currency"] == cur and r["kind"] == "weekly" and r["alpha"] == ALPHA and r["half_width_sd"] == HALF_WIDTH_SD)
 
 
 def rules_for(cur, rules_json, short, spot=None):
-    """The rules of a currency from the stages' results (`binary_rules.json`, `short.json` and the tables beside them). With the
-    index's reference price `spot` the daily and weekly strikes are on the proposal's grids (`H.Grid`) in place of exact multiples
-    of a deviation: the lattices' phase is drawn over the widest weekly step the ladder lists at that price, over every level."""
-    shape = {x: (0.0, 0.0) for x in H.KINDS}  # a flat smile: the tail floors carry what its wings would
+    """Returns the rules of a currency, from the stages' results.
+
+    The results are `binary_rules.json` in `rules_json`, `short.json` in `short`, and the tables beside them. When
+    `spot` is given, it is the index's reference price. The daily and weekly strikes are then on the proposal's
+    grids, `H.Grid`, in place of exact multiples of a deviation. The phase of the lattices is drawn over the widest
+    weekly step that the ladder lists at that price, over every level.
+    """
+    shape = {x: (0.0, 0.0) for x in H.KINDS}  # A flat smile, because the tail floors carry what its wings would.
     floors = {}
     for r in read_csv(RESULTS / "tail_floors.csv"):
         if r["currency"] == cur and r["k"] >= FLOOR_FROM_K:
@@ -48,20 +69,23 @@ def rules_for(cur, rules_json, short, spot=None):
 
 
 def simulate(rules_by, mix, seed, paths=PATHS):
-    """Unit-scale results over `paths` windows drawn from the days both markets have, in chunks: {(market, kind): arrays}
-    of shape (paths, series). Both markets trade the same windows and share each path's lean."""
+    """Returns the results of `paths` windows of the house's day, as unit-scale arrays, as `{(market, kind): arrays}`.
+
+    Each array has the shape `(paths, series)`. The windows are drawn from the days that both markets have, and are
+    run in chunks. Both markets trade the same windows and share each path's lean.
+    """
     days = {cur: H.Day(*io.hour_series(cur)) for cur in rules_by}
-    lookback = 192 if any(r.grid for r in rules_by.values()) else 168  # a week's days keep the step of the Friday listing before them
+    lookback = 192 if any(r.grid for r in rules_by.values()) else 168  # A week's days use the step of the Friday listing before them.
     starts = sorted(set.intersection(*[set(d.starts(lookback).tolist()) for d in days.values()]))
     rng = np.random.default_rng(seed)
     u_all = rng.choice(np.array(starts, int), paths)
     tilt_all = rng.beta(*mix.tilt, paths)
-    phase_all = {cur: rng.random(paths) for cur, r in rules_by.items() if r.grid}  # where each market's index sits against the lattices
+    phase_all = {cur: rng.random(paths) for cur, r in rules_by.items() if r.grid}  # Where each market's index sits against the lattices.
     parts = {(cur, k): [] for cur in rules_by for k in LAUNCH_KINDS}
     for lo in range(0, paths, CHUNK):
         u, tilt = u_all[lo:lo + CHUNK], tilt_all[lo:lo + CHUNK]
         for cur, day in days.items():
-            eps = rng.standard_normal((len(u), H.SETTLE_NOISE_SLOTS))  # one noise for every kind that settles at the same hour
+            eps = rng.standard_normal((len(u), H.SETTLE_NOISE_SLOTS))  # One noise for every kind that settles at the same hour.
             for k in LAUNCH_KINDS:
                 phase = phase_all[cur][lo:lo + CHUNK] if cur in phase_all else None
                 parts[(cur, k)].append(H.run_kind(day, u, k, rules_by[cur], mix, rng, tilt, eps, phase))
@@ -69,12 +93,16 @@ def simulate(rules_by, mix, seed, paths=PATHS):
 
 
 def loss_quantiles(pnl):
+    """Returns the quantiles 0.5, 0.9, 0.99, 0.999 and 0.9999 of the loss, which is the negative of `pnl`."""
     return {f"q{p * 100:g}": float(np.quantile(-pnl, p)) for p in (0.5, 0.9, 0.99, 0.999, 0.9999)}
 
 
 def size(results, ratio, budget=BUDGET, quantile=QUANTILE, weights=None):
-    """Caps for one ratio: each key's standalone loss at the quantile gets an equal share of the budget, then all caps scale
-    together until the loss of the whole book at the quantile meets it. Shares of NAV."""
+    """Returns the caps for one ratio, as shares of NAV, with the measures of the book at those caps.
+
+    Each key's standalone loss at the quantile gets an equal share of the budget, unless `weights` gives another share.
+    Then all the caps are scaled together until the loss of the whole book at the quantile meets the budget.
+    """
     weights = weights or {key: 1.0 / len(results) for key in results}
     unit = H.day_totals(results, {key: (1.0, ratio) for key in results})
     a = {key: weights[key] * budget / float(np.quantile(-unit[key]["pnl"], quantile)) for key in results}
@@ -84,7 +112,11 @@ def size(results, ratio, budget=BUDGET, quantile=QUANTILE, weights=None):
 
 
 def measure(results, caps):
-    """The loss quantiles, gross volume, spread income and how often the per-expiry cap binds, at caps {key: (strike, expiry)}."""
+    """Returns the loss quantiles, the gross volume, the spread income and how often the per-expiry cap binds, at the
+    caps.
+
+    The argument `caps` is `{key: (strike cap, expiry cap)}`.
+    """
     scaled = H.day_totals(results, caps)
     pnl = sum(scaled[key]["pnl"] for key in results)
     binds = {}
@@ -100,22 +132,33 @@ def measure(results, caps):
 
 
 def choose_ratio(results, **kw):
-    """The tightest per-strike cap that binds in at most `STRIKE_BINDS_MAX` of the series of every market and kind. The
-    per-expiry cap does the work: a strike cap tighter than that only throttles volume at the same risk."""
+    """Returns the table row of the tightest per-strike cap that binds in at most `STRIKE_BINDS_MAX` of the series,
+    and the table.
+
+    The share counts the series of every market and kind. The per-expiry cap does the work, because a strike cap that is
+    tighter than that only throttles volume at the same risk. When no ratio qualifies, the function returns the row of
+    the smallest ratio.
+    """
     table = [size(results, r, **kw) for r in RATIOS]
     ok = [t for t in table if all(1.0 - b <= STRIKE_BINDS_MAX for b in t["expiry_cap_binds"].values())]
     return (max(ok, key=lambda t: t["ratio"]) if ok else min(table, key=lambda t: t["ratio"])), table
 
 
 def safe_caps(case_caps, ratio):
-    """Per key, the smallest per-expiry cap any of the flow cases gives, and the per-strike cap that goes with it: the caps under
-    which the day's loss at the quantile is within the budget whichever of the flows clients bring."""
+    """Returns, for each key, the smallest per-expiry cap that any of the flow cases gives, and the per-strike cap
+    that goes with it.
+
+    Under these caps, the day's loss at the quantile is within the budget whichever of the flows clients bring.
+    """
     keys = case_caps[0].keys()
     return {key: (min(c[key][1] for c in case_caps) / ratio, min(c[key][1] for c in case_caps)) for key in keys}
 
 
 def cases(rules_by):
-    """The proposal's sizing under other flow, a longer or shorter cut-off, a smaller or larger budget: (name, rules, mix, budget)."""
+    """Returns the proposal's sizing under other flow, a longer or shorter cut-off, and a smaller or larger budget.
+
+    Each case is a tuple of the name, the rules, the mix and the budget.
+    """
     base = H.Mix()
     out = [("base", rules_by, base, BUDGET), ("budget 2.5%", rules_by, base, 0.025), ("budget 10%", rules_by, base, 0.10),
            ("flow leans harder (tilt Beta(2 2))", rules_by, H.Mix(tilt=(2.0, 2.0)), BUDGET), ("no longshot habit", rules_by, H.Mix(longshot=0.0), BUDGET),
@@ -123,14 +166,17 @@ def cases(rules_by):
            ("flow on all strikes alike", rules_by, H.Mix(near_weight=100.0), BUDGET),
            ("half the trades a series", rules_by, H.Mix(trades={k: v / 2 for k, v in base.trades.items()}), BUDGET),
            ("twice the trades a series", rules_by, H.Mix(trades={k: v * 2 for k, v in base.trades.items()}), BUDGET)]
-    for c in (30, 60):  # every listed kind has a 30-minute window, so a shorter cut-off would run as 30
+    for c in (30, 60):
+        # Every listed kind has a 30-minute window, so a shorter cut-off would run as 30. A cut-off never passes three
+        # quarters of a bet's life.
         longer = {cur: H.Rules(**{**r.__dict__, "cutoff_h": {k: min(max(c / 60.0, r.window_h[k]), 0.75 * H.LIFE_H[k]) for k in H.KINDS}})
-                  for cur, r in rules_by.items()}  # never past three quarters of a bet's life
+                  for cur, r in rules_by.items()}
         out.append((f"cut-off {c} minutes", longer, base, BUDGET))
     return out
 
 
 def run(derived):
+    """Runs the sizing, writes its tables and `binary_house.json`, and returns the result."""
     short = json.loads((RESULTS / "short.json").read_text())
     rules_json = json.loads((RESULTS / "binary_rules.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
@@ -172,6 +218,7 @@ def run(derived):
 
 
 def _plain(x):
+    """Returns `x` as a value that `json` writes: a list for a tuple and a float otherwise."""
     if isinstance(x, tuple):
         return list(x)
     return float(x)

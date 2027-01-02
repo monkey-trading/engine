@@ -1,4 +1,12 @@
-"""The `binproposal` stage: the stages' figures rounded into the binary proposal, and how often history met its bounds."""
+"""This module is the `binproposal` stage. It rounds the stages' figures into the binary proposal, and counts how
+often history met its limits.
+
+The stage reads the results of the earlier binary stages and writes `binary_hits.csv`, `binary_proposal.csv`,
+`binary_proposal.json` and `binary_proposal.toml` into `results/`. It runs last of the binary stages.
+
+This module does not hold the rounding rules or format the proposal. `opts.binproposal` does that. It also does not
+derive the figures that it rounds. The earlier binary stages do.
+"""
 
 import json
 import math
@@ -15,28 +23,46 @@ from opts.binproposal import FLOOR_FROM_K
 from opts.stage_binrules import LAG_BPS
 from opts.stage_bounds import read_csv, write_csv
 
+# The ages of a quote, in minutes, that the staleness limit is chosen from.
 STALENESS_CANDIDATES_MIN = (1, 2, 5, 10, 15, 30)
-STALE_PRICE_ERROR = 0.01  # a quote's price may be wrong by a cent from a level that has moved since
-# a yes price moves phi(z) z / sigma per unit of the level's own size, the most (at one deviation) phi(1) = 0.242 of its relative change
+# The largest error of a price that a quote may carry from a level that has moved since the quote was made. It is one
+# cent.
+STALE_PRICE_ERROR = 0.01
+# A yes price moves by at most this much for each unit of relative change of the level. The price is `N(ln(S/K) / s)`,
+# so it moves by `phi(z) * z` for a relative change of `s`, at the strike `z` standard deviations out. That is
+# greatest at one standard deviation, where `phi(1) = 0.242`.
 MOST_PRICE_PER_RELATIVE_MOVE = 0.2420
 
 
 def stale_drift_limit():
-    """The relative change of the level that moves a price by `STALE_PRICE_ERROR` at the strike it moves most."""
+    """Returns the relative change of the level that moves a price by `STALE_PRICE_ERROR` at the strike where it moves
+    most.
+    """
     return STALE_PRICE_ERROR / MOST_PRICE_PER_RELATIVE_MOVE
 
 
 def relative_changes(close, w, ts, ts_step):
-    """|ln(level after / level before)| over `w` samples, for windows with no missing bucket."""
+    """Returns the absolute changes `|ln(level after / level before)|` over `w` samples, for the windows with no
+    missing bucket.
+
+    The argument `ts_step` is the length of a bucket in the unit of `ts`.
+    """
     c = np.log(np.asarray(close, float))
     d = np.abs(c[w:] - c[:-w])
     return d[(np.asarray(ts)[w:] - np.asarray(ts)[:-w]) == w * ts_step]
 
 
 def bounds_for(cur, short):
-    """Bounds on the quoted level, as the options' smile has them: its floor and ceiling, its step a minute and an hour, and the
-    age at which a quote may still be used. The level is the volatility index times a ratio, so each is the index's own figure
-    times the largest ratio and factor, and the staleness is the relative drift of the index, which is the level's."""
+    """Returns the limits on the quoted level, as the options' smile has them, for one currency.
+
+    The limits are the level's floor and ceiling, its step a minute and an hour, and the age at which a quote may
+    still be used. The quoted level is the volatility index times a ratio. The floor and the ceiling come from the
+    quoted levels that `bound_levels` gives, rounded down and up. Each step is the index's own step, times the largest
+    ratio, `ratio_max`. The step a minute uses the 99.99th percentile of the index's change in a minute. The step an
+    hour uses the 99.9th percentile of its change in an hour. The staleness is the longest candidate age whose 99.9th
+    percentile of the relative drift of the index is within `stale_drift_limit`. The drift of the index is the drift
+    of the level.
+    """
     lv = bound_levels(cur, short)
     hi = max(all_ratios(short))
     ts_m, _, close_m = io.dvol(cur, 60)
@@ -52,7 +78,10 @@ def bounds_for(cur, short):
 
 
 def hits(cur, v, short):
-    """How often history met each proposed bound."""
+    """Returns one row for each proposed limit, with the number of observations in which history went beyond it.
+
+    A row also has the share of observations that went beyond the limit.
+    """
     lv = np.concatenate(bound_levels(cur, short))
     ts_m, _, close_m = io.dvol(cur, 60)
     ts_h, open_h, _ = io.dvol(cur, 3600)
@@ -72,13 +101,18 @@ def hits(cur, v, short):
 
 
 def net_pair(pairs):
-    """The (weekly step, daily step) the weekly ceiling's net is taken at: of the pairs a week can be listed with, those at the smallest
-    weekly step, which the gross ceiling is priced on, and of them the one whose weekly push reaches the most daily strikes."""
+    """Returns the `(weekly step, daily step)` at which the weekly ceiling's net is taken.
+
+    The argument `pairs` holds the pairs that a week can be listed with. The function takes the pairs at the smallest
+    weekly step, which the gross ceiling is priced on. Of those, it returns the pair whose weekly push reaches the most
+    daily strikes.
+    """
     smallest = min(w for w, _ in pairs)
     return max((p for p in pairs if p[0] == smallest), key=lambda p: P.daily_strikes_in_reach(P.REACH * p[0], p[1], compatible=P.steps_compatible(*p)))
 
 
 def run(derived):
+    """Writes the binary proposal and the counts of how often history met its limits, and returns the proposal."""
     short = json.loads((RESULTS / "short.json").read_text())
     rules = json.loads((RESULTS / "binary_rules.json").read_text())
     house = json.loads((RESULTS / "binary_house.json").read_text())
@@ -95,8 +129,9 @@ def run(derived):
                 "cap_strike_tenth_bps": P.tenth_bps(cs), "cap_expiry_tenth_bps": P.tenth_bps(ce)}
         daily, weekly = u["expiries"]["daily"], u["expiries"]["weekly"]
         weekly["payout_ceiling_gross_usdc"] = weekly["payout_ceiling_usdc"]
-        # the gross ceiling is priced on the push of the smallest weekly step any level above the 10th percentile lists, and the week's
-        # dailies keep the daily step it was listed with: the net takes the pair at that weekly step whose push reaches the most daily strikes
+        # The gross ceiling is priced on the push of the smallest weekly step that any level above the 10th percentile
+        # lists. The week's dailies use the daily step that they were listed with. The net is therefore taken at the
+        # pair with that weekly step whose push reaches the most daily strikes.
         pair = net_pair(rules[cur]["kinds"]["weekly"]["step_pairs_usd"])
         ok = P.steps_compatible(*pair)
         weekly["daily_strikes_in_reach"] = P.daily_strikes_in_reach(P.REACH * pair[0], pair[1], compatible=ok)

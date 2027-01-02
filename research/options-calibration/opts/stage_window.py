@@ -1,4 +1,12 @@
-"""The `window` stage: the settlement average for each expiry length."""
+"""This module is the `window` stage. It measures the settlement average of each expiry length, and what it costs to
+move the index.
+
+For the hourly, daily and weekly expiries, the stage measures how far the average of the last minutes lags the last
+print, how often it changes a bet's answer, and the range of a minute. It also sweeps the depth of both venues' order
+books. It writes `window_gap.csv`, `window_flip.csv`, `book_depth.csv` and `window.json` into `results/`.
+
+This module does not compute the measures. `opts.window` does. It does not choose a window. `opts.stage_binrules` does.
+"""
 
 import json
 
@@ -9,15 +17,23 @@ from opts import window as W
 from opts.common import CURRENCIES, RESULTS
 from opts.stage_bounds import write_csv
 
+# The settlement windows tried, in minutes.
 WINDOWS_MIN = (1, 2, 5, 10, 15, 30, 60)
+# The life of each kind of bet, in minutes.
 LIFE_MIN = {"hourly": 60, "daily": 1440, "weekly": 10_080}
+# The strike offsets tried, in standard deviations of the move over half of the bet's life.
 OFFSETS_SD = (-1.0, -0.5, 0.0, 0.5, 1.0)
-SOURCES = 2  # the index is the mean of two venues' prices
+# The number of sources that the index is the mean of, which is two venues.
+SOURCES = 2
+# The depths of the order book that are swept, in basis points.
 SWEEP_BPS = (2, 5, 10, 20, 50, 100, 200)
 
 
 def run_prices(cur):
-    """Gap, flip and wick tables on the one-minute candles of a market."""
+    """Returns the gap, flip and wick tables on the one-minute candles of a market, and its minute range.
+
+    The result is `(gap rows, flip rows, {"minute_range": wick quantiles, "minutes": number of candles})`.
+    """
     ts, hi, lo, close = io.index_minutes(f"{cur}-USD")
     wick = W.wick_quantiles(hi, lo, close)
     gap_rows, flip_rows = [], []
@@ -43,7 +59,11 @@ def run_prices(cur):
 
 
 def run_books(cur):
-    """For each depth in bps: the notional and sweep cost on the thinner side of each venue's book, over the snapshots."""
+    """Returns one row for each venue and depth in basis points, from the order book snapshots.
+
+    A row has the notional and the sweep cost on the thinner side of the book, as the median and the minimum over the
+    snapshots.
+    """
     rows = []
     for venue in ("coinbase", "kraken"):
         files = W.snapshots(venue, f"{cur}-USD")
@@ -65,9 +85,14 @@ def run_books(cur):
 
 
 def push_costs(cur, shift_bps, divergence_bps):
-    """Cheapest way to move the index mean by `shift_bps` once, USD: one venue by twice the shift, which the engine's divergence
-    limit allows only up to `divergence_bps` between the venues, or both by the shift, each swept to its own depth in the thinnest
-    snapshot of its thinner side. Returns None when a venue has no snapshot, and no one-venue figure when the push is past that limit."""
+    """Returns the cheapest way, in USD, to move the index mean by `shift_bps` once.
+
+    There are two ways. One venue moves by twice the shift, which the engine's divergence limit allows only when it is
+    at most `divergence_bps` between the venues. Or both venues move by the shift. Each is swept to its own depth, in
+    the thinnest snapshot of its thinner side. The function returns a dict with `one_venue`, `both_venues` and
+    `cheapest`. It returns `None` when a venue has no snapshot. It gives no one-venue figure when the push is past the
+    limit.
+    """
     per = {}
     for venue in ("coinbase", "kraken"):
         files = W.snapshots(venue, f"{cur}-USD")
@@ -82,13 +107,16 @@ def push_costs(cur, shift_bps, divergence_bps):
                 costs.append(min(W.sweep(bids, mid, d)[1], W.sweep(asks, mid, d)[1]))
             per[venue][d] = min(costs)
     both = sum(c[shift_bps] for c in per.values())
-    if 2.0 * shift_bps > divergence_bps:  # one venue so far from the other and the engine gives no price
+    if 2.0 * shift_bps > divergence_bps:  # One venue so far from the other, and the engine gives no price.
         return {"one_venue": None, "both_venues": both, "cheapest": both}
     one = min(c[2.0 * shift_bps] for c in per.values())
     return {"one_venue": one, "both_venues": both, "cheapest": min(one, both)}
 
 
 def run():
+    """Measures the settlement windows and the order books of both markets, writes the tables and `window.json`, and
+    returns the rows.
+    """
     gaps, flips, wick, books = [], [], {}, []
     for cur in CURRENCIES:
         g, f, w = run_prices(cur)

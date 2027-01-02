@@ -1,10 +1,14 @@
-"""The house's smile and its fit to a venue's option trades.
+"""This module defines the house's smile, and fits it to a venue's option trades.
 
-One smile per expiry, three parameters: sigma(m) = atm + skew * m + curv * m^2, in vol points, where
-m = ln(K / F) / (atm / 100 * sqrt(T)) is the strike's distance from the forward in standard deviations of
-the expiry's own ATM volatility, T in years. A standardised moneyness makes skew and curvature comparable
-across tenors, and the engine can compute it from the smile's own ATM level. The house prices with m clipped
-to +-3, so the quadratic wing stops where no trade has fitted it (the fit uses |m| up to 2.5).
+There is one smile for each expiry, with three parameters: `sigma(m) = atm + skew * m + curv * m^2`. The volatility
+`sigma` is in vol points. The moneyness is `m = ln(K / F) / (atm / 100 * sqrt(T))`, the strike's distance from the
+forward in standard deviations of the expiry's own ATM volatility, with `T` in years.
+
+A standardised moneyness makes the skew and the curvature comparable across tenors. The engine can compute it from
+the smile's own ATM level. The house prices with `m` clipped to plus or minus 3, so that the quadratic wing stops where
+no trade has fitted it. The fit uses `|m|` up to 2.5.
+
+This module does not read trades from disk or decide which trades belong to one expiry. `opts.fits` does that.
 """
 
 import re
@@ -15,12 +19,18 @@ import numpy as np
 YEAR_MS = 365.0 * 86_400_000
 MONTHS = {m: i + 1 for i, m in enumerate("JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split())}
 NAME = re.compile(r"^(BTC|ETH)-(\d{1,2})([A-Z]{3})(\d{2})-(\d+(?:d\d+)?)-([CP])$")
-FIT_RANGE = 2.5  # trades beyond this many standard deviations from the forward are not fitted
+# Trades beyond this many standard deviations from the forward are not fitted.
+FIT_RANGE = 2.5
+# The fewest trades, the fewest strikes, and the fewest trades within half a standard deviation of the forward, that a
+# fit needs.
 MIN_TRADES, MIN_STRIKES, MIN_NEAR = 12, 4, 3
 
 
 def parse(name: str):
-    """(expiry in ms, strike, is_call) of an instrument name such as BTC-15SEP20-9375-P, or None."""
+    """Returns `(expiry in ms, strike, is_call)` of an instrument name such as `BTC-15SEP20-9375-P`, or `None`.
+
+    The function returns `None` for a name that does not have that form. The expiry is 08:00 UTC on the named day.
+    """
     m = NAME.match(name)
     if not m:
         return None
@@ -30,12 +40,17 @@ def parse(name: str):
 
 
 def is_last_friday(ms: int) -> bool:
+    """Returns whether `ms`, a time in milliseconds, is on the last Friday of its month in UTC."""
     d = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
     return d.weekday() == 4 and (d + timedelta(days=7)).month != d.month
 
 
 def tenor_class(expiry_ms: int, now_ms: int):
-    """'weekly' for a Friday expiry 2 to 9 days out, 'monthly' for a last-Friday one 20 to 45 days out."""
+    """Returns the tenor class of an expiry, as seen from `now_ms`, or `None` for an expiry in neither class.
+
+    The class is `"weekly"` for a Friday expiry from 2 up to but not including 9 days out. It is `"monthly"` for a
+    last-Friday expiry from 20 up to but not including 45 days out.
+    """
     days = (expiry_ms - now_ms) / 86_400_000
     d = datetime.fromtimestamp(expiry_ms / 1000, tz=timezone.utc)
     if d.weekday() == 4 and 2 <= days < 9:
@@ -46,20 +61,26 @@ def tenor_class(expiry_ms: int, now_ms: int):
 
 
 def moneyness(strike, fwd, atm_pts, t_years):
+    """Returns the moneyness `ln(strike / fwd) / (atm_pts / 100 * sqrt(t_years))`, for an ATM level in vol points."""
     return np.log(strike / fwd) / (atm_pts / 100.0 * np.sqrt(t_years))
 
 
 def smile(m, atm, skew, curv):
+    """Returns the smile's volatility in vol points at the moneyness `m`."""
     return atm + skew * m + curv * m * m
 
 
 def fit(strike, fwd, iv, t_years, weight=None, iterations=3):
-    """Fit the three parameters to trades' IVs (vol points) by iteratively reweighted least squares.
+    """Fits the three parameters to the trades' IVs, in vol points, by iteratively reweighted least squares.
 
-    Returns (atm, skew, curv, rmse, n_used) or None when the trades cannot pin the smile down: too few,
-    too few strikes, or fewer than MIN_NEAR within half a standard deviation of the forward.
-    The moneyness scale uses the fitted ATM level, iterated from the median IV of the nearest trades; the
-    skew and curvature returned are those of the last pass, fitted at the scale of the pass before it.
+    The function returns `(atm, skew, curv, rmse, n_used)`. It returns `None` when the trades cannot fix the smile.
+    That is the case in four situations. There are fewer than `MIN_TRADES` trades. There are fewer than
+    `MIN_STRIKES` strikes. There are fewer than `MIN_NEAR` trades within half a standard deviation of the forward. Or
+    the fitted ATM level is 1 vol point or less.
+
+    The moneyness scale uses the fitted ATM level. The function iterates to it, starting from the median IV of the
+    nearest trades. The skew and the curvature that it returns are those of the last pass, which was fitted at the
+    scale of the pass before it.
     """
     strike, fwd, iv, t_years = (np.asarray(a, float) for a in (strike, fwd, iv, t_years))
     w = np.ones_like(iv) if weight is None else np.asarray(weight, float)
@@ -77,7 +98,7 @@ def fit(strike, fwd, iv, t_years, weight=None, iterations=3):
         mk, yk, wk = m[keep], iv[keep], w[keep]
         a = np.stack([np.ones_like(mk), mk, mk * mk], axis=1)
         ww = wk.copy()
-        for _ in range(4):  # Huber reweighting, scale from the median absolute residual
+        for _ in range(4):  # Huber reweighting, with the scale taken from the median absolute residual.
             sw = np.sqrt(ww)
             beta = np.linalg.lstsq(a * sw[:, None], yk * sw, rcond=None)[0]
             r = yk - a @ beta

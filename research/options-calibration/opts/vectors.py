@@ -1,4 +1,11 @@
-"""Known-answer vectors for the fixed-point maths, over the domain the surface bounds imply."""
+"""This module builds the known-answer vectors for the fixed-point maths, over the domain that the smile's limits imply.
+
+A vector is an input and the reference's answer, from `opts.mathref`. `build` makes the vectors for exp, ln, the normal
+CDF and Black-Scholes calls and puts. `score` measures an implementation against them.
+
+This module does not compute a reference value. `opts.mathref` does that. It does not choose the domain's limits. The
+`mathvec` stage of `run.py` takes them from the proposal.
+"""
 
 import json
 
@@ -8,12 +15,12 @@ from opts import mathref as ref
 
 
 def domain(sigma_lo: float, sigma_hi: float, tenor_max_days: float):
-    """The ranges the maths is called over, from the surface bounds.
+    """Returns the ranges that the maths is called over, from the limits of the smile.
 
-    sigma is a volatility as a fraction. A quote's standard deviation s = sigma sqrt(T) ranges from one
-    minute at the floor to the longest tenor at the ceiling. A strike listed within a few standard deviations
-    of its forward is left far from the spot by a move before expiry, so the CDF's argument is taken to 40,
-    far past where it is zero at nine decimals.
+    The value `sigma` is a volatility as a fraction. A quote's standard deviation is `s = sigma * sqrt(T)`. It ranges
+    from one minute at the floor to the longest tenor at the ceiling. A strike is listed within a few standard
+    deviations of its forward, and a move before expiry can leave it far from the spot. The normal CDF's argument is
+    therefore taken to 40, which is far past where the CDF is zero at nine decimals.
     """
     t_min, t_max = 1.0 / ref.YEAR_MIN, tenor_max_days / 365.0
     return {"sigma_lo": sigma_lo, "sigma_hi": sigma_hi, "t_min_years": t_min, "t_max_years": t_max,
@@ -22,14 +29,17 @@ def domain(sigma_lo: float, sigma_hi: float, tenor_max_days: float):
 
 
 def grid(lo, hi, n):
+    """Returns `n` evenly spaced floats from `lo` to `hi`, both included."""
     return [float(x) for x in np.linspace(lo, hi, n)]
 
 
 def entry(**kw):
+    """Returns the keyword arguments as a dict."""
     return kw
 
 
 def build(dom: dict) -> dict:
+    """Returns the vectors over the domain `dom`, which `domain` returns, as a dict with a list for each function."""
     out = {"reference": "mpmath 1.3.0 at 60 digits: exp, log, erfc; Black-Scholes on a unit forward at rate zero",
            "units": "decimal strings to 18 places and the same value in 1e-9 units, round half even",
            "domain": dom, "exp": [], "ln": [], "ncdf": [], "call": [], "put": []}
@@ -63,18 +73,21 @@ def build(dom: dict) -> dict:
 
 
 def write(path, vec):
+    """Writes the vectors `vec` as compact JSON at `path`."""
     path.write_text(json.dumps(vec, indent=0, separators=(",", ":")) + "\n")
 
 
+# The largest worst error, from `score`, that an implementation of each function may have. The value `None` sets no
+# target.
 TARGETS = {"exp": None, "ln": None, "ncdf": 1e-7, "call": 1e-9, "put": 1e-9}
 
 
 def score(vec: dict, impl: dict) -> dict:
-    """Worst absolute error of candidate implementations against the vectors, as floats.
+    """Returns the worst absolute error of each candidate implementation against the vectors, as floats.
 
-    `impl` maps a function name to a callable on floats: exp(x), ln(x), ncdf(d), call(strike, sigma, t_years)
-    and put(...), each returning a float (a fixed-point implementation converts its raw result). Returns
-    {name: (worst error, the input it came at)} for the names given.
+    The argument `impl` maps a function name to a callable on floats: `exp(x)`, `ln(x)`, `ncdf(d)`,
+    `call(strike, sigma, t_years)` and `put(...)`. Each returns a float. A fixed-point implementation converts its raw
+    result. The function returns `{name: (worst error, the input it came at)}` for the names given.
     """
     out = {}
     for name, fn in impl.items():

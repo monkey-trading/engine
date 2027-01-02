@@ -1,4 +1,8 @@
-"""The committed binary results hold together: the proposal is what the stages' figures give."""
+"""These tests check that the committed binary results hold together, and that the proposal is what the stages'
+figures give.
+
+A test is skipped when `run.py binproposal` has not written the results.
+"""
 
 import csv
 import json
@@ -42,7 +46,8 @@ def test_each_expiry_is_ordered_and_inside_its_life():
         for e in u["expiries"]:
             life = e["life_ms"]
             assert 0 < e["settlement_window_ms"] <= life / 6 or e["kind"] != "hourly"
-            assert e["settlement_window_ms"] <= e["cutoff_ms"] < life  # no bet is taken once the average has begun
+            # The cut-off is at least the window, so no bet is taken once the average has begun.
+            assert e["settlement_window_ms"] <= e["cutoff_ms"] < life
             assert 0 < e["base_spread_bps"] < 1000 and e["max_strike_payout_usdc"] and float(e["max_strike_payout_usdc"]) > 0
             assert 0 < e["max_expiry_payout_tenth_bps"] <= e["max_strike_payout_tenth_bps"] < 100_000
             assert e["rung_spacing_sd_bps"] < e["ladder_half_length_sd_bps"]
@@ -87,7 +92,8 @@ def test_the_day_of_both_markets_stays_within_the_budget_under_every_flow_tried(
     house = json.loads((RES / "binary_house.json").read_text())
     assert house["joint"]["loss_q"]["q99.9"] <= house["budget"] + 1e-9
     for cur in ("BTC", "ETH"):
-        assert house[cur]["loss_q_at_proposed_caps"]["q99.9"] <= house["joint"]["loss_q"]["q99.9"] + 1e-9  # a market alone loses less
+        # One market alone loses less than both together.
+        assert house[cur]["loss_q_at_proposed_caps"]["q99.9"] <= house["joint"]["loss_q"]["q99.9"] + 1e-9
     for r in csv.DictReader((RES / "binary_flows.csv").open()):
         assert float(r["loss_q99.9"]) <= 0.05 + 1e-9, r["case"]
 
