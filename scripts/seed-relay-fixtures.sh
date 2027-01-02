@@ -12,6 +12,7 @@
 # slot, whose EIP-4788 entry is the first block after the gap.
 # Overrides: BEACON_API (headers, blocks, randao), STATE_API (the finalized state), EXECUTION_RPC.
 # Needs curl, jq, python3 and Cargo. Reads public endpoints only; writes only the fixture.
+# No CI job runs this script. An engineer runs it by hand to record a new fixture.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 usage="usage: seed-relay-fixtures.sh <mainnet|sepolia> <epoch> [missed-epoch]"

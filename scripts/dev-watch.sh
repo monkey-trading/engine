@@ -31,15 +31,21 @@
 #      The fault proof holds half of the member's self-bond for the member's appeal. Once the challenge window passes,
 #      the watcher's recipient holds the other half.
 #
+# The functions that count the trading load's outcomes are in `scripts/dev-watch-load.sh`. Legs 1 and 2 each check
+# that every trader cancelled a rested limit, filled a market order and filled a limit through the book since the
+# leg began. Leg 3 makes the same check just before the false post.
+#
 # Anvil mines a block every second, as a live chain does, so the posting's next block comes on its own; a block's
-# timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second.
+# timestamp is the second it was mined in, so the bound in leg 3 allows the next block's whole second. Leg 3 prints
+# how many milliseconds after the posting block's second the page came, beside the deadline.
 #
 # The vault is deployed with the published mock enclave identity's pair (0x5975c1…, config/test-keys.toml, and its
 # ML-DSA-65 key's id) as its checkpoint signer, the identity the node's mock TEE signs with, so the false checkpoint
 # passes both of the checkpoint store's signature checks: the scenario plays the thief that holds the signing key,
 # both halves of it. The store checks the ML-DSA half through the vault's ML-DSA-65 stack (`scripts/dev-pq-stack.sh`),
 # and the false checkpoint's half is signed under the mock enclave's published seed
-# (`crates/node/examples/mock_pq_sign.rs`).
+# (`crates/node/examples/mock_pq_sign.rs`). Before the false post, the scenario checks that the store rejects the
+# same checkpoint with a junk ML-DSA half, with the error `InvalidPqSignature`.
 #
 # Needs anvil, forge, cast, cargo, curl, jq, and python3, plus the contract dependencies (`forge soldeer install`
 # in contracts/) and the public Roughtime servers config/anvil.toml names. Set ENGINE_PREBUILT=1 to skip the cargo

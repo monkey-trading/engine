@@ -1,7 +1,16 @@
 //! The challenge window and the cap on payments against young checkpoints, on a vault with a short window, a cap
 //! of a tenth of its USDC and checkpoints young for two minutes: a withdrawal refused inside its checkpoint's window and
 //! paid once it has passed, and one past the cap refused until its checkpoint is no longer young and then paid, the
-//! payouts read naming both times of each.
+//! payouts read naming both times of each. For the first withdrawal, the test checks that those times are the
+//! checkpoint store's times for the withdrawal's checkpoint.
+//!
+//! The test reads each rejection at a mined block whose timestamp it has checked:
+//!
+//! - The vault checks an authorization's issue time before it checks the challenge window. The first rejection's block
+//!   therefore has a timestamp no earlier than the authorization's issue time. The block's timestamp is also before
+//!   the end of the checkpoint's challenge window.
+//! - The second rejection's block has a timestamp no earlier than the end of its checkpoint's challenge window. The
+//!   block's timestamp is also before that checkpoint stops being young.
 
 use alloy::primitives::{Address, U256};
 use alloy::sol_types::{SolCall, SolError};

@@ -14,6 +14,8 @@
 #      keeps its keys until then, and afterwards only the new key and webhook are used;
 #   6. a host's older sealed copy shows in the attested version and a new delivery repairs it, and a
 #      sealed file that no longer opens is an alert and a hold until the operator delivers again.
+# The operator signs each bundle that the node accepts with both halves of the dev operator's key. The
+# ML-DSA-65 half comes from the published file `config/dev-operator-pq.json`.
 # Passes when each of those holds, the log replays, and no value appears in the node's logs, its
 # public log, its other data, its metrics, or a page.
 #

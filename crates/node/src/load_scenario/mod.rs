@@ -84,7 +84,9 @@ use crate::test_support::scratch_dir;
 
 /// The proposal's book.
 const ACCOUNTS: usize = 100_000;
-/// Traders, and how many share a client address.
+/// Traders, and how many share a client address. The generator splits the traders into groups of twenty, and the last
+/// group may be smaller. Each group shares one client address and its connection. At the default of 2,000 traders,
+/// the traders' requests therefore come from 100 client addresses.
 const TRADERS: u32 = 2_000;
 const ACCOUNTS_PER_CLIENT: u32 = 20;
 /// The share of signed subscribers holding a quote subscription [proposal].

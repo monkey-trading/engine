@@ -6,7 +6,19 @@
 # the cap refused until its checkpoint is no longer young and then paid, the payouts read naming both
 # times, a checkpoint of the node's own the vault refuses for good superseded by the next over its
 # parent, and the guardian's pause and signer retirement through to the timelock's new epoch.
+# The vault pays a claim only when both signature halves verify. The scenario checks that the vault
+# rejects each of these claims:
+#   - a claim with an altered ECDSA half;
+#   - a claim with an altered ML-DSA half;
+#   - a claim with no ML-DSA half;
+#   - a claim with a checkpoint's ML-DSA half in place of its own.
+# After the crash that follows an authorization's durable delivery, the restarted node's stream
+# delivers both of the trader's unpaid authorizations again.
+# The one delivered just before the crash keeps its `nonce` and its `approved_seq`, the sequence
+# number of the command that approved the withdrawal.
 # Needs Cargo, Forge, Anvil and pinned Soldeer dependencies. Uses no external server or real funds.
+# The scenario stores its logs in the directory that `SCENARIO_LOG_DIR` sets. When `SCENARIO_LOG_DIR`
+# is unset, the scenario creates a temporary directory and prints its path.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
