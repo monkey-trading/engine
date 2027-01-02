@@ -1,4 +1,7 @@
-"""The rules stage on small tables of its own: what it picks from them and what it writes."""
+"""These tests check the `binrules` stage on small tables of their own.
+
+They check what the stage picks from the tables and what it writes.
+"""
 
 import csv
 import json
@@ -29,11 +32,13 @@ def tables(tmp_path, monkeypatch):
     short = {c: {"ratios": {"hourly": 0.6, "daily": 0.9, "weekly": 0.75}, "hour_profile": [0.8] * 12 + [1.2] * 12} for c in ("BTC", "ETH")}
     n = 24 * 800
     ts = 3_600_000 * np.arange(n, dtype=np.int64)
-    close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0  # 36 to 60
+    # The values run from 36 to 60.
+    close = 36.0 + 24.0 * (np.arange(n) % 10) / 9.0
     monkeypatch.setattr(Q.io, "dvol", lambda cur, resolution: (ts, close, close))
     ladder = {c: {"spot": 10_000.0, "dvol": {"q10": 35.0, "q50": 45.0, "q90": 60.0},
                   "kinds": {"hourly": {"sd_bps_median": 28.0}, "daily": {"sd_bps_median": 150.0}, "weekly": {"sd_bps_median": 430.0}}} for c in ("BTC", "ETH")}
-    steps = {"hourly": 10.0, "daily": 80.0, "weekly": 200.0}  # dollars, so 10, 80 and 200 bps of 10,000
+    # The steps are in dollars, so they are 10, 80 and 200 basis points of 10,000.
+    steps = {"hourly": 10.0, "daily": 80.0, "weekly": 200.0}
     write(tmp_path / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k], "sd_bps": 20.0}
                                     for c in ("BTC", "ETH") for k in KINDS])
     (tmp_path / "short.json").write_text(json.dumps(short))
@@ -45,7 +50,8 @@ def tables(tmp_path, monkeypatch):
              for c in ("BTC", "ETH") for h in KINDS for k in (0.5, 1.0, 2.0)]
     write(tmp_path / "jump_tails.csv", tails)
 
-    def push(cur, shift_bps, divergence_bps):  # a push costs 10 dollars a basis point at each venue; one venue is moved twice as far
+    # A push costs 10 dollars a basis point at each venue. One venue is moved twice as far.
+    def push(cur, shift_bps, divergence_bps):
         if 2.0 * shift_bps > divergence_bps:
             return {"one_venue": None, "both_venues": 20.0 * shift_bps, "cheapest": 20.0 * shift_bps}
         one = 20.0 * shift_bps * 10.0
@@ -69,15 +75,18 @@ def test_rules_pick_the_documented_windows_and_a_cutoff_no_shorter_than_them(tab
 
 def test_a_bad_quote_never_moves_the_hourly_average_by_more_than_a_quarter_rung(tables):
     k = SR.run()["BTC"]["kinds"]["hourly"]
-    assert k["spacing_bps"] == pytest.approx(10.0)  # the rounded step at the 10th percentile level, in bps of the index
+    # This is the rounded step at the 10th percentile level, in basis points of the index.
+    assert k["spacing_bps"] == pytest.approx(10.0)
     assert k["bad_quote_shift_bps"] <= 0.25 * k["spacing_bps"] + 1e-9
-    assert k["ceiling_spacing_bps"] <= k["spacing_bps"] and k["shift_bps"] == pytest.approx(0.25 * k["ceiling_spacing_bps"])  # priced at the band's tightest rung
+    # The prices are set at the band's tightest rung.
+    assert k["ceiling_spacing_bps"] <= k["spacing_bps"] and k["shift_bps"] == pytest.approx(0.25 * k["ceiling_spacing_bps"])
 
 
 def test_the_payout_ceiling_is_the_cheapest_push_times_the_window_in_minutes(tables):
     k = SR.run()["BTC"]["kinds"]["daily"]
     cost = k["attack_cost_usd"]
-    assert cost["one_venue"] is None and cost["cheapest"] == pytest.approx(cost["both_venues"])  # a daily rung's push is past the limit for one venue
+    # A daily rung's push is past the limit for one venue.
+    assert cost["one_venue"] is None and cost["cheapest"] == pytest.approx(cost["both_venues"])
     assert k["payout_ceiling_usdc"] == P.payout_ceiling(cost["cheapest"], k["window_min"])
     assert k["payout_ceiling_one_sweep_usdc"] == P.payout_ceiling(cost["cheapest"])
 
@@ -94,28 +103,36 @@ def test_the_stage_writes_its_tables(tables):
     for r in cut:
         if r["currency"] == "BTC" and r["kind"] == "hourly" and r["cutoff_min"] == "15":
             by[r["level"]] = float(r["lag_spread_at_the_money"])
-    assert by["q10"] > by["q50"] > by["q90"]  # a quieter level makes a binary more sensitive to a basis point
+    # A quieter level makes a binary more sensitive to a basis point.
+    assert by["q10"] > by["q50"] > by["q90"]
     trade = list(csv.DictReader((tables / "binary_window_tradeoff.csv").open()))
     assert all(float(r["variance_kept"]) <= 1 for r in trade)
     reach = list(csv.DictReader((tables / "binary_reach.csv").open()))
     by = {float(r["reach_of_a_rung"]): float(r["cheapest_push_usd"]) for r in reach if r["currency"] == "BTC" and r["kind"] == "hourly"}
-    assert by[0.5] > by[0.25] > by[0.125] > by[0.0625]  # a push that reaches further costs more
+    # A push that reaches further costs more.
+    assert by[0.5] > by[0.25] > by[0.125] > by[0.0625]
 
 
 def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top_when_it_lies_above_the_index(tables):
-    spot = 10_000.0  # the fixture's index: a round step whose band reaches above it, unlike the table above, whose bands end at it
+    # This is the fixture's index. It has a round step whose band reaches above it, unlike the table above, whose
+    # bands end at it.
+    spot = 10_000.0
     sd = {"hourly": 28.0, "daily": 150.0, "weekly": 430.0}
     steps = {"hourly": 10.0, "daily": 100.0, "weekly": 200.0}
     write(tables / "ladder.csv", [{"currency": c, "kind": k, "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "step_usd": steps[k], "sd_bps": sd[k]}
                                   for c in ("BTC", "ETH") for k in KINDS])
-    for kind in ("daily", "weekly"):  # the hourly band's top is the index itself
+    # The loop leaves out the hourly kind, whose band's top is the index itself.
+    for kind in ("daily", "weekly"):
         k = SR.run()["BTC"]["kinds"][kind]
-        assert k["spot_band_high_usd"] > spot  # the step holds above the reference price
+        # The step holds above the reference price.
+        assert k["spot_band_high_usd"] > spot
         spacing = steps[kind] / spot * 1e4
         assert k["spacing_bps"] == pytest.approx(spacing)
         assert k["ceiling_spacing_bps"] == pytest.approx(spacing * spot / k["spot_band_high_usd"]) and k["ceiling_spacing_bps"] < spacing
-        assert k["shift_bps"] == pytest.approx(P.REACH * k["ceiling_spacing_bps"])  # the quarter-rung push at the tightest rung the band allows
-        assert k["attack_cost_usd"]["cheapest"] == pytest.approx(20.0 * k["shift_bps"])  # the push cost is read at that shift
+        # The push is a quarter of a rung, at the tightest rung that the band allows.
+        assert k["shift_bps"] == pytest.approx(P.REACH * k["ceiling_spacing_bps"])
+        # The push cost is read at that shift.
+        assert k["attack_cost_usd"]["cheapest"] == pytest.approx(20.0 * k["shift_bps"])
 
 
 def test_a_weeks_listing_pairs_are_the_distinct_weekly_and_daily_steps_over_its_levels():

@@ -1,3 +1,7 @@
+"""These tests check `opts.window`, which measures the settlement average of a binary bet and the cost of sweeping an
+order book.
+"""
+
 import numpy as np
 import pytest
 
@@ -9,7 +13,7 @@ def minutes(n, start=0):
 
 
 def test_expiry_indices_by_kind():
-    # 1970-01-02 08:00 is a Friday
+    # 1970-01-02 at 08:00 is a Friday.
     ts = minutes(3 * 1440 + 100, start=0)
     assert len(W.expiry_indices(ts, "hourly")) == 3 * 24 + 2
     d = W.expiry_indices(ts, "daily")
@@ -32,13 +36,15 @@ def test_gap_quantiles_zero_for_a_flat_series():
 
 def test_complete_windows_skip_gaps():
     ts = minutes(100)
-    ts[41:] += 60  # a missing minute at 40
+    # A minute is missing at 40.
+    ts[41:] += 60
     assert list(W.complete_windows(ts, np.array([30, 50, 80]), 20)) == [30, 80]
 
 
 def test_the_half_life_reference_is_the_close_of_the_minute_that_ends_then():
-    # candles are keyed by their opening time: an expiry at 01:00 is the candle opening then, the last print is the close of 00:59's
-    # and the index half an hour before is the close of the candle that opens at 00:29, which ends at 00:30
+    # Candles are keyed by their opening time. An expiry at 01:00 is the candle that opens then, and the last print is
+    # the close of the 00:59 candle. The index half an hour before is the close of the candle that opens at 00:29,
+    # which ends at 00:30.
     ts = minutes(180)
     close = np.arange(180.0)
     idx = np.array([int(np.nonzero(ts == 3600)[0][0])])
@@ -54,7 +60,8 @@ def test_flip_share_is_zero_far_from_the_money_and_positive_near_it():
     f = W.flip_share(c, idx, 60, 10, (0.0, 6.0), sd)
     assert f[0.0] > 0.01 and f[6.0] == 0.0
     long = W.flip_share(c, idx, 60, 30, (0.0,), sd)
-    assert long[0.0] > f[0.0]  # a longer average disagrees with the last print more often
+    # A longer average disagrees with the last print more often.
+    assert long[0.0] > f[0.0]
 
 
 def test_bad_minute_shift_dilutes_with_the_window_and_the_sources():

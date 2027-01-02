@@ -1,3 +1,9 @@
+"""These tests check the `binhouse` stage, which sizes the payout caps of the binary book.
+
+They run the stage on small books of their own. They also check the order book sweeps and the window tables of
+`opts.stage_window`, which the binary stages use.
+"""
+
 import gzip
 
 import numpy as np
@@ -11,7 +17,7 @@ from test_binhouse import market, rules
 
 @pytest.fixture(scope="module")
 def book():
-    """Two markets' books over the same windows, keyed (market, kind)."""
+    """Returns two markets' books over the same windows, as a dict keyed by `(market, kind)`."""
     day = market(n=24 * 1500, vol=50.0, seed=3)
     u = np.random.default_rng(5).choice(day.starts(), 2000)
     rng = np.random.default_rng(6)
@@ -28,7 +34,7 @@ def test_loss_of_both_markets_at_the_quantile_meets_the_budget(book):
     assert t["loss_q"]["q99.9"] == pytest.approx(0.05)
     assert all(cs > 0 and ce == pytest.approx(cs * 1.0) for cs, ce in t["caps"].values())
     assert set(t["caps"]) == set(book) and len(t["caps"]) == 6
-    # the markets together lose more than either alone at the same caps
+    # The markets together lose more than either alone at the same caps.
     assert all(q["q99.9"] < 0.05 for q in t["loss_q_by_market"].values())
 
 
@@ -41,7 +47,8 @@ def test_caps_scale_linearly_with_the_budget_and_keep_the_ratio(book):
 
 
 def test_each_key_alone_loses_the_same_at_the_quantile_before_the_joint_scaling(book):
-    alone = list(SB.size(book, 2.0)["loss_q99.9_by_key"].values())  # one joint scaling keeps what the equal shares gave
+    # One joint scaling preserves what the equal shares gave.
+    alone = list(SB.size(book, 2.0)["loss_q99.9_by_key"].values())
     assert max(alone) == pytest.approx(min(alone), rel=1e-6)
 
 
@@ -85,20 +92,23 @@ def test_books_snapshot_sweep_costs_by_venue(tmp_path, monkeypatch):
 def test_window_tables_on_a_random_walk_grow_with_the_window(monkeypatch):
     n = 60 * 24 * 45
     rng = np.random.default_rng(11)
-    ts = 3 * 86_400 + 60 * np.arange(n, dtype=np.int64)  # starts on a Sunday, whole minutes
+    # The series starts on a Sunday, in whole minutes.
+    ts = 3 * 86_400 + 60 * np.arange(n, dtype=np.int64)
     close = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.0004, n)))
     hi, lo = close * 1.0003, close * 0.9997
     monkeypatch.setattr(SW.io, "index_minutes", lambda sym: (ts, hi, lo, close))
     gap, flip, wick = SW.run_prices("BTC")
     h = [r for r in gap if r["kind"] == "hourly"]
     assert [r["window_min"] for r in h] == [1, 2, 5, 10, 15, 30]
-    assert h[0]["gap_max"] == pytest.approx(0.0, abs=1e-9)  # a one-minute window is the last print
+    # A one-minute window is the last print.
+    assert h[0]["gap_max"] == pytest.approx(0.0, abs=1e-9)
     assert all(a["gap_q99"] <= b["gap_q99"] for a, b in zip(h[:-1], h[1:]))
     assert all(a["bad_minute_shift_q99.99"] > b["bad_minute_shift_q99.99"] for a, b in zip(h[:-1], h[1:]))
     f = [r["flip_mean"] for r in flip if r["kind"] == "hourly"]
     assert f == sorted(f) and f[-1] > 0.03
     assert wick["minute_range"]["max"] == pytest.approx(0.0006, rel=0.01)
-    assert {r["kind"] for r in gap} == {"hourly", "daily"}  # 45 days hold too few Fridays for the weekly table
+    # 45 days hold too few Fridays for the weekly table.
+    assert {r["kind"] for r in gap} == {"hourly", "daily"}
 
 
 def test_the_house_day_takes_the_proposals_grids_at_the_reference_price(tmp_path, monkeypatch):
@@ -110,5 +120,7 @@ def test_the_house_day_takes_the_proposals_grids_at_the_reference_price(tmp_path
              for k in H.KINDS}
     short = {"ratios": {k: 0.7 for k in H.KINDS}, "hour_profile": [1.0] * 24}
     rl = SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short, 80_000.0)
-    assert rl.grid == H.Grid(spot_usd=80_000.0, phase_usd=5000.0, weekly_shift=0.5)  # the widest weekly step, and half a daily rung of shift
-    assert SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short).grid is None  # no price, no grid
+    # This is the widest weekly step, and half a daily rung of shift.
+    assert rl.grid == H.Grid(spot_usd=80_000.0, phase_usd=5000.0, weekly_shift=0.5)
+    # With no price, there is no grid.
+    assert SB.rules_for("BTC", {"BTC": {"kinds": kinds}}, short).grid is None

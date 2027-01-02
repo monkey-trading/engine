@@ -1,4 +1,7 @@
-"""The committed results hold together: the proposal is what the stages' figures give, and the vectors cover its bounds."""
+"""These tests check that the committed results hold together.
+
+The proposal is what the stages' figures give, and the vectors cover the proposal's limits.
+"""
 
 import json
 import tomllib
@@ -23,7 +26,8 @@ def test_toml_matches_json_and_orders_its_bounds():
         assert 0 < u["max_step_per_minute_bps"] < u["max_step_per_hour_bps"] < u["atm_vol_ceiling_bps"] - u["atm_vol_floor_bps"]
         assert 0 < u["staleness_ms"] <= 3_600_000 and u["vol_spread_bps"] > 0
         for cap in ("delta", "gamma", "vega"):
-            assert 0 < u[f"net_{cap}_cap_tenth_bps"] < 100_000  # under 100% of NAV
+            # This is under 100% of NAV.
+            assert 0 < u[f"net_{cap}_cap_tenth_bps"] < 100_000
 
 
 @needs

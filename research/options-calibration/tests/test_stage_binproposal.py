@@ -1,4 +1,8 @@
-"""The proposal stage's bounds on the quoted level, on an index series whose steps are known."""
+"""These tests check the `binproposal` stage and the quoted level of `opts.quote`.
+
+They check the stage's limits on the quoted level, on an index series whose steps are known. They also check the
+proposal that the stage writes.
+"""
 
 import numpy as np
 import pytest
@@ -6,7 +10,8 @@ import pytest
 from opts import quote as Q
 from opts import stage_binproposal as SP
 
-PROFILE = [0.8] * 12 + [1.2] * 12  # the factor of each UTC hour
+# This is the factor of each UTC hour.
+PROFILE = [0.8] * 12 + [1.2] * 12
 SHORT = {"ratios": {"hourly": 0.5, "daily": 0.7, "weekly": 0.75}, "hour_profile": PROFILE}
 
 
@@ -14,10 +19,12 @@ SHORT = {"ratios": {"hourly": 0.5, "daily": 0.7, "weekly": 0.75}, "hour_profile"
 def index(monkeypatch):
     n_h = 24 * 40
     ts_h = 3_600_000 * np.arange(n_h, dtype=np.int64)
-    close_h = 50.0 + np.arange(n_h) % 7  # 50 to 56
+    # The values run from 50 to 56.
+    close_h = 50.0 + np.arange(n_h) % 7
     n_m = 60 * 24 * 10
     ts_m = 60_000 * np.arange(n_m, dtype=np.int64)
-    close_m = 50.0 + 0.1 * (np.arange(n_m) % 3)  # steps of 0.1 or 0.2 a minute
+    # The steps are 0.1 or 0.2 a minute.
+    close_m = 50.0 + 0.1 * (np.arange(n_m) % 3)
 
     def dvol(cur, resolution):
         return (ts_h, close_h, close_h) if resolution == 3600 else (ts_m, close_m, close_m)
@@ -31,30 +38,39 @@ def test_the_ratio_of_the_life_left_runs_smoothly_between_the_hourly_daily_and_w
     r = SHORT["ratios"]
     assert float(Q.ratio_at(r, 0.25)) == 0.5 and float(Q.ratio_at(r, 1.0)) == 0.5 and float(Q.ratio_at(r, 24.0)) == 0.7 and float(Q.ratio_at(r, 168.0)) == 0.75
     assert float(Q.ratio_at(r, 500.0)) == 0.75
-    assert float(Q.ratio_at(r, 24.0 ** 0.5)) == pytest.approx(0.6)  # half way between an hour and a day in the log
+    # This is half way between an hour and a day in the logarithm.
+    assert float(Q.ratio_at(r, 24.0 ** 0.5)) == pytest.approx(0.6)
     life = np.linspace(1.0, 168.0, 400)
     assert np.all(np.diff(Q.ratio_at(r, life)) >= 0)
 
 
 def test_the_quoted_level_is_the_index_times_the_ratio_of_the_life_left_and_the_factor_of_its_hour(index):
     lv = Q.levels_at("BTC", SHORT, "hourly", 0.5)
-    assert lv[0] == pytest.approx(50.0 * 0.5 * 0.8) and lv[13] == pytest.approx(56.0 * 0.5 * 1.2)  # hour 13 of the day, index 50 + 13 % 7
-    assert Q.levels_at("BTC", SHORT, "daily", 1.0)[0] == pytest.approx(50.0 * 0.5 * 0.8)  # a daily bet in its last hour, ending in the hour from 07:00 to 08:00 (factor 0.8), is at the hourly ratio
-    assert Q.levels_at("BTC", SHORT, "daily", 0.5)[0] == pytest.approx(50.0 * 0.5 * 0.8)  # half an hour from the end it is the hourly ratio
+    # This is hour 13 of the day, with the index at 50 + 13 % 7.
+    assert lv[0] == pytest.approx(50.0 * 0.5 * 0.8) and lv[13] == pytest.approx(56.0 * 0.5 * 1.2)
+    # A daily bet in its last hour ends in the hour from 07:00 to 08:00, which has the factor 0.8. It is quoted at the
+    # hourly ratio.
+    assert Q.levels_at("BTC", SHORT, "daily", 1.0)[0] == pytest.approx(50.0 * 0.5 * 0.8)
+    # Half an hour from the end, it is also quoted at the hourly ratio.
+    assert Q.levels_at("BTC", SHORT, "daily", 0.5)[0] == pytest.approx(50.0 * 0.5 * 0.8)
 
 
 def test_every_level_a_bound_must_hold_is_listed(index):
     lv = Q.bound_levels("BTC", SHORT)
     lo, hi = min(float(x.min()) for x in lv), max(float(x.max()) for x in lv)
-    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75)  # the weekly ratio at the day's root mean square: no bet is quoted at 0.75 * 1.2
+    # This is the weekly ratio at the day's root mean square. No bet is quoted at 0.75 * 1.2.
+    assert lo == pytest.approx(50.0 * 0.5 * 0.8) and hi == pytest.approx(56.0 * 0.75)
 
 
 def test_bounds_are_rounded_outward_and_scaled_by_the_largest_ratio(index):
     v = SP.bounds_for("BTC", SHORT)
     close_h, close_m = index
-    assert v["ratio_max"] == pytest.approx(0.75) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 50.0  # 50 * 0.4; 1.1 * 56 * 0.75
+    # The level floor is 50 * 0.4, which is 20. The level ceiling is 1.1 * 56 * 0.75, which is 46.2, and it rounds up
+    # to 50.
+    assert v["ratio_max"] == pytest.approx(0.75) and v["level_floor_pts"] == 20.0 and v["level_ceiling_pts"] == 50.0
     assert v["step_minute_pts"] >= 0.2 * v["ratio_max"] and v["step_minute_pts"] % 0.25 == 0
-    assert v["step_hour_pts"] >= 6.0 * v["ratio_max"] and v["step_hour_pts"] % 0.5 == 0  # the index's largest hourly step is 6
+    # The index's largest hourly step is 6.
+    assert v["step_hour_pts"] >= 6.0 * v["ratio_max"] and v["step_hour_pts"] % 0.5 == 0
     assert v["staleness_ms"] % 60_000 == 0 and v["staleness_ms"] >= 60_000
 
 
@@ -64,7 +80,8 @@ def test_staleness_is_a_relative_drift_that_moves_a_price_a_cent(index):
     d = SP.relative_changes(close_m, 5, np.arange(len(close_m)) * 60_000, 60_000)
     assert d.max() == pytest.approx(np.log(50.2 / 50.0)) or d.max() <= np.log(50.2 / 50.0) + 1e-12
     v = SP.bounds_for("BTC", SHORT)
-    assert v["staleness_ms"] == 30 * 60_000  # the drift of this index is far under 4%, so the longest age tried
+    # The drift of this index is far under 4%, so the longest age tried applies.
+    assert v["staleness_ms"] == 30 * 60_000
 
 
 def test_history_never_breaks_the_bounds_it_set_and_the_hits_count_what_exceeds_them(index):
@@ -98,7 +115,8 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
     rules = {c: {"kinds": {k: {"window_min": 30, "cutoff_min": 45, "alpha": 0.5, "half_width_sd": 2.5, "base_spread": 0.035, "payout_ceiling_usdc": g}
                            for k, g in (("daily", 10_000.0), ("weekly", 100_000.0))}} for c in ("BTC", "ETH")}
     house = {c: {"caps": {k: [0.01, 0.02] for k in ("daily", "weekly")}} for c in ("BTC", "ETH")}
-    for c in rules:  # a weekly push is a quarter of 1,000, which reaches three daily strikes half a rung off its own
+    # A weekly push is a quarter of 1,000. It reaches three daily strikes that sit half a rung off its own.
+    for c in rules:
         rules[c]["kinds"]["weekly"]["step_pairs_usd"] = [[1000.0, 100.0]]
     for name, obj in (("short", short), ("binary_rules", rules), ("binary_house", house)):
         (tmp_path / f"{name}.json").write_text(json.dumps(obj))
@@ -110,14 +128,18 @@ def test_the_weekly_ceiling_is_the_gross_less_the_daily_strikes_a_weekly_push_re
     out = SP.run(tmp_path)
     for cur in ("BTC", "ETH"):
         e = out["underlyings"][cur]["expiries"]
-        assert e["daily"]["payout_ceiling_usdc"] == 10_000.0  # a daily strike's ceiling is its own
+        # A daily strike's ceiling is its own.
+        assert e["daily"]["payout_ceiling_usdc"] == 10_000.0
         assert e["weekly"]["payout_ceiling_gross_usdc"] == 100_000.0 and e["weekly"]["daily_strikes_in_reach"] == 3
-        assert e["weekly"]["payout_ceiling_usdc"] == P.payout_ceiling(100_000.0 - 3 * 10_000.0) == 70_000.0  # less each of the three at the daily ceiling
+        # The weekly ceiling is less each of the three daily strikes at the daily ceiling.
+        assert e["weekly"]["payout_ceiling_usdc"] == P.payout_ceiling(100_000.0 - 3 * 10_000.0) == 70_000.0
     assert "max_strike_payout_usdc = \"70000\"" in (tmp_path / "binary_proposal.toml").read_text()
 
 
 def test_the_weekly_net_is_taken_at_the_smallest_weekly_step_a_week_can_be_listed_with():
-    # at $35,000 a week listed at the 10th percentile level has a $600 weekly step over $200 days, and one listed 3% above has $500 over $250
+    # At $35,000, a week listed at the 10th percentile level has a $600 weekly step over $200 days. A week listed 3%
+    # above has $500 over $250.
     assert SP.net_pair([(600.0, 200.0), (500.0, 250.0), (1000.0, 250.0)]) == (500.0, 250.0)
-    # of the pairs at that step, the one whose push (a quarter of $2,000) reaches the most daily strikes: $500 apart, offset $250
+    # Of the pairs at that step, the one whose push reaches the most daily strikes is taken. The push is a quarter of
+    # $2,000. The pair is $500 apart, with an offset of $250.
     assert SP.net_pair([(2000.0, 1000.0), (2000.0, 500.0), (5000.0, 1000.0)]) == (2000.0, 500.0)

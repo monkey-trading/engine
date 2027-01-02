@@ -1,3 +1,8 @@
+"""These tests check the house's option book in `opts.house`.
+
+They cover the prices, the layout of a book and its flow, the Greeks, the windows of history and the caps.
+"""
+
 import numpy as np
 import pytest
 
@@ -27,25 +32,30 @@ def test_normal_cdf():
 def test_book_layout_and_flow_direction():
     b = book(buy_share=1.0)
     assert b.strike.shape == (300, 24) and b.is_call[0].sum() == 12
-    assert np.all(b.qty <= 0) and np.all(b.gross >= -b.qty)  # clients only buy: the house is short everything
+    # Clients only buy, so the house is short everything.
+    assert np.all(b.qty <= 0) and np.all(b.gross >= -b.qty)
     sells = book(buy_share=0.0)
     assert np.all(sells.qty >= 0)
-    assert np.all(np.diff(b.strike[:, :8], axis=1) > 0)  # strikes ascend within an expiry
+    # The strikes ascend within an expiry.
+    assert np.all(np.diff(b.strike[:, :8], axis=1) > 0)
 
 
 def test_a_short_option_book_loses_on_big_moves_and_vol_and_earns_theta():
     b = book(buy_share=1.0)
     d, g, v = H.greeks(b)
-    assert np.mean(g < 0) > 0.95 and np.all(v < 0)  # skew can tilt a few paths' gamma, never the vega
+    # A skew can tilt the gamma of a few paths, but never the vega.
+    assert np.mean(g < 0) > 0.95 and np.all(v < 0)
     zero = np.zeros((300, 3))
     flat = H.pnl(b, np.zeros(300), zero, zero, zero, 0.0)
     assert np.allclose(flat, 0.0, atol=1e-12)
     up, dn = (H.pnl(b, np.full(300, x), zero, zero, zero, 0.0) for x in (0.2, -0.2))
-    assert np.mean((up + dn) / 2 < 0) > 0.95  # short convexity: the two moves lose on average
+    # The house is short convexity, so the two moves lose on average.
+    assert np.mean((up + dn) / 2 < 0) > 0.95
     up_vol = H.pnl(b, np.zeros(300), zero + 10.0, zero, zero, 0.0)
     assert np.all(up_vol < 0)
     decay = H.pnl(b, np.zeros(300), zero, zero, zero, 1 / 365)
-    assert np.mean(decay > 0) > 0.95  # short options earn their theta
+    # Short options earn their theta.
+    assert np.mean(decay > 0) > 0.95
 
 
 def test_gamma_matches_the_flat_smile_formula():
@@ -74,18 +84,21 @@ def test_windows_skip_gaps_and_sum_returns():
 
 def test_equal_loss_caps():
     d0, g0, v0 = H.size_caps(0.05, 20.0)
-    assert d0 * 0.05 == pytest.approx(1 / 3)  # delta's loss at the stress move
+    # This is delta's loss at the stress move.
+    assert d0 * 0.05 == pytest.approx(1 / 3)
     assert 0.5 * g0 * (100 * 0.05) ** 2 / 100 == pytest.approx(1 / 3)
     assert v0 * 20.0 == pytest.approx(1 / 3)
 
 
 def test_smile_is_flat_beyond_the_clamp():
     t = np.full(2, 0.001)
-    k = np.array([1.5, 3.0])  # both far past three standard deviations
+    # Both are far past three standard deviations.
+    k = np.array([1.5, 3.0])
     far = H.price(1.0, 60.0, -3.0, 4.0, t, k, True)
     assert np.all(far >= 0) and far[1] <= far[0]
     _, _, v = H.greeks(book(buy_share=1.0))
-    assert np.all(v < 0)  # no path's short book gains from a rise in volatility
+    # No path's short book gains from a rise in volatility.
+    assert np.all(v < 0)
 
 
 def test_gamma_cap_loss_matches_a_repriced_book():
@@ -96,6 +109,7 @@ def test_gamma_cap_loss_matches_a_repriced_book():
     move = 0.03
     zero = np.zeros((40, 3))
     up, dn = (H.pnl(b, np.full(40, x), zero, zero, zero, 0.0) for x in (move, -move))
-    gamma_loss = -(up + dn) / 2  # the delta's part cancels between the two moves
+    # The delta's part cancels between the two moves.
+    gamma_loss = -(up + dn) / 2
     predicted = -0.5 * g * (100 * move) ** 2 / 100
     assert np.allclose(gamma_loss, predicted, rtol=0.35)
