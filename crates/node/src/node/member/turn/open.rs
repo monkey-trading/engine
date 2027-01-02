@@ -37,6 +37,13 @@ impl<C: CheckpointChain, H: PostedHead, T: Sampling> Member<'_, C, H, T> {
     /// of this member checked; the MACs of this enclave's writes in the copy held to `journal`, a promoted restart's;
     /// the links and checkpoints at `keep` are kept past retention, and the replica starts from no snapshot at or after
     /// the first of them.
+    ///
+    /// The log's local window must not remove segments that this function restores from the archive or reads. Each
+    /// log writer hands its manifest to the archive's uploader and to the window, through `archive::uploader::Sources`.
+    /// This function therefore hands them no manifest while it opens the copy. That holds even while a replica that
+    /// this function replaces still runs. Once the replica is built, this function hands them the new copy's manifest.
+    /// When this function fails, the uploader and the window have no manifest. They receive one again when a later
+    /// call succeeds. They also receive the serving sequencer's manifest when the node starts serving.
     /// Error cases:
     /// - as `open`
     pub(in crate::node::member) async fn open_admitting(

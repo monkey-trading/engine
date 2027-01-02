@@ -14,7 +14,8 @@ path = "src/main.rs"
 # Refuses mock TEE, custody, and feed providers at config load. Release images build with it.
 production = []
 # Five-minute operator turns, for development stacks only (`engine_core::turns::TURN_MS`); a
-# `production` build refuses to compile with it.
+# `production` build refuses to compile with it. The node reads its turn timings from `TURN_MS`. The feature therefore
+# also shortens the seed relay's schedule, the liveness rule's turn boundaries and the handover's turn ends.
 short-turns = ["engine-core/short-turns"]
 # A horizon of 2^8 units a command, for development stacks only (`engine_core::machine::TRACE_HORIZON`); a
 # `production` build refuses to compile with it.

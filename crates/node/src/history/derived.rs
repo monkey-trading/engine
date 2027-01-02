@@ -12,8 +12,9 @@
 //! # Where the rows are stored
 //!
 //! The newest commands' rows stay in memory (`DerivedRows`). The sequencer stores each command's rows as it applies
-//! the command, and recovery's replay seeds them. The history index reads a command's rows from memory. The
-//! financing and payout endpoints also prove an account's rows against the logged roots from memory.
+//! the command, and recovery's replay seeds them. A member's replica also holds in memory the rows of each command it
+//! applies, as it follows. The history index reads a command's rows from memory. The financing and payout endpoints
+//! also prove an account's rows against the logged roots from memory.
 //!
 //! Memory holds the rows of the newest `RETAINED` commands that derive rows. That is a week of rollovers and
 //! settlements while the expiries that fall due each day are paid by one command. It is less when they take more

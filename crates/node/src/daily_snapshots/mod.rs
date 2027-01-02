@@ -161,7 +161,7 @@ struct Written<'a> {
     pq_signature: &'a str,
 }
 
-/// A snapshot's line in the manifest.
+/// A snapshot's line in the manifest. The line has these fields whatever the snapshot's format.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Listed {

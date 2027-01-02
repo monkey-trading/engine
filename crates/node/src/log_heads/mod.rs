@@ -1,10 +1,19 @@
 //! On-chain log-head commitments (#541). The enclave signs its newest released `(seq, link)` —
 //! the cumulative command-prefix digest after the log's last command — and a relayer posts it to
-//! the LogHeads companion contract, chained to the last head a quorum read confirmed on chain. A
-//! node restarting from a log the posted head does not hold refuses to start, naming the range, so
-//! a host that truncates the log cannot resume the node unnoticed past the posting interval plus
-//! inclusion. A detected rollback at runtime freezes sequencing. Head reads go through the custody
-//! RPC quorum at a strict-majority latest block; the single posting endpoint is the operator's.
+//! the LogHeads companion contract, chained to the last head a quorum read confirmed on chain.
+//! Signing a head and posting it must never make the sequencer wait. The poster therefore runs as a supervised task
+//! of its own (`setup::Setup::spawn`). The sequencer sends each durable batch's released head to the poster through a
+//! watch channel, when the head has changed. A node restarting from a log the posted head does not hold refuses to
+//! start, naming the range, so a host that truncates the log cannot resume the node unnoticed past the posting
+//! interval plus inclusion. A detected rollback at runtime freezes sequencing.
+//!
+//! `LogHeads` stores heads for each signer epoch, and an epoch's first head has no parent. A start checks the
+//! log only against heads that the vault's current signer pair posted (`pq::start_anchor`). The poster checks the log
+//! only against the current epoch's newest head. A standby can take over under a new signer pair. The standby's log
+//! may then lack commands that the outgoing key's posted head covers. Its start is not rejected for that.
+//!
+//! Head reads go through the custody RPC quorum at a strict-majority latest block; the single posting endpoint is the
+//! operator's.
 
 pub(crate) mod prefix;
 mod read;

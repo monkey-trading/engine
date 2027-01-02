@@ -3,6 +3,11 @@
 //! watches that each turn's seed is there by its draw deadline. Any node may relay any turn, and every
 //! relay of a turn carries the same seed.
 //!
+//! Every node whose configuration has a `[seed_relay]` section runs the relayer for the life of its process, with
+//! `--standby` or without it. A rotation-set member therefore relays seeds while it follows another operator, as well
+//! as while it holds a turn. The relayer does not run in a process that starts without every key that the section's
+//! URLs refer to.
+//!
 //! Each poll:
 //! - reads the receiver through the custody providers, at one block of the custody credit tag
 //!   (`latest` in production): the turn whose draw deadline last passed, the two after it, and the

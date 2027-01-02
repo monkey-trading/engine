@@ -5,6 +5,11 @@
 //! applied, credit once under `tx:logIndex`, and advance the engine's authenticated mirrored-through
 //! frontier, so a host cursor cannot skip an event and a restart that re-reads a range mirrors nothing
 //! twice.
+//!
+//! In protocol version `V27` and later, the watcher ends each window it mirrors with a `StakingProgress` command, even
+//! when the window held no event. The command records the window's last block as the engine's completed frontier,
+//! `completed_through`. The next window starts at the block after that frontier, not at the host's stored cursor. In
+//! protocol versions up to `V26`, the watcher sends no such command.
 
 use std::collections::BTreeMap;
 use std::path::Path;

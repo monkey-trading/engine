@@ -4,6 +4,13 @@
 //! instead combines the replica's mark changes into OHLC buckets at each resolution, in the same form as the cache
 //! stores them. The buckets are merged into the cache once the member's node starts from the replica.
 //!
+//! A replica built from a daily snapshot applies no command before the snapshot's checkpoint. Its fold therefore
+//! holds no mark from before that checkpoint. The member's earlier marks come from two other sources, which the
+//! catch-up imports before it merges the fold:
+//!
+//! - the cache that the member's earlier turn left, when there was one;
+//! - the provider history that the member fetched while it followed.
+//!
 //! Each resolution stores only what `[history.marks]` retains for it, pruned as the marks arrive. A member that follows
 //! for weeks therefore holds what the cache would. The fold holds about 100 bytes for each market and second at the 1s
 //! resolution, which comes to about 17 MB for each market over the default 48 hours. Each coarser resolution holds
