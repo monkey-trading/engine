@@ -33,7 +33,8 @@ The calibration runs for each market and in aggregate. It has these parts:
   effect of that on a shared price path, and the module reports the result without using it to choose. Tier 2 is
   twice tier 1. Tier 1's spread is the sustained per-fill markout that an account needs to reach tier 1 in the
   chosen number of fills. Tier 2's spread is the markout that reaches tier 2 in twice that number of fills. The
-  house therefore recoups the edge of the marginal toxic account. The engine validates that tiers ascend and that spreads are in 0..=10000 basis points.
+  house therefore recoups the edge of the marginal toxic account. The engine validates that tiers ascend and that
+  spreads are in 0..=10000 basis points.
 """
 import numpy as np
 
