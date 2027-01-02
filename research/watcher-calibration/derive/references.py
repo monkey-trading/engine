@@ -1,27 +1,40 @@
-"""How far each logged quote sits outside the range of its source's published trades around its time.
+"""Measures how far each logged quote sits outside the range of its source's published trades around its time.
 
-#1676's rule 2 fails a quote that is more than the tolerance outside the range of its source's published history
-within a window of the quote's effective time. For crypto that history is the venue's trades (`fetch/history.py`)
-and the one-minute candles they make, and, for Kraken, its own published one-minute candles as saved while they
-were served (`fetch/kraken_ohlc.py`). For every logged quote this records, for each window, the distance outside
-the trade range in bps (zero inside it) and whether the window held no trade at all, which leaves the rule no
-answer; and the same against the one-minute candle that holds the quote's time. An honest quote's distance is how
-much tolerance the rule needs so that no honest quote fails.
+A rule of the price vote tests each quote against its source's published history (`model/tolerance.py`). The rule looks
+at a window around the quote's effective time. It fails the quote when the quote is more than the tolerance outside the
+range of the history in that window. For crypto, that history is the venue's trades (`fetch/history.py`) and the
+one-minute candles that the trades make. For Kraken it also includes Kraken's own one-minute candles, saved while the
+endpoint served them (`fetch/kraken_ohlc.py`).
+
+For every logged quote and each window, the script records the distance outside the trade range, in basis points. The
+distance is zero inside the range. The script also records whether the window held no trade at all, in which case the
+rule gives no answer. It records the same for the one-minute candle that holds the quote's time. An honest quote's
+distance is the tolerance that the rule needs so that the honest quote does not fail.
 
 Usage: python -I derive/references.py <node log dir> <raw dir> <out dir> [--until YYYYmmddHH]
 
-`--until` leaves out every command from that hour on, the recording's end; the log is read an hour at a time
-(`derive/quotes.py`, `stream`).
+`--until` leaves out every command timestamped in that hour or later, because the recording ends there. The script reads
+the log an hour at a time (`stream` in `derive/quotes.py`).
 
-Writes `<out>/references.npz`: for every (market, source, rule) and hour a histogram of the distance
-(`quotes.BINS`), the counts of quotes and of empty windows, and the count, sum and sum of squares of each quote's
-signed distance from the window's mean trade; for every (market, source, rule) and band of hours (`all`, `calm` and
-`top 1%`, as `model/tolerance.py` groups them) a histogram of the room the range leaves (the farther of its two edges
-from the quote, in bps, which a skewed quote can use beside the tolerance), kept by band since its hourly histograms
-would fill tens of megabytes; the hourly fill test's statistic on
-the honest log (`fill_test`); each hour's Parkinson volatility from its Coinbase trades; and the longest each venue
-went without a published trade of each market in each fetched hour (`gaps`). Each hour's quotes of a
-market and source are taken at once, the windows' extremes from a sparse table and their mean from a cumulative sum.
+Writes `<out>/references.npz`. It holds these arrays.
+
+- For every market, source, rule and hour, a histogram of the distance (`quotes.BINS`) and the counts of quotes and of
+  empty windows. For the trade windows it also holds the count, the sum and the sum of squares of each quote's signed
+  distance from the window's mean trade.
+- For every market, source and rule, and for each band of hours, a histogram of the room that the range leaves. The
+  bands are `all`, `calm` and `top 1%`, as `model/tolerance.py` groups them. Each hour is in `all`, and in `calm` or
+  `top 1%` by its volatility stratum, so the bands do not partition the hours. The room is the distance from the quote
+  to the farther of the range's two edges, in basis points. A skewed quote can use the room beside the tolerance. The
+  histograms are stored by band because the hourly histograms would fill tens of megabytes.
+- The hourly fill test's statistic on the honest log (`fill_stats`).
+- Each hour's Parkinson volatility from its Coinbase trades.
+- The longest time that each venue went without a published trade of each market in each fetched hour (`gaps`).
+
+The script processes each hour's quotes of one market and source at once. It takes the windows' extremes from a sparse
+table and their mean from a cumulative sum.
+
+The script does not fetch the trades or the candles. `fetch/history.py` fetches the trades and `fetch/kraken_ohlc.py`
+saves Kraken's candles. It does not choose a tolerance. `model/tolerance.py` does that.
 """
 
 import gzip
@@ -42,6 +55,10 @@ SYMBOL = {"BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD"}
 
 
 def trades(raw: Path, venue: str, market: str, hour: str):
+    """Returns the timestamps in milliseconds and the prices of a venue's trades of a market in an hour, as two arrays.
+
+    Returns None when the hour's file was not fetched. Returns two empty arrays when the file holds no trade.
+    """
     path = raw / "history" / venue / market / f"{hour}.jsonl.gz"
     if not path.exists():
         return None
@@ -57,8 +74,12 @@ KRAKEN_PAIRS = {"XBTUSD": "BTC", "ETHUSD": "ETH", "SOLUSD": "SOL"}
 
 
 def kraken_candles(directory: Path) -> dict[tuple[str, int], tuple[float, float]]:
-    """Kraken's published one-minute candles as saved (`fetch/kraken_ohlc.py`): (symbol, minute ms) to (low, high), a
-    later save of a minute replacing an earlier one, since the newest minute of a save was still running."""
+    """Returns Kraken's published one-minute candles as saved (`fetch/kraken_ohlc.py`), as a mapping from the symbol and
+    the minute in milliseconds to the candle's low and high.
+
+    The saved files are read in order of their save time. A later save of a minute replaces an earlier one, because the
+    newest minute of a save was still running when it was saved.
+    """
     out = {}
     for path in sorted(directory.glob("kraken-ohlc-*.json.gz"), key=lambda p: int(p.stem.split("-")[-1].split(".")[0])):
         symbol = KRAKEN_PAIRS[path.name.split("-")[2]]
@@ -71,11 +92,18 @@ def kraken_candles(directory: Path) -> dict[tuple[str, int], tuple[float, float]
 
 
 def outside(mid: float, lo: float, hi: float) -> float:
+    """Returns the distance of `mid` outside the range from `lo` to `hi`, in basis points of `mid`. The distance is zero
+    inside the range.
+    """
     return max(lo - mid, mid - hi, 0.0) / mid * 1e4
 
 
 def parkinson(prices: np.ndarray) -> float:
-    """An hour's Parkinson volatility from its trades' high and low, as the rogue-operator study ranks hours."""
+    """Returns an hour's Parkinson volatility from the high and the low of its trades, or NaN with fewer than two
+    trades.
+
+    The rogue-operator study ranks hours by the same measure (`research/rogue-operator/derive/sample.py`).
+    """
     return float(np.log(prices.max() / prices.min()) / np.sqrt(4 * np.log(2))) if len(prices) > 1 else float("nan")
 
 
@@ -84,8 +112,10 @@ def bin_of(value: float) -> int:
 
 
 class Ranges:
-    """Minimum, maximum and mean of `prices[a:b]` for many ranges at once: a sparse table for the extremes and a
-    cumulative sum for the mean."""
+    """Computes the minimum, maximum and mean of `prices[a:b]` for many ranges at once.
+
+    A sparse table gives the extremes, and a cumulative sum gives the mean.
+    """
 
     def __init__(self, prices: np.ndarray):
         self.lo, self.hi = [prices], [prices]
@@ -97,7 +127,10 @@ class Ranges:
         self.sums = np.concatenate([[0.0], np.cumsum(prices)])
 
     def query(self, a: np.ndarray, b: np.ndarray):
-        """For ranges with a < b."""
+        """Returns the minimum, maximum and mean of each range from `a` up to but not including `b`.
+
+        Every range must have `a < b`.
+        """
         k = np.floor(np.log2(b - a)).astype(int)
         width = 1 << k
         lo = np.empty(len(a))
@@ -110,7 +143,10 @@ class Ranges:
 
 
 def tally(hist, room, counts, k, mid, lo, hi, empty):
-    """Adds quotes' distances outside [lo, hi] and the room the range leaves, empty windows counted apart."""
+    """Adds the distances of quotes outside [lo, hi] to `hist`, and the room that the range leaves to `room`.
+
+    Quotes whose window is empty are counted apart in `counts` and left out of both histograms.
+    """
     counts[k] += (len(mid), int(empty.sum()))
     m, lo, hi = mid[~empty], lo[~empty], hi[~empty]
     hist[k] += np.histogram(np.maximum(np.maximum(lo - m, m - hi), 0.0) / m * 1e4, BINS)[0]
@@ -118,18 +154,27 @@ def tally(hist, room, counts, k, mid, lo, hi, empty):
 
 
 def totals():
-    """The running totals `compare` adds to: the distance and room histograms, the counts of quotes and empty
-    windows, each quote's signed distance from the window's mean trade in bps (count, sum, sum of squares), and each
-    hour's volatility."""
+    """Returns the running totals that `compare` adds to, as a tuple of five items in this order.
+
+    - The histogram of distances.
+    - The histogram of room.
+    - The counts of quotes and of empty windows.
+    - The count, the sum and the sum of squares of each quote's signed distance from the window's mean trade, in basis
+      points.
+    - Each hour's volatility.
+    """
     return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
-            defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),  # the farther of the range's two edges
+            defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),  # Room is the distance to the farther edge.
             defaultdict(lambda: np.zeros(2, dtype=np.int64)),
             defaultdict(lambda: np.zeros(3)),
             {})
 
 
 def compare(quotes, raw: Path, candles: dict | None = None, into=None):
-    """Adds `quotes` to the totals `into` (new ones unless given), and returns them."""
+    """Adds `quotes` to the totals `into` and returns them.
+
+    `into` is a new set of totals when it is not given. `candles` is Kraken's published candles, from `kraken_candles`.
+    """
     hist, room, counts, bias, vol = into if into is not None else totals()
     groups = defaultdict(list)
     for _, market, source, ts, mid in quotes:
@@ -145,7 +190,9 @@ def compare(quotes, raw: Path, candles: dict | None = None, into=None):
     for (hour, symbol, source), rows in sorted(groups.items()):
         history = trades(raw, source, SYMBOL[symbol], hour)
         if history is None:
-            continue  # not fetched: no answer yet, unlike a fetched hour with no trade, whose windows are all empty
+            # The hour's trades were not fetched, so the quotes have no answer yet.
+            # A fetched hour with no trade differs, because all of its windows are empty.
+            continue
         stamps, prices = history
         if source == "coinbase" and len(stamps):
             start = int(datetime.strptime(hour, "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp() * 1000)
@@ -180,20 +227,27 @@ def compare(quotes, raw: Path, candles: dict | None = None, into=None):
 
 
 MOMENTUM_MS = 5_000
-# The fill test chooses its own window among the trade windows (`model/tolerance.py`, `propose_fill_window`).
+# The hourly fill test chooses its own window among the trade windows. `propose_fill_window` in `model/tolerance.py`
+# makes the choice.
 FILL_WINDOWS_MS = WINDOWS_MS
 
 
 def fill_test(quotes, indices, raw: Path):
-    """`FillRows` and `fill_stats` over a list of quotes in log order and the logged index at each."""
+    """Returns `fill_stats` for a list of quotes in log order.
+
+    `indices` holds the logged index at each quote. `FillRows` collects the quotes and their indices.
+    """
     rows = FillRows()
     rows.add(quotes, indices)
     return fill_stats(rows.arrays(), raw)
 
 
 class FillRows:
-    """Each market's (command ms, logged index) at every logged quote whose index is set, fed in log order, kept as
-    arrays a batch at a time."""
+    """Collects each market's command timestamp and logged index for every logged quote whose index is set.
+
+    The quotes are fed in log order a batch at a time. The class stores each market's (timestamp, index) pairs as
+    arrays.
+    """
 
     def __init__(self):
         self.parts = defaultdict(list)
@@ -201,25 +255,37 @@ class FillRows:
     def add(self, quotes, indices):
         rows = defaultdict(list)
         for (cmd_ms, market, _, _, _), index in zip(quotes, indices):
-            if index == index:  # not NaN
+            if index == index:  # The index is set when it is not NaN.
                 rows[market].append((cmd_ms, index))
         for market, values in rows.items():
             arr = np.array(values)
             self.parts[market].append((arr[:, 0].astype(np.int64), arr[:, 1]))
 
     def arrays(self) -> dict:
-        """Each market's times and indices, in log order, so sorted by time."""
+        """Returns each market's timestamps and indices as arrays in log order, which is also sorted by timestamp."""
         return {market: (np.concatenate([t for t, _ in parts]), np.concatenate([i for _, i in parts]))
                 for market, parts in self.parts.items()}
 
 
 def fill_stats(rows: dict, raw: Path):
-    """The hourly fill test's statistic on honest data. At each logged quote's command stamp, as a fill's moment,
-    the logged index's signed distance from the mean of both venues' trades within each window, and the same signed
-    by a fill's direction, taken as the index's move over the `MOMENTUM_MS` before, the direction a client chasing
-    the price trades in. Per (market, window, hour): count, sum and sum of squares of the distance, the sum and
-    sum of squares of the direction-signed distance, and the sum of the distance's size, which the proposed test
-    averages. `rows` holds each market's command stamps and logged indices, sorted by stamp (`FillRows`)."""
+    """Returns the hourly fill test's statistic on honest data, for each market, window and hour.
+
+    The function treats each logged quote's command timestamp as the moment of a fill. The distance is the logged
+    index's signed distance, in basis points, from the mean of both venues' trades within each window. The function also
+    multiplies the distance by a direction. The direction is the sign of the index's move over the `MOMENTUM_MS` before
+    the command. It is the direction in which a client that chases the price trades.
+
+    Each market, window and hour has six values.
+
+    - The count of quotes.
+    - The sum and the sum of squares of the distance.
+    - The sum and the sum of squares of the direction-signed distance.
+    - The sum of the absolute distance, which the proposed test averages.
+
+    `rows` holds each market's command timestamps and logged indices, sorted by timestamp (`FillRows`). The statistic
+    leaves out three kinds of quote. The first has no index `MOMENTUM_MS` earlier. The second is in an hour for which
+    either venue's trades were not fetched. The third has a window that holds no trade.
+    """
     stats = defaultdict(lambda: np.zeros(6))
     for market, (times, index) in rows.items():
         before = np.searchsorted(times, times - MOMENTUM_MS, side="right") - 1
@@ -253,10 +319,14 @@ def fill_stats(rows: dict, raw: Path):
 
 
 def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
-    """The longest time, in ms, each venue went without a published trade of a market in each fetched hour: the
-    largest gap between consecutive trades that overlaps the hour, over the trades of each run of consecutive fetched
-    hours together, so a gap across an hour's boundary counts whole. A gap reaching past a run, before its first trade
-    or after its last, is not seen: an hour not fetched leaves no coverage to measure across."""
+    """Returns the longest time, in milliseconds, that each venue went without a published trade of a market in each
+    fetched hour, keyed by the market, the venue and the hour.
+
+    The value is the largest gap between consecutive trades that overlaps the hour. The function joins the trades over
+    each run of consecutive fetched hours, so a gap across the boundary of two hours counts whole. A gap that reaches
+    past a run is not seen. Such a gap lies before the run's first trade or after its last. An hour that was not fetched
+    leaves no coverage to measure across. A run with fewer than two distinct trade times gives no entries.
+    """
     hours = defaultdict(list)
     for path in sorted((raw / "history").glob("*/*/*.jsonl.gz")):
         hours[(path.parent.name, path.parent.parent.name)].append(path.name.split(".")[0])
@@ -286,8 +356,11 @@ def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
 
 
 def room_by_band(room: dict, vol: dict) -> dict:
-    """The room histograms summed over hours into the bands `tolerance.summarise` reports, by each hour's stratum
-    from its volatility: (market, source, rule, band) to a histogram."""
+    """Returns the room histograms summed over hours into the bands that `tolerance.summarise` reports.
+
+    The result maps the market, source, rule and band to a histogram. Each hour is in the band `all`. It is also in
+    `calm` or `top 1%` when its volatility stratum puts it there, so the bands do not partition the hours.
+    """
     keys = sorted(room)
     vol_keys = sorted(vol)
     by_hour = tolerance.hour_strata({"vol_keys": ["|".join(k) for k in vol_keys], "vol": [vol[k] for k in vol_keys]})

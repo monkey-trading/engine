@@ -1,17 +1,26 @@
-"""Keeps each finished segment of the recording node's log as the crypto quotes it holds, so a week fits the machine.
+"""Extracts the crypto quotes from each finished segment of the recording node's log and removes the segment, so that a
+week of the log fits on the machine.
 
 Usage: python -I fetch/extract_segments.py [--stopped] <node log dir> <quotes dir>
 
-Every ten minutes, each finished segment but the newest `KEEP` is written to `<quotes dir>/<first stamp>-<segment
-stem>.tsv.gz`, one `<command ms> <market> <source> <quote ms> <mid>` a line for each quote a `Prices` command logged,
-read back and counted, and then removed. The newest `KEEP` stay, so the node's own readers never miss one. Naming each
-file by its segment's first command stamp keeps a fresh log's segments, numbered from zero again, apart from an
-earlier log's. `derive/quotes.py` reads these files beside the segments still on disk.
+The script runs a pass every ten minutes. A pass handles every finished segment except the newest `KEEP`. A segment with
+no whole command is skipped, and the script neither extracts nor removes it. For any other segment, the script takes
+three steps. First, it writes the segment's quotes to `<quotes dir>/<first timestamp>-<segment stem>.tsv.gz`, unless
+that file already exists. The file has one tab-separated line for each quote of a `Prices` command. The line holds the
+command's timestamp in milliseconds, the market, the source, the quote's timestamp in milliseconds and the mid. Second,
+the script reads the file back and counts its lines. Third, it removes the segment.
 
-When the node stops and restarts on a fresh log, the old log's newest `KEEP` segments are still unextracted, and
-`derive/quotes.py` reads only the log it is given. Run it once with `--stopped` on the old log, after the node has
-stopped, with the old log's extractor loop stopped too: it extracts every segment, the newest included, into the same
-`<quotes dir>`, removes none and exits, and leaves out an unfinished last line, which a stopped node can leave.
+The newest `KEEP` segments stay on disk, so that the node's own readers never miss one. The file name uses the segment's
+first command timestamp. This distinguishes a fresh log's segments, which are numbered from zero again, from an earlier
+log's. `derive/quotes.py` reads these files beside the segments still on disk.
+
+When the node stops and restarts on a fresh log, the old log's newest `KEEP` segments are still unextracted.
+`derive/quotes.py` reads only the log that it is given. Run the script once with `--stopped` on the old log, after the
+node has stopped and with the old log's extractor loop stopped too. With `--stopped`, the script extracts every segment,
+including the newest, into the same `<quotes dir>`. It removes no segment and exits. It leaves out an unfinished last
+line, which a stopped node can leave.
+
+The script does not analyse the quotes. `derive/quotes.py` reads the extracts.
 """
 
 import gzip
@@ -24,6 +33,15 @@ KEEP = 30
 
 
 def extract(segment: Path, out: Path, stopped: bool = False) -> int:
+    """Writes the quotes of `segment` to `out`, reads the file back, and returns the number of quotes.
+
+    The function parses only the lines that contain `"type":"prices"`. A line that is not valid JSON raises
+    JSONDecodeError. The exception is when `stopped` is set and the line has no trailing newline. The function treats
+    that line as the unfinished last line of a stopped node's log and stops reading the segment there.
+
+    The function writes the quotes through a temporary file, and reads that file back. It raises ValueError when the
+    number of lines read back differs from the number of quotes. Otherwise it renames the file to `out`.
+    """
     rows = []
     with segment.open() as fh:
         for line in fh:
@@ -33,7 +51,7 @@ def extract(segment: Path, out: Path, stopped: bool = False) -> int:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 if stopped and not line.endswith("\n"):
-                    break  # the unfinished last line of a log that was stopped
+                    break  # This is the unfinished last line of a log that was stopped.
                 raise
             command = entry["cmd"]
             for quote in command["quotes"]:
@@ -49,8 +67,12 @@ def extract(segment: Path, out: Path, stopped: bool = False) -> int:
 
 
 def sweep(log: Path, quotes: Path, stopped: bool = False) -> int:
-    """One pass over `log`: the segments but the newest `KEEP` extracted and removed, or with `stopped` every segment
-    extracted and none removed. Returns the segments written."""
+    """Runs one pass over `log` and returns the number of extracts written in this pass.
+
+    The pass handles every segment except the newest `KEEP`. It skips a segment with no whole command, without
+    extracting or removing it. A segment whose extract already exists is removed but is not counted. With `stopped`, the
+    pass handles every segment and removes none.
+    """
     segments = sorted(p for p in log.glob("*.jsonl") if p.name != "manifest.jsonl")
     written = 0
     for segment in segments if stopped else segments[:-KEEP]:
@@ -60,9 +82,9 @@ def sweep(log: Path, quotes: Path, stopped: bool = False) -> int:
             except json.JSONDecodeError:
                 if not stopped:
                     raise
-                first = None  # a stopped node's newest segment holds only an unfinished line
+                first = None  # A stopped node's newest segment can hold only an unfinished line.
         if first is None:
-            continue  # no whole command in it
+            continue  # The segment holds no whole command.
         out = quotes / f"{first}-{segment.stem}.tsv.gz"
         if not out.exists():
             extract(segment, out, stopped)
