@@ -125,9 +125,9 @@ async fn a_member_promoted_past_a_strike_that_left_no_checkpoint_starts_from_the
     assert!(!cursor.exists(), "the custody cursor past the cut is dropped");
 }
 
-/// Writes the log `cfg` names, as `write_log` does, on a sequencer whose checkpoints wait for the input counters, as
-/// every trading server's do until its custody watcher records them, so the log holds no checkpoint at the genesis
-/// credit. Returns the seq of the genesis credit.
+/// Writes the log that `cfg` names, in the same way as `write_log`, and returns the seq of the genesis credit. The
+/// sequencer's checkpoints wait for the input counters, as every trading server's do until its custody watcher records
+/// them. The log therefore holds no checkpoint at the genesis credit.
 async fn write_held_log(cfg: &NodeConfig) -> u64 {
     let (manifest, _) = tokio::sync::watch::channel(crate::log::Manifest::default());
     let (work, _queued) = tokio::sync::mpsc::channel(256);

@@ -19,8 +19,8 @@ impl TestSequencer {
         Self::promoted_resuming(dir, log, key, parent, None)
     }
 
-    /// `promoted`, queuing first the record of `rollback`, the rollback the promotion's cut kept beside the copy, as a
-    /// promoted start does (`Sequencer::resume_kept_rollback`).
+    /// Starts the sequencer that `promoted` starts, and first queues the record of `rollback`. That is the rollback the
+    /// promotion's cut kept beside the copy, which a promoted start records first (`Sequencer::resume_kept_rollback`).
     pub fn promoted_resuming(
         dir: &Path,
         log: ReplayedLog,

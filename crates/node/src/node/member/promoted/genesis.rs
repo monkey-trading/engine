@@ -30,9 +30,9 @@ use crate::config::Genesis;
 use crate::log::{LogEntry, SegmentedLog, Stop};
 use crate::sequencer::genesis::{check_genesis_prefix, is_carry_part, is_genesis_credit};
 
-/// Returns the seq of the genesis credit in the copy in `dir`, when the copy holds a genesis end that a node's start
-/// under a config with `genesis` and `operator` would write. The copy is read from its first segment, and the read
-/// stops at the seal.
+/// Returns the seq of the genesis credit in the copy in `dir`. The copy must hold a genesis end that a node's start
+/// writes under a config with `genesis` and `operator`. The copy is read from its first segment, and the read stops at
+/// the seal.
 /// Error cases:
 /// - the copy cannot be read, or its first command is not at seq 0
 /// - a command follows the credit before a `pq` seal over it, or the copy ends before such a seal

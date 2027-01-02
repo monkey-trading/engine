@@ -476,8 +476,8 @@ fn unreachable(data: &std::path::Path, log: &std::path::Path) -> NodeConfig {
     cfg
 }
 
-/// The checkpoint setup a member reads before it connects, here built by hand: the vault's finalized
-/// checkpoint is `anchor`, none when the vault holds none, and its client talks to nothing.
+/// Returns the checkpoint setup that a member reads before it connects, built here by hand. The vault's
+/// finalized checkpoint is `anchor`, or none when the vault holds none. The setup's client talks to nothing.
 fn setup(
     cfg: &NodeConfig,
     data: &std::path::Path,

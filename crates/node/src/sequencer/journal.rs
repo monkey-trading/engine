@@ -13,9 +13,9 @@
 //!
 //! The first time this sequencer seals in a segment, a `signer` entry carrying the key comes before the seal. The seals
 //! are signed on a thread of their own (`signer`) and appended to the next batch, so a periodic seal may follow
-//! commands after the one it names. The sequencer's thread waits for a seal only at a checkpoint, whose seal is asked
-//! for beside its state root, at the genesis's credit and at the log's end. Nothing is sealed while sequencing is
-//! frozen or fenced (`Sequencer::stopped`).
+//! commands after the one it names. The sequencer's thread waits for a seal only at a checkpoint, at the genesis's
+//! credit and at the log's end. A checkpoint's seal is asked for beside its state root. Nothing is sealed while
+//! sequencing is frozen or fenced (`Sequencer::stopped`).
 //! A start appends no `mac` before an entry of its own, so the log's last seq stays as its writer left it: a follower's
 //! copy may end there in a segment it listed, as a handover's predecessor's own log does, and a listed segment takes no
 //! entry after it but a command. Nor is a seal due there: a handover's log and a takeover's cut end at a checkpoint

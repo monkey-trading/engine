@@ -584,9 +584,9 @@ nothing and pauses nothing.
    ```
 
    The command prints `false` when the strike left none. With rotation on, the promoted member then
-   goes on from the end of the log's genesis. The member holds every instruction up to that point to
-   its configuration, except the operator that the genesis recorded. It checks that operator's chain
-   and vault only, because its configuration names its own admin key.
+   goes on from the end of the log's genesis. The member checks every instruction up to that point
+   against its configuration, except the operator that the genesis recorded. It checks that
+   operator's chain and vault only, because its configuration names its own admin key.
 
    The end of the genesis is a `pq` seal right after the genesis's house capital credit. The
    trading server writes that seal as soon as its genesis ends. A copy that holds no such seal fails
@@ -603,13 +603,15 @@ nothing and pauses nothing.
 
    Send each dropped instruction again, as steps 8 and 9 of
    [First deployment](deploy-and-rollback.md#first-deployment) describe, with the same values. The
-   engine accepts `init-emissions` only while the emission schedule's start time is later than the
-   log's latest timestamp. It accepts `init-staking` only while the staking start time is.
+   engine accepts `init-emissions` only when the emission schedule's start time is at or after the
+   instruction's own timestamp. It accepts `init-staking` only when the staking start time is at or
+   after the instruction's own timestamp.
 
-   The promoted member's first instruction already sets a new latest timestamp. When the emission
-   schedule's start time is earlier than that timestamp, the log's MONKEY emissions stop. They resume
+   The promoted member's instructions already run at the current time. When the engine rejects
+   `init-emissions` because its start time has passed, the log's MONKEY emissions stop. They resume
    only under a new minter, as [Deploy and rollback](deploy-and-rollback.md) describes. When the
-   staking start time is earlier than that timestamp, staking cannot start on this log.
+   engine rejects `init-staking` because its start time has passed, staking cannot start on this
+   log.
 
    With rotation off, or with no promotable member, the next enclave's start rejects the struck log
    with `takeover_without_checkpoint`. Recovery then takes a new log under a new release. A new log

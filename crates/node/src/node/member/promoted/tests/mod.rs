@@ -58,10 +58,10 @@ async fn a_copy_lacking_either_prefix_the_promotion_fixed_names_what_it_lacks() 
     assert_eq!(missing(replica, &none), None, "a first epoch with no head and no checkpoint fixes nothing");
 }
 
-/// A promotion past a strike that retired the outgoing signer cuts a copy running past the checkpoint it fixed back to
-/// that checkpoint, which the copy must hold at its root, keeping the rollback first; a promotion with no such strike,
-/// or a copy that ends on that checkpoint, goes on as it stands. The copy cut back stands as the start then requires:
-/// covered by the outgoing signer's seals, ending on one, and holding the checkpoint the promotion fixed.
+/// A promotion past a strike that retired the outgoing signer cuts a copy that runs past the checkpoint it fixed back to
+/// that checkpoint. The copy must hold that checkpoint at its root, and the cut keeps the rollback first. A promotion
+/// with no such strike, or a copy that ends on that checkpoint, goes on as it stands. The copy that was cut back is
+/// covered by the outgoing signer's seals, ends on one, and holds the checkpoint the promotion fixed.
 #[tokio::test]
 async fn a_promotion_past_a_struck_epoch_cuts_back_to_the_checkpoint_it_fixed() {
     let dir = scratch_dir("promoted-struck");

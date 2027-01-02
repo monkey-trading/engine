@@ -1,6 +1,6 @@
-//! Genesis is all or nothing: a genesis the engine would reject writes nothing, and recovery refuses
-//! a log whose genesis did not close at the checkpoint after its house capital credit or at the seal
-//! over that credit, or is not the config's.
+//! Tests that genesis is all or nothing. A genesis that the engine would reject writes nothing. Recovery
+//! rejects a log whose genesis closed neither at the checkpoint after its house capital credit nor at the
+//! seal over that credit. It also rejects a log whose genesis is not the config's.
 
 use super::*;
 
