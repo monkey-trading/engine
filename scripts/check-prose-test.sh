@@ -30,7 +30,8 @@ expect() {
   fi
 }
 
-# Thirty words, the most a sentence may hold, and twenty-nine.
+# A sentence of thirty words is the longest that the check allows. These variables hold sentences of twenty-nine and
+# thirty words.
 words="two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
 words+=" seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three twenty-four twenty-five"
 words+=" twenty-six twenty-seven twenty-eight twenty-nine"

@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
-# Builds the browser verifier (crates/verify-wasm) into an npm package directory: the WebAssembly
-# module, the JavaScript glue and TypeScript types wasm-bindgen generates for it, package.json, and
-# SHA256SUMS over all of them.
+# Builds the browser verifier, `crates/verify-wasm`, into an npm package directory. The directory holds the WebAssembly
+# module, the JavaScript glue and the TypeScript types that wasm-bindgen generates for it, `package.json`, and a
+# `SHA256SUMS` file that covers all of them. The out-dir must be new or empty.
 #
-# The release build uses the pinned Rust toolchain and wasm-bindgen CLI below and maps the build's
-# paths to fixed names, so a commit builds to the same bytes on any x86_64 Linux machine, from any
-# checkout path, spaces included; CI builds it twice on separate runners, the second from another
-# path with a space in it, and fails if the two differ. A build on another host is not checked and
-# may differ. It fails if the module and glue together exceed 1.5 MB gzipped. `--dev` builds with the dev profile and the active toolchain instead, for the
-# dev scenario only. The out-dir must be new or empty.
+# The release build uses the pinned Rust toolchain and the pinned wasm-bindgen CLI that this script names. It maps the
+# build's paths to fixed names. A commit therefore builds to the same bytes on any x86_64 Linux machine, from any
+# checkout path, including a path that contains spaces. CI builds the package twice on separate runners, the second
+# time from a path that contains a space, and fails if the two builds differ. A build on another host is not checked
+# and may differ.
 #
-# Needs rustup with the pinned toolchain and its wasm32-unknown-unknown target
-# (`rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown`), and
-# wasm-bindgen-cli at the pinned version (`cargo install wasm-bindgen-cli --version 0.2.129 --locked`).
+# A release build fails when the module and the glue together exceed 1,500,000 bytes gzipped. With `--dev`, the
+# script instead builds with the dev profile and the active toolchain, and does not check the size. `--dev` is for
+# the dev scenario only.
+#
+# Needs rustup with the pinned toolchain and its wasm32-unknown-unknown target. Install them with
+# `rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown`. Also needs wasm-bindgen-cli at
+# the pinned version, which `cargo install wasm-bindgen-cli --version 0.2.129 --locked` installs.
 #
 # Usage: scripts/build-wasm-verifier.sh [--dev] <out-dir>
 set -euo pipefail
 
 rust_toolchain=1.99.1
-# The wasm-bindgen crate's version in Cargo.toml; the CLI must match it exactly.
+# The version of the `wasm-bindgen` crate in `Cargo.toml`. The CLI must have exactly this version.
 wasm_bindgen_version=0.2.129
 max_gzip_bytes=1500000
 
@@ -48,9 +51,10 @@ else
   cargo=(cargo "+$rust_toolchain")
   profile=wasm
   built="$target_dir/wasm32-unknown-unknown/wasm/engine_verify_wasm.wasm"
-  # Panic messages carry source paths; these names keep the checkout and registry locations out.
-  # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f, so a path with a space stays one flag (RUSTFLAGS
-  # splits on whitespace), and it takes precedence over any RUSTFLAGS in the caller's environment.
+  # Panic messages carry source paths. These fixed names keep the checkout and Cargo home locations out of them.
+  # CARGO_ENCODED_RUSTFLAGS separates flags with the byte 0x1f, so a path that contains a space stays one flag.
+  # RUSTFLAGS splits on whitespace instead. Cargo also ignores any RUSTFLAGS in the caller's environment when
+  # CARGO_ENCODED_RUSTFLAGS is set.
   unit_sep=$'\x1f'
   export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$root=/engine${unit_sep}--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 fi

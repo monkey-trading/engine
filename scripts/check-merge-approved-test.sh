@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Checks check-merge-approved.sh against a stubbed GitHub API: one- and three-entry groups, a group
-# whose first entry already merged, a status from another account, a revoked approval, a missing
-# status, a group the queue does not hold, a ref naming another pull request or branch, and a base
-# off the branch or ahead of it. It also checks the reads' retries: a 5xx answer or a network error
-# is retried up to a bound, with the default backoff, and a 4xx answer is not. Prints one line per case and exits 1 if any case fails.
+# Tests check-merge-approved.sh against a stubbed GitHub API. The cases are:
+# - a group of one entry and a group of three entries;
+# - a group whose first entry has already merged;
+# - a status from another account, a revoked approval and a missing status;
+# - a group that the queue does not hold;
+# - a ref that names another pull request or another branch;
+# - a base commit that is off the branch, and one that is ahead of it.
+#
+# The test also checks the retries of the script's reads. A 5xx answer or a network error is retried up to a limit,
+# with the default delays. A 4xx answer is not retried. The test prints one line per case and exits 1 if any case
+# fails.
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/check-merge-approved.sh"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 export FIXTURES="$tmp/fixtures" PATH="$tmp/bin:$PATH"
 mkdir "$tmp/bin" "$FIXTURES"
 
-# Answers the gate's three reads: the queue, the compare status of a commit against the branch, and
-# a commit's statuses, newest first. Every call is logged; a `fault` file of "<pattern> <count>
-# <message>" makes the next <count> calls whose arguments contain <pattern> fail with <message>.
+# Stubs `gh`. It answers the gate's three reads: the queue, the comparison status of a commit against the branch, and
+# a commit's statuses, newest first. It logs every call. A `fault` file holding "<pattern> <count> <message>" makes the
+# next <count> calls whose arguments contain <pattern> fail with <message>.
 cat > "$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [[ $1 == api ]] || exit 1
@@ -35,7 +41,7 @@ done
 exit 1
 EOF
 chmod +x "$tmp/bin/gh"
-# The backoff's sleeps are logged, not taken.
+# Stubs `sleep`. It logs each delay of the backoff and does not wait.
 # shellcheck disable=SC2016 # The stub's own variables.
 printf '#!/usr/bin/env bash\necho "$1" >> "$FIXTURES/sleeps"\n' > "$tmp/bin/sleep"
 chmod +x "$tmp/bin/sleep"
@@ -81,7 +87,7 @@ statuses "$p4"
 queue "$(entry 101 "$main" "$c1" "$p1")"
 check "one approved pull request" pass "$(ref main 101 "$main")" "$c1" "#101 at $p1: merge-approved, success from owner."
 
-# Entries behind the group, built or not, are no part of it.
+# Entries behind the group are no part of it, whether or not the queue has built them.
 everyone=("$(entry 101 "$main" "$c1" "$p1")" "$(entry 102 "$c1" "$c2" "$p2")" "$(entry 103 "$c2" "$c3" "$p3")"
   "$(entry 104 "$c3" "$c4" "$p4")" "$(entry 105 "$c4" null "$(sha 25)")")
 queue "${everyone[@]}"
@@ -109,7 +115,7 @@ check "a group the queue does not hold" fail "$(ref main 103 "$c2")" "$(sha 99)"
 echo '{"data":{"repository":{"mergeQueue":null}}}' > "$FIXTURES/queue.json"
 check "no merge queue" fail "$(ref main 103 "$c2")" "$c3" "no entry for #103"
 
-# An entry inside the group left the queue: the chain stops at a commit ahead of the branch.
+# An entry inside the group has left the queue, so the chain stops at a commit that is ahead of the branch.
 queue "$(entry 101 "$main" "$c1" "$p1")" "$(entry 103 "$c2" "$c3" "$p3")"
 compare "$c2" ahead
 check "a group whose middle entry left the queue" fail "$(ref main 103 "$c2")" "$c3" "is not on main (compare: ahead)"
@@ -118,7 +124,7 @@ queue "${everyone[@]}"
 compare "$main" diverged
 check "a base off the branch" fail "$(ref main 103 "$c2")" "$c3" "is not on main (compare: diverged)"
 
-# Reads retry only on a 5xx answer or a transport error, after 10 s and then 30 s.
+# A read is retried only after a 5xx answer or a transport error, and the default delays are 10 s and then 30 s.
 queue "${everyone[@]}"
 compare "$main" identical
 calls() { wc -l < "$FIXTURES/calls" | tr -d ' '; }

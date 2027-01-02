@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Writes crates/core/tests/vectors/binary_maths.json: the known answers `engine-core`'s binary options quote and
-strike ladders are held to.
+"""Writes `crates/core/tests/vectors/binary_maths.json`, the known answers that the tests hold the quotes and strike
+ladders of `engine-core`'s binary options to.
 
-The reference is the calibration study's model (research/options-calibration/opts/binary.py, quote.py,
-binhouse.py, stage_ladder.py and the header of results/binary_proposal.toml) restated in mpmath 1.3.0 at 60 digits, so
-each answer is exact far past the 18 decimals the engine computes at. Parameters are read from the proposal's toml.
-Each money answer is an integer at 10^18 (`wide`), rounded to nearest, halves up; inputs are `Fixed` raw integers (nine
-decimals). The inputs come from a fixed seed, so the file is the same on every run. Cases whose answer sits within
-rounding noise of a decision (a tie between two round numbers, a ceiling at an integer) are left out, and the
-script says how many.
+The reference is the calibration study's model. It is in `research/options-calibration/opts/binary.py`, `quote.py`,
+`binhouse.py` and `stage_ladder.py`, and in the header of `results/binary_proposal.toml`. The script restates the model
+in mpmath 1.3.0 at 60 digits, so each answer is exact far past the 18 decimals that the engine computes at. The script
+reads its parameters from the proposal's TOML file.
 
-Run from a virtualenv with mpmath, outside the repo, from the repo root:
+Each money answer is an integer scaled by 10^18, called `wide`. It is rounded to nearest, and halves round up. The
+inputs are `Fixed` raw integers, which have nine decimals. The inputs come from a fixed random seed, so the file is the
+same on every run.
+
+The script leaves out a ladder case when its answer is within rounding noise of a decision. Such a decision is a tie
+between two round numbers, or a ceiling that falls at an integer. The script also leaves out a ladder case whose step
+has more than nine decimals. It prints how many ladder cases it left out. It leaves out no quote case.
+
+The script does not run the engine. `crates/core/tests/binary_maths.rs` reads the file and checks the engine against it.
+
+Run it from a virtualenv with mpmath that is outside the repository, from the repository root:
     python -I scripts/binary-vectors.py
 """
 import json
@@ -50,7 +57,11 @@ def ms_of(year, month, day, hour=0, minute=0, second=0, millis=0):
 
 
 def ratio_at(knots, life_ms):
-    """Straight lines in the log of the life between the knots, held at the ends (quote.ratio_at)."""
+    """Returns the volatility ratio at a life of `life_ms`, which `quote.ratio_at` in the study also computes.
+
+    The ratio is linear in the logarithm of the life between the knots. Outside the first and last knots, it keeps
+    the ratio of the nearest one.
+    """
     if life_ms <= knots[0][0]:
         return mpf(knots[0][1]) / 10**4
     if life_ms >= knots[-1][0]:
@@ -62,7 +73,10 @@ def ratio_at(knots, life_ms):
 
 
 def remaining_factor(factors, start, end):
-    """Root mean square of the hour factors over [start, end) over that of a whole day (quote.remaining_factor)."""
+    """Returns the root mean square of the hour factors over [start, end), divided by that of a whole day.
+
+    The study's `quote.remaining_factor` computes the same value.
+    """
     total, t = mpf(0), start
     while t < end:
         hour = t // HOUR_MS
@@ -74,7 +88,11 @@ def remaining_factor(factors, start, end):
 
 
 def deviation(u, level_bps, start, end, window_ms):
-    """s: the quoted level's deviation over the life less two thirds of the window (binary.t_eff)."""
+    """Returns `s`, the deviation that `binary.t_eff` in the study gives.
+
+    It is the quoted level, scaled by the volatility ratio and the hour factors, times the square root of the life less
+    two thirds of the settlement window, in years.
+    """
     life = end - start
     atm = mpf(level_bps) / 10**4 * ratio_at(u["vol_ratio_by_life_bps"], life) * remaining_factor(u["hour_factor_bps"], start, end)
     w = min(window_ms, life)
@@ -82,7 +100,10 @@ def deviation(u, level_bps, start, end, window_ms):
 
 
 def interp(table, k):
-    """numpy.interp: straight between points, held at the first and last values."""
+    """Returns the value of `table` at `k`, as `numpy.interp` does.
+
+    The value is linear between points, and constant outside the first and last ones.
+    """
     if k <= mpf(table[0][0]) / 10**4:
         return mpf(table[0][1]) / 10**4
     if k >= mpf(table[-1][0]) / 10**4:
@@ -111,7 +132,11 @@ def floors(tables, life_ms, dist):
 
 
 def yes(u, x, s, life_ms):
-    """floored_by_life: N(x / s) floored at the distance |x| / s (binhouse.yes_mid)."""
+    """Returns the yes price that `floored_by_life` (`binhouse.yes_mid` in the study) gives.
+
+    The price is N(x / s), the normal distribution's CDF. It is kept at least at the up floor when x / s is zero or
+    below, and at most at one less the down floor otherwise. Both floors are read at the distance |x / s|.
+    """
     r = x / s
     p = ncdf(r)
     up, dn = floors(u["tail_floors"], life_ms, abs(r))
@@ -142,8 +167,11 @@ def candidates(tenths):
 
 
 def nearest_round(tenths, x):
-    """The round number nearest x in log distance, the smaller of two equal, and the gap to the runner up (as a
-    relative difference of the two distances), so a case within rounding noise of a tie can be left out."""
+    """Returns the round number nearest `x` in log distance, and the gap to the runner-up.
+
+    When two round numbers are equally near, the smaller one wins. The gap is the relative difference of the two
+    distances. The caller uses it to leave out a case that is within rounding noise of a tie.
+    """
     ranked = sorted((abs(ln(c / x)), c) for c in candidates(tenths))
     return ranked[0][1], (ranked[1][0] - ranked[0][0]) / max(ranked[0][0], mpf(10) ** -6)
 
@@ -156,7 +184,11 @@ def weekly_pick(round_number, daily):
 
 
 def grid_raw(spot_raw, step_raw, offset_raw, n):
-    """binary.ladder on raw integers: n rungs either side of the multiple at or under the index, those above zero."""
+    """Returns the strikes of `binary.ladder` on raw integers.
+
+    The grid is the multiples of `step_raw`, shifted by `offset_raw`. The result holds the grid point at or below the
+    spot, `n` grid points below it and `n` above it, and keeps only the strikes above zero.
+    """
     base = (spot_raw - offset_raw) // step_raw
     return [k for k in ((base + j) * step_raw + offset_raw for j in range(-n, n + 1)) if k > 0]
 
@@ -180,17 +212,20 @@ def expiry(u, kind):
 
 def main():
     doc = tomllib.loads(PROPOSAL.read_text())
-    # The engine's expiry terms carry no life: ladders list at the previous expiry's cut-off.
+    # Drops `life_ms` from each expiry's terms before they are written to the output. The proposal's terms carry it,
+    # and the engine's `BinaryExpiry` has no such field.
     for underlying in doc["genesis"]["params"]["binaries"]["underlyings"]:
         for terms in underlying["expiries"]:
             terms.pop("life_ms", None)
     unders = underlyings(doc)
     rng = random.Random(1487)
-    friday = ms_of(2026, 12, 11, 8)  # a Friday 08:00 UTC expiry: a weekly's, and the day after a daily's listing
+    # A Friday at 08:00 UTC, the time at which a weekly expires.
+    friday = ms_of(2026, 12, 11, 8)
     spots = {"BTC": [105_000, 60_000.5, 250_000, 31_337.123456789], "ETH": [3_100, 1_800.55, 5_000.25, 640.5]}
     levels = {"BTC": [1000, 2600, 3500, 5000, 6500, 8000, 12000, 17500, 25000], "ETH": [1000, 3000, 4500, 6000, 9000, 14000, 22500, 30000]}
     quotes = []
-    # lives from a minute to a week, ending at the 08:00 expiry, and at an odd millisecond
+    # The lives run from one minute to seven days, and some are not whole seconds. Each life ends at the expiry, which
+    # is the Friday time above or up to one hour after it.
     lives = [60_000, 5 * 60_000, 20 * 60_000, 45 * 60_000, HOUR_MS, 2 * HOUR_MS, 3 * HOUR_MS + 1234, 6 * HOUR_MS, 11 * HOUR_MS + 1,
              17 * HOUR_MS, 23 * HOUR_MS, 24 * HOUR_MS, 30 * HOUR_MS, 48 * HOUR_MS + 999, 72 * HOUR_MS, 4 * 24 * HOUR_MS + 5 * HOUR_MS,
              5 * 86_400_000, 6 * 86_400_000 + 7 * HOUR_MS, 7 * 86_400_000]
@@ -222,7 +257,8 @@ def main():
                                 "bid": wide(min(max(tick_round(bid_exact, tick, False), low), high)),
                             }
                         quotes.append(case)
-    # the domain's edges: refused whatever the parameters
+    # Inputs outside the quote's domain. Each has a zero spot, strike or level, or a life of zero or less, so the
+    # engine rejects it whatever the parameters.
     domain = [
         {"spot": "0", "strike": str(raw(100_000)), "level_bps": 5000, "now_ms": friday - 86_400_000, "expiry_ms": friday},
         {"spot": str(raw(100_000)), "strike": "0", "level_bps": 5000, "now_ms": friday - 86_400_000, "expiry_ms": friday},
@@ -240,7 +276,9 @@ def main():
         daily, weekly = expiry(u, "daily"), expiry(u, "weekly")
         for spot in ladder_spots[cur]:
             for level in levels[cur]:
-                # listed on a Friday 08:00: the daily over its day, the weekly over its week, at the same level
+                # The listing is a Friday at 08:00 UTC, seven days before the expiry. The daily deviation covers the
+                # day after the listing, and the weekly deviation covers the seven days to the expiry. Both use the
+                # same level and a settlement window of zero.
                 listing = friday - 7 * 86_400_000
                 d_dev = deviation(u, level, listing, listing + 86_400_000, 0)
                 w_dev = deviation(u, level, listing, friday, 0)

@@ -1,14 +1,23 @@
 #!/usr/bin/env bash
-# The enclave image checks that need no SEV-SNP hardware. Boots the image under plain QEMU (no
-# SEV-SNP, so no hardware quote) with config/dev.toml on its data disk and an empty log disk beside it, then checks by variant:
-# - production: the engine refuses the config's mock providers and the guest powers off;
-# - dev: /v1/attestation serves a bundle that hashes to its report data and names the enclave
-#   address, the config file's SHA-256, and the TLS key, a client pinned to that key connects, and
-#   a boot with the log, and the alert outbox that must sit beside it, under / or /dev, not /data,
-#   fails on the read-only mount and powers off.
-# The config comes from this checkout, so check an image built from it: an engine from another
-# commit may not accept this checkout's config/dev.toml. Needs qemu-system-x86_64, mke2fs, curl,
-# jq, xxd, and sha256sum.
+# Checks the enclave image without SEV-SNP hardware. The script boots the image under plain QEMU, which gives no
+# hardware quote. The guest's data disk holds `config/dev.toml`, with the API's listen address changed to
+# `0.0.0.0:8080`, and a second disk holds an empty log. The check depends on the image's variant, which the image's
+# `measurement.json` records.
+#
+# - For a production image, the script checks that the engine rejects the config's mock providers and that the guest
+#   powers off.
+# - For a dev image, the script checks three things.
+#   - `/v1/attestation` serves a bundle whose SHA-256, followed by 32 zero bytes, is the report data. The bundle names
+#     the enclave address, the config file's SHA-256, the TLS key's hash and the ID of the ML-DSA-65 key.
+#   - A client pinned to that TLS key connects.
+#   - A boot fails when the log directory and the alert outbox are under `/log` and `/alerts`, or under `/dev/log` and
+#     `/dev/alerts`, rather than under `/data`. The engine fails to write there, with a read-only file system error,
+#     and the guest powers off.
+#
+# The config comes from this checkout, so check an image that was built from the same checkout. An engine from
+# another commit may not accept this checkout's `config/dev.toml`.
+#
+# Needs qemu-system-x86_64, mke2fs, curl, jq, xxd and sha256sum.
 #
 # Usage: scripts/check-image.sh <image-dir>
 
@@ -40,9 +49,9 @@ fail() {
   exit 1
 }
 
-# Boots the image in the background with the config read from stdin on its data disk. The guest's
-# API listens on every interface so the forwarded port reaches it; the metrics port stays on
-# loopback.
+# Boots the image in the background. The function reads the config from standard input and puts it on the guest's
+# data disk. The awk command changes the API's listen address to every interface, so that the forwarded port reaches
+# the API. The metrics address stays on loopback.
 boot() {
   rm -rf "$work/data" "$work/data.img" "$work/log.img" "$work/console.log"
   mkdir "$work/data"
@@ -79,7 +88,8 @@ if [[ -w /dev/kvm ]]; then accel=kvm; fi
 
 case $variant in
   production)
-    # Without the dev origin, which a production build refuses as `http` before it reaches the mocks.
+    # The config omits `allowed_origins`. A production build rejects the dev origin, which is an `http` origin, before
+    # it reaches the mock providers.
     boot < <(grep -v '^allowed_origins' config/dev.toml)
     await_poweroff
     grep -q 'a production build refuses mock providers' "$work/console.log" ||
@@ -89,7 +99,7 @@ case $variant in
   dev)
     boot < config/dev.toml
     api="https://127.0.0.1:$port"
-    # The certificate is self-signed, so this skips the CA check; the pinned request below checks it.
+    # The certificate is self-signed, so this request skips the CA check. The pinned request below checks the key.
     until attestation=$(curl -fsSk --max-time 5 "$api/v1/attestation" 2> /dev/null); do
       kill -0 "$qemu_pid" 2> /dev/null || fail "the guest stopped"
       ((SECONDS < deadline)) || fail "the API did not come up"
@@ -104,7 +114,8 @@ case $variant in
     tag=$(printf 'engine.attestation.v2' | xxd -p)
     [[ $bundle =~ ^$tag$(field enclave_address)$config_hash$(field tls_public_key_sha256)[0-9a-f]{64}$ ]] ||
       fail "the bundle is not the tag, the address, the config file's SHA-256, the TLS key hash and a PQ key id: $attestation"
-    # The id is keccak-256 of this key, which the trading server's own tests check.
+    # The ID in the bundle is the keccak-256 of this key. The trading server's own tests check that relation, so this
+    # script checks only the key's length.
     [[ "$(jq -r .pq_public_key <<< "$attestation" | base64 -d | wc -c | tr -d ' ')" == 1952 ]] ||
       fail "the attestation serves no 1952-byte ML-DSA-65 key: $attestation"
     [[ $(field config_sha256) == "$config_hash" ]] || fail "config_sha256 is not the config file's SHA-256"
@@ -115,7 +126,7 @@ case $variant in
 
     kill "$qemu_pid"
     wait "$qemu_pid" 2> /dev/null || true
-    # The config refuses an alert outbox that is not beside the log, so it moves with it.
+    # The config rejects an alert outbox that is not beside the log, so the sed command moves the outbox with the log.
     for parent in "" /dev; do
       boot < <(sed -e "s|^log_dir = .*|log_dir = \"$parent/log\"|" \
         -e "s|^outbox = { dir = \"[^\"]*\"|outbox = { dir = \"$parent/alerts\"|" config/dev.toml)

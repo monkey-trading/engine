@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Checks the enclave image build's download retries without building the image:
-# - image/Dockerfile runs every apt-get update|install, curl, git fetch, git submodule update,
-#   cargo fetch, and pip install as `retry <command>`, and cargo build with --frozen, so a later
-#   edit that drops the retry or the freeze fails this check instead of the image job on the next
-#   source outage; mutation checks confirm the scan catches a dropped retry or --frozen, a
-#   download hidden behind an environment assignment or an `env` command, even with their own
-#   options, or behind the download command's options before its subcommand, and one hidden
-#   behind a comment inside a continuation;
-# - image/retry runs the same command after each failure, at most five times, waiting 15, 30, 60,
-#   then 120 seconds, and returns the last failure's exit status;
-# - apt with image/apt.conf, in the Dockerfile's pinned Debian image, retries an index that keeps
-#   answering 503, then fails `apt-get update`, so image/retry runs it again, instead of exiting 0
-#   with the suite left out.
+# Checks the enclave image build's download retries without building the image. The script makes three checks.
+#
+# - `image/Dockerfile` runs each of these commands as `retry <command>`: `apt-get update`, `apt-get install`, `curl`,
+#   `git fetch`, `git submodule update`, `cargo fetch` and `pip install`. It also runs every `cargo build` with
+#   `--frozen`. An edit that drops a retry or the freeze therefore fails this check, and the image job does not fail
+#   later on a source outage. Mutation checks confirm that the scan catches these edits:
+#   - a dropped retry or a dropped `--frozen`;
+#   - a download behind an environment assignment or an `env` command, including `env` with its own options;
+#   - a download behind its command's options, placed before its subcommand;
+#   - a download behind a comment inside a continuation.
+# - `image/retry` runs the same command again after each failure, at most five times in all. It waits 15, 30, 60 and
+#   then 120 seconds, and returns the exit status of the last failure.
+# - In the Dockerfile's pinned Debian image, `apt-get` with `image/apt.conf` retries an index that keeps answering 503.
+#   It then fails `apt-get update`, so that `image/retry` runs the command again. Without that failure, the command
+#   would exit 0 with the suite left out.
+#
 # Needs Docker and python3.
 #
 # Usage: scripts/check-image-retry.sh
@@ -38,14 +41,15 @@ fail() {
   failed=1
 }
 
-# Scans a Dockerfile and fails on any apt-get update|install, curl, git fetch, git submodule
-# update, cargo fetch, or pip install not run as `retry <command>`, and on a cargo build without
-# --frozen. Continuation lines are joined into their instruction (BuildKit strips comment lines
-# even inside a continuation, so the scan does too), which is then split into the shell segments
-# a RUN runs, without splitting inside quotes; leading environment assignments and an `env`
-# command do not hide a download, and each tool's own options may precede its subcommand,
-# including options that take a separate value, so only the command that starts a segment, once
-# normalized, is judged.
+# Scans a Dockerfile, and fails on two kinds of command. The first is an `apt-get update`, `apt-get install`, `curl`,
+# `git fetch`, `git submodule update`, `cargo fetch` or `pip install` that does not run as `retry <command>`. The
+# second is a `cargo build` without `--frozen`.
+#
+# The scan joins the continuation lines of each instruction. BuildKit strips comment lines even inside a continuation,
+# so the scan does too. It then splits the instruction into the shell segments that a RUN runs, without splitting
+# inside quotes. Leading environment assignments and an `env` command do not hide a download. Each tool's own options
+# may precede its subcommand, including options that take a separate value. The scan therefore normalizes each
+# segment and judges only the command that starts it.
 scan_dockerfile() {
   python3 -I - "$1" << 'EOF'
 import re
@@ -75,8 +79,9 @@ for number, line in enumerate(physical, 1):
 
 
 def shell_segments(shell):
-    # The operators a RUN chains commands with, split outside quotes so a quoted value is not
-    # broken apart (a backslash only escapes inside double quotes).
+    # Splits the shell text of a RUN at the operators that chain commands: `&&`, `||`, `;` and `|`. The split happens
+    # outside quotes, so a quoted value stays whole. Inside single quotes a backslash is literal. Elsewhere it escapes
+    # the next character.
     segments = []
     current = []
     quote = None
@@ -115,8 +120,7 @@ def shell_segments(shell):
     return segments
 
 
-# Options that take a value, per tool, so an option's value is never mistaken for the
-# subcommand and the subcommand is never mistaken for an option's value.
+# The options that take a value, for each tool. The scan uses them to tell an option's value from the subcommand.
 VALUE_OPTIONS = {
     "apt-get": {"-o", "--option", "-c", "--config-file", "-t", "--target-release",
                 "-a", "--host-architecture"},
@@ -131,8 +135,8 @@ VALUE_OPTIONS = {
             "--python", "--platform", "--python-version", "--implementation", "--abi",
             "--only-binary", "--no-binary", "--retries", "--timeout", "--trusted-host"},
 }
-# `env` runs the command that follows it; its own flags, value-taking options (attached,
-# separate, or `--opt=value` values), and assignments come first.
+# `env` runs the command that follows it. Its own flags, its value-taking options and its assignments come first. A
+# value-taking option may have its value attached, separate, or written as `--opt=value`.
 ENV_SHORT_VALUES = {"u", "C", "S"}
 ENV_SHORT_FLAGS = {"i", "v"}
 
@@ -145,10 +149,9 @@ def split_words(value):
 
 
 def env_operands(tokens):
-    # Returns the operand list env runs: its options and assignments are consumed, stopping at
-    # the first operand so a `retry` or a benign command there is preserved. A split string is
-    # word-split back into env's own arguments — env parses options from the expansion too, so
-    # parsing resumes on it, with any operands after the option appended.
+    # Returns the words that `env` runs. The function consumes env's options and assignments, and stops at the first
+    # operand, so a `retry` or a benign command there is kept. A split string is split into words again. `env` parses
+    # options from those words too, so the function parses them as well, with any operands after the option appended.
     i = 0
     while i < len(tokens):
         option = tokens[i]
@@ -196,8 +199,8 @@ def env_operands(tokens):
 
 
 def strip_env(tokens):
-    # Leading NAME=value assignments and `env` commands do not change which command a segment
-    # runs; strip them (recursively, since a split string may carry its own) and judge the rest.
+    # Removes the leading `NAME=value` assignments and `env` commands, which do not change which command a segment
+    # runs. The loop repeats until none is left, because a split string may carry its own. The scan judges what remains.
     while tokens and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]) or tokens[0] == "env"):
         if tokens[0] == "env":
             tokens = env_operands(tokens[1:])
@@ -221,8 +224,8 @@ def skip_options(tokens, i, tool):
                     and i < len(tokens):
                 i += 1
             continue
-        # A short-option cluster: walk it, and let a value-taking option consume the rest of
-        # the token as its value or the next token as a separate value.
+        # A short-option cluster, such as `-qo`. Check each letter in turn. A letter that takes a value uses the rest
+        # of the token as its value. When no letters are left in the token, it uses the next token.
         i += 1
         for position, letter in enumerate(token[1:], 1):
             if letter in short_values:
@@ -251,7 +254,7 @@ def is_download(tokens):
         return tokens[i] == "fetch"
     if tokens[i] == "fetch":
         return True
-    # `git submodule update`, with submodule's own options before `update`.
+    # Matches `git submodule update`, with submodule's own options allowed before `update`.
     if tokens[i] != "submodule":
         return False
     j = skip_options(tokens, i + 1, "submodule")
@@ -271,8 +274,8 @@ for start, instruction in logical:
     if not run:
         continue
     for segment in shell_segments(run.group(1)):
-        # Tokenize with shell quoting rules so a quoted value with whitespace stays one token;
-        # an unbalanced quote cannot build, so fall back to a plain split for it.
+        # Split with shell quoting rules, so that a quoted value with whitespace stays one token. An unbalanced quote
+        # cannot build, so the fallback is a plain split on whitespace.
         try:
             tokens = shlex.split(segment, posix=True)
         except ValueError:
@@ -296,7 +299,7 @@ if ! scan_out="$(scan_dockerfile image/Dockerfile)"; then
 fi
 echo "ok: every image/Dockerfile download runs under retry and cargo build is --frozen"
 
-# Mutation check: the scan must catch a later edit that drops a retry or the --frozen.
+# Mutation check. The scan must catch an edit that drops a retry or `--frozen`.
 sed 's/retry apt-get update/apt-get update/' image/Dockerfile > "$work/Dockerfile.no-retry"
 if scan_out="$(scan_dockerfile "$work/Dockerfile.no-retry")"; then
   fail "the Dockerfile scan missed a download with retry removed"
@@ -310,8 +313,8 @@ else
   echo "ok: the Dockerfile scan catches a dropped --frozen ($scan_out)"
 fi
 
-# The scan must also catch a download disguised so it no longer starts a segment with the
-# command: an environment assignment or `env` in front of it, or its options moved before its
+# The scan must also catch a download that is disguised so that the download command no longer starts its segment. The
+# disguise is an environment assignment or `env` in front of the command, or the command's options moved before its
 # subcommand.
 sed 's/retry apt-get install -y --no-install-recommends/DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends/' \
   image/Dockerfile > "$work/Dockerfile.shuffled"
@@ -369,8 +372,8 @@ if scan_out="$(scan_dockerfile "$work/Dockerfile.split-string")"; then
 else
   echo "ok: the Dockerfile scan catches an apt-get update behind a split string ($scan_out)"
 fi
-# env parses options from the split string's words too, so an option inside the string cannot
-# hide the download behind it.
+# `env` parses options from the split string's words too. An option inside the string must not hide the download
+# behind it.
 sed "s/&& retry apt-get update/\&\& env -S '-i apt-get update'/" \
   image/Dockerfile > "$work/Dockerfile.split-options"
 if scan_out="$(scan_dockerfile "$work/Dockerfile.split-options")"; then
@@ -386,8 +389,8 @@ else
   echo "ok: the Dockerfile scan catches an apt-get update behind env options ($scan_out)"
 fi
 
-# A separator inside a quoted assignment value must not split the segment there and hide the
-# download that follows the assignment.
+# A separator inside a quoted assignment value must not split the segment there. Such a split would hide the download
+# that follows the assignment.
 sed "s/retry apt-get update/LABEL='a;b' apt-get update/" \
   image/Dockerfile > "$work/Dockerfile.quoted-separator"
 if scan_out="$(scan_dockerfile "$work/Dockerfile.quoted-separator")"; then
@@ -396,8 +399,8 @@ else
   echo "ok: the Dockerfile scan catches an apt-get update behind a quoted separator ($scan_out)"
 fi
 
-# Benign commands whose arguments merely name a download subcommand must not be flagged, and
-# neither must a download wrapped in `retry` behind an `env`.
+# The scan must not flag a benign command whose arguments only name a download subcommand. It must not flag a download
+# that runs under `retry` behind an `env` either.
 cat > "$work/Dockerfile.benign" << 'BENIGN'
 RUN git checkout fetch
 RUN git -C /build checkout -q FETCH_HEAD
@@ -418,9 +421,9 @@ else
   fail "the Dockerfile scan flagged a benign command: $scan_out"
 fi
 
-# BuildKit strips comment lines even inside a continuation, so a comment there cannot be used to
-# split the scan's instruction early and hide a download; drop the retry from the apt install that
-# follows an inserted comment and the scan must still catch it.
+# BuildKit strips comment lines even inside a continuation, so a comment there must not end the scan's instruction
+# early and hide a download. The awk command inserts a comment inside the continuation and drops the retry from the
+# `apt-get install` after it. The scan must still catch that install.
 awk '
   /^ && retry apt-get install -y --no-install-recommends/ {
     if (!done) {
@@ -437,8 +440,8 @@ else
   echo "ok: the Dockerfile scan catches a download behind a continuation comment ($scan_out)"
 fi
 
-# A download whose first $FAILS calls fail, call N with exit 10 + N, and a sleep that records its
-# argument.
+# Stubs a download command and `sleep`. The download fails on each of its first $FAILS calls, and call N exits with
+# status 10 + N. It logs its arguments to `calls`. The `sleep` stub logs its argument to `waits` and does not wait.
 mkdir "$work/bin"
 cat > "$work/bin/download" << 'EOF'
 #!/bin/sh
@@ -453,6 +456,9 @@ echo "$1" >> "$WORK/waits"
 EOF
 chmod +x "$work/bin/download" "$work/bin/sleep"
 
+# Runs `image/retry` against the stub. The function compares the exit status, the number of calls and the waits with
+# the expected ones, and checks that every call got the same arguments.
+#
 # Usage: check_retry <failures> <expected exit> <expected calls> <expected waits>
 check_retry() {
   local status=0 calls waits sources
@@ -477,8 +483,8 @@ check_retry 1 0 2 "15"
 check_retry 4 0 5 "15 30 60 120"
 check_retry 5 15 5 "15 30 60 120"
 
-# apt against a server that answers every request with a 503 and a body, which apt counts as
-# transient.
+# Runs `apt-get update` in the image's Debian base against a server that answers every request with a 503 and a body.
+# Apt treats such an answer as transient.
 image=$(sed -n 's/^FROM --platform=linux\/amd64 \(debian:[^ ]*\) AS tools$/\1/p' image/Dockerfile)
 retries=$(sed -n 's/^Acquire::Retries "\([0-9]*\)";$/\1/p' image/apt.conf)
 [[ -n "$image" && -n "$retries" ]] || {

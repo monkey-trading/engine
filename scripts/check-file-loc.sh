@@ -11,6 +11,10 @@
 #
 # A block comment that opens after code on a line is not tracked, so the lines inside it count as code. A `/*`
 # inside a string on a code line therefore cannot hide the code after it.
+#
+# The packages, their caps and their exempt paths are the `check_pkg` calls near the end of the script. The script
+# lists each file over its cap and exits 1, and it exits 0 when every file is within its cap. It reads only files
+# whose names end in `.rs`. `scripts/check-file-loc-test.sh` tests it.
 
 set -euo pipefail
 
@@ -63,7 +67,7 @@ check_pkg() {
   fi
 }
 
-# The protocol versions and the engine's events are each one documented enum, which a module split cannot divide.
+# The protocol versions and the engine's events are each one documented enum, and a module split cannot divide an enum.
 check_pkg crates/core 500 crates/core/src/protocol/versions.rs crates/core/src/event/mod.rs
 check_pkg crates/node 500
 check_pkg crates/verify 500
