@@ -1,4 +1,13 @@
-"""The `binrules` stage: window, cut-off, base spread and payout ceiling for each expiry."""
+"""This module is the `binrules` stage. It chooses the window, the cut-off, the base spread and the payout ceiling of
+each expiry.
+
+The stage works for each currency and each kind of expiry, which is hourly, daily or weekly. It reads the results of the
+`shortvol`, `ladder` and `window` stages. It writes `binary_rules.json` and the tables `binary_rules.csv`,
+`binary_window_tradeoff.csv`, `binary_cutoff.csv`, `binary_refusal.csv` and `binary_reach.csv` into `results/`.
+
+This module does not hold the rules that pick a window, a cut-off or a spread. `opts.binproposal` does. It also does
+not measure the settlement average or the books. `opts.stage_window` does.
+"""
 
 import json
 
@@ -12,65 +21,97 @@ from opts.stage_bounds import read_csv, write_csv
 from opts.stage_ladder import ladder_step, level_deviations
 from opts.stage_window import push_costs
 
-ALPHA = 0.5  # rung spacing, standard deviations of the bet's life
-HALF_WIDTH_SD = 2.5  # ladder half-length, standard deviations of the quoted level
-LAG_BPS = {"BTC": 1.68, "ETH": 2.53}  # the markout spread of config/production-genesis.toml, the lag a price may carry
+# The rung spacing, in standard deviations of the bet's life.
+ALPHA = 0.5
+# The ladder's half-length, in standard deviations of the bet's life.
+HALF_WIDTH_SD = 2.5
+# The lag, in basis points, that a price may carry. It is the markout spread of `config/production-genesis.toml`.
+LAG_BPS = {"BTC": 1.68, "ETH": 2.53}
+# The cut-offs tried, in minutes.
 CUTOFF_GRID_MIN = (1, 2, 5, 10, 15, 20, 30, 45, 60)
 
 
 def lag_spread_at_the_money(cur, cutoff_min, window_min, atm):
-    """The lag term of the spread, a width, at the money `cutoff_min` before the expiry, for a quoted level `atm` (vol points)."""
+    """Returns the lag term of the spread, as a width, at the money `cutoff_min` minutes before the expiry.
+
+    The argument `atm` is the quoted level in vol points.
+    """
     tau = cutoff_min / 60.0 / 8760.0
     d = B.delta_per_bp(1.0, 1.0, atm, 0.0, 0.0, tau, min(window_min / 60.0 / 8760.0, tau), median=True)
     return float(B.lag_spread(d, LAG_BPS[cur]))
 
 
 def q10_row(ladder_rows, cur, kind):
+    """Returns the `ladder.csv` row at the 10th percentile level.
+
+    The row is that of the currency and kind, at the proposal's spacing and length.
+    """
     return [r for r in ladder_rows if r["currency"] == cur and r["kind"] == kind and r["vol_regime"] == "q10" and r["alpha"] == ALPHA
             and r["half_width_sd"] == HALF_WIDTH_SD][0]
 
 
 def listing_steps(kind, sds, spot):
-    """The strike step in dollars at each listing level, whose deviations of the bet's life are `sds[kind]` (the daily and weekly ones at
-    the same positions, as one index value gives both): a weekly step is keyed to the daily step of the same level."""
+    """Returns the strike step in dollars at each listing level, as a list.
+
+    The argument `sds` maps a kind to the deviations of the bet's life at the listing levels, as fractions of the index.
+    The daily and weekly deviations are at the same positions, because one index value gives both. A weekly step is
+    keyed to the daily step of the same level.
+    """
     return [ladder_step(kind, ALPHA, sd, spot, ladder_step("daily", ALPHA, sds["daily"][i], spot) if kind == "weekly" else None)
             for i, sd in enumerate(sds[kind])]
 
 
 def tightest_step(kind, sds, spot):
-    """The smallest strike step the ladder lists at `spot` at any listing level in `sds`. Rounding is nearest in the log, so a weekly
-    step can fall as the daily step grows, and the smallest is not always at the lowest level."""
+    """Returns the smallest strike step that the ladder lists at `spot`, at any listing level in `sds`.
+
+    Rounding is to the nearest number in the logarithm. A weekly step can therefore fall as the daily step grows, and
+    the smallest step is not always at the lowest level.
+    """
     return min(listing_steps(kind, sds, spot))
 
 
 def step_pairs(sds, spot):
-    """The distinct (weekly step, daily step) in dollars a week can be listed with at `spot`, over the listing levels `sds`: the daily
-    step is the one the week's days are held at."""
+    """Returns the distinct `(weekly step, daily step)` pairs in dollars that a week can be listed with at `spot`.
+
+    The pairs come from the listing levels `sds`, and the list is sorted. The daily step is the one that the week's
+    days are held at.
+    """
     return sorted({(w, ladder_step("daily", ALPHA, sds["daily"][i], spot)) for i, w in enumerate(listing_steps("weekly", sds, spot))})
 
 
 def q10_deviations(ladder_rows, cur, kind):
-    """The deviation of `kind`'s life (and a weekly bet's daily one) at the 10th percentile level alone, in the shape `tightest_step` reads."""
+    """Returns the deviations of the bet's life at the 10th percentile level alone.
+
+    For a weekly bet, the result also has the daily bet's deviation. It has the shape that `tightest_step` reads.
+    """
     return {k: [q10_row(ladder_rows, cur, k)["sd_bps"] / 1e4] for k in ((kind, "daily") if kind == "weekly" else (kind,))}
 
 
 def rung_spacing_bps(cur, kind, ladder_rows, spot, sds=None):
-    """The ladder's tightest rung spacing at the listing levels `sds` (the 10th percentile level alone if none), in bps of the index: the
-    smallest strike step the rule rounds to, which is as tight a ladder as the quote lists in nine hours of ten. The window and the
-    ceiling are set on it."""
+    """Returns the ladder's tightest rung spacing, in basis points of the index.
+
+    The spacing is measured at the listing levels `sds`, or at the 10th percentile level alone when `sds` is `None`.
+    It is the smallest strike step that the rule rounds to. The quote lists a ladder that is as tight as this in nine
+    hours of ten. The window and the ceiling are set on it.
+    """
     return tightest_step(kind, sds or q10_deviations(ladder_rows, cur, kind), spot) / spot * 1e4
 
 
 def spot_band(cur, kind, ladder_rows, spot, window_min, sds=None):
-    """The prices of the index between which the settlement window and its rule still hold on the ladder as it rounds: the smallest step
-    over the listing levels `sds` (the 10th percentile level alone if none) is the one used (the round number nearest half a deviation
-    at that price), and a bad quote moves the window's average by no more than `REACH` of the rung it leaves. Prices in USD, the
-    unbroken run around the reference price on a 0.5% grid."""
+    """Returns the lowest and highest prices of the index, in USD, between which the settlement window and its rule
+    hold.
+
+    The rule uses the smallest step over the listing levels `sds`, or the 10th percentile level alone when `sds` is
+    `None`. That step is the round number nearest half a deviation at the price. A price is in the band when two
+    conditions hold. The smallest step at that price is the same as at `spot`. And a bad quote moves the window's
+    average by no more than `REACH` of the rung that the step leaves. The band is the unbroken run of such prices
+    around the reference price `spot` on a 0.5% grid, and is searched up to 200 grid points each way.
+    """
     sds = sds or q10_deviations(ladder_rows, cur, kind)
     step = tightest_step(kind, sds, spot)
     shift = P.bad_quote_shift_bps(window_min)
     ok = lambda s: tightest_step(kind, sds, s) == step and shift <= P.REACH * step / s * 1e4
-    lo = hi = spot  # the unbroken run of prices on a 0.5% grid that holds the reference price: past a gap the rule fails somewhere between
+    lo = hi = spot  # The unbroken run of prices on a 0.5% grid that holds the reference price. Past a gap, the rule fails somewhere between.
     for i in range(1, 201):
         if not ok(spot * 1.005 ** i):
             break
@@ -83,12 +124,18 @@ def spot_band(cur, kind, ladder_rows, spot, window_min, sds=None):
 
 
 def ceiling_spacing_bps(spacing_bps, spot, band_high):
-    """The tightest rung in bps the band allows, with the step fixed in dollars: the rung at the band's top. The payout ceilings are
-    priced on a push of a quarter of it, so that they hold anywhere in the band."""
+    """Returns the tightest rung, in basis points, that the band allows.
+
+    The step is fixed in dollars, so the tightest rung is the one at the band's top, `band_high`. The payout ceilings
+    are priced on a push of a quarter of this rung, so that they hold anywhere in the band.
+    """
     return spacing_bps * spot / band_high
 
 
 def run():
+    """Derives the rules of each currency and kind, writes `binary_rules.json` and the five tables, and returns the
+    rules.
+    """
     short = json.loads((RESULTS / "short.json").read_text())
     ladder = json.loads((RESULTS / "ladder.json").read_text())
     ladder_rows = read_csv(RESULTS / "ladder.csv")
@@ -106,7 +153,9 @@ def run():
             ceiling_spacing = ceiling_spacing_bps(spacing_bps, ladder[cur]["spot"], band[1])
 
             def level(minutes, q):
-                """The quoted level, at the quantile q of the index's history, `minutes` before the expiry."""
+                """Returns the quoted level at the quantile `q` of the last two years of the index, `minutes` before
+                the expiry.
+                """
                 return float(np.quantile(quote.levels_at(cur, short[cur], kind, minutes / 60.0)[-24 * 730:], q))
 
             spreads = {c: lag_spread_at_the_money(cur, c, w, level(c, 0.5)) for c in CUTOFF_GRID_MIN}

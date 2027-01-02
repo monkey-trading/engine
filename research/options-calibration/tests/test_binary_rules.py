@@ -1,3 +1,10 @@
+"""These tests check the rules behind the binary proposal.
+
+They cover the ladder's rungs and steps, the order book sweep, the settlement window, the cut-off and the base spread.
+They also cover the payout ceilings, the proposal's format and the band of prices over which the rules hold. The rules
+are in `opts.stage_ladder`, `opts.stage_window`, `opts.binproposal`, `opts.stage_binrules` and `opts.binary`.
+"""
+
 import math
 
 import numpy as np
@@ -10,7 +17,8 @@ from opts import stage_window as W
 
 
 def test_rungs_cover_the_half_width_at_the_rounded_step():
-    assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) == 6  # exp(0.4) - 1 = 0.49 of 1,000 is 5 steps, and one more
+    # `exp(0.4) - 1` is 0.49 of 1,000, which is 4.9 steps and rounds up to 5, and one more.
+    assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) == 6
     assert L.rungs_each_side(0.1, 500.0, 1000.0, 0.01) == 2
     assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) > L.rungs_each_side(2.0, 100.0, 1000.0, 0.1)
 
@@ -31,7 +39,9 @@ def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue
 
     monkeypatch.setattr(W.W, "RAW", tmp_path)
 
-    def book(venue, stamp, depth):  # asks and bids at 1 and 11 bps of 100, `depth` contracts each
+    # The book has asks and bids at 1 and 11 basis points of 100. The first level holds `depth` contracts, and the
+    # second holds ten times as many.
+    def book(venue, stamp, depth):
         d = tmp_path / "depth" / venue / "BTC-USD"
         d.mkdir(parents=True, exist_ok=True)
         with gzip.open(d / f"{stamp}.csv.gz", "wt") as fh:
@@ -40,16 +50,20 @@ def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue
 
     for venue, scale in (("coinbase", 1.0), ("kraken", 2.0)):
         book(venue, "20261202T000000", 5.0 * scale)
-        book(venue, "20261202T001500", 1.0 * scale)  # the thinner snapshot
-    # both venues by 1.5 bp of 100 reach their first level only (at 1 bp): 0.01 a contract there and back, the thin snapshot's 1 and 2 contracts
+        # This snapshot is the thinner one.
+        book(venue, "20261202T001500", 1.0 * scale)
+    # Pushing both venues by 1.5 basis points of 100 reaches their first level only, at 1 basis point. It costs 0.01 a
+    # contract there and back, for the thin snapshot's 1 and 2 contracts.
     got = W.push_costs("BTC", 1.5, 25.0)
     assert got["both_venues"] == pytest.approx(2 * 0.01 * 1.0 + 2 * 0.01 * 2.0)
-    # one venue by 3 bps reaches the same level: the cheaper venue's contract
+    # Pushing one venue by 3 basis points reaches the same level, and the cost is the cheaper venue's contract.
     assert got["one_venue"] == pytest.approx(2 * 0.01 * 1.0) and got["cheapest"] == got["one_venue"]
-    # at 10 bps one venue is pushed past the second level, which costs by the slippage of each level against the mid
-    far = W.push_costs("BTC", 6.0, 25.0)  # one venue by 12 bps: both levels, at 1 and 11 bps
+    # A push of 12 basis points on one venue reaches both levels, at 1 and 11 basis points. It costs the slippage of
+    # each level against the mid.
+    far = W.push_costs("BTC", 6.0, 25.0)
     assert far["one_venue"] == pytest.approx(2 * (0.01 * 1.0 + 0.11 * 10.0))
-    # twice the shift past the divergence limit: the engine would stop pricing, so only both venues can do it
+    # When twice the shift is past the divergence limit, the engine would stop pricing, so only both venues can make
+    # the push.
     limited = W.push_costs("BTC", 6.0, 10.0)
     assert limited["one_venue"] is None and limited["cheapest"] == limited["both_venues"]
 
@@ -59,11 +73,15 @@ def test_daily_and_weekly_windows_follow_the_option_series():
 
 
 def test_hourly_window_is_the_shortest_that_holds_a_bad_quote_to_a_quarter_rung():
-    # 12.5 bps over the window must be at most a quarter of the spacing: 25 bps of spacing allows 6.25 bps, so 2 minutes
+    # A bad quote moves the average by 12.5 basis points divided by the window in minutes. That must be at most a
+    # quarter of the spacing. A spacing of 25 basis points allows 6.25 basis points, so the window is 2 minutes.
     assert P.pick_window("hourly", 25.0) == 2
-    assert P.pick_window("hourly", 22.0) == 5  # 6.25 > 5.5; 5 minutes gives 2.5
+    # A spacing of 22 basis points allows 5.5. A window of 2 minutes gives 6.25, which is too much, and 5 minutes
+    # gives 2.5.
+    assert P.pick_window("hourly", 22.0) == 5
     assert P.pick_window("hourly", 100.0) == 1
-    assert P.pick_window("hourly", 1.0) == 10  # none holds it: the longest within a sixth of the hour
+    # No window holds the bad quote to the limit, so the result is the longest window within a sixth of the hour.
+    assert P.pick_window("hourly", 1.0) == 10
 
 
 def test_bad_quote_shift_is_half_the_divergence_over_the_window():
@@ -75,18 +93,23 @@ def test_cutoff_is_no_shorter_than_the_window_and_meets_the_spread():
     spreads = {1: 0.30, 2: 0.14, 5: 0.09, 10: 0.06, 15: 0.04}
     assert P.pick_cutoff(2, spreads) == 5
     assert P.pick_cutoff(10, spreads) == 10
-    assert P.pick_cutoff(2, {1: 0.5, 5: 0.3}) == 5  # nothing meets it: the longest listed
+    # No cut-off meets the spread, so the result is the longest one listed.
+    assert P.pick_cutoff(2, {1: 0.5, 5: 0.3}) == 5
 
 
 def test_base_spread_covers_twice_the_largest_edge_inside_the_floors():
     rows = [{"k": 0.5, "up": 0.30, "down": 0.31, "normal_one_side": 0.3085}, {"k": 0.75, "up": 0.2453, "down": 0.2, "normal_one_side": 0.2266},
-            {"k": 1.0, "up": 0.17, "down": 0.16, "normal_one_side": 0.1587},  # from here the floors price it
+            # From here, at `k` of 1.0 and beyond, the floors price the bet.
+            {"k": 1.0, "up": 0.17, "down": 0.16, "normal_one_side": 0.1587},
             {"k": 3.0, "up": 0.02, "down": 0.0, "normal_one_side": 0.00135}]
-    assert P.base_spread(rows) == pytest.approx(0.01)  # the sides' mean is 0.2227 against 0.2266: 0.0039, twice it is under a cent
+    # The mean of the two sides is 0.2227, against the normal's 0.2266. The gap is 0.0039, and twice it is under a cent.
+    assert P.base_spread(rows) == pytest.approx(0.01)
     wide = [{"k": 0.5, "up": 0.34, "down": 0.34, "normal_one_side": 0.3085}]
-    assert P.base_spread(wide) == pytest.approx(0.065)  # 0.0315 -> 0.063 up to the 0.005 grid
+    # The gap is 0.0315, and twice it is 0.063, which rounds up to 0.065 on the grid of 0.005.
+    assert P.base_spread(wide) == pytest.approx(0.065)
     drift = [{"k": 0.25, "up": 0.43, "down": 0.37, "normal_one_side": 0.4013}]
-    assert P.base_spread(drift) == P.BASE_SPREAD_FLOOR  # a drift that lifts one side and lowers the other is not priced
+    # A drift that lifts one side and lowers the other is not priced.
+    assert P.base_spread(drift) == P.BASE_SPREAD_FLOOR
 
 
 def test_payout_ceiling_and_cap_units():
@@ -115,10 +138,12 @@ def test_toml_round_trips_the_numbers_it_was_given():
 
 
 def test_a_negative_skew_raises_the_yes_price_by_vega_times_the_slope():
-    # P = N(d2) - vega * dsigma/dK: at the money the slope term is phi(0) * skew / atm, 4 vol points a deviation on 40 points
+    # The price is `N(d2) - vega * dsigma/dK`. At the money, the slope term is `phi(0) * skew / atm`, which is 4 vol
+    # points a deviation on 40 points.
     d = L.slope_effect(40.0, -4.0, 0.0, 24.0, [-1.0, 0.0, 1.0])
     assert d[1] == pytest.approx(0.3989 * 4.0 / 40.0, rel=0.02)
-    assert abs(d[0]) < 0.01 and abs(d[2]) < 0.01  # away from the money the lower level and the slope term nearly offset
+    # Away from the money, the lower level and the slope term nearly offset each other.
+    assert abs(d[0]) < 0.01 and abs(d[2]) < 0.01
     assert np.allclose(L.slope_effect(40.0, 0.0, 0.0, 24.0, [-1.0, 1.0]), 0.0)
 
 
@@ -147,24 +172,32 @@ def test_the_spot_band_ends_where_the_step_rounds_differently_or_the_window_fail
 
 
 def test_daily_strikes_a_push_can_flip_beside_a_weekly_strike():
-    assert P.daily_strikes_in_reach(500.0, 500.0, offset_share=0.0) == 2  # on the daily grid: the strike and the next, the push's ends included
-    assert P.daily_strikes_in_reach(500.0, 500.0) == 2  # half a rung off: one each side of it within 500
-    assert P.daily_strikes_in_reach(100.0, 500.0) == 0  # a push under half a rung reaches none
+    # On the daily grid, the push reaches the strike and the next one, with the push's ends included.
+    assert P.daily_strikes_in_reach(500.0, 500.0, offset_share=0.0) == 2
+    # Half a rung off the grid, the push reaches one strike on each side of the weekly strike within 500.
+    assert P.daily_strikes_in_reach(500.0, 500.0) == 2
+    # A push of less than half a rung reaches none.
+    assert P.daily_strikes_in_reach(100.0, 500.0) == 0
     assert P.daily_strikes_in_reach(1300.0, 500.0) == 3
-    assert P.daily_strikes_in_reach(125.0, 100.0) == 2  # a quarter of a $500 weekly rung over $100 daily: the push straddles the weekly strike
-    assert P.daily_strikes_in_reach(100.0, 500.0, compatible=False) == 1  # grids that may coincide: the strike itself is a daily one
+    # A quarter of a weekly rung of $500 is $125, over a daily rung of $100. The push straddles the weekly strike.
+    assert P.daily_strikes_in_reach(125.0, 100.0) == 2
+    # When the grids may coincide, the weekly strike is itself a daily strike.
+    assert P.daily_strikes_in_reach(100.0, 500.0, compatible=False) == 1
 
 
 def test_a_weekly_step_is_compatible_with_a_daily_step_that_divides_it():
     assert P.steps_compatible(2000.0, 500.0) and P.steps_compatible(500.0, 500.0)
     assert not P.steps_compatible(2500.0, 1000.0) and not P.steps_compatible(250.0, 500.0)
     assert L.weekly_step(2500.0, 1000.0) in (2000.0, 3000.0) and P.steps_compatible(L.weekly_step(2500.0, 1000.0), 1000.0)
-    assert L.weekly_step(100.0, 500.0) == 500.0  # never below the daily step
+    # The weekly step is never below the daily step.
+    assert L.weekly_step(100.0, 500.0) == 500.0
 
 
 def test_the_weekly_ceiling_is_net_of_the_daily_strikes_its_push_reaches():
-    assert P.weekly_ceiling_net_of_daily(1_000_000.0, 130_000.0, 500.0, 500.0) == 740_000.0  # two daily strikes
-    assert P.weekly_ceiling_net_of_daily(100_000.0, 130_000.0, 500.0, 500.0) == 0.0  # never below zero
+    # The push reaches two daily strikes.
+    assert P.weekly_ceiling_net_of_daily(1_000_000.0, 130_000.0, 500.0, 500.0) == 740_000.0
+    # The result is never below zero.
+    assert P.weekly_ceiling_net_of_daily(100_000.0, 130_000.0, 500.0, 500.0) == 0.0
 
 
 def test_the_reference_index_is_the_one_given_else_the_last_candle(monkeypatch):
@@ -180,15 +213,20 @@ def test_the_reference_index_is_the_one_given_else_the_last_candle(monkeypatch):
 
 def test_the_ceilings_are_priced_at_the_rung_of_the_bands_top():
     from opts import stage_binrules as R
-    assert R.ceiling_spacing_bps(12.0, 83_000.0, 99_600.0) == pytest.approx(10.0)  # $100 over $99,600 is 10.04 bps; 12 bps at 83,000 scales to 10
-    assert R.ceiling_spacing_bps(12.0, 83_000.0, 83_000.0) == 12.0  # a band that ends at the reference price changes nothing
+    # The rung at the band's top is 12 basis points times 83,000 over 99,600, which is 10.
+    assert R.ceiling_spacing_bps(12.0, 83_000.0, 99_600.0) == pytest.approx(10.0)
+    # A band that ends at the reference price changes nothing.
+    assert R.ceiling_spacing_bps(12.0, 83_000.0, 83_000.0) == 12.0
 
 
 def test_a_weekly_step_follows_the_daily_step_it_is_held_with():
     d = L.ladder_step("daily", 0.5, 0.02, 100_000.0)
-    assert d == 1000.0 and B.round_step(0.5 * 0.05 * 100_000.0) == 2500.0  # the round weekly step is not a multiple of the daily one
+    # The round weekly step is not a multiple of the daily step.
+    assert d == 1000.0 and B.round_step(0.5 * 0.05 * 100_000.0) == 2500.0
     w = L.ladder_step("weekly", 0.5, 0.05, 100_000.0, d)
-    assert w == 3000.0  # the nearest whole multiple in log distance; 2,000 and 3,000 are the candidates and 3,000 is nearer 2,500
+    # The nearest whole multiple in log distance is 3,000. The candidates are 2,000 and 3,000, and 3,000 is nearer to
+    # 2,500.
+    assert w == 3000.0
     assert L.weekly_step(2400.0, 1000.0) == 2000.0 and L.weekly_step(2600.0, 1000.0) == 3000.0 and L.weekly_step(100.0, 500.0) == 500.0
 
 
@@ -212,7 +250,9 @@ def test_the_weekly_band_uses_the_weekly_step_rule_and_is_one_unbroken_run():
 
 def test_the_weekly_band_stops_where_its_step_changes_and_does_not_reach_a_later_run():
     from opts import stage_binrules as R
-    spot, dsd, wsd = 200_000.0, 0.01256, 0.03639  # BTC's q10 deviations: the weekly step is $5,000 from about $194.3k to $225.1k, $6,000 to $356.0k
+    # BTC's 10th percentile deviations. The weekly step is $5,000 from about $194.3k to $225.1k, and $6,000 up to
+    # $356.0k.
+    spot, dsd, wsd = 200_000.0, 0.01256, 0.03639
     d = L.ladder_step("daily", 0.5, dsd, spot)
     step = L.ladder_step("weekly", 0.5, wsd, spot, d)
     rows = [{"currency": "BTC", "kind": "daily", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": dsd * 1e4, "step_usd": d},
@@ -221,24 +261,30 @@ def test_the_weekly_band_stops_where_its_step_changes_and_does_not_reach_a_later
     def at(s):
         return L.ladder_step("weekly", 0.5, wsd, s, L.ladder_step("daily", 0.5, dsd, s))
 
-    assert step == 5000.0 and at(240_000.0) == 6000.0 and at(360_000.0) == 5000.0  # the step leaves 5,000 and returns to it past a gap
+    # The step leaves 5,000 and returns to it past a gap.
+    assert step == 5000.0 and at(240_000.0) == 6000.0 and at(360_000.0) == 5000.0
     lo, hi = R.spot_band("BTC", "weekly", rows, spot, 30)
     assert lo < spot < hi < 226_000.0
 
 
 def test_a_weekly_step_can_fall_as_the_daily_step_grows_and_the_protections_are_set_on_the_smallest():
     from opts import stage_binrules as R
-    spot, dsd, wsd = 35_000.0, 0.01256, 0.03639  # BTC's q10 deviations, re-derived at $35,000
+    # BTC's 10th percentile deviations, derived again at $35,000.
+    spot, dsd, wsd = 35_000.0, 0.01256, 0.03639
     at = lambda f: (L.ladder_step("daily", 0.5, dsd * f, spot), L.ladder_step("weekly", 0.5, wsd * f, spot, L.ladder_step("daily", 0.5, dsd * f, spot)))
-    assert at(1.0) == (200.0, 600.0) and at(1.03) == (250.0, 500.0)  # the daily step grows from 200 to 250 and the weekly falls from 600 to 500
+    # The daily step grows from 200 to 250, and the weekly step falls from 600 to 500.
+    assert at(1.0) == (200.0, 600.0) and at(1.03) == (250.0, 500.0)
     rows = [{"currency": "BTC", "kind": "daily", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": dsd * 1e4, "step_usd": 200.0},
             {"currency": "BTC", "kind": "weekly", "vol_regime": "q10", "alpha": 0.5, "half_width_sd": 2.5, "sd_bps": wsd * 1e4, "step_usd": 600.0}]
-    assert R.rung_spacing_bps("BTC", "weekly", rows, spot) == pytest.approx(600.0 / spot * 1e4)  # on the 10th percentile level alone
-    sds = {k: [x * f for f in (1.0, 1.03, 1.2, 1.5)] for k, x in (("daily", dsd), ("weekly", wsd))}  # the levels above it
+    # This is at the 10th percentile level alone.
+    assert R.rung_spacing_bps("BTC", "weekly", rows, spot) == pytest.approx(600.0 / spot * 1e4)
+    # These are the levels from the 10th percentile up.
+    sds = {k: [x * f for f in (1.0, 1.03, 1.2, 1.5)] for k, x in (("daily", dsd), ("weekly", wsd))}
     smallest = min(at(f)[1] for f in (1.0, 1.03, 1.2, 1.5))
     assert smallest == 500.0
     assert R.rung_spacing_bps("BTC", "weekly", rows, spot, sds) == pytest.approx(smallest / spot * 1e4)
     lo, hi = R.spot_band("BTC", "weekly", rows, spot, 30, sds)
-    assert lo < spot < hi  # the reference price is inside the band of the smaller step
+    # The reference price is inside the band of the smaller step.
+    assert lo < spot < hi
     step_at = lambda s: min(L.ladder_step("weekly", 0.5, wsd * f, s, L.ladder_step("daily", 0.5, dsd * f, s)) for f in (1.0, 1.03, 1.2, 1.5))
     assert step_at(lo) == step_at(hi) == smallest and step_at(hi * 1.005) != smallest
