@@ -10,7 +10,7 @@ use anyhow::{bail, ensure};
 use engine_core::types::Millis;
 
 use super::chain::strikes::{standbyExcludedCall, standbyOfCall as standbyRecordCall, standbyOfReturn};
-use super::chain::vouches::{epochStruckCall, excludedCall, standbyCheckCall, vouchesOfCall, vouchesOfReturn};
+use super::chain::vouches::epochStruckCall;
 use super::chain::{
     AgreedBlock, AssignmentReturn, CandidateReturn, RevisionReturn, StandbyChain, StandbyDomain, TurnReturn,
     assignmentHeadOfCall, assignmentHeadOfReturn, candidateOfCall, checkpointEpochAtCall, checkpointSignerCall,
@@ -48,6 +48,7 @@ async fn a_standby_key_whose_every_kept_epoch_is_struck_is_excluded() {
     chain.set(|chain| _ = chain.struck.remove(&1));
     assert!(!read(key).unwrap().unwrap());
 }
+mod check;
 mod nameable;
 mod vector;
 mod vouch;
@@ -119,6 +120,8 @@ struct ChainState {
     vouches: BTreeMap<Address, (bool, Vec<u64>)>,
     /// The schedule's check was deployed before kept vouches, so it reverts their reads.
     legacy_check: bool,
+    /// The check's lineage and the vouch chains that it keeps (`check`).
+    lineage: check::LineageState,
     /// The current set's members as a promotion past a strike reads them (`nameable`).
     set: nameable::SetState,
 }
@@ -219,6 +222,7 @@ impl FakeChain {
             struck: BTreeSet::new(),
             vouches: BTreeMap::new(),
             legacy_check: false,
+            lineage: check::LineageState::default(),
             set: nameable::SetState::default(),
         }))
     }
@@ -432,19 +436,11 @@ fn answer(chain: &ChainState, to: Address, data: &[u8]) -> anyhow::Result<Vec<u8
         revisionOfCall::abi_encode_returns(&revisionOfReturn { candidate: assignment.candidate, revision })
     } else if to == VAULT && is::<struckEpochCall>(data) {
         struckEpochCall::abi_encode_returns(&chain.struck_epoch)
-    } else if to == SCHEDULE && is::<standbyCheckCall>(data) {
-        standbyCheckCall::abi_encode_returns(&CHECK)
-    } else if to == CHECK && chain.legacy_check {
-        bail!("execution reverted")
+    } else if let Some(answer) = check::answer(chain, to, data) {
+        answer?
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<standbyExcludedCall>(data) {
         let call = standbyExcludedCall::abi_decode(data)?;
         standbyExcludedCall::abi_encode_returns(&chain.struck.contains(&call.vouchedUnder))
-    } else if to == CHECK && is::<excludedCall>(data) {
-        let (root, epochs) = chain.vouches_of(excludedCall::abi_decode(data)?.key);
-        excludedCall::abi_encode_returns(&(!root && epochs.iter().all(|epoch| chain.struck.contains(epoch))))
-    } else if to == CHECK && is::<vouchesOfCall>(data) {
-        let (root, epochs) = chain.vouches_of(vouchesOfCall::abi_decode(data)?.key);
-        vouchesOfCall::abi_encode_returns(&vouchesOfReturn { root, epochs })
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<epochStruckCall>(data) {
         epochStruckCall::abi_encode_returns(&chain.struck.contains(&epochStruckCall::abi_decode(data)?.epoch))
     } else if to == crate::checkpoints::store::address(AccountId(VAULT.0.0)) && is::<checkpointEpochAtCall>(data) {

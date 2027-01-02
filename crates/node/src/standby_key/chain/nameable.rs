@@ -1,6 +1,6 @@
 //! This module counts the standby keys of the current set that a promotion past a strike of the current signer epoch
 //! could install, for Warning `standby_keys_single_epoch` (`node/member/standby/revouch.rs`). It reads the members
-//! as the schedule's promotion does (`OperatorSchedule.promote`), with the epoch read as struck.
+//! as the schedule's promotion does (`OperatorSchedule.promote`), with the epoch and its signing key read as struck.
 
 use alloy::primitives::{Address, U256};
 use alloy::sol;
@@ -9,9 +9,10 @@ use anyhow::Context;
 use engine_core::types::AccountId;
 use futures_util::{StreamExt, TryStreamExt, stream};
 
-use super::vouches::{KEY_READS, check_address, rest_beyond, vouches};
-use super::{AgreedBlock, StandbyDomain, call};
 use crate::liveness::chain::{LivenessDomain, turn_set};
+use crate::standby_key::chain::lineage::{chain_of, lineage_of};
+use crate::standby_key::chain::vouches::{KEY_READS, check_address, rest_beyond, vouches};
+use crate::standby_key::chain::{AgreedBlock, StandbyDomain, call, signerAtEpochCall};
 
 // As the schedule and the registry declare them.
 sol! {
@@ -50,7 +51,8 @@ pub(crate) struct Nameable {
     pub epoch: u64,
     /// The number of promotable standby keys in the current set that such a promotion could install.
     pub keys: usize,
-    /// The number of those keys that rest on more than the epoch (`vouches::rest_beyond`).
+    /// The number of those keys that rest on more than the epoch (`vouches::rest_beyond`) and whose vouch chain does not
+    /// hold the epoch's signing key.
     pub beyond: usize,
 }
 
@@ -60,6 +62,9 @@ pub(crate) struct Nameable {
 /// - each member that held an assignment of the current turn, or that held the turn's keys;
 /// - the member that the promotion treats as holding the struck epoch's key (`LogHeads.struckHolder`);
 /// - each member that the registry does not list under the admin key that its set adopted.
+///
+/// A key counts as resting beyond the epoch only when its vouch chain does not hold the epoch's signing key, since a
+/// strike of the epoch marks that key struck too. Against a check with no lineage, no key's chain is read.
 ///
 /// Against a log heads contract with no `struckHolder`, it leaves out the member that `keyHolder` names. It returns
 /// `None` before a turn is drawn, and when the check has no `vouchesOf`. It reads members `KEY_READS` at a time.
@@ -97,9 +102,15 @@ pub(crate) async fn nameable_keys(
     let members: Vec<Option<AccountId>> =
         stream::iter(listed.candidates.into_iter().enumerate()).map(member).buffered(KEY_READS).try_collect().await?;
     let keys: Vec<AccountId> = members.into_iter().flatten().collect();
+    let lineage = lineage_of(block, check).await?;
+    let signer = call(block, "standby_epoch_signer", domain.vault, signerAtEpochCall { epoch }).await?;
     let rests = |key: AccountId| async move {
         let held = vouches(block, check, key).await?.unwrap_or_default();
-        rest_beyond(block, domain, &held, epoch).await
+        if !rest_beyond(block, domain, &held, epoch).await? {
+            return anyhow::Ok(false);
+        }
+        let Some(lineage) = lineage else { return Ok(true) };
+        Ok(!chain_of(block, lineage, Address::from(key.0)).await?.contains(&signer))
     };
     let read: Vec<bool> = stream::iter(keys.iter().copied()).map(rests).buffered(KEY_READS).try_collect().await?;
     Ok(Some(Nameable { epoch, keys: keys.len(), beyond: read.into_iter().filter(|rests| *rests).count() }))

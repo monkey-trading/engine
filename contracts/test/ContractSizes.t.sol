@@ -3,10 +3,13 @@ pragma solidity 0.8.36;
 
 import {IERC20} from "@openzeppelin-contracts/token/ERC20/IERC20.sol";
 import {CheckpointStore} from "../src/CheckpointStore.sol";
+import {OperatorSchedule} from "../src/OperatorSchedule.sol";
 import {PqVerifier} from "../src/PqVerifier.sol";
 import {ReplayDispute} from "../src/ReplayDispute.sol";
 import {ReplayDisputeExtension} from "../src/ReplayDisputeExtension.sol";
 import {ReplayDisputeTakeOver} from "../src/ReplayDisputeTakeOver.sol";
+import {StandbyCheck} from "../src/StandbyCheck.sol";
+import {StandbyLineage} from "../src/StandbyLineage.sol";
 import {Vault} from "../src/Vault.sol";
 import {TEST_PQ_KEY, acceptingPqVerifier} from "./mocks/MockPqVerifier.sol";
 import {checkpointTerms} from "./helpers/CheckpointSigning.sol";
@@ -14,9 +17,10 @@ import {MAX_INITCODE, MAX_RUNTIME} from "./helpers/CodeLimits.sol";
 import {GovernanceTest} from "./helpers/GovernanceTest.sol";
 import {Vaults} from "./helpers/Vaults.sol";
 
-/// The vault and the replay dispute game deploy within EIP-170's runtime limit and EIP-3860's initcode limit, which
-/// Arbitrum enforces: the vault's initcode carries its checkpoint store's creation code, and the game's its INIT hasher's
-/// and its proofs contract's.
+/// These tests check that the vault, the operator schedule and the replay dispute game deploy within EIP-170's runtime
+/// limit and EIP-3860's initcode limit, which Arbitrum enforces. The vault's initcode carries its checkpoint store's
+/// creation code. The schedule's initcode carries its standby check's, which carries its lineage's. The game's initcode
+/// carries its INIT hasher's and its proofs contract's.
 contract ContractSizesTest is GovernanceTest {
     function test_theVaultFitsBothLimits() public {
         governance = _deployGovernance();
@@ -56,6 +60,29 @@ contract ContractSizesTest is GovernanceTest {
         );
         assertLe(address(vault).code.length, MAX_RUNTIME, "EIP-170");
         assertLe(address(vault.checkpointStore()).code.length, MAX_RUNTIME, "the store's");
+    }
+
+    /// @notice Checks the schedule's initcode with its constructor's arguments, and the creation code of the standby
+    /// check and lineage that it creates. `Skip.t.sol` holds the schedule's runtime code to EIP-170
+    /// (`test_TheScheduleFitsEip170`). `StandbyLineage.t.sol` holds the check's and the lineage's.
+    function test_theScheduleFitsEip3860() public pure {
+        OperatorSchedule.Liveness memory liveness = OperatorSchedule.Liveness(140, 40, 3, 200);
+        bytes memory args = abi.encode(
+            address(1),
+            address(2),
+            address(3),
+            liveness,
+            liveness,
+            liveness,
+            OperatorSchedule.TakeWindow(2, 2, 4),
+            uint64(20),
+            uint64(250)
+        );
+        assertLe(type(OperatorSchedule).creationCode.length + args.length, MAX_INITCODE, "EIP-3860");
+        assertLe(
+            type(StandbyCheck).creationCode.length, MAX_INITCODE, "the standby check's, which the schedule creates"
+        );
+        assertLe(type(StandbyLineage).creationCode.length, MAX_INITCODE, "the lineage's, which the check creates");
     }
 
     /// @notice The initcode of the game and of its two extensions. `ReplayDispute.t.sol` holds their runtime code to

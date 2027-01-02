@@ -14,6 +14,7 @@ use engine_core::types::AccountId;
 
 use crate::liveness::chain::rotationStateCall;
 
+pub(crate) mod lineage;
 pub(crate) mod nameable;
 mod registration;
 pub(crate) mod strikes;
@@ -21,7 +22,7 @@ pub(crate) mod vouches;
 mod vouching;
 pub(crate) use registration::{registered_release, registration_at, release_approved, release_owner};
 pub(crate) use strikes::excluded;
-pub(crate) use vouching::vouch_view;
+pub(crate) use vouching::{may_vouch, vouch_view};
 
 /// The reason a promotion's assignment records, as `OperatorSchedule.PROMOTED` declares it.
 const PROMOTED: u8 = 2;
@@ -442,31 +443,6 @@ pub(crate) async fn names_release(
 ) -> anyhow::Result<bool> {
     let rotation = call(block, "standby_rotation", domain.registry, rotationStateCall {}).await?;
     Ok(rotation.release == release && rotation.generation == generation)
-}
-
-/// Whether the schedule at `block` takes a vouch from the pair `voucher`: the vault's signer pair, or a promotable
-/// standby key pair, as `StandbyCheck.check` checks it.
-/// Error cases:
-/// - a read fails
-pub(crate) async fn may_vouch(
-    block: &impl AgreedBlock,
-    domain: &StandbyDomain,
-    voucher: crate::tee::SignerPair,
-) -> anyhow::Result<bool> {
-    let (voucher, pq_key_id) = (Address::from(voucher.address.0), voucher.pq_key_id);
-    if voucher.is_zero() {
-        return Ok(false);
-    }
-    if call(block, "standby_signer", domain.vault, checkpointSignerCall {}).await? == voucher {
-        return Ok(call(block, "standby_signer_pq", domain.vault, checkpointSignerPqCall {}).await? == pq_key_id);
-    }
-    let holder = call(block, "standby_holder", domain.schedule, standbyHolderCall { key: voucher }).await?;
-    if holder.is_zero()
-        || call(block, "standby_promotable", domain.schedule, promotableCall { candidate: holder }).await? != voucher
-    {
-        return Ok(false);
-    }
-    Ok(call(block, "standby_pq", domain.schedule, standbyOfCall { candidate: holder }).await?.pqKeyId == pq_key_id)
 }
 
 /// The turn in effect at the latest agreed block when the schedule names `candidate` for it in

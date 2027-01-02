@@ -1049,21 +1049,28 @@ contract OperatorScheduleTest is ScheduleTest {
     /// adopting the most members a set can hold, the candidate cap's limit plus the operator's place
     /// beyond it, the closes after it, which check each member of that set for a carry: with the quorum,
     /// with it while all but one member are between standby keys, and below it; and a draw from them.
-    /// Measured at 101 members, each with a standby key: the adopting close about 10.9M gas, the closes
-    /// after it about 13.1M with the quorum, 14.0M with it while 100 are between standby keys and 12.3M
-    /// below it, and the draw, which records its assignment, about 490k.
+    /// The test has 101 members, each with a standby key at `StandbyLineage.MAX_DEPTH`. Each check of a
+    /// promotable key reads that key's chain in full. These are the measured figures:
+    /// - the adopting close, about 13.2M gas;
+    /// - the close after it with the quorum, about 16.0M;
+    /// - the close with the quorum while 100 members are between standby keys, about 14.1M;
+    /// - the close below the quorum, about 12.4M;
+    /// - the draw, which records its assignment, about 490k.
     function test_GasOfAnAdoptionAndADrawAtTheMemberLimit() public {
         OperatorRegistry.Parameters memory wide = _parameters();
         wide.maxCandidates = uint16(registry.CANDIDATE_LIMIT());
         wide.eligibilityBps = 0;
         _govern(address(registry), abi.encodeCall(OperatorRegistry.setParameters, (wide)));
+        uint256 depth = schedule.standbyCheck().lineage().MAX_DEPTH();
         for (uint256 i = 0; i < 100; ++i) {
             address member = makeAddr(string(abi.encode("member", i)));
             _candidate(member, MIN_BOND + i * 1e18, i + 1);
+            _registerChain(member, depth);
             _delegate(member, member);
         }
         // The named operator takes the one place beyond the cap; no one else may.
         _candidate(deployerKey, MIN_BOND, 0);
+        _registerChain(deployerKey, depth);
         _delegate(deployerKey, deployerKey);
         _stake(dave, MIN_BOND);
         bytes memory authorization = _authorization(dave);
@@ -1126,7 +1133,7 @@ contract OperatorScheduleTest is ScheduleTest {
         console.log("close after it below the quorum, gas:", carried);
         console.log("draw from 101 members, gas:", drawn);
         // Each adoption also records its set, members' arrays included, in the schedule's input records.
-        assertLt(close, 12_500_000);
+        assertLt(close, 14_000_000);
         // About half an Arbitrum block's 32M.
         assertLt(again, 16_500_000);
         assertLt(keyless, 16_500_000);
@@ -1141,6 +1148,8 @@ contract OperatorScheduleTest is ScheduleTest {
         address check = address(schedule.standbyCheck());
         vm.cool(address(schedule));
         vm.cool(check);
+        vm.cool(address(schedule.standbyCheck().lineage()));
+        vm.cool(address(vault.checkpointStore()));
         vm.cool(address(receiver));
         vm.cool(address(vault));
     }

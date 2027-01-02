@@ -1311,10 +1311,11 @@ an index: load only the rule whose hint matches the current action.
   finality and a reorg of the promotion stopping it (`node/member/promoted.rs`, `node/liveness.rs`); a promotion
   whose fixed checkpoint's epoch, or a later one, had its signer retired by a strike (`Vault.struckEpoch`,
   `Promotion::struck`, no part of the promotion's identity) cuts the copy back to that checkpoint, keeping the
-  rollback first and removing the custody cursors past it (`promoted/fixed.rs`); a member whose standby key keeps no
-  root vouch and only struck epochs' vouches pages Warning `standby_key_excluded` and asks no vouch for it
+  rollback first and removing the custody cursors past it (`promoted/fixed.rs`); a member whose standby key the
+  schedule's check excludes pages Warning `standby_key_excluded` and asks no vouch for it
   (`standby/excluded.rs`). `node/member/standby/revouch.rs` holds the member's re-vouch of its standby key under each
   new signer epoch and Warning `standby_keys_single_epoch`, and `standby_key/chain/vouches.rs` reads the vouches.
+  `standby_key/chain/lineage.rs` reads the keys' vouch chains.
   `standby_key/chain/nameable.rs` counts the keys that a promotion past a strike could install, for that alert.
   A down successor (#596): handovers bind the turn's assignment at the latest agreed block
   (`handover/assigned.rs`; a skip's member records the skip beside the keys it seals for it, `assigned/skip_taken.rs`,
@@ -1468,7 +1469,7 @@ an index: load only the rule whose hint matches the current action.
   checkpoint names a turn committed under `InputFault::commitment`, computed locally as the contract's commitment views
   compute it, only once a voted read shows its checkpoints kept (let go when a strike refused them before any keep),
   then proven from a later block, one with no turn proven at once, each signed at no less than its gas and the
-  promotion's 6M, landed once `settled` or the epoch's reward is the recipient's, kept until final and sent again if a
+  promotion's reserve, landed once `settled` or the epoch's reward is the recipient's, kept until final and sent again if a
   reorganisation undid it, sent once more from a later block if it claimed nothing, set aside for 30 s on a simulated
   revert, its reward settled from `InputProof`, and the pages the fault proofs', `contract = "InputProof"`, those an
   earlier run paged sent again at a start; and a start refused on a key the vault records as a signer or the registry names
@@ -1960,7 +1961,9 @@ an index: load only the rule whose hint matches the current action.
   at the turn the epoch began in, and no standby
   key is promotable once a strike marked every epoch it rests on (`StandbyCheck.excluded`, which `promotable` asks).
   `LogHeads.struckHolder` names the key holder that a strike of the current epoch would leave.
-  `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). A
+  `StandbyCheck` stores each key's vouches, with `addVouch` and `rootVouch` (`test/StandbyVouches.t.sol`). The
+  standby check deploys `src/StandbyLineage.sol`, which stores the voucher of each registration. The check's
+  exclusion reads each key's vouch chain there (`test/StandbyLineage.t.sol`). A
   promotion's scan reads each member's release as one word (`OperatorRegistry.releaseOf`), so a strike's
   `PROMOTION_GAS` covers it at the member limit.
   `src/FaultProof.sol` (from #597) takes two `engine.log-head.v2` heads of one signer epoch, turn,

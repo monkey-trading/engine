@@ -1,13 +1,17 @@
 //! What a vouch for a candidate's standby key depends on: the candidate's registration, its release's approval, the
-//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable.
+//! vault's signer, and whether the schedule lists the vouching enclave's own standby key as promotable. The module
+//! also reads whether the schedule accepts a registration's vouch from a given voucher (`may_vouch`).
 
 use alloy::primitives::{Address, B256};
 use engine_core::types::AccountId;
 
+use crate::standby_key::chain::lineage::below_cap;
+use crate::standby_key::chain::vouches::check_address;
 use crate::standby_key::chain::{
-    AgreedBlock, StandbyChain, StandbyDomain, call, checkpointSignerCall, promotableCall, registration_at,
-    standbyHolderCall,
+    AgreedBlock, StandbyChain, StandbyDomain, call, checkpointSignerCall, checkpointSignerPqCall, promotableCall,
+    registration_at, standbyHolderCall, standbyOfCall,
 };
+use crate::tee::SignerPair;
 
 /// What a vouch for a candidate's standby key depends on, at the latest agreed block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,4 +61,33 @@ pub(crate) async fn vouch_view_at(
         None => false,
     };
     Ok(VouchView { release, approved, signer: AccountId(signer.0.0), own_promotable })
+}
+
+/// Returns whether the schedule at `block` accepts a registration's vouch from the pair `voucher`, as
+/// `StandbyCheck.check` checks it. The schedule accepts one from the vault's signer pair. It also accepts one from a
+/// promotable standby key pair, while that key's vouch chain holds fewer keys than the check's lineage allows
+/// (`lineage::below_cap`).
+/// Error cases:
+/// - a read fails
+pub(crate) async fn may_vouch(
+    block: &impl AgreedBlock,
+    domain: &StandbyDomain,
+    voucher: SignerPair,
+) -> anyhow::Result<bool> {
+    let (voucher, pq_key_id) = (Address::from(voucher.address.0), voucher.pq_key_id);
+    if voucher.is_zero() {
+        return Ok(false);
+    }
+    if call(block, "standby_signer", domain.vault, checkpointSignerCall {}).await? == voucher {
+        return Ok(call(block, "standby_signer_pq", domain.vault, checkpointSignerPqCall {}).await? == pq_key_id);
+    }
+    let holder = call(block, "standby_holder", domain.schedule, standbyHolderCall { key: voucher }).await?;
+    if holder.is_zero()
+        || call(block, "standby_promotable", domain.schedule, promotableCall { candidate: holder }).await? != voucher
+        || call(block, "standby_pq", domain.schedule, standbyOfCall { candidate: holder }).await?.pqKeyId != pq_key_id
+    {
+        return Ok(false);
+    }
+    let check = check_address(block, domain).await?;
+    below_cap(block, check, voucher).await
 }

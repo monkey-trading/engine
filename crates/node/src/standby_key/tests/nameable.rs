@@ -158,3 +158,22 @@ async fn nothing_is_counted_before_a_turn_or_on_a_check_with_no_vouches() {
     chain.set(|chain| (chain.turn, chain.legacy_check) = (5, true));
     assert_eq!(count(&chain).await, None, "a check with no vouchesOf");
 }
+
+/// A key whose vouch chain holds the epoch's signing key does not rest beyond the epoch, since a strike of the epoch
+/// marks that key struck too. A chain that holds another key, and a check with no lineage, leave the count as it was.
+#[tokio::test]
+async fn a_key_whose_chain_holds_the_epochs_signer_does_not_rest_beyond_it() {
+    let chain = FakeChain::new();
+    let [first, _] = seat(&chain, 2)[..] else { panic!() };
+    let signer = Address::repeat_byte(0x51);
+    let key = chain.0.lock().unwrap().promotable[&first];
+    chain.set(|chain| _ = chain.history.insert(2, signer));
+    assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 2, beyond: 2 }));
+    chain.set(|chain| _ = chain.lineage.chains.insert(key, vec![Address::repeat_byte(0x71), signer]));
+    assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 2, beyond: 1 }), "the signer up the chain");
+    chain.set(|chain| _ = chain.lineage.chains.insert(key, vec![Address::repeat_byte(0x71)]));
+    assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 2, beyond: 2 }), "another key up the chain");
+    chain.set(|chain| _ = chain.lineage.chains.insert(key, vec![signer]));
+    chain.set(|chain| chain.lineage.absent = true);
+    assert_eq!(count(&chain).await, Some(Nameable { epoch: 2, keys: 2, beyond: 2 }), "a check with no lineage");
+}

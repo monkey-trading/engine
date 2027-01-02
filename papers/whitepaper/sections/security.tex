@@ -164,7 +164,8 @@ are lost.
 Most changes wait for a 7-day notice. The close-out level, for example, stays within 50\% of its launch value, and a key
 rotation takes 7 days. Some changes apply at once: lowering the binary options' caps, setting a market to reduce-only,
 and a stress floor of at most level 1, which lapses after 72 hours~\citep{src-engine}. A thief of the enclave's signing
-key can halt payments by forcing a strike. No standby key that a struck epoch vouched for can be promoted. The launch's
+key can halt payments by forcing a strike. No standby key that a struck epoch vouched for can be promoted. Nor can a
+standby key whose chain of vouches holds that epoch's signing key. The launch's
 first epoch vouches for every member's standby key, so a strike of that epoch leaves no member to promote. Payments then
 wait until the timelock installs a new enclave, which takes at least its 3-day delay~\citep{src-security-model}.
 
@@ -264,7 +265,7 @@ The following limits apply at launch. Each is a property of the system as built,
   \item A stolen signing key can halt payments. When the first epoch is struck, payments wait at least the
     timelock's 3-day delay.
   \item A false checkpoint is caught only if a watcher holds a copy of the log and reads the chain through an honest
-    majority of providers. A strike's transaction needs a gas limit of at least 18 million gas, although it uses
+    majority of providers. A strike's transaction needs a gas limit of at least 22 million gas, although it uses
     less.
   \item A command rejected at the dispute horizon naming its catch-up's first boundary, or any rejected tick, stops the
     trading server until a release raises the horizon.

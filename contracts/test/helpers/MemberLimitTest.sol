@@ -6,12 +6,16 @@ import {StdStorage, stdStorage} from "forge-std/Test.sol";
 import {OperatorRegistry} from "../../src/OperatorRegistry.sol";
 import {LivenessTest} from "./LivenessTest.sol";
 
-/// @notice A liveness deployment at the member limit, for the promotion a strike that pauses the vault asks for: every
-/// candidate the registry takes, each with the longest hostname and handover endpoint, in one rotation set with the
-/// named operator; a turn drawn and taken; a liveness promotion onto the vault's second signer epoch; every member's key
-/// keeping `KEPT_VOUCHES` vouches, the last the only one whose epoch no strike marked; and every member's key but the one
-/// a struck promotion's scan reaches last marked as one the vault once installed, so the scan reads every member in full
-/// before it promotes that one.
+/// @notice A liveness deployment at the member limit, for the promotion that a strike asks for after it pauses the
+/// vault. It holds these parts:
+/// - every candidate that the registry takes, each with the longest hostname and handover endpoint, in one rotation set
+///   with the named operator;
+/// - a turn drawn and taken, and a liveness promotion onto the vault's second signer epoch;
+/// - every member's key with `KEPT_VOUCHES` vouches of epochs of its own, only the last of them with an epoch that no
+///   strike marked;
+/// - every member's key with `StandbyLineage.MAX_DEPTH` keys of its own in its vouch chain, which the scan reads in full;
+/// - every member's key but one marked as one the vault once installed. The one left out is the key that a struck
+///   promotion's scan reaches last, so the scan reads every member in full before it promotes that one.
 abstract contract MemberLimitTest is LivenessTest {
     using stdStorage for StdStorage;
 
@@ -60,6 +64,7 @@ abstract contract MemberLimitTest is LivenessTest {
     /// @dev Cools the contracts a strike's promotion reads, as a strike's own transaction finds them.
     function _coolPromotion() internal {
         vm.cool(address(schedule.standbyCheck()));
+        vm.cool(address(schedule.standbyCheck().lineage()));
         vm.cool(address(vault));
         vm.cool(address(vault.checkpointStore()));
         vm.cool(address(schedule));
@@ -71,7 +76,8 @@ abstract contract MemberLimitTest is LivenessTest {
     }
 
     /// @dev Registers `candidate` with the longest hostname and handover endpoint the registry takes, delegating its own
-    /// stake to itself.
+    /// stake to itself. It then registers `StandbyLineage.MAX_DEPTH` further standby keys for the candidate, each vouched
+    /// for by the key before it, so the candidate's key has a chain of that many keys.
     function _longestCandidate(address candidate, uint256 stake, uint256 seed_) internal {
         _stake(candidate, stake);
         bytes memory authorization = _authorization(candidate);
@@ -86,6 +92,7 @@ abstract contract MemberLimitTest is LivenessTest {
             abi.encodeCall(OperatorRegistry.setReleaseApproval, (candidate, _digest(seed_), CONFIG, true))
         );
         _registerStandby(candidate);
+        _registerChain(candidate, schedule.standbyCheck().lineage().MAX_DEPTH());
         _delegate(candidate, candidate);
     }
 

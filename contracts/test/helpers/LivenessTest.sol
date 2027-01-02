@@ -171,36 +171,34 @@ abstract contract LivenessTest is ScheduleTest {
         _nextSlot(5, 240);
     }
 
-    /// @dev Has each of `members`' standby keys hold `KEPT_VOUCHES` vouches, of epochs 100 to 103, with the first three
-    /// struck in the store's own storage. Epoch 103's vouch takes the place of the registration's epoch 1, the lowest, so
-    /// its field comes first and the unstruck epoch 102's last. Each exclusion check therefore reads every field and the
-    /// store's real flags, and no other check of a strike reads these epochs.
+    /// @dev Has each of `members`' standby keys hold `KEPT_VOUCHES` vouches of four epochs of its own, with the first,
+    /// second and fourth struck in the store's own storage. Member `i` takes epochs `100 + 4i` to `103 + 4i`. The fourth
+    /// epoch's vouch takes the place of the lowest epoch that the key held before, so the fourth epoch's field comes
+    /// first. The third epoch, which no strike marks, comes last. Each exclusion check therefore reads every field and
+    /// the store's real flags, cold for every key, and no other check of a strike reads these epochs.
     function _keepEveryVouch(address[] memory members) internal {
-        for (uint64 epoch = 100; epoch <= 103; ++epoch) {
-            vm.mockCall(address(vault), abi.encodeWithSignature("signerEpoch()"), abi.encode(epoch));
-            for (uint256 i = 0; i < members.length; ++i) {
-                (address key,,,,) = schedule.standbyOf(members[i]);
-                if (key == address(0) || schedule.promotable(members[i]) != key) continue;
+        for (uint256 i = 0; i < members.length; ++i) {
+            (address key,,,,) = schedule.standbyOf(members[i]);
+            if (key == address(0) || schedule.promotable(members[i]) != key) continue;
+            uint64 first = uint64(100 + 4 * i);
+            for (uint64 epoch = first; epoch < first + 4; ++epoch) {
+                vm.mockCall(address(vault), abi.encodeWithSignature("signerEpoch()"), abi.encode(epoch));
                 uint64 expiry = uint64(block.timestamp + 1 days);
                 Vouch memory vouch =
                     _vouch(_signerKey(), members[i], key, registry.candidateOf(members[i]).release, 2, expiry);
                 schedule.standbyCheck().addVouch(members[i], 2, expiry, vouch.signature, vouch.pqSignature);
             }
-        }
-        vm.clearMockedCalls();
-        for (uint256 i = 0; i < members.length; ++i) {
-            (address key,,,,) = schedule.standbyOf(members[i]);
-            if (key == address(0)) continue;
+            vm.clearMockedCalls();
             (, uint64[] memory epochs) = schedule.standbyCheck().vouchesOf(key);
             assertEq(epochs.length, 4, "every key holds four vouches");
-            assertEq(epochs[0], 103, "epoch 103's vouch in epoch 1's place, read first");
-        }
-        uint64[3] memory struck = [uint64(100), 101, 103];
-        for (uint256 i; i < 3; ++i) {
-            struckSlots.target(address(vault.checkpointStore()))
-                .sig("epochStruck(uint64)")
-                .with_key(uint256(struck[i]))
-                .checked_write(true);
+            assertEq(epochs[0], first + 3, "the fourth epoch's vouch in the lowest's place, read first");
+            uint64[3] memory struck = [first, first + 1, first + 3];
+            for (uint256 j; j < 3; ++j) {
+                struckSlots.target(address(vault.checkpointStore()))
+                    .sig("epochStruck(uint64)")
+                    .with_key(uint256(struck[j]))
+                    .checked_write(true);
+            }
         }
     }
 

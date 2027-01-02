@@ -74,7 +74,7 @@ how to set this up.
   4.2 million gas, and collecting the reward takes about 83,000 gas. On Arbitrum, each transaction
   also pays a charge for its data on Ethereum.
 - **ETH held for a proof's gas limit.** A provider accepts the proof's transaction only while the
-  account holds enough ETH for its gas limit of at least 18 million gas. Fund the account for two
+  account holds enough ETH for its gas limit of at least 22 million gas. Fund the account for two
   proofs at that limit, at twice the chain's usual gas price.
 - **Gas for each checkpoint,** where the deployment has an input proof contract. A watcher that
   proves stores each new checkpoint with that contract, so that a later proof can read it. Storing

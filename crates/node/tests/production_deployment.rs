@@ -9,7 +9,8 @@
 //! and name the replay dispute game with its verifier.
 //!
 //! The file also holds the share of a slashed self-bond that the dispute contracts hold or burn, which the `bond_burn`
-//! tests check, and the appeal contract's terms, which the `bond_appeal` tests check.
+//! tests check, and the appeal contract's terms, which the `bond_appeal` tests check. It also holds the standby
+//! lineage's cap on a chain of vouches. The `standby_lineage` tests check it.
 
 use std::fs;
 
@@ -36,6 +37,8 @@ mod input_proof;
 mod price_vote;
 #[path = "production_deployment/replay_dispute.rs"]
 mod replay_dispute;
+#[path = "production_deployment/standby_lineage.rs"]
+mod standby_lineage;
 use availability::Availability;
 use bond_appeal::BondAppeal;
 use bond_burn::BondBurn;
@@ -43,6 +46,7 @@ use bond_escrow::BondEscrow;
 use input_proof::InputProof;
 use price_vote::PriceVote;
 use replay_dispute::{MAX_INTERVAL, ReplayDispute};
+use standby_lineage::StandbyLineage;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +59,7 @@ struct Inputs {
     registry: Registry,
     init_staking: InitStaking,
     schedule: Schedule,
+    standby_lineage: StandbyLineage,
     parameter_vote: ParameterVote,
     bond_escrow: BondEscrow,
     bond_burn: BondBurn,

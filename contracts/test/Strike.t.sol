@@ -219,6 +219,8 @@ contract StrikeTest is WithdrawalTest {
         assertFalse(paused);
         assertTrue(store.epochStruck(1));
         assertFalse(store.epochStruck(2));
+        assertTrue(store.keyStruck(vm.addr(KEY)), "the struck epoch's key");
+        assertFalse(store.keyStruck(vm.addr(NEXT_KEY)), "the signer in force's key");
         assertEq(vault.checkpointSigner(), vm.addr(NEXT_KEY));
         assertEq(vault.struckEpoch(), 0);
         assertFalse(store.strikePaused());
@@ -239,6 +241,7 @@ contract StrikeTest is WithdrawalTest {
         assertEq(refused, 2, "the earlier epoch's young checkpoint and the one after it");
         assertTrue(paused);
         assertTrue(store.epochStruck(1) && store.epochStruck(2));
+        assertTrue(store.keyStruck(vm.addr(KEY)) && store.keyStruck(vm.addr(NEXT_KEY)), "both epochs' keys");
         assertEq(vault.checkpointSigner(), address(0));
         assertEq(vault.struckEpoch(), 2);
         assertEq(store.strikePausedThrough(), 2);
