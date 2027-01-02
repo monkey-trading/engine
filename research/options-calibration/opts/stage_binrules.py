@@ -102,9 +102,10 @@ def spot_band(cur, kind, ladder_rows, spot, window_min, sds=None):
     hold.
 
     The rule uses the smallest step over the listing levels `sds`, or the 10th percentile level alone when `sds` is
-    `None`. That step is the round number nearest half a deviation at the price. A bad quote must move the window's
-    average by no more than `REACH` of the rung that the step leaves. The band is the unbroken run of prices around the
-    reference price `spot` on a 0.5% grid, and is searched up to 200 grid points each way.
+    `None`. That step is the round number nearest half a deviation at the price. A price is in the band when two
+    conditions hold. The smallest step at that price is the same as at `spot`. And a bad quote moves the window's
+    average by no more than `REACH` of the rung that the step leaves. The band is the unbroken run of such prices
+    around the reference price `spot` on a 0.5% grid, and is searched up to 200 grid points each way.
     """
     sds = sds or q10_deviations(ladder_rows, cur, kind)
     step = tightest_step(kind, sds, spot)

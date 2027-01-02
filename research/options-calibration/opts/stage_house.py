@@ -89,7 +89,7 @@ def _ms(date):
 
 
 def simulate(cur, daily, rng, mix, paths=PATHS, horizon_h=HORIZON_H, only_cap_hours=False, stress_q=STRESS_Q):
-    """Returns the unit-scale outputs of `paths` random books, as a dict of arrays.
+    """Returns the unit-scale outputs of `paths` random books, as a dict.
 
     The dict has the Greeks, the gross vega traded and the profit or loss over the horizon, for each path. It also has
     the stress moves `z_spot` and `z_vol`, `beta` and the number of windows.
@@ -102,7 +102,8 @@ def simulate(cur, daily, rng, mix, paths=PATHS, horizon_h=HORIZON_H, only_cap_ho
     pick = rng.integers(0, len(r_w), paths)
     scale = np.sqrt(horizon_h / 24.0)
     d_atm, d_skew, d_curv = (np.zeros((paths, 3)) for _ in range(3))
-    drawn = {c: res[c][rng.integers(0, len(res[c]), paths)] * scale for c in ("weekly", "monthly")}  # One residual triple for each class.
+    # Each class draws one residual triple for each path.
+    drawn = {c: res[c][rng.integers(0, len(res[c]), paths)] * scale for c in ("weekly", "monthly")}
     for e, c in enumerate(("weekly", "weekly", "monthly")):
         d_atm[:, e] = beta[c] * d_w[pick] + drawn[c][:, 0]
         d_skew[:, e], d_curv[:, e] = drawn[c][:, 1], drawn[c][:, 2]

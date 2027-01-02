@@ -61,13 +61,13 @@ def test_the_hours_a_bet_has_left_set_its_quote():
     rl = rules()
     rl.profile = tuple([0.5] * 12 + [1.4] * 12)
     cum = Q.cumulative_squares(rl.profile, day.hod)
-    # This is inside hour 2.
+    # The time left is inside hour 2.
     quiet = Q.remaining_factor(cum, np.array([2.5]), np.array([3]))
     assert float(quiet[0]) == pytest.approx(0.5)
-    # This is a whole day.
+    # The time left is a whole day.
     whole = Q.remaining_factor(cum, np.array([24.0]), np.array([48]))
     assert float(whole[0]) == pytest.approx(np.sqrt((0.25 * 12 + 1.96 * 12) / 24))
-    # This is half of hour 11, and hour 12.
+    # The time left is half of hour 11 and all of hour 12.
     mixed = Q.remaining_factor(cum, np.array([11.5]), np.array([13]))
     assert float(mixed[0]) == pytest.approx(np.sqrt((0.5 * 0.25 + 1.96) / 1.5))
 
@@ -91,7 +91,7 @@ def test_the_yes_price_is_the_share_of_history_that_finished_above_the_strike():
 
 def test_a_miscalibrated_quote_is_priced_off_the_outcome_by_that_test():
     day = market(n=24 * 12000, seed=5)
-    # This is half of the volatility that the index has.
+    # The quote uses half of the volatility that the index has.
     rl = rules(ratio=0.5)
     cum = Q.cumulative_squares(rl.profile, day.hod)
     lb = np.arange(200, day.n - 200)
@@ -156,7 +156,7 @@ def test_a_bet_at_a_spread_past_the_limit_is_refused():
     day = market(vol=VOL, seed=9)
     rl = rules(spread=0.02)
     _, open_ = results(day, rl, paths=500)
-    # This is under the base spread, so every bet is rejected.
+    # The limit is under the base spread, so every bet is rejected.
     rl.max_spread = 0.015
     _, shut = results(day, rl, paths=500)
     assert all(r["gross"].sum() > 0 for r in open_.values())

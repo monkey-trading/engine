@@ -217,7 +217,7 @@ def run(derived):
 
 
 def _plain(x):
-    """Returns `x` as a value that `json` writes: a list for a tuple and a float otherwise."""
+    """Returns `x` as a value that `json` writes. A tuple becomes a list, and anything else becomes a float."""
     if isinstance(x, tuple):
         return list(x)
     return float(x)

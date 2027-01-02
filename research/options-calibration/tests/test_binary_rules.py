@@ -2,8 +2,7 @@
 
 They cover the ladder's rungs and steps, the order book sweep, the settlement window, the cut-off and the base spread.
 They also cover the payout ceilings, the proposal's format and the band of prices over which the rules hold. The rules
-are in
-`opts.stage_ladder`, `opts.stage_window`, `opts.binproposal`, `opts.stage_binrules` and `opts.binary`.
+are in `opts.stage_ladder`, `opts.stage_window`, `opts.binproposal`, `opts.stage_binrules` and `opts.binary`.
 """
 
 import math
@@ -18,7 +17,7 @@ from opts import stage_window as W
 
 
 def test_rungs_cover_the_half_width_at_the_rounded_step():
-    # `exp(0.4) - 1` is 0.49 of 1,000, which is 5 steps, and one more.
+    # `exp(0.4) - 1` is 0.49 of 1,000, which is 4.9 steps and rounds up to 5, and one more.
     assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) == 6
     assert L.rungs_each_side(0.1, 500.0, 1000.0, 0.01) == 2
     assert L.rungs_each_side(2.0, 100.0, 1000.0, 0.2) > L.rungs_each_side(2.0, 100.0, 1000.0, 0.1)
@@ -51,7 +50,7 @@ def test_a_push_is_swept_to_its_own_depth_in_the_thinnest_snapshot_and_one_venue
 
     for venue, scale in (("coinbase", 1.0), ("kraken", 2.0)):
         book(venue, "20261202T000000", 5.0 * scale)
-        # This is the thinner snapshot.
+        # This snapshot is the thinner one.
         book(venue, "20261202T001500", 1.0 * scale)
     # Pushing both venues by 1.5 basis points of 100 reaches their first level only, at 1 basis point. It costs 0.01 a
     # contract there and back, for the thin snapshot's 1 and 2 contracts.

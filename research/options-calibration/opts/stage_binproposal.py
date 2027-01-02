@@ -5,7 +5,7 @@ The stage reads the results of the earlier binary stages and writes `binary_hits
 `binary_proposal.json` and `binary_proposal.toml` into `results/`. It runs last of the binary stages.
 
 This module does not hold the rules for the window, the cut-off, the spread and the ceilings, or format the proposal.
-`opts.binproposal` does that. It also does not derive the figures that it rounds. The earlier binary stages do.
+`opts.binproposal` does that.
 """
 
 import json

@@ -1,12 +1,15 @@
 """This module is the `shortvol` stage. It measures the daily series' ATM level by hours to expiry, its limits, and
 the tails of the index's move.
 
-The stage estimates the ATM level of each daily expiry in buckets of hours to expiry, from the trades that `load`
-keeps, in buckets of up to 24 hours to expiry. It relates those levels to the 30-day volatility index, pools the
-smile's shape, and measures the quote ages. It then measures the index's move over each horizon in standard deviations
-of the quoted volatility, and derives the price floors from those tails. It writes the `short_*.csv`,
-`jump_tails*.csv`, `quote_base.csv`, `hour_profile.csv` and `tail_floors.csv` tables and `short.json` into `results/`,
-and the per-expiry files and arrays into the derived directory.
+The stage estimates the ATM level of each daily expiry in buckets of hours to expiry. It uses the trades that `load`
+keeps, which are in buckets of up to 24 hours to expiry. It relates those levels to the 30-day volatility index, pools
+the smile's shape, and measures the quote ages.
+
+The stage then measures the index's move over each horizon in standard deviations of the quoted volatility, and derives
+the price floors from those tails. It writes the `short_*.csv`, `jump_tails*.csv`, `quote_base.csv`,
+`hour_profile.csv` and `tail_floors.csv` tables and `short.json` into `results/`. For each currency, it also writes
+the estimates, the gaps and the hourly estimates as CSV files, and the moves of each horizon as an array, into the
+derived directory.
 
 This module does not hold the pure statistics. `opts.shortvol` does. It does not pull the trades. `opts.fetch` does.
 """
@@ -293,10 +296,13 @@ def tails(cur, derived):
 def direct_tails(cur, rows, kappa, core_by_hour):
     """Returns `({bucket: z}, {bucket: log likelihoods})` for the daily series' last hours.
 
-    The forecast is made from what was known when the last trade of the bucket was done. The move `z` is the index's
-    move from that trade to the 30-minute average at 08:00, over the level that the bucket's trades quoted, times
-    `kappa`. The value `kappa` is the core over the implied level. The argument `core_by_hour` is the core ratio of
-    each hour.
+    The forecast is made from what was known when the last trade of the bucket was done. The move `z` is the log move
+    of the index from that trade to the 30-minute average at 08:00. It is divided by the level that the bucket's trades
+    quoted, times `kappa`, scaled to the time left less two thirds of the window. The value `kappa` is the core over
+    the implied level. The argument `core_by_hour` is the core ratio of each hour.
+
+    The function skips an estimate in a bucket above 4, or with no volatility index at its last trade's hour. It also
+    skips an estimate when any of the 30 minutes of closes before the expiry is missing.
 
     The log likelihoods are those of each observation under two bases, as an array of two columns. The first base is
     that level. The second base is the volatility index at that hour, times the core ratio of the hour.
@@ -406,13 +412,13 @@ def run(derived):
         o["hour_profile"] = [x / core_mean["hourly"] for x in ratios["hourly"]]
         prof_rows += [{"currency": cur, "utc_hour": h, "core_over_dvol": ratios["hourly"][h], "implied_over_dvol": imp_h.get(h, ""),
                        "factor": o["hour_profile"][h]} for h in range(24)]
-        # The price floors by distance, from each horizon's tails.
+        # This derives the price floors by distance from each horizon's tails.
         for name in HORIZONS_H:
             tab = [r for r in rows if r["horizon"] == name]
             up, down = S.tail_floors(tab, "up"), S.tail_floors(tab, "down")
             for (k, fu), (_, fd) in zip(up, down):
                 floor_rows.append({"currency": cur, "horizon": name, "k": k, "floor_up": fu, "floor_down": fd})
-        # These are the limits of the levels.
+        # This records the quantiles and the number of the levels that the limits are set on.
         atm_all = np.array([r["atm"] for r in est if r["bucket"] <= 4])
         o["level_q"] = B.quantiles(atm_all, (0.0, 0.001, 0.01, 0.5, 0.99, 0.999, 1.0))
         o["short_atm_obs"] = int(len(atm_all))

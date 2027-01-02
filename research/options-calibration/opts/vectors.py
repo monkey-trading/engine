@@ -39,7 +39,10 @@ def entry(**kw):
 
 
 def build(dom: dict) -> dict:
-    """Returns the vectors over the domain `dom`, which `domain` returns, as a dict with a list for each function."""
+    """Returns the vectors over the domain `dom`, which `domain` returns, as a dict.
+
+    The dict has a list for each function, and the reference, the units and the domain.
+    """
     out = {"reference": "mpmath 1.3.0 at 60 digits: exp, log, erfc; Black-Scholes on a unit forward at rate zero",
            "units": "decimal strings to 18 places and the same value in 1e-9 units, round half even",
            "domain": dom, "exp": [], "ln": [], "ncdf": [], "call": [], "put": []}
@@ -73,12 +76,11 @@ def build(dom: dict) -> dict:
 
 
 def write(path, vec):
-    """Writes the vectors `vec` as compact JSON at `path`."""
+    """Writes the vectors `vec` as JSON at `path`."""
     path.write_text(json.dumps(vec, indent=0, separators=(",", ":")) + "\n")
 
 
-# The largest worst error, from `score`, that an implementation of each function may have. The value `None` sets no
-# target.
+# The target for the worst absolute error that `score` reports for each function. The value `None` sets no target.
 TARGETS = {"exp": None, "ln": None, "ncdf": 1e-7, "call": 1e-9, "put": 1e-9}
 
 

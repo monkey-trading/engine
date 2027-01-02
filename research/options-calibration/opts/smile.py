@@ -83,7 +83,7 @@ def fit(strike, fwd, iv, t_years, weight=None, iterations=3):
 
     The counts are of the trades with a positive IV, inside `FIT_RANGE` of the forward.
 
-    The moneyness scale uses the fitted ATM level. The function iterates to it, starting from the median IV of the
+    The moneyness scale uses the fitted ATM level. The function makes three passes, starting from the median IV of the
     nearest trades. The skew and the curvature that it returns are those of the last pass, which was fitted at the
     scale of the pass before it.
     """

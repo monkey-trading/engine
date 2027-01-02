@@ -44,7 +44,8 @@ def run():
         wick = np.array([(hi[i - 30:i] - lo[i - 30:i]).max() / close[i - 1] for i in keep])
         summary[sym] = {"settlements": int(len(keep)), "abs_gap_over_spot": q(rel), "max_wick_in_window": q(wick),
                         "mean_signed_gap": float(np.mean((single - avg) / single))}
-        ref = np.array([close[i - 1440] if i >= 1440 else close[i - 1] for i in keep])  # The spot a day before, or the print when there is less than a day of data.
+        # The reference is the spot a day before the settlement, or the print when there is less than a day of data.
+        ref = np.array([close[i - 1440] if i >= 1440 else close[i - 1] for i in keep])
         for (kind, k), d in settle.payoff_gap(single, avg, STRIKES, ref).items():
             rows.append({"market": sym, "kind": kind, "strike_vs_spot_a_day_earlier": k} | d)
     bad = []
