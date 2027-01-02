@@ -1,5 +1,9 @@
 //! The node's wall clock, disciplined by trusted time.
 //!
+//! A node builds one `DisciplinedClock` for the life of its process (`node::run`). Trusted time therefore
+//! disciplines the clock while a member follows, as well as while it holds a turn. The sequencer, the price feeds,
+//! the API and a member's standby all read that one clock.
+//!
 //! The host sets the guest's wall clock, which reads the emulated real-time clock once at boot and can
 //! then run at another rate than true time (`docs/enclave.md`, "The guest's clock"). Once a sample has
 //! come, `DisciplinedClock` reads none of it: it reads monotonic time, whose rate Secure TSC keeps out
@@ -24,9 +28,10 @@
 //!
 //! Inside the enclave the clock also keeps the guest kernel's wall clock near itself (`keeping_wall`), at
 //! each sample and every `WALL_EVERY` between them, so the readers that still read it, as TLS and the
-//! archive's signatures do, stay on trusted time however long the guest runs. Moving the wall clock back,
-//! however far, leaves a page the alert outbox wrote before it no more than its lifetime to retry
-//! (`alerts::outbox`).
+//! archive's signatures do, stay on trusted time however long the guest runs. While the guest's wall clock cannot be
+//! set, the clock raises the Warning `wall_clock_unset` once. It resolves the Warning at the next setting that
+//! succeeds. Moving the wall clock back, however far, leaves a page the alert outbox wrote before it no more than
+//! its lifetime to retry (`alerts::outbox`).
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};

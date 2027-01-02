@@ -1,4 +1,15 @@
 //! Withdrawal signature release only after a custody checkpoint commits its approval.
+//!
+//! A v3 checkpoint signs the root of its prefix points, which `log::points` describes.
+//!
+//! When a checkpoint's prefix points cannot be computed, the sequencer signs no checkpoint at that seq. The
+//! sequencer does not stop, and the next paced checkpoint tries again. The sequencer raises the Critical alert
+//! `checkpoint_points_unavailable` and the Warning alert `checkpoint_withheld` with cause `points`.
+//!
+//! With `[checkpoints]` configured, the next checkpoint that the sequencer signs after such a failure resolves both
+//! alerts. The first checkpoint that a process signs also resolves a `checkpoint_points_unavailable` episode that an
+//! earlier process left open. That checkpoint resolves a `checkpoint_withheld` episode only when the same process
+//! opened it.
 
 use std::time::{Duration, Instant};
 

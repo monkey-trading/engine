@@ -1,5 +1,11 @@
 //! The checks of the host clock against trusted time: the sequencer's of each stamp, and the API's
 //! of the time it signs answers with.
+//!
+//! The sequencer's check compares two times with trusted time: the node's clock, `DisciplinedClock`, and the
+//! timestamp that the sequencer gives a command. The check applies while the latest sample is no older than
+//! `NO_SAMPLE_GRACE`. It halts sequencing when either time is not within `time.max_drift` of every time that the
+//! sample allows. The gate then raises the Critical alert `clock_drift`. The gate resolves the alert when that halt
+//! ends. It also resolves the alert when a missing sample halts sequencing instead.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

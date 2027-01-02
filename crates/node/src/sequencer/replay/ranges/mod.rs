@@ -16,14 +16,39 @@
 //! a whole-log replay applies it, and a snapshot's root check only fails a bad snapshot before its range
 //! runs.
 //!
-//! What a sequential replay carries across that checkpoint besides the engine is either reset there (the
-//! seal chain, the last command's unmatched approvals and, under a trusted signer, the unauthenticated
-//! tail), or recomputed by the pass over the ranges' results in log order (`stitch`), which applies
-//! nothing and reads nothing from a snapshot: a typed payout's checkpoint and a deferred approval that an
-//! entry names before its range, and a custody finality activation's legacy credits (`Refs`), the counts,
-//! the checkpoint signers and the activations. The ranges
-//! fold neither the command prefix nor checkpoint accounting, which only a node's start and checkpoint work
-//! read; an audit's verdict reads neither.
+//! Formats 3 and 4 of a daily snapshot also carry the replay state that a whole replay holds at the snapshot's
+//! checkpoint (`daily_snapshots::carries_replay_state`). When any snapshot that can start a range is of one of those
+//! formats, only such snapshots split the log. Each range is then an ordinary replay. A range from a snapshot goes on
+//! from the snapshot's engine and replay state through `Replay::resume`, which checks the engine's root against the
+//! checkpoint's. The range does not apply the checkpoint entry again. The pass also requires each range to start
+//! from the replay state that the range before it ends with, and compares the two by `Carried::digest`. Each range
+//! goes on from the state that the range before it ends in, so the last range's totals are the log's. The pass
+//! therefore reads the command and checkpoint counts, the activations, the checkpoint signers and the deferred
+//! approvals from the last range alone. In this mode, the pass checks no reference from a range's entries to an
+//! earlier range. It checks no custody finality activation's legacy credits either.
+//!
+//! When no snapshot that can start a range carries the replay state, the ranges handle that state in another way.
+//! Besides the engine, a sequential replay carries state across the checkpoint where a range starts. Each range
+//! resets part of that state at the checkpoint:
+//!
+//! - the seal chain;
+//! - the last command's unmatched approvals;
+//! - under a trusted signer, the unauthenticated tail.
+//!
+//! The pass over the ranges' results in log order (`stitch`) handles the rest of that state. The pass applies
+//! nothing and reads nothing from a snapshot. It combines the ranges' counts, checkpoint signers and activations.
+//! It also checks what each range's entries refer to from before the range, which the range records in `Refs`:
+//!
+//! - The checkpoint that a typed payout in the range proves against must be a checkpoint of an earlier range, with
+//!   the same root.
+//! - A deferred approval that a withdrawal entry in the range releases must be one that an earlier range left
+//!   unreleased.
+//! - Each custody finality activation in the range must list the same legacy credits as the first range's ledger.
+//!
+//! The pass fails the replay when any of these checks fails.
+//!
+//! The ranges fold neither the command prefix nor checkpoint accounting, which only a node's start and checkpoint
+//! work read; an audit's verdict reads neither.
 
 #[cfg(test)]
 pub(crate) mod fixture;

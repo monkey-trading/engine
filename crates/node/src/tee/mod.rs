@@ -66,6 +66,9 @@ pub trait Attestor: Send + Sync {
 /// The enclave's keys: the secp256k1 signing key, the ML-DSA-65 key with its public half as
 /// verifiers read it, and the journal key. Generated inside the enclave and leave it only sealed or
 /// encrypted to an attested successor.
+///
+/// AWS-LC holds the ML-DSA-65 key pair, as `aws_lc_rs::signature::PqdsaKeyPair`. The pair is derived from a
+/// 32-byte seed, which is FIPS 204's ξ. The sealed keys store that seed (`KeySet`).
 pub struct EnclaveKey {
     key: SigningKey,
     pq: PqdsaKeyPair,

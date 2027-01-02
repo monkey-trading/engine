@@ -3,6 +3,13 @@
 //! again. It retains what that finish needs: each recent checkpoint's custody work, which anchors the
 //! checkpoint gate at the vault's finalized checkpoint, and the latest commands' cumulative prefixes,
 //! the evidence that the replica holds a posted log head or a predecessor's tip.
+//!
+//! A replica computes each checkpoint's state root in place, on the thread that applies its entries. A replay that
+//! calls `Replay::check_roots_ahead` computes its roots on a thread of its own instead. Recovery's replays at a start
+//! are such replays. So is `engine replay`'s replay of the log, whole or in ranges. Such a replay still computes each
+//! root in place until its engine holds a state tree. The replay checks the first root that the tree gives in place
+//! too, and then hands the tree to the thread. When the thread cannot start, the replay computes the next
+//! checkpoint's root in place and tries to start the thread again.
 
 mod cover;
 mod retained;

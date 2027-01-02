@@ -1,6 +1,10 @@
 //! The pass over the log: each command applied, the fills of the report's legs collected as they are booked and
 //! each marked at its horizons as the toxicity score marks a fill, against the index the engine holds at the first
 //! command stamped at or after the horizon.
+//!
+//! A horizon settles only at a command that reached its markout pass, which `Engine::markouts_processed` reports. A
+//! command that returns before that pass, such as an activation or a deferred catch-up, settles nothing. The markout
+//! reads the index that `Engine::markout_index` gives at the command where the horizon settles.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;

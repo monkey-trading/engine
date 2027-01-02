@@ -1,6 +1,7 @@
 //! A replay's state roots, computed on a thread of their own when the replay asks (`check_roots_ahead`).
-//! The engine computes its roots until it holds a tree under `V9`; the checkpoint whose root first gives
-//! it one hands that tree to the thread once its root is checked (`Engine::detach_tree`), as the
+//! The thread is named `replay-roots`. The engine computes its roots until it holds a tree under `V9`; the
+//! checkpoint whose root first gives it one hands that tree to the thread once its root is checked
+//! (`Engine::detach_tree`), as the
 //! sequencer hands it to its root worker, and from then on the replay sends it each checkpoint's leaf
 //! writes (`Engine::commit_inputs`), and each tree
 //! event an activation gives, in log order. The thread commits each root and releases its version at
