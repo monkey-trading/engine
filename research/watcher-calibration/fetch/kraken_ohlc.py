@@ -1,13 +1,16 @@
-"""Saves Kraken's one-minute candles for BTC, ETH and SOL against USD while they are still published.
+"""Saves Kraken's one-minute candles for BTC, ETH and SOL against USD while the endpoint still serves them.
 
-Kraken's public OHLC endpoint serves only the newest 720 intervals, twelve hours of one-minute candles, so a voter
-cannot read a candle older than that. Run every few hours beside the recording, this keeps every minute of the
-recorded week, which `derive/references.py` reads as the rule "Kraken's published candle 1m".
+Kraken's public OHLC endpoint serves only the newest 720 intervals, which are twelve hours of one-minute candles. A
+voter therefore cannot read an older candle. The script keeps every minute of the recorded week when it runs every few
+hours beside the recording. `derive/references.py` reads the saved candles for the rule "Kraken's published candle 1m".
 
 Usage: python -I fetch/kraken_ohlc.py <out dir>
 
-Writes `kraken-ohlc-<pair>-<unix s>.json.gz`, the endpoint's answer as received, once it parses as the documented
-shape: `result[<pair>]` a list of `[time, open, high, low, close, vwap, volume, count]` rows with positive prices.
+Writes `kraken-ohlc-<pair>-<unix s>.json.gz` for each pair. The file holds the endpoint's answer as received. The script
+writes it only when the answer has the documented shape. In that shape, `result[<pair>]` is a list of
+`[time, open, high, low, close, vwap, volume, count]` rows. The script checks that the list is not empty, that each row
+has eight fields, and that each row's open and close prices are positive. The script reads at most 16 MiB of an answer.
+It tries each pair up to five times, with a longer wait after each failure, and skips a pair that fails five times.
 """
 
 import gzip

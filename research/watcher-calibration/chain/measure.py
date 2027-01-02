@@ -1,20 +1,27 @@
-"""Measures on Arbitrum Sepolia what publishing a command range and storing a checkpoint's fields cost.
+"""Measures on Arbitrum Sepolia what publishing a range of commands and storing a checkpoint's fields cost.
 
-Deploys `src/RangeProbe.sol` from a staging key and sends it, from the same key:
-- `publish` with real commands (`data/derived/log_entries.jsonl.gz`, a dev node's, each as the `CommandEntry` bytes
-  the engine's command identity hashes, without the log line's `"entry":"command"` envelope: `fetch/log_sample.py`)
-  of growing total size, each checked against the prefix computed here, which `tests/command_vector.json` holds to
-  the one the engine computes over the same bytes, until the chain refuses a transaction for its size;
-- `store` of 1, 4 and 16 fresh slots.
+The script deploys `src/RangeProbe.sol` from a staging key, unless the address of a deployed probe is given. From the
+same key it then sends two kinds of transaction.
 
-Each receipt's gas, the part Arbitrum charges for posting its data to Ethereum (`gasUsedForL1`) and the price it
-paid are recorded, with ArbGasInfo's prices and gas accounting limits read at the same time on Arbitrum Sepolia and,
-read-only, on Arbitrum One. Arbitrum Sepolia charges nothing for posting data to Ethereum, so each transaction's data
-is also priced read-only on Arbitrum One through NodeInterface's `gasEstimateL1Component`, and `model/chain.py`
-prices each transaction at Arbitrum One's prices.
+- `publish`, with real commands of growing total size. The commands come from `data/derived/log_entries.jsonl.gz`, which
+  is a dev node's log. Each command is the `CommandEntry` bytes that the engine hashes for the command's identity,
+  without the log line's `"entry":"command"` envelope (`fetch/log_sample.py` writes them). The script sends one
+  transaction for each size in `CALLDATA_SIZES`. A rejection by the chain, for example for a transaction that is too
+  large, is recorded in the row's `refused` field. After each transaction that succeeds, the script checks the probe's
+  prefix against the prefix that it computes here. `tests/command_vector.json` holds that computation to the engine's
+  over the same bytes.
+- `store`, with 1, 4 and 16 fresh slots.
+
+For each receipt the script records the gas used, the part of that gas that Arbitrum charges for posting the
+transaction's data to Ethereum (`gasUsedForL1`), and the price paid. At the start of the run it also reads ArbGasInfo's
+prices and gas accounting limits on Arbitrum Sepolia and, without sending a transaction, on Arbitrum One. Arbitrum
+Sepolia charges nothing for posting data to Ethereum. The script therefore also prices each transaction's data on
+Arbitrum One, without sending it, through NodeInterface's `gasEstimateL1Component`. `model/chain.py` prices each
+transaction at Arbitrum One's prices.
 
 Usage: python -I chain/measure.py <out json> <mnemonic file> <index> [<probe address, to reuse a deployed probe>]
-The key never leaves `cast`: only the mnemonic file's path and index are passed to it.
+The script passes only the mnemonic file's path and the key index to `cast` and `forge`, so the key never enters this
+process.
 """
 
 import functools
@@ -32,7 +39,7 @@ SEPOLIA = "https://sepolia-rollup.arbitrum.io/rpc"
 ONE = "https://arb1.arbitrum.io/rpc"
 ARB_GAS_INFO = "0x000000000000000000000000000000000000006C"
 NODE_INTERFACE = "0x00000000000000000000000000000000000000C8"
-# Transaction calldata sizes to try, in bytes: through the sequencer's limit on a transaction's data.
+# The target sizes of the `publish` calldata, in bytes. The list spans the sequencer's limit on a transaction's data.
 CALLDATA_SIZES = (4_000, 16_000, 32_000, 64_000, 88_000, 92_000, 94_000, 95_000, 96_000, 100_000, 110_000)
 STORE_COUNTS = (1, 4, 16)
 
@@ -45,7 +52,13 @@ def cast(*args, check=True) -> str:
 
 
 def prefix_over(start: bytes, entries: list[bytes]) -> bytes:
-    """The command prefix after `entries`, each the bytes of a `CommandEntry` (`crates/node/src/log/commitment.rs`)."""
+    """Returns the command prefix after `entries`, starting from the prefix `start`.
+
+    Each entry is the bytes of a `CommandEntry` (`crates/node/src/log/commitment.rs`). A command's identity is SHA-256
+    over `engine.log.command.v1` and the entry, which is how the engine hashes a command without a v2 seal. The chunked
+    hash of a command with a v2 seal is not computed here. Each new prefix is SHA-256 over
+    `engine.log.command-prefix.v1`, the previous prefix and the identity.
+    """
     p = start
     for entry in entries:
         identity = hashlib.sha256(b"engine.log.command.v1" + entry).digest()
@@ -63,7 +76,7 @@ def publish_selector() -> bytes:
 
 
 def publish_calldata(start: bytes, entries: list[bytes]) -> str:
-    """ABI encoding of `publish(bytes32,bytes[])`."""
+    """Returns the ABI encoding of a call to `publish(bytes32,bytes[])`."""
     selector = publish_selector()
     heads, tails, offset = [], [], 32 * len(entries)
     for entry in entries:
@@ -100,8 +113,11 @@ def send(key: list[str], to: str, calldata: str) -> dict:
 
 
 def l1_on_one(to: str, calldata: str) -> dict:
-    """What Arbitrum One would charge, in its gas at its current prices, to post this transaction's data to
-    Ethereum: NodeInterface's estimate, read-only."""
+    """Returns what Arbitrum One would charge to post this transaction's data to Ethereum, in its gas at its current
+    prices.
+
+    The value is NodeInterface's estimate. The function reads it without sending a transaction.
+    """
     out = cast("call", NODE_INTERFACE, "gasEstimateL1Component(address,bool,bytes)(uint64,uint256,uint256)", to, "false",
                calldata, "--rpc-url", ONE)
     gas, base_fee, l1_base_fee = (int(x.split()[0]) for x in out.splitlines())
@@ -136,7 +152,8 @@ def gas_info(rpc: str) -> dict:
 
 
 def main(out: Path, mnemonic: str, index: str, probe: str | None = None):
-    # The result is written only once every transaction has landed, so its directory must exist before the first.
+    # The result is written only after every transaction has landed. The directory is created before the first
+    # transaction so that the write at the end cannot fail for lack of it.
     out.parent.mkdir(parents=True, exist_ok=True)
     key = ["--mnemonic", mnemonic, "--mnemonic-index", index]
     with gzip.open(ENTRIES, "rb") as fh:

@@ -1,13 +1,18 @@
-"""Measures a vault's `postCheckpoint` on Arbitrum Sepolia: a first checkpoint and checkpoints extending it.
+"""Measures the gas of `postCheckpoint` on Arbitrum Sepolia for a first checkpoint and for checkpoints that extend it.
 
-Deploys the repository's `Vault` (`contracts/src/Vault.sol`) from a staging key, with that key as its checkpoint
-signer and guardian and staging's mock USDC and timelock as its token and governance (the vault reads only the
-timelock's delay), then posts checkpoints it signs over `engine.checkpoint.v2` as the enclave does
-(`crates/node/src/tee/digests.rs`). Each receipt's gas is recorded with Arbitrum One's data gas for the same calldata
-(NodeInterface's estimate, read-only), as `chain/measure.py` records the publications.
+The script deploys the repository's `Vault` (`contracts/src/Vault.sol`) from a staging key. That key is the vault's
+checkpoint signer and its guardian. The token is staging's mock USDC, and the governance contract is staging's timelock.
+The script needs only the timelock's minimum delay, which the vault's constructor reads. The script passes seven
+constructor arguments, and the current `Vault` constructor takes ten, so it does not deploy the current vault.
+
+The script then posts four checkpoints. It signs each over the `engine.checkpoint.v2` digest in the same way as the
+enclave (`checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`). For each post it records the receipt's gas. It
+also records the gas that Arbitrum One would charge for posting the same calldata to Ethereum, which it reads from
+NodeInterface's estimate without sending a transaction. `chain/measure.py` records the publications in the same way.
 
 Usage: python -I chain/checkpoint.py <out json> <mnemonic file> <index> <usdc> <timelock>
-The key never leaves `cast`: only the mnemonic file's path and index are passed to it.
+The script passes only the mnemonic file's path and the key index to `cast` and `forge`, so the key never enters this
+process.
 """
 
 import json
@@ -37,7 +42,8 @@ def digest(chain_id: int, vault: str, seq: int, root: str, has_parent: bool, par
 
 
 def main(out: Path, mnemonic: str, index: str, usdc: str, timelock: str):
-    # The result is written only once every transaction has landed, so its directory must exist before the first.
+    # The result is written only after every transaction has landed. The directory is created before the first
+    # transaction so that the write at the end cannot fail for lack of it.
     out.parent.mkdir(parents=True, exist_ok=True)
     key = ["--mnemonic", mnemonic, "--mnemonic-index", index]
     signer = cast("wallet", "address", *key)

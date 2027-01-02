@@ -1,15 +1,17 @@
-"""Fetches the venues' published trades for every recorded hour: the history a voter can read after the fact.
+"""Fetches the venues' published trades for every recorded hour, which is the history that a voter can read after the
+fact.
 
-For each UTC hour the node logged quotes in, this pulls every Coinbase Exchange and Kraken trade of BTC-USD, ETH-USD
-and SOL-USD from `LEAD_S` before the hour to `TAIL_S` after it, through the rogue-operator study's checked pulls
-(`research/rogue-operator/fetch/history.py`: Coinbase paged back by trade id, Kraken forward by time, each trade's
-price, size and time checked, a failing page retried and a failing hour never written). Coinbase's Advanced Trade
-and Exchange report the same trades, so one pull serves the `coinbase` source.
+For each UTC hour from the first hour to the last hour given, the script pulls every Coinbase Exchange trade and every
+Kraken trade of BTC-USD, ETH-USD and SOL-USD. The pull runs from `LEAD_S` seconds before the hour to `TAIL_S` seconds
+after it. It uses the rogue-operator study's checked pulls (`research/rogue-operator/fetch/history.py`). Those pulls
+page Coinbase back by trade id and Kraken forward by time. They check each trade's price, size and time, retry a failing
+page, and never write a failing hour. Coinbase's Advanced Trade and Exchange report the same trades, so one pull serves
+the `coinbase` source.
 
 Usage: python -I fetch/history.py <raw dir> <first hour YYYYmmddHH> <last hour YYYYmmddHH>
 
-Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, one `[ms, price, size]` a line; a file that exists is
-kept, so an interrupted pull resumes.
+Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, with one `[ms, price, size]` on each line. The script keeps a
+file that already exists, so an interrupted pull resumes.
 """
 
 import importlib.util
@@ -29,6 +31,7 @@ def rogue_history():
 
 
 def hours(first: str, last: str):
+    """Yields the start of each UTC hour from `first` to `last`, inclusive, as a datetime."""
     t = datetime.strptime(first, "%Y%m%d%H").replace(tzinfo=timezone.utc)
     end = datetime.strptime(last, "%Y%m%d%H").replace(tzinfo=timezone.utc)
     while t <= end:

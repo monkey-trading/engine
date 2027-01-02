@@ -1,25 +1,30 @@
-"""How far each vantage point's view of a venue sits from the quotes a node logged at the same stamps.
+"""Measures how far each vantage point's view of a venue sits from the quotes that a node logged at the same times.
 
-The node's log carries each venue quote it took as a `Prices` command: the market, the source, the mid and the
-quote's effective time, the venue's own stamp or, for a quiet book, the venue's clock at an answered ping
-(`crates/core/src/price.rs`, `crates/node/src/feeds/venue/standing.rs`). For each logged quote this reads, from each
-vantage point's recording (`fetch/record_venues.py`), the source's top of book as of the same venue time: the newest
-book the venue stamped at or before it, a change below the top counting as the same book freshly stamped, on either of Coinbase's hosts for `coinbase` (the node keeps the later
-stamped of a source's quotes), and records the quote's distance from that book's mid in bps. An observer whose
-newest book is more than `STALE_MS` older than the quote had no view of it, and is counted apart.
+A vantage point is a machine that recorded a venue's order books (`fetch/record_venues.py`). The node's log records each
+venue quote that the node accepted, in a `Prices` command. Each quote has a market, a source, a mid and an effective
+time. The effective time is the venue's own timestamp. For a quiet book it is the venue's clock at an answered ping
+(`crates/core/src/price.rs`, `crates/node/src/feeds/venue/standing.rs`).
 
-It also recomputes each logged index, the engine's rule over the quotes the log holds at each command's stamp
-(`logged_indices`), against the same rule over the observer's books at that stamp, which carries the gap between the
-node's clock and the venues' too.
+For each logged quote, the script reads the source's top of book from each vantage point's recording, as of the quote's
+effective time. That book is the newest one that the venue timestamped at or before that time. A change below the top of
+the book counts as the same book with a fresh timestamp. For the `coinbase` source the script reads both of Coinbase's
+hosts and uses the book with the later timestamp, because the node keeps the later-timestamped of a source's quotes. The
+script records the distance from the quote to that book's mid, in basis points. A vantage point whose newest book is
+more than `STALE_MS` older than the quote had no view of the quote. The script counts those quotes apart.
+
+The script also recomputes each logged index. It applies the engine's rule to the quotes that the log holds at each
+command's timestamp (`logged_indices`). It compares that index with the same rule applied to the vantage point's books
+at that timestamp. This comparison also carries the gap between the node's clock and the venues' clocks.
 
 Usage: python -I derive/quotes.py <node log dir> <out dir> [--until YYYYmmddHH] <vantage name>=<recording dir> [...]
 
-`--until` leaves out every command from that hour on, the recording's end. The log is read once, an hour of its
-commands at a time, so a week of quotes never sits in memory together.
+`--until` leaves out every command timestamped in that hour or later, because the recording ends there. The script reads
+the log once, an hour of its commands at a time, so a week of quotes is never in memory together.
 
-Writes `<out>/quotes.npz`: for every (vantage point, market, source) and hour a histogram of the absolute distance
-in bps (`BINS`) and four counts, of quotes, of exact matches, of quotes the observer had no view of and the sum of the
-signed distance in units of 1e-4 bps; and the same for the index.
+Writes `<out>/quotes.npz`. For every vantage point, market, source and hour of the quote's effective time, it holds a
+histogram of the absolute distance in basis points (`BINS`) and four counts. The counts are quotes, exact matches,
+quotes that the vantage point had no view of, and the sum of the signed distance in units of 1e-4 basis points. It holds
+the same for the index, but only the count of compared quotes and the histogram are filled for the index.
 """
 
 import gzip
@@ -36,17 +41,23 @@ import numpy as np
 MARKETS = {1: "BTC", 2: "ETH", 3: "SOL"}
 FEEDS = {"coinbase": ("coinbase", "coinbase_exchange"), "kraken": ("kraken",)}
 STALE_MS = 5_000
-# Venue stamps a recording line may carry, from 2020 to 2033: anything else is a garbled line.
+# A recording line's venue timestamp must fall between these limits, September 2020 and May 2033. A line outside them
+# is garbled, and the script skips it.
 PLAUSIBLE_MS = (1_600_000_000_000, 2_000_000_000_000)
 MAX_AGE_MS = 1_000
-# The production price rule of every crypto market (`config/production-genesis.toml`).
+# Production's price rule for every crypto market sets `MAX_AGE_MS` above, in milliseconds, and this maximum divergence
+# between sources, in basis points (`config/production-genesis.toml`).
 MAX_DIVERGENCE_BPS = 25
-# Distance bins in bps: 0.01 bps wide to 100 bps, one overflow bin.
+# The distance histogram's bins, in basis points. Each bin is 0.01 basis points wide, up to 100 basis points. One last
+# bin holds every larger distance.
 BINS = np.concatenate([np.arange(0, 100.0001, 0.01), [np.inf]])
 
 
 def first_stamp(segment: Path) -> int | None:
-    """A segment's first command stamp, which `fetch/extract_segments.py` names its extract by."""
+    """Returns the first command timestamp in a segment, or None when no line holds one that parses.
+
+    `fetch/extract_segments.py` names each extract by this timestamp.
+    """
     with segment.open() as fh:
         for line in fh:
             if '"ts":' in line:
@@ -58,12 +69,16 @@ def first_stamp(segment: Path) -> int | None:
 
 
 def node_quotes(log_dir: Path, until_ms: int | None = None):
-    """Every logged quote of the crypto markets as (command ms, market, source, quote ms, mid), in log order: the
-    quotes extracted from finished segments (`<node>/quotes/*.tsv.gz`, named by each segment's first stamp, which the
-    recording keeps in place of the segments), then each segment still in `log_dir`. The segments are listed before
-    the extracts, and the extractor writes an extract before it removes its segment, so a segment extracted while
-    this reads is read from its extract, once. Yields them one at a time, leaving out commands stamped at or after
-    `until_ms`."""
+    """Yields every logged quote of the crypto markets, one at a time, as (command ms, market, source, quote ms, mid).
+
+    The quotes come from two places. First come the extracts of finished segments, `<node>/quotes/*.tsv.gz`, which the
+    recording keeps in place of the segments. Each extract is named by its segment's first timestamp. Then come the
+    segments still in `log_dir`. The function leaves out commands timestamped at or after `until_ms`.
+
+    The function lists the segments before it reads the extracts, and the extractor writes an extract before it removes
+    its segment. A segment that is extracted while this function reads is therefore read from its extract, and only
+    once.
+    """
     manifest = log_dir / "manifest.jsonl"
     listed = []
     for p in sorted(log_dir.glob("*.jsonl")):
@@ -72,7 +87,8 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
         try:
             listed.append((p, f"{first_stamp(p)}-{p.stem}"))
         except FileNotFoundError:
-            listed.append((p, None))  # extracted and removed since it was listed: its extract is read below
+            # The segment was extracted and removed after it was listed. Its extract is read later.
+            listed.append((p, None))
     extracted = log_dir.parent.parent / "quotes"
     done = set()
     until = until_ms if until_ms is not None else math.inf
@@ -105,7 +121,7 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
                 try:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
-                    continue  # the segment the node is writing ends mid-line
+                    continue  # The segment that the node is still writing can end in the middle of a line.
                 cmd = entry.get("cmd", {})
                 market = cmd.get("market")
                 if market not in MARKETS or entry["ts"] >= until:
@@ -115,13 +131,17 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
 
 
 class LoggedIndex:
-    """The index the log holds at each quote's command stamp, as the engine computes it, fed the log's quotes in
-    order: each source's stored quote replaced only by one stamped at or after it, or when the stored one is stamped
-    past the sequenced time (`crates/core/src/marks.rs`), a quote stamped ahead stored at the sequenced time, and the
-    median of the sources stamped within `MAX_AGE_MS` (`crates/core/src/price.rs`); NaN with fewer than two."""
+    """Computes the index that the log holds at each quote's command timestamp, in the way the engine computes it.
+
+    The log's quotes are fed in order. The class stores one quote for each market and source. A new quote replaces the stored one
+    only when its timestamp is at or after the stored timestamp, or when the stored timestamp is later than the
+    command's timestamp (`crates/core/src/marks.rs`). A quote timestamped after its command is stored at the command's
+    timestamp. The index is the median of the stored mids whose timestamps are within `MAX_AGE_MS` of the command
+    (`crates/core/src/price.rs`). The index is NaN under the rules of `index_of`.
+    """
 
     def __init__(self):
-        self.held = defaultdict(dict)  # market -> source -> (stamp, mid)
+        self.held = defaultdict(dict)  # Maps a market, then a source, to the stored (timestamp, mid).
 
     def __call__(self, cmd_ms: int, market: int, source: str, ts: int, mid: float) -> float:
         held = self.held[market]
@@ -133,14 +153,18 @@ class LoggedIndex:
 
 
 def logged_indices(quotes) -> list[float]:
-    """`LoggedIndex` over a list of quotes in log order."""
+    """Returns the `LoggedIndex` value at each quote of a list of quotes in log order."""
     index = LoggedIndex()
     return [index(*q) for q in quotes]
 
 
 def index_of(mids) -> float:
-    """The engine's index over fresh mids (`crates/core/src/price.rs`): their median, or NaN with fewer than two or
-    with their spread past `MAX_DIVERGENCE_BPS` of it, in whole bps, as the engine truncates it."""
+    """Returns the engine's index over fresh mids (`crates/core/src/price.rs`), which is their median.
+
+    Returns NaN with fewer than two mids. Also returns NaN when the spread between the largest and the smallest mid is
+    more than `MAX_DIVERGENCE_BPS` of the median. The spread is truncated to whole basis points, as the engine truncates
+    it.
+    """
     if len(mids) < 2:
         return float("nan")
     ordered = sorted(mids)
@@ -150,7 +174,10 @@ def index_of(mids) -> float:
 
 
 def by_command_hour(quotes):
-    """The log's quotes, in order, an hour of command stamps at a time: (the hour's start in ms, its quotes)."""
+    """Yields the log's quotes, in order, grouped by the hour of their command timestamps.
+
+    Each item is the hour's start in milliseconds and the list of the hour's quotes.
+    """
     hour, rows = None, []
     for q in quotes:
         start = q[0] - q[0] % 3_600_000
@@ -164,11 +191,16 @@ def by_command_hour(quotes):
 
 
 def stream(log_dir: Path, until_ms: int | None, process, in_order=None):
-    """Feeds `process(quotes, indices)` every logged quote and the logged index at its command, grouped by the hour
-    of the quote's own stamp, each hour once the log has passed into the hour after it, so an hour's quotes logged
-    in the next hour's first commands go with it. A quote stamped in an hour already fed, which only a quote older
-    than an hour could be, is fed with the next batch: `process` adds to its totals. `in_order(quotes, indices)`,
-    if given, is fed each hour of commands in log order. Returns the quotes read."""
+    """Feeds `process(quotes, indices)` every logged quote and the logged index at its command, and returns the number
+    of quotes read.
+
+    The quotes are grouped by the hour of the quote's own timestamp. An hour is fed once the log has reached a command
+    in a later hour. A quote timestamped in one hour can be logged in the first commands of the next hour, and it is fed
+    with its own hour. A quote timestamped in an hour that was already fed can only be older than an hour. It is fed
+    with the next batch, and `process` adds it to its totals. Whatever is left when the log ends is fed at the end.
+
+    When `in_order` is given, it is called as `in_order(quotes, indices)` with each hour of commands in log order.
+    """
     index = LoggedIndex()
     pending = defaultdict(list)
     read = 0
@@ -190,7 +222,11 @@ def stream(log_dir: Path, until_ms: int | None, process, in_order=None):
 
 
 def until_of(args: list[str]) -> tuple[int | None, list[str]]:
-    """`--until YYYYmmddHH` from the arguments, as ms, and the arguments left."""
+    """Returns the value of `--until YYYYmmddHH` in the arguments, as milliseconds since the epoch in UTC, and the
+    arguments left.
+
+    Returns None for the value when the option is absent.
+    """
     if "--until" not in args:
         return None, args
     i = args.index("--until")
@@ -199,9 +235,12 @@ def until_of(args: list[str]) -> tuple[int | None, list[str]]:
 
 
 def gzip_lines(path: Path):
-    """The lines of a recording's hour file, member by member: a recorder stopped mid-hour leaves a member with no
-    trailer, and its restart appends a new one, so each member is inflated in chunks and a truncated one gives its
-    whole lines before the fault, the next member read from its own header on."""
+    """Yields the lines of a recording's hourly file, one gzip member at a time.
+
+    A recorder that stops in the middle of an hour leaves a member with no trailer, and its restart appends a new
+    member. The function inflates each member in chunks. For a truncated member it yields the whole lines before the
+    fault and drops a partial last line. It then reads the next member from its own header.
+    """
     data = path.read_bytes()
     start = 0
     while start < len(data):
@@ -213,7 +252,7 @@ def gzip_lines(path: Path):
             try:
                 out.append(inflate.decompress(chunk))
             except zlib.error:
-                # Feed the faulty chunk a byte at a time, keeping what inflates before the fault.
+                # Feed the faulty chunk a byte at a time, so that everything that inflates before the fault is kept.
                 inflate = saved
                 for i in range(len(chunk)):
                     try:
@@ -233,8 +272,15 @@ def gzip_lines(path: Path):
 
 
 def recording(directory: Path, hours: set[str]):
-    """Each feed's books in the given hours (by file), as {(feed, symbol): (venue ms array, mid array)}, sorted by
-    venue time, the order the venue stamped them kept for equal stamps."""
+    """Returns each feed's books in the given hours, as {(feed, symbol): (venue ms array, mid array)}.
+
+    The arrays are sorted by venue timestamp. Lines with equal timestamps keep the order of the file.
+
+    A `B` line is a change of the top of the book, and a `K` line is a change below an unchanged top
+    (`fetch/record_venues.py`). A `K` line repeats the mid of the book before it, at the new timestamp. A `K` line
+    before any `B` line has no mid, and the function drops it. An hour with no file for a feed gives no lines for that
+    feed.
+    """
     rows = defaultdict(list)
     for feed in ("coinbase", "coinbase_exchange", "kraken"):
         for hour in sorted(hours):
@@ -253,16 +299,16 @@ def recording(directory: Path, hours: set[str]):
                             continue
                         rows[(feed, parts[1])].append((stamp, (bid + ask) / 2))
                     elif parts[0] == "K" and len(parts) == 4:
-                        # The book changed below its top: the same mid, fresh at this stamp.
+                        # The book changed below its top. The mid is as it was, and the book is fresh at this timestamp.
                         rows[(feed, parts[1])].append((stamp, float("nan")))
                 except (ValueError, IndexError):
-                    continue  # a line a recovered member garbled
+                    continue  # A recovered gzip member can leave a garbled line.
     out = {}
     for key, values in rows.items():
         arr = np.array(values)
         order = np.argsort(arr[:, 0], kind="stable")
         stamps, mids = arr[order, 0].astype(np.int64), arr[order, 1]
-        # A freshness line carries the mid of the book before it.
+        # A freshness line takes the mid of the latest line with a mid before it, in sorted order.
         valid = ~np.isnan(mids)
         if not valid.any():
             continue
@@ -273,7 +319,11 @@ def recording(directory: Path, hours: set[str]):
 
 
 def view(books, source: str, symbol: str, ts: int):
-    """The observer's newest book of `source` stamped at or before `ts`: (mid, its age in ms), or None."""
+    """Returns the mid and the age in milliseconds of the observer's newest book of `source` timestamped at or before
+    `ts`.
+
+    Returns None when there is no such book. When the source has two feeds, the book with the later timestamp is used.
+    """
     best = None
     for feed in FEEDS[source]:
         if (feed, symbol) not in books:
@@ -296,8 +346,11 @@ def hour_before(hour: str) -> str:
 
 
 def views(books, source: str, symbol: str, ts: np.ndarray):
-    """`view` for many stamps at once: each stamp's newest book mid of `source` and its age, NaN and infinite where the
-    observer holds none."""
+    """Returns `view` for many timestamps at once, as two arrays: each timestamp's newest book mid of `source`, and its
+    age.
+
+    Where the observer has no such book, the mid is NaN and the age is infinite.
+    """
     mid = np.full(len(ts), np.nan)
     stamp = np.full(len(ts), np.iinfo(np.int64).min, dtype=np.int64)
     for feed in FEEDS[source]:
@@ -314,22 +367,32 @@ def views(books, source: str, symbol: str, ts: np.ndarray):
 
 
 def recorded_span(directory: Path) -> tuple[str, str] | None:
-    """The first and last hour a vantage point recorded any book feed, from its files' names."""
+    """Returns the first and last hour, as `YYYYmmddHH` strings, in which a vantage point recorded any book feed.
+
+    The hours are read from the names of its files. Returns None when it recorded none.
+    """
     hours = sorted(p.name.split("-")[-1].split(".")[0] for feed in ("coinbase", "coinbase_exchange", "kraken")
                    for p in directory.glob(f"{feed}-*.txt.gz"))
     return (hours[0], hours[-1]) if hours else None
 
 
 def totals():
-    """The observers' running totals: a distance histogram and four counts (quotes, exact, no view, signed sum x1e4)
-    for each key."""
+    """Returns the observers' running totals.
+
+    The first is a histogram of absolute distances, and the second is an array of four counts. Each is kept for every
+    key. The counts are quotes, exact matches, quotes with no view, and the signed distance sum in units of 1e-4 basis
+    points.
+    """
     return (defaultdict(lambda: np.zeros(len(BINS) - 1, dtype=np.int64)),
             defaultdict(lambda: np.zeros(4, dtype=np.int64)))
 
 
 def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
-    """Adds `quotes`, with the logged index at each one's command (`logged_indices` of them unless given), to the
-    totals `into` (new ones unless given), and returns them."""
+    """Adds `quotes` to the totals `into` and returns them.
+
+    `into` is a new set of totals when it is not given. `indices` holds the logged index at each quote's command. It is
+    computed with `logged_indices` when it is not given.
+    """
     hist, counts = into if into is not None else totals()
     if indices is None:
         indices = logged_indices(quotes)
@@ -340,7 +403,8 @@ def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
     spans = {vantage: recorded_span(directory) for vantage, directory in vantages.items()}
     for hour in hours:
         for vantage, directory in vantages.items():
-            # An hour inside the vantage point's recording with no book is an outage: its quotes count as no view.
+            # An hour outside the vantage point's recorded span is skipped, and its quotes are not counted. Inside the
+            # span, an hour with no book is an outage, and its quotes count as having no view.
             span = spans[vantage]
             if span is None or not span[0] <= hour <= span[1]:
                 continue
@@ -357,7 +421,10 @@ def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
                 counts[key] += (len(ts), int((distance == 0).sum()), int((~fresh).sum()),
                                 int(np.round(distance * 1e4).sum()))
                 hist[key] += np.histogram(np.abs(distance), BINS)[0]
-                # The index the log holds at each command's stamp, against the observer's at the same stamp.
+                # Compares the logged index at each command's timestamp with the observer's index at the same timestamp.
+                # The observer's index is the mean of its two sources' mids. It is used only when a logged index exists,
+                # both views are at most `MAX_AGE_MS` old, and their spread is within `MAX_DIVERGENCE_BPS` in whole basis
+                # points.
                 observed = [views(books, s, symbol, cmd_ms) for s in FEEDS]
                 both = np.all([a <= MAX_AGE_MS for _, a in observed], axis=0) & ~np.isnan(logged)
                 mids = np.array([m for m, _ in observed])

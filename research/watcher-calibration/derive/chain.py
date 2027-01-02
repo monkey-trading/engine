@@ -1,7 +1,8 @@
-"""Adds the ETH-USD price at the gas measurement's time to it, from the recording node's log.
+"""Adds the ETH-USD price at the time of the gas measurement to the measurement's JSON, using the recording node's log.
 
-The price is the mean of the last Coinbase and Kraken ETH-USD mids the node logged before ArbGasInfo was read on
-Arbitrum One (`chain/measure.py`), the engine's index for the market.
+The price is the mean of the last ETH-USD mid of each source that the node logged with a quote time at or before the
+time ArbGasInfo was read on Arbitrum One (`chain/measure.py`). With two sources, the engine's index for the market is
+the mean of their mids. The script does not apply the engine's freshness or divergence rules to these mids.
 
 Usage: python -I derive/chain.py <measure json> <node log dir> <out json>
 """
