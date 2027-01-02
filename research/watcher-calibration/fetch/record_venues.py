@@ -1,17 +1,18 @@
-"""Records the crypto venues' books, trades and clocks as the trading server reads them, from one vantage point.
+"""Records the crypto venues' books, trades and clocks from one vantage point, as the trading server reads them.
 
-The trading server prices BTC-USD, ETH-USD and SOL-USD from Coinbase and Kraken (`config/release/production.toml`):
-Coinbase on two hosts, Advanced Trade's `level2` and Exchange's `level2_batch`, quoted as the one source `coinbase`,
-and Kraken's v2 `book` at depth 10. Each logged quote is the top of book's mid, stamped with the venue's time
-(`crates/node/src/feeds/`). Run at several vantage points over the same week, the recordings say how far an
-independent observer's view of each venue sits from the quotes a node logged at the same stamps
-(`derive/quotes.py`).
+The trading server prices BTC-USD, ETH-USD and SOL-USD from Coinbase and Kraken (`config/release/production.toml`).
+It reads Coinbase on two hosts: Advanced Trade's `level2` and Exchange's `level2_batch`. It quotes them as the one
+source `coinbase`. It reads Kraken's v2 `book` at depth 10. Each quote that the node logs is the mid of the top of
+book, with the venue's timestamp (`crates/node/src/feeds/`). The study runs this script at several vantage points
+over the same week. The recordings then show how far an independent observer's view of each venue sits from the
+quotes that a node logged at the same timestamps (`derive/quotes.py`).
 
 Usage: python -I fetch/record_venues.py <out dir> <seconds>
 
-Writes one gzip file per feed and UTC hour, `<feed>-<YYYYmmddHH>.txt.gz`, closed at the hour so every finished
-hour is readable while the recording runs. Feeds are `coinbase` (Advanced Trade), `coinbase_exchange` and
-`kraken`. Lines, space-separated:
+The script writes one gzip file for each feed and UTC hour, named `<feed>-<YYYYmmddHH>.txt.gz`. It closes each file
+at the hour, so every finished hour is readable while the recording runs. The feeds are `coinbase` (Advanced
+Trade), `coinbase_exchange`, `kraken` and `kraken_clock`. The last holds only `H` lines from a connection of its
+own. Lines are space-separated:
 
     B <symbol> <receive ns> <venue ms> <best bid> <best ask>     top of book changed (prices as the venue wrote them)
     K <symbol> <receive ns> <venue ms>                           the book changed below an unchanged top, at most once
@@ -19,11 +20,16 @@ hour is readable while the recording runs. Feeds are `coinbase` (Advanced Trade)
     T <symbol> <receive ns> <venue ms> <price> <size> <side> <id> a trade
     H <receive ns> <venue ms>                                    the venue's clock: a heartbeat or a ping's answer
     P <receive ns> <round trip us>                               a WebSocket ping answered
-    R <receive ns> <reason>                                      connection (re)opened or its book reset
+    R <receive ns> <reason>                                      connection (re)opened, closed or its book reset
 
-`receive ns` is this machine's wall clock when the frame was read. Messages are untrusted: anything that does
-not parse as the documented shape is skipped and counted, a crossed book (bid at or above ask) is not written,
-a Coinbase sequence gap or a Kraken checksum mismatch resets the connection, as the trading server's adapters do.
+An `H` line in `kraken_clock` has a third field, the round trip in microseconds.
+
+`receive ns` is this machine's wall clock, in nanoseconds, when the frame was read. Messages are untrusted. The
+script skips and counts a message that does not parse as the documented shape. It does not write a crossed book,
+which is a book whose bid is at or above its ask. A Coinbase sequence gap or a Kraken checksum mismatch resets the
+connection, as the trading server's adapters do.
+
+This script does not compute quote distances or any other result. `derive/quotes.py` does that.
 """
 
 import asyncio
@@ -79,21 +85,29 @@ class HourlyWriter:
 
 
 def iso_ms(text: str) -> int:
-    """Milliseconds since the epoch of an RFC 3339 UTC stamp with up to nanosecond digits."""
+    """Returns the milliseconds since the epoch of an RFC 3339 UTC timestamp.
+
+    The timestamp may have up to nanosecond digits. The function truncates them to milliseconds.
+    """
     head, _, frac = text.rstrip("Z").partition(".")
     base = datetime.strptime(head, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
     return int(base.timestamp()) * 1000 + int((frac + "000")[:3])
 
 
 class Side:
-    """One side of a book: levels by price, the best found through a heap with lazy deletion."""
+    """One side of a book, with its levels by price. A heap with lazy deletion finds the best level."""
 
     def __init__(self, bid: bool):
-        self.sign = -1.0 if bid else 1.0
-        self.levels = {}  # price -> (quantity, price text)
+        self.sign = -1.0 if bid else 1.0  # The heap is a min-heap, so the bid side stores negated prices.
+        self.levels = {}  # Maps a price to a tuple of the quantity and the price text.
         self.heap = []
 
     def set(self, text: str, qty: float):
+        """Sets the quantity at a price, and removes the level when the quantity is zero.
+
+        Raises `ValueError` for a price that is not positive or is not a number, for a negative quantity, and for a
+        side with more than `MAX_LEVELS` levels.
+        """
         price = float(text)
         if not (price > 0 and qty >= 0) or price != price:
             raise ValueError("bad level")
@@ -110,6 +124,7 @@ class Side:
             heapq.heapify(self.heap)
 
     def best(self):
+        """Returns the best (price, price text), or None when the side has no levels."""
         while self.heap:
             price = self.sign * self.heap[0]
             if price in self.levels:
@@ -118,19 +133,24 @@ class Side:
         return None
 
     def ordered(self, n):
+        """Returns the best `n` levels as (price text, quantity) pairs, from the best level outwards."""
         prices = sorted(self.levels, key=lambda p: self.sign * p)[:n]
         return [(self.levels[p][1], self.levels[p][0]) for p in prices]
 
     def trim(self, n):
+        """Removes every level beyond the best `n`."""
         for price in sorted(self.levels, key=lambda p: self.sign * p)[n:]:
             del self.levels[price]
 
 
 class Book:
+    """A book of bids and asks for one symbol."""
+
     def __init__(self):
         self.bids, self.asks = Side(True), Side(False)
 
     def top(self):
+        """Returns the best bid and ask as price texts, or None when either side is empty or the book is crossed."""
         bid, ask = self.bids.best(), self.asks.best()
         if not bid or not ask or bid[0] >= ask[0]:
             return None
@@ -138,10 +158,15 @@ class Book:
 
 
 class Reset(Exception):
-    """The kept book no longer matches the venue's: reconnect for a fresh snapshot."""
+    """Raised when the stored book may not match the venue's, so the connection must reopen to get a fresh snapshot.
+
+    There are five cases. One is a bad frame part way through a book update. Another is a venue error message. The
+    others are a gap in Coinbase's sequence numbers, a rejected Kraken subscription and a Kraken checksum mismatch.
+    """
 
 
 async def pinger(ws, writer):
+    """Sends a WebSocket ping every `PING_EVERY` seconds and writes a `P` line with the round trip of each answer."""
     while True:
         await asyncio.sleep(PING_EVERY)
         start = time.perf_counter_ns()
@@ -151,14 +176,22 @@ async def pinger(ws, writer):
 
 
 def fresh_state() -> dict:
-    """A connection's books, last tops, sequence number and the book a frame is updating, if any."""
+    """Returns the state of a new connection.
+
+    The state holds its books, last tops, sequence number and the symbol being updated.
+
+    `updating` is the symbol of the book that the current frame is changing, or None.
+    """
     return {"books": {s: Book() for s in SYMBOLS}, "last_top": {}, "sequence": None, "updating": None}
 
 
 def handle_frame(handle, raw, now, state, writer):
-    """Hands a frame to `handle`. A frame not in the documented shape is skipped and counted; one that fails part
-    way through a book leaves the book unknown, so the connection starts again from a fresh snapshot, as the trading
-    server's adapters do."""
+    """Hands a frame to `handle`.
+
+    A frame that is not in the documented shape is skipped and counted. A frame that fails part way through a book
+    leaves the book unknown. The function then raises `Reset`, so the connection starts again from a fresh
+    snapshot, as the trading server's adapters do.
+    """
     try:
         handle(raw, now, state, writer)
     except (KeyError, ValueError, TypeError, IndexError, ArithmeticError):
@@ -168,7 +201,13 @@ def handle_frame(handle, raw, now, state, writer):
 
 
 async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_size=2**26):
-    """Keeps one connection open until `stop`, reconnecting with backoff, and hands every frame to `handle`."""
+    """Keeps one connection open until the time `stop`, and hands every frame to `handle`.
+
+    After a reset or a dropped connection, the function waits and reconnects. A connection that opens sets the wait
+    back to half a second. A `Reset` after a successful open therefore always waits half a second, even from a venue
+    that accepts each connection and then resets it. The wait doubles, up to 30 seconds, only across consecutive
+    failures to connect. Returns the number of skipped frames.
+    """
     writer = HourlyWriter(out, name)
     backoff = 0.5
     while time.time() < stop:
@@ -188,7 +227,8 @@ async def run_feed(name, url, subscribe, handle, out: Path, stop: float, max_siz
                     now = time.time_ns()
                     handle_frame(handle, raw, now, state, writer)
         except Reset as reset:
-            # A venue that keeps refusing is not asked again at once: the same backoff as a dropped connection.
+            # A reset waits for the same backoff as a dropped connection. A venue that keeps rejecting the connection
+            # is therefore not asked again at once.
             writer.write(f"R {time.time_ns()} reset:{str(reset).replace(' ', '_')}\n")
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 30.0)
@@ -207,8 +247,11 @@ KEEPALIVE_MS = 1_000
 
 
 def write_top(writer, state, sym, now, venue_ms):
-    """Writes the top when it changes, and otherwise the update's stamp at most once a `KEEPALIVE_MS`, so a reader
-    knows the book was fresh while its top stood."""
+    """Writes a `B` line when the top changes.
+
+    When the top is unchanged, the function writes a `K` line with the update's timestamp, at most once for each
+    `KEEPALIVE_MS` milliseconds of venue time. A reader then knows that the book was fresh while its top stood.
+    """
     top = state["books"][sym].top()
     if not top:
         return
@@ -221,12 +264,14 @@ def write_top(writer, state, sym, now, venue_ms):
         writer.write(f"K {sym} {now} {venue_ms}\n")
 
 
-# Coinbase Advanced Trade: `level2` changes stamped with each update's event time, `market_trades`, and the
-# `heartbeats` channel's server time. One `sequence_num` runs across the connection's channels.
+# Coinbase Advanced Trade. The script reads three channels. `level2` gives changes, each with the update's event
+# time. `market_trades` gives trades. `heartbeats` gives the server's time. One `sequence_num` runs across the
+# connection's channels.
 COINBASE_PRODUCTS = {v[0]: k for k, v in SYMBOLS.items()}
 
 
 def coinbase_subscribe():
+    """Returns the subscription messages for Advanced Trade's three channels."""
     return [
         {"type": "subscribe", "product_ids": list(COINBASE_PRODUCTS), "channel": channel}
         for channel in ("level2", "market_trades", "heartbeats")
@@ -234,6 +279,10 @@ def coinbase_subscribe():
 
 
 def coinbase_handle(raw, now, state, writer):
+    """Handles one Advanced Trade frame received at `now` nanoseconds, and writes its lines.
+
+    Raises `Reset` on an error message and on a gap in the sequence numbers.
+    """
     msg = json.loads(raw)
     if msg.get("type") == "error":
         raise Reset(f"error {msg.get('message', '')}"[:80])
@@ -269,13 +318,19 @@ def coinbase_handle(raw, now, state, writer):
             writer.write(f"H {now} {iso_ms(head + '.' + frac[:9] + 'Z')}\n")
 
 
-# Coinbase Exchange: `level2_batch` changes every 50 ms stamped with the message's time, `matches` (trades), and
-# the per-product `heartbeat` channel's time. The feed numbers no messages.
+# Coinbase Exchange. The script reads three channels. `level2_batch` gives changes every 50 ms, each with the
+# message's time. `matches` gives trades. The per-product `heartbeat` channel gives the time. The feed does not
+# number its messages, so the script does not check for gaps.
 def exchange_subscribe():
+    """Returns the subscription message for Exchange's three channels."""
     return [{"type": "subscribe", "product_ids": list(COINBASE_PRODUCTS), "channels": ["level2_batch", "matches", "heartbeat"]}]
 
 
 def exchange_handle(raw, now, state, writer):
+    """Handles one Exchange frame received at `now` nanoseconds, and writes its lines.
+
+    Raises `Reset` on an error message. Only the `BTC-USD` heartbeat is written as an `H` line.
+    """
     msg = json.loads(raw)
     kind = msg.get("type")
     if kind == "error":
@@ -301,18 +356,21 @@ def exchange_handle(raw, now, state, writer):
     elif kind in ("match", "last_match"):
         sym = COINBASE_PRODUCTS[msg["product_id"]]
         float(msg["price"]), float(msg["size"])
-        taker = "b" if msg["side"] == "sell" else "s"  # Exchange names the maker's side
+        # Exchange gives the maker's side, so the taker's side is the opposite.
+        taker = "b" if msg["side"] == "sell" else "s"
         writer.write(f"T {sym} {now} {iso_ms(msg['time'])} {msg['price']} {msg['size']} {taker} {msg['trade_id']}\n")
     elif kind == "heartbeat" and msg.get("product_id") == "BTC-USD":
         writer.write(f"H {now} {iso_ms(msg['time'])}\n")
 
 
-# Kraken v2: `book` at depth 10 with a CRC32 of the top ten levels a side after every message, `trade`, and the
-# answer to an application-level ping, whose `time_out` is the venue's clock.
+# Kraken v2. The script reads two channels and one method. `book` is at depth 10, and every message carries a CRC32
+# of the top ten levels of each side. `trade` gives trades. The answer to an application-level ping gives the
+# venue's clock in its `time_out` field.
 KRAKEN_PAIRS = {v[1]: k for k, v in SYMBOLS.items()}
 
 
 def kraken_subscribe():
+    """Returns the subscription messages for Kraken's `book` and `trade` channels."""
     return [
         {"method": "subscribe", "params": {"channel": "book", "symbol": list(KRAKEN_PAIRS), "depth": KRAKEN_DEPTH}},
         {"method": "subscribe", "params": {"channel": "trade", "symbol": list(KRAKEN_PAIRS)}},
@@ -320,22 +378,27 @@ def kraken_subscribe():
 
 
 def plain(number) -> str:
-    """A JSON number's text, as Kraken wrote it at the pair's precision."""
+    """Returns a JSON number's text as Kraken wrote it, at the pair's precision, without an exponent."""
     return format(number, "f")
 
 
 def kraken_checksum(book: Book) -> int:
+    """Returns the CRC32 of the top ten levels of each side, in the form that Kraken's checksum uses."""
     def digits(text):
         return text.replace(".", "").lstrip("0")
 
-    # Each level is (price text, quantity text) on a Kraken book (`KrakenSide`): asks from the best up, then bids.
+    # Each level is a (price text, quantity text) pair on a Kraken book (`KrakenSide`). The asks come first, from the
+    # best ask up, and then the bids, from the best bid down.
     parts = [digits(price) + digits(qty) for price, qty in book.asks.ordered(KRAKEN_DEPTH)]
     parts += [digits(price) + digits(qty) for price, qty in book.bids.ordered(KRAKEN_DEPTH)]
     return zlib.crc32("".join(parts).encode()) & 0xFFFFFFFF
 
 
 class KrakenSide(Side):
-    """Kraken's checksum covers each quantity as written, so the text is kept beside the number."""
+    """Kraken's side. The checksum covers each quantity as written, so the side stores the quantity as text.
+
+    The text takes the place of the number in each level.
+    """
 
     def set(self, text: str, qty_text: str):
         super().set(text, float(qty_text))
@@ -345,11 +408,17 @@ class KrakenSide(Side):
 
 
 class KrakenBook(Book):
+    """A book whose sides store the quantity text that Kraken's checksum needs."""
+
     def __init__(self):
         self.bids, self.asks = KrakenSide(True), KrakenSide(False)
 
 
 def kraken_handle(raw, now, state, writer):
+    """Handles one Kraken frame received at `now` nanoseconds, and writes its lines.
+
+    Raises `Reset` when a subscription is rejected and when a book's checksum does not match.
+    """
     msg = json.loads(raw, parse_float=Decimal)
     channel = msg.get("channel")
     if msg.get("method") == "pong":
@@ -385,8 +454,11 @@ def kraken_handle(raw, now, state, writer):
 
 
 async def kraken_clock(out: Path, stop: float):
-    """Asks Kraken for its clock every five seconds on a connection of its own, so the book's connection is the
-    trading server's shape."""
+    """Asks Kraken for its clock every `PING_EVERY` seconds on a connection of its own.
+
+    The book's connection then has the same shape as the trading server's. The function writes an `H` line with the
+    round trip in microseconds, and returns the number of skipped frames, which is always zero.
+    """
     writer = HourlyWriter(out, "kraken_clock")
     while time.time() < stop:
         try:
@@ -408,13 +480,14 @@ async def kraken_clock(out: Path, stop: float):
 
 
 def shut():
-    """Closes every hour file, so the hour a stop interrupts ends in a whole gzip member, then exits."""
+    """Closes every hour file, so the hour that a stop interrupts ends in a whole gzip member, then exits."""
     for writer in WRITERS:
         writer.close()
     os._exit(0)
 
 
 async def main(out: Path, seconds: float):
+    """Records the four feeds into `out` for `seconds`, then prints the number of frames that each one skipped."""
     out.mkdir(parents=True, exist_ok=True)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

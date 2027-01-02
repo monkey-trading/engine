@@ -1,5 +1,13 @@
-"""Writes `results/report.md`, every table the README draws on, from the stages' files. `results/proposal.toml` is kept
-by hand; `tests/test_models.py` holds its values to the stages'."""
+"""Writes `results/report.md`, which holds every table that the README draws on, from the stages' files.
+
+Each section reads the CSV and JSON files that one stage of `run.py` wrote to the results directory. The file
+`results/proposal.toml` is written by hand. `tests/test_models.py` holds its values to the values that the stages
+give.
+
+This module does not run any simulation or fit. The stages of `run.py` do that, and this module formats the files
+that they wrote. It computes only the 10x and 100x cost columns of the chain table, and the exact and no-view shares
+of the tolerance table.
+"""
 
 import csv
 import json
@@ -8,11 +16,13 @@ from pathlib import Path
 
 
 def read(results: Path, name: str) -> list[dict]:
+    """Returns the rows of the CSV file `name` in `results`, as dictionaries of strings."""
     with (results / name).open() as fh:
         return list(csv.DictReader(fh))
 
 
 def money(x) -> str:
+    """Returns dollars as text, with a `k`, `M` or `B` suffix from a thousand up, or `never` for infinity."""
     x = float(x)
     if math.isinf(x):
         return "never"
@@ -28,6 +38,11 @@ def money(x) -> str:
 
 
 def share(x) -> str:
+    """Returns a share as text.
+
+    A share of zero gives `0`. A share below 0.001 gives the fraction, not a percentage, in scientific notation.
+    Any other share gives a percentage with two decimals.
+    """
     x = float(x)
     if x == 0:
         return "0"
@@ -37,12 +52,14 @@ def share(x) -> str:
 
 
 def table(header: list[str], rows: list[list]) -> str:
+    """Returns a Markdown table with the given header and rows."""
     out = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     out += ["| " + " | ".join(str(c) for c in r) + " |" for r in rows]
     return "\n".join(out)
 
 
 def chain_section(results: Path) -> str:
+    """Returns the chain section, with the prices that were read and the gas and dollar cost of each operation."""
     rows = read(results, "chain.csv")
     c = json.loads((results / "chain.json").read_text())
     body = [
@@ -60,6 +77,10 @@ def chain_section(results: Path) -> str:
 
 
 def window_section(results: Path) -> str:
+    """Returns the window and cap section.
+
+    It gives the chance that no challenge lands, the attacker's take, and the delay of honest withdrawals.
+    """
     rows = read(results, "window.csv")
     out = []
     titles = {"random": "attack at a random time", "provider_outage": "attack as a provider's outage starts",
@@ -93,6 +114,10 @@ def window_section(results: Path) -> str:
 
 
 def holds_section(results: Path) -> str:
+    """Returns the bonds section.
+
+    It gives each hold's length and cost, the longest hold that a budget buys, and the cost of raising bonds.
+    """
     h = json.loads((results / "holds.json").read_text())
     rows = read(results, "holds.csv")
     out = [table(["Kind", "Hold"], [[k, f"{v:.2f} h"] for k, v in h["hold_h"].items()]), ""]
@@ -115,6 +140,7 @@ def holds_section(results: Path) -> str:
 
 
 def watchers_section(results: Path) -> str:
+    """Returns the watchers section, with a watcher's yearly costs and the break-even reward and self-bond."""
     rows = read(results, "watchers.csv")
     w = json.loads((results / "watchers.json").read_text())
     out = [f"A watcher's costs a year: {money(w['cost_per_year']['crypto only'])} for crypto only, "
@@ -128,6 +154,7 @@ def watchers_section(results: Path) -> str:
 
 
 def vote_section(results: Path) -> str:
+    """Returns the vote section, with the staked value at which corrupting the vote costs more than the vault holds."""
     rows = read(results, "vote.csv")
     out = []
     for flow in ("launch", "10x"):
@@ -147,6 +174,7 @@ def vote_section(results: Path) -> str:
 
 
 def tolerance_section(results: Path) -> str:
+    """Returns the tolerance section, or a note that nothing is summarised when `tolerance.json` does not exist."""
     path = results / "tolerance.json"
     if not path.exists():
         return "No recording summarised yet."
@@ -207,13 +235,19 @@ def tolerance_section(results: Path) -> str:
 
 
 def skew_section(results: Path) -> str:
+    """Returns the skew section, or an empty string when `skew.csv` does not exist.
+
+    The section has the skew on client fills and on the signer's own fills for each rule. It adds the table for
+    the hourly size test when `skew_size_test.csv` exists.
+    """
     path = results / "skew.csv"
     if not path.exists():
         return ""
     rows = read(results, "skew.csv")
 
     def skew_bps(x):
-        # Under the size test crypto's skews are chosen jointly, the most the hour's bound lets pass.
+        # Under the size test, the skews on crypto are chosen jointly. They are the most that the hour's bound lets
+        # pass, so the file holds NaN instead of one skew.
         return "joint" if math.isnan(float(x)) else f"{float(x):.2f} bps"
 
     out = table(["Rule", "Flow", "Class", "Skew on client fills", "Skimming clients a day", "Skew on own fills",
@@ -228,7 +262,8 @@ def skew_section(results: Path) -> str:
         return "untested" if math.isinf(float(x)) else f"{float(x):.2f} bps"
 
     def binding(x):
-        # No first spread up to the room binds an untested stratum.
+        # The value is NaN when no first spread on the search grid, which ends at 25 bps, makes the bound bind. That
+        # includes a stratum with no bound, whose headroom is unlimited.
         return "none" if math.isnan(float(x)) else f"{float(x):.1f} bps"
 
     return out + "\n\nUnder the hourly size test, by crypto market and volatility stratum at the proposed bounds, " \
@@ -250,6 +285,7 @@ def skew_section(results: Path) -> str:
 
 
 def main(results: Path):
+    """Writes `report.md` in `results`, with one section for each stage."""
     sections = [
         ("Chain limits and costs", chain_section),
         ("The window and the cap", window_section),

@@ -1,9 +1,15 @@
-"""Runs the watcher calibration's stages, each writing its tables to `results/`.
+"""Runs the watcher calibration's stages. Each stage writes its tables to `results/`.
+
+The study sizes the values that the paid watchers rely on: the challenge window and cap, the bonds, the price
+tolerance and the vote. Each stage reads committed files only, and the Monte Carlo is seeded, so a second run
+writes the same files.
 
 Usage (from a virtualenv with requirements.txt, in this directory):
     python -I run.py <stage> [...]
 
-Stages:
+Stages, with the main input file that a stage reads from `data/derived/` or `results/`. A stage reads other files
+too. For example, `chain` also reads `data/derived/chain_checkpoint.json`. The `window` and `holds` stages
+also read the cap calibration's files. The `skew` stage also reads the production genesis, through `model/flow.py`.
     chain       publication and checkpoint costs on Arbitrum One     data/derived/chain_measure.json
     window      the window and cap against N watchers (Monte Carlo)   data/derived/replay_bench.json
     holds       bonds against griefing
@@ -11,11 +17,12 @@ Stages:
     vote        corrupting the staker vote against what it takes
     tolerance   each class's honest quote distance, by vantage point   data/derived/quotes.npz, references.npz
     skew        what a skew just inside each tolerance takes          results/tolerance.json
-    report      results/report.md (results/proposal.toml is kept by hand; the tests hold it to the stages)
+    report      results/report.md (results/proposal.toml is written by hand; the tests hold it to the stages)
     all         every stage in that order
 
-Every stage reads only committed files and needs no network. The Monte Carlo is seeded, so a second run writes
-the same files.
+No stage needs the network.
+
+This script does not fetch or derive data. The scripts in `fetch/`, `derive/` and `chain/` do that.
 """
 
 import csv
@@ -36,16 +43,18 @@ from model import flow  # noqa: E402
 DERIVED = HERE / "data" / "derived"
 RESULTS = HERE / "results"
 
-# The vault's USDC: the house's liquidity floor (`ops/runbooks/production-deployment.toml`) and its clients'
-# balances, taken as the $45.4M of USDC the cap calibration's reference venue held at the flow that study carries
-# over (`research/cap-calibration/README.md`), ten times that at ten times launch flow.
+# The vault's USDC is the house's liquidity floor (`ops/runbooks/production-deployment.toml`) plus its clients'
+# balances. The client balances are $45.4M of USDC, which is what the cap calibration's reference venue held at the
+# flow that study carries over (`research/cap-calibration/README.md`). At ten times launch flow they are ten times
+# that.
 LIQUIDITY_FLOOR = 30_500_000
 CLIENT_BALANCES = 45_360_000
 FLOWS = {"launch": 1.0, "10x": 10.0}
-# The log's commands a second at launch flow and ten times it (`ops/runbooks/sev-snp-host.md`).
+# The log's commands a second, at launch flow and at ten times it (`ops/runbooks/sev-snp-host.md`).
 COMMANDS_PER_S = {"launch": 87.0, "10x": 263.0}
-# The house's distributions a day: the launch-cap study's retained-NAV runs, tier 0 on target flow to tier 3 on
-# current flow (`research/launch-caps/README.md`, "Retained NAV and the honest share").
+# The house's distributions a day, in dollars, taken from the launch-cap study's retained-NAV runs. The low figure is
+# tier 0 on target flow, and the high figure is tier 3 on current flow (`research/launch-caps/README.md`, "Retained
+# NAV and the honest share").
 DISTRIBUTIONS_PER_DAY = {"low": 68.0e6 / 90, "high": 548e6 / 90}
 WINDOWS_MIN = (10, 15, 30, 60, 120, 240, 480)
 CAPS = (0.05, 0.10, 0.20, 0.33)
@@ -53,10 +62,12 @@ INTERIM_TOLERANCE_BPS = {"crypto": 25.0, "fx": 5.0, "index": 10.0, "commodity": 
 
 
 def vault(flow_name: str) -> float:
+    """Returns the vault's USDC, in dollars, at the named flow."""
     return LIQUIDITY_FLOOR + CLIENT_BALANCES * FLOWS[flow_name]
 
 
 def write_csv(name: str, rows: list[dict]):
+    """Writes `rows` to the CSV file `name` in `results/`, with floats to six significant digits."""
     RESULTS.mkdir(exist_ok=True)
     keys = list(rows[0])
     with (RESULTS / name).open("w", newline="") as fh:
@@ -67,22 +78,31 @@ def write_csv(name: str, rows: list[dict]):
 
 
 def write_json(name: str, data):
+    """Writes `data` as sorted, indented JSON to the file `name` in `results/`."""
     RESULTS.mkdir(exist_ok=True)
     (RESULTS / name).write_text(json.dumps(data, indent=1, sort_keys=True, default=float) + "\n")
 
 
 def eth_usd() -> float:
-    """ETH-USD's index when the gas was read: the recording node's logged mean of Coinbase and Kraken, written by
-    `chain/measure.py`'s caller into the measurement beside the prices."""
+    """Returns ETH-USD's index at the time the gas was read.
+
+    The value is the mean of the last mid of each source, Coinbase and Kraken, from the recording node's log.
+    `derive/chain.py` writes it into the measurement file beside the prices.
+    """
     return float(json.loads((DERIVED / "chain_measure.json").read_text())["eth_usd"])
 
 
 def stage_chain():
+    """Writes the gas and dollar cost of publishing ranges and posting checkpoints.
+
+    The cost is at 1, 10 and 100 times today's gas.
+    """
     f = chain.fit(DERIVED / "chain_measure.json")
     eth = eth_usd()
     base_fee = f.one["base_fee_wei"]
     rows = []
-    # A range of #1666's interim size, 1,000 commands or 1 MB, and a whole checkpoint interval at launch flow.
+    # Two ranges come first. One has 1,000 commands and one has 1 MB. Two checkpoint intervals of 20 minutes
+    # follow, at launch flow and at ten times it.
     for label, entries, entry_bytes in (
         ("range: 1,000 commands of 800 bytes", 1000, 800),
         ("range: 1 MB of 800-byte commands", 1250, 800),
@@ -120,13 +140,17 @@ def stage_chain():
 
 
 def replay_rates() -> dict[str, float]:
-    """The replay's rate at launch scale on launch flow's log and on ten times it (`derive/replay.py`)."""
+    """Returns the replay's rate in commands a second at launch scale, for launch flow's log and for ten times it.
+
+    `derive/replay.py` reads the rates from the output of the replay benchmark.
+    """
     bench = json.loads((DERIVED / "replay_bench.json").read_text())
     return {name: float(bench[name]["commands_per_s"]) for name in FLOWS}
 
 
 WATCHER_SETS = {
-    # Two independent watchers, each on three of five chain providers: the launch's least.
+    # Two independent watchers, each on three of five chain providers. This is the fewest independent watchers
+    # that the launch relies on.
     "2 watchers, 3 providers each": (2, "failover"),
     "3 watchers, 3 providers each": (3, "failover"),
     "1 watcher, 3 providers": (1, "failover"),
@@ -137,6 +161,7 @@ WATCHER_SETS = {
 
 
 def stage_window(attacks: int = 2_000_000, horizon_years: float = 5000):
+    """Writes the chance that no challenge lands and the attacker's take, for each watcher setup, window and cap."""
     rates = replay_rates()
     rows, summary = [], {}
     for set_name, (n, kind) in WATCHER_SETS.items():
@@ -175,16 +200,19 @@ def stage_window(attacks: int = 2_000_000, horizon_years: float = 5000):
 
 
 def reference_withdrawals() -> list[float]:
-    """The cap calibration's reference venue's withdrawals on each of its full days
-    (`research/cap-calibration/data/derived/papertrade_daily.csv`)."""
+    """Returns the cap calibration's reference venue's withdrawals, in dollars, on each of its full days.
+
+    The values come from `research/cap-calibration/data/derived/papertrade_daily.csv`.
+    """
     with (flow.CAP_STUDY / "papertrade_daily.csv").open() as fh:
         return [float(r["withdrawals_usd"]) for r in csv.DictReader(fh) if r["full_day"] == "True"]
 
 
 def stage_holds():
+    """Writes each hold's length and cost, the longest hold that a budget buys, and the cost of raising bonds."""
     interval = COMMANDS_PER_S["launch"] * 1200
     hold = {
-        # A 1 MB range is 1.1 MB of calldata once ABI-encoded (`chain.publication_gas`).
+        # A range of 1 MB becomes 1,100,100 bytes of calldata once ABI-encoded (`chain.publication_gas`).
         "availability": holds.availability_hold_s(1_100_100),
         "price": holds.vote_hold_s(),
         "replay": holds.replay_hold_s(interval),
@@ -206,7 +234,7 @@ def stage_holds():
     bond_sets = {
         "interim": kinds,
         "proposed": [holds.Kind(k, PROPOSED_BONDS[k], hold[k], PROPOSED_INCONCLUSIVE_FORFEIT) for k in hold],
-        # The proposed bonds with the interim forfeit, to show what the forfeit alone buys.
+        # The proposed bonds with the interim forfeit of 20%, to show what the forfeit alone buys.
         "proposed bonds, 20% forfeit": [holds.Kind(k, PROPOSED_BONDS[k], hold[k], 0.2) for k in hold],
     }
     for bonds, set_kinds in bond_sets.items():
@@ -214,8 +242,8 @@ def stage_holds():
             for inconclusive in (False, True):
                 for max_multiple in (math.inf, 32, 8, 4, 2):
                     held, spent, count = holds.bought_hold(set_kinds, budget, inconclusive, max_multiple)
-                    # The bonds' halving after a quiet month can stretch a long hold further: the longer of the
-                    # exact search without it and the search with it.
+                    # Bonds halve after a quiet month, which can make a long hold cheaper. The result is the longer
+                    # hold of the exact search without halving and the search with it.
                     halved, halved_spent, halved_count = holds.halving_hold(set_kinds, budget, inconclusive,
                                                                             max_multiple)
                     with_halvings = halved > held
@@ -238,19 +266,20 @@ def stage_holds():
                               "withdrawals_per_day": withdrawals_per_day()})
 
 
-# The bonds this study proposes (`results/proposal.toml`): each at least the house's loss over one hold at the low
-# distributions and a tenth of flow lost, and availability's at the interim, past the publication's gas.
+# The bonds this study proposes (`results/proposal.toml`). Each is at least the house's loss over one hold, at the low
+# distributions and with a tenth of the flow lost. The availability bond equals the interim bond, which is past the
+# gas of the publication.
 PROPOSED_BONDS = {"availability": 5_000.0, "price": 100_000.0, "replay": 50_000.0}
 PROPOSED_INCONCLUSIVE_FORFEIT = 0.8
 PROPOSED_MAX_MULTIPLE = 8
 
-# The cap calibration's reference venue's median full day of withdrawals (`reference_withdrawals`), read when a stage
-# needs it.
 def withdrawals_per_day() -> float:
+    """Returns the median full day of withdrawals of the cap calibration's reference venue (`reference_withdrawals`)."""
     return statistics.median(reference_withdrawals())
 
 
 def stage_watchers():
+    """Writes a watcher's break-even reward and self-bond, and what the operator pays to cover the watchers."""
     rows = []
     for name, costs in (("crypto only", watchers.CRYPTO_ONLY), ("every class", watchers.EVERY_CLASS)):
         for faults in (0.0, 0.1, 0.5, 1.0, 4.0):
@@ -262,8 +291,9 @@ def stage_watchers():
                     row[f"self_bond_monkey_at_{price}"] = watchers.break_even_self_bond_monkey(costs, faults, competitors, price)
                 rows.append(row)
     write_csv("watchers.csv", rows)
-    # Every watcher the window relies on, the operator's and the two independent of it, must be able to post a bond an
-    # attacker inflated, so each holds the capital for the largest multiple.
+    # Every watcher that the window relies on must be able to post a bond that an attacker has inflated. These are
+    # the operator's watcher and the two independent of it. Each therefore holds the capital for the largest
+    # multiple.
     write_json("watchers.json", {
         "cover_by_largest_multiple": {m: watchers.operator_cover(watchers.able_after_inflation(m), 2) for m in (2, 4, 8)},
         "cost_per_year": {"crypto only": watchers.CRYPTO_ONLY.per_year, "every class": watchers.EVERY_CLASS.per_year,
@@ -273,6 +303,10 @@ def stage_watchers():
 
 
 def stage_vote():
+    """Writes the weight to block or strike, and the staked value that makes corrupting the vote too costly.
+
+    Corrupting the vote is too costly when it costs more than the vault holds.
+    """
     rows = []
     rules = {
         "majority 1/2, quorum 20%": vote.Rules(0.20, 0.5, 0.10),
@@ -301,23 +335,31 @@ def stage_vote():
 
 
 def stage_tolerance():
+    """Writes the tolerance summary from the derived quote and reference files."""
     from model import tolerance
 
     write_json("tolerance.json", tolerance.summarise(DERIVED / "quotes.npz", DERIVED / "references.npz"))
 
 
 def stage_skew():
+    """Writes what a skew just inside each tolerance takes, for each rule, flow and asset class.
+
+    The stage reads `results/tolerance.json` when it exists. The table for the hourly size test needs that file's
+    proposal and bounds. Without them, the stage writes the interim rule only.
+    """
     path = RESULTS / "tolerance.json"
     summary = json.loads(path.read_text()) if path.exists() else {}
     proposal = summary.get("proposal", {})
     rows, markets = [], []
     for flow_name, scale in FLOWS.items():
-        # Each rule as (the skew client fills can carry, the skew the signer's own round trips can carry).
+        # Each rule maps to a pair. The first is the skew that client fills can carry, and the second is the skew that
+        # the signer's own round trips can carry.
         candidates = {"interim": (INTERIM_TOLERANCE_BPS, INTERIM_TOLERANCE_BPS)}
         per_quote = None
         if "crypto" in proposal:
-            # A quote passes anywhere within the tolerance of its window's trade range, so the skew it can carry is
-            # the tolerance plus the range's far edge from the venues' price, taken at its median.
+            # A quote passes anywhere within the tolerance of its window's trade range. The skew that it can carry
+            # is therefore the tolerance plus the distance to the range's far edge from the venues' price, taken
+            # at its median.
             per_quote = {**INTERIM_TOLERANCE_BPS, "crypto": proposal["crypto_room_bps"]}
             candidates["proposed per-quote rule"] = (per_quote, per_quote)
         for name, (skim_tol, trip_tol) in candidates.items():
@@ -328,7 +370,7 @@ def stage_skew():
                 rows.append({"tolerance": name, "flow": flow_name, "class": c, "skim_skew_bps": skim_tol.get(c, 0.0),
                              "round_trip_skew_bps": trip_tol.get(c, 0.0), "skim_per_day": skim[c],
                              "own_round_trips_per_day": own[c], "own_round_trips_level_2_per_day": stressed[c]})
-        # The proposal fixes the bounds set at launch flow, so every flow is held to those.
+        # The proposal fixes the bounds that were set at launch flow, so every flow is held to those.
         tests = summary.get("aggregate", {}).get("launch", {})
         if per_quote and tests and all(math.isfinite(a["headroom_bps"]) or a.get("strata") for a in tests.values()):
             by_class, by_market = size_test_rows(flow_name, scale, tests, per_quote)
@@ -338,17 +380,22 @@ def stage_skew():
     if markets:
         write_csv("skew_size_test.csv", markets)
     else:
-        # A table the stage cannot compute is removed, not left from an earlier run for the report to show.
+        # The stage removes a table that it cannot compute. Otherwise the report would show the table from an earlier
+        # run.
         (RESULTS / "skew_size_test.csv").unlink(missing_ok=True)
 
 
 def stratum_tests(a: dict, shares: list[float]) -> list[tuple[str, float, dict, float]]:
-    """The hours of a year a market's size test treats alike, as (stratum, share of the year's hours, the honest
-    distance's statistics, the headroom): each volatility stratum at the bound its hours are held to
-    (`tolerance.aggregate`, `applied`), the headroom that bound leaves above the stratum's honest hourly mean, and a
-    stratum with none untested, its headroom unlimited. A stratum's statistics are its own hours', or with none
-    recorded those of the stratum that set its bound, or the pooled ones. Statistics with no strata hold one bound
-    for every hour."""
+    """Returns the groups of hours in a year that a market's size test treats alike.
+
+    Each group is a tuple of the stratum, its share of the year's hours, the honest distance's statistics and the
+    headroom. Each volatility stratum is at the bound that its hours are held to (`applied` in
+    `tolerance.aggregate`). The headroom is what that bound leaves above the stratum's honest hourly mean. A stratum
+    with no bound is untested, and its headroom is unlimited.
+
+    A stratum's statistics are those of its own hours. When it has none recorded, they are those of the stratum
+    that set its bound, or otherwise the pooled statistics. Statistics with no strata hold one bound for every hour.
+    """
     if not a.get("strata"):
         return [("all", 1.0, a, a["headroom_bps"])]
     out = []
@@ -361,13 +408,16 @@ def stratum_tests(a: dict, shares: list[float]) -> list[tuple[str, float, dict, 
 
 
 def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -> tuple[list[dict], list[dict]]:
-    """Under the hourly size test, every crypto fill's distance counts whatever its sign, so a signer's clients'
-    skim, its own round trips and its own fills at no profit share one bound: the most an hour passing it gives, each
-    skew within the per-quote room. A day takes 24 hours, each volatility stratum's at its share of the year's hours
-    and at its own bound, a stratum without one untested (`stratum_tests`). The other classes keep their per-quote
-    tolerances, and their round trips take what crypto's own positions leave of the total cap.
+    """Returns the skew rows for the hourly size test, by class and by crypto market and stratum.
 
-    Returns the rows by class and the rows by crypto market and stratum."""
+    Under the hourly size test, every crypto fill's distance counts whatever its sign. The signer's skim of its
+    clients, its own round trips and its own fills at no profit therefore share one bound. The result is the most
+    that an hour passing the test gives, with each skew within the per-quote room.
+
+    A day has 24 hours. Each volatility stratum's hours count at its share of the year's hours and at its own bound.
+    A stratum without a bound is untested (`stratum_tests`). The other classes keep their per-quote tolerances. Their
+    round trips take what the crypto positions leave of the total cap.
+    """
     from model import tolerance
 
     daily = flow.daily_fills(scale)
@@ -401,7 +451,7 @@ def size_test_rows(flow_name: str, scale: float, tests: dict, per_quote: dict) -
                             "dilution_notional_per_hour": r["dilution_notional"],
                             "dilution_cost_per_day": day * r["dilution_notional"]
                             * (m.first_spread_bps - r["dilution_skew_bps"]) / 1e4 if r["dilution_notional"] else 0.0})
-        # Positions held for round trips in any stratum stay held, at level 0's share of the cap.
+        # A market that holds positions for round trips in any stratum holds them at level 0's share of the cap.
         held += skew.utilisation_levels()[0][0] * cap if holds else 0.0
     others = {**INTERIM_TOLERANCE_BPS, "crypto": 0.0}
     skim = skew.skim_per_day(others, scale)
@@ -426,6 +476,7 @@ STAGES = {"chain": stage_chain, "window": stage_window, "holds": stage_holds, "w
 
 
 def main():
+    """Runs the stages named on the command line. `all` runs every stage and then writes the report."""
     names = sys.argv[1:] or ["all"]
     for name in names:
         if name == "all":
