@@ -12,14 +12,14 @@ def test_bridge_starts_and_ends_at_zero_with_the_hour_variance():
     rng = np.random.default_rng(1)
     b = paths.bridge(BINS_PER_HOUR, np.full(4000, 0.01), rng)
     assert np.all(b[:, 0] == 0)
-    # The last bin's value is one step from the end, where the bridge is pinned at zero.
+    # The last bin's value is one step from the end, where the bridge ends at zero.
     assert np.abs(b[:, -1]).mean() < 0.002
-    # A Brownian bridge's variance at its midpoint is a quarter of the walk's over the span.
+    # A Brownian bridge's variance at its midpoint is a quarter of the variance of the walk over the span.
     assert abs(b[:, BINS_PER_HOUR // 2].var() / 0.01**2 - 0.25) < 0.03
 
 
 def test_hours_join_at_their_open_and_close_and_a_closed_hour_holds():
-    # Hour 0 opens at 0 and closes at +1%; hour 1 is closed; hour 2 gaps +0.5% and closes -0.2%.
+    # Hour 0 opens at 0 and closes at +1%. Hour 1 is closed. Hour 2 gaps by +0.5% and closes at -0.2%.
     m = bars([[0, 12000, -3000, 10000], [CLOSED, CLOSED, CLOSED, CLOSED], [5000, 4000, -6000, -2000]])
     p = paths.from_bars(m, np.random.default_rng(2), demean=False)
     x = p.x.reshape(3, BINS_PER_HOUR)
@@ -34,7 +34,7 @@ def test_demeaning_takes_the_mean_open_hour_return_off_each_gap():
     m = bars([[0, 2000, 0, 1000], [0, 2000, 0, 1000], [CLOSED] * 4, [0, 2000, 0, 1000]])
     p = paths.from_bars(m, np.random.default_rng(3))
     x = p.x.reshape(4, BINS_PER_HOUR)
-    # Each open hour returns 0.1%, so each demeaned gap is -0.1% and every hour opens where the first did.
+    # Each open hour returns 0.1%, so each demeaned gap is -0.1%. Every hour then opens where the first hour did.
     assert abs(x[1, 0] - x[0, 0]) < 1e-12 and abs(x[3, 0] - x[0, 0]) < 1e-12 and abs(x[0, 0] + 0.001) < 1e-12
 
 

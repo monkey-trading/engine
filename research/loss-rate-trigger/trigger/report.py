@@ -1,5 +1,9 @@
-"""`results/report.md`: the stages' results as tables, and `results/criterion.json`, the launch criterion
-at the 10 s curve with the house-loss budget the trigger holds the classes it sees to."""
+"""This module writes `results/report.md` and `results/criterion.json` from the results of the stages.
+
+The report presents the stages' results as tables. The criterion file holds the launch criterion at the 10-second fee
+curve. It includes the house-loss budget that the trigger holds the classes it sees to.
+
+This module does not run any stage. `run.py` runs them and calls `write` for the `report` stage."""
 
 import json
 from pathlib import Path
@@ -8,7 +12,7 @@ import numpy as np
 
 from trigger import inputs
 
-OPERATOR_KEEPS = 0.8
+OPERATOR_KEEPS = 0.8  # The share of its own accounts' take that the operator keeps.
 CURVE = "100% to 10 s"
 
 
@@ -33,9 +37,11 @@ def table(head: list, rows: list) -> list:
 
 
 def criterion(results: Path) -> dict:
-    """The launch criterion at the 10 s curve: each class's take a day as #623 counts it, the honest
-    share on the corrected income model at that curve, and what the classes the trigger can see may
-    take in house loss before the criterion fails."""
+    """Returns the launch criterion at the 10-second curve, and writes it to `criterion.json` in `results`.
+
+    The criterion holds each attack class's take a day, counted as the spread-calibration study counts it. It holds the
+    honest share on that study's corrected income model at that curve. It also holds what the classes that the trigger can
+    see may take in house loss before the criterion fails."""
     spread = inputs.SPREAD / "results"
     latency = json.loads((spread / "owner_latency.json").read_text())["curves"][CURVE]
     fx = json.loads((spread / "owner_fx.json").read_text())["markets"]
@@ -69,7 +75,7 @@ def criterion(results: Path) -> dict:
 
 
 def grid_fire(rows: list, measure: str, w: str, threshold: float, market: str) -> float:
-    """The share of a year's hours in which honest flow's reading meets `threshold`, on the sampled hours."""
+    """Returns the share of a year's hours in which honest flow's reading meets `threshold`, for `market` on the sampled hours."""
     mine = [r for r in rows if r["market"] == market and r["weight"] > 0]
     wt = np.array([r["weight"] for r in mine])
     hit = np.array([r["max"][measure][w] >= threshold for r in mine])
