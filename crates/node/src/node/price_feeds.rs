@@ -71,7 +71,7 @@ impl Warm {
         let (channel, (live, switch)) = (mpsc::channel(CHANNEL_CAPACITY), watch::channel(false));
         let (mut tasks, status) = (JoinSet::new(), FeedStatus::default());
         let (listings, held_listings) = watch::channel(Arc::new(listings));
-        let held = Held { live: switch, hours: Arc::new(hours), listings: held_listings };
+        let held = Held { live: switch, hours: Arc::new(hours), listings: held_listings, send_held: false };
         // The member's own samples set the clock before it opens them (`member::warm`).
         let reading = (&status, clock, None);
         spawn(&mut tasks, feeds.clone(), delivered, (&channel.0, &held), reading, Opens::Warm)?;

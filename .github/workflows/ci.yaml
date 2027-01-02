@@ -648,6 +648,10 @@ jobs:
         run: ./scripts/dev-operator-faults.sh
       - name: Run the log watcher's proof dev scenario
         run: ./scripts/dev-watch-proves.sh
+      - name: Run the log watcher's quote check dev scenario
+        run: ./scripts/dev-watch-quotes.sh
+        env:
+          WATCH_HONEST_MINUTES: "3"
       - name: Run the availability dev scenario
         run: ./scripts/dev-availability.sh
       - name: Run the log watcher's input proof dev scenario
@@ -1474,6 +1478,9 @@ jobs:
           WATCH_SKIP_LATE: "1"
           # Its proof leg is an engine-node lib test on Anvil, which `dev-daily-rotation` runs.
           WATCH_SKIP_PROVES: "1"
+          # So is its quote check leg, which runs there too, three minutes of honest books long.
+          WATCH_SKIP_QUOTES: "1"
+          WATCH_HONEST_MINUTES: "3"
           SCENARIO_LOG_DIR: ${{ github.workspace }}/scenario-logs
         run: ./scripts/dev-watch.sh
       - name: Keep the scenario's logs

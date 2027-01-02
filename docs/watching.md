@@ -291,7 +291,8 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/watch" \
 
 The check reads nothing from the network. It prints the chain and vault, the operators the watcher
 follows, the contracts it checks, and the accounts it proves, challenges, answers and disputes
-from. It exits with an error that names the problem when the config is wrong.
+from. It also says whether the watcher checks the log's venue quotes, which only a config written
+in full can turn on. It exits with an error that names the problem when the config is wrong.
 
 This command starts the watcher, and restarts it when it stops or the host restarts:
 

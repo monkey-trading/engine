@@ -308,9 +308,12 @@ paths = [
 areas = ["@lib_tests"]
 
 [[rules]]
-# The feeds' tests and stand-ins, whose venues the recovery scenario's flow also prices from.
+# The feeds' tests and stand-ins. The recovery scenario's flow also prices from venues that these stand-ins serve.
+# The quote check's scenario, which the daily rotation job runs, prices from the Kraken stand-in in `fake.rs`.
+# The vault deposit job runs the operator election scenario from `election_scenario.rs`. `scripts/ci-areas-test.py`
+# counts every test-only module below that file as reached by that scenario, and the quote check's stand-in is one.
 paths = ["crates/node/src/feeds/tests/*"]
-areas = ["@feeds", "scenario_tests", "recovery_scale"]
+areas = ["@feeds", "scenario_tests", "recovery_scale", "daily_rotation", "vault_deposits"]
 
 [[rules]]
 # Test-only helpers that the ignored scenario tests reach, which `test-rest` compiles but does not run: the API's
@@ -749,7 +752,7 @@ areas = [
 paths = ["crates/node/src/metrics/mod.rs", "crates/node/src/metrics/listener.rs"]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
-  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets",
+  "venue_load", "vault_deposits", "acme", "alert_outbox", "ct_watch", "production_secrets", "daily_rotation",
 ]
 
 [[rules]]
@@ -928,6 +931,7 @@ paths = [
 ]
 areas = [
   "scenario_tests", "dashboard_data", "metrics_alerts", "snapshot_restart", "node_load", "soak", "recovery_scale",
+  "daily_rotation",
 ]
 
 [[rules]]
@@ -1100,6 +1104,7 @@ paths = [
   "scripts/dev-watch-proves.sh",
   "scripts/dev-availability.sh", "scripts/dev-price-vote.sh", "scripts/dev-replay-dispute.sh",
   "scripts/dev-watch-proves.sh", "scripts/dev-input-proofs.sh", "scripts/dev-bond-appeal.sh",
+  "scripts/dev-watch-quotes.sh",
 ]
 areas = ["daily_rotation"]
 

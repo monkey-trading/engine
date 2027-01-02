@@ -53,6 +53,7 @@ pub(crate) mod inputs;
 mod judge;
 mod lines;
 mod prove;
+pub(crate) mod quotes;
 mod reads;
 mod short;
 mod state;
@@ -130,7 +131,7 @@ pub async fn run(args: WatchArgs) -> anyhow::Result<()> {
     let outcome = tokio::select! {
         result = {
             let instances = metrics.prover_instances.clone();
-            crate::metrics::alongside(listener, metrics, watch(&cfg, instances))
+            crate::metrics::alongside(listener, metrics.clone(), watch(&cfg, metrics, instances))
         } => result,
         stopped = routing.stopped() => Err(stopped),
         () = shutdown_signal() => Ok(()),
@@ -155,9 +156,16 @@ pub(crate) async fn shutdown_signal() {
 /// Opens the copy and watches the vault forever.
 /// Error cases:
 /// - the custody section does not build a reader, the copy cannot be opened, or the progress cannot be written
-async fn watch(cfg: &WatchConfig, instances: Gauge) -> anyhow::Result<()> {
+async fn watch(
+    cfg: &WatchConfig,
+    metrics: std::sync::Arc<crate::metrics::Metrics>,
+    instances: Gauge,
+) -> anyhow::Result<()> {
     let chain = WatchReader::connect(&cfg.custody, cfg.log_heads).context("the custody quorum")?;
     let mut watcher = Watcher::open(cfg, chain, instances).await?;
+    if let Some(quotes) = watcher.quotes.watch.as_mut() {
+        quotes.count_in(metrics.watch_quotes.clone());
+    }
     let (responder, feed) = availability::respond::for_config(cfg)?.unzip();
     // Each step hands the responder the copy that the step leaves open.
     watcher.answering = feed;
@@ -183,11 +191,13 @@ async fn watch(cfg: &WatchConfig, instances: Gauge) -> anyhow::Result<()> {
 /// Polls the watcher forever.
 /// Error cases:
 /// - a poll's step fails, as `Watcher::step` does
+/// - the quote check's poll fails, as `Watcher::quotes` does
 /// - the disputes' task has stopped (`Watcher::dispute`)
 async fn watch_loop(watcher: &mut Watcher<'_, WatchReader>) -> anyhow::Result<()> {
     loop {
         watcher.step().await?;
         watcher.availability().await;
+        watcher.quotes().await?;
         watcher.dispute()?;
     }
 }
@@ -268,6 +278,9 @@ pub(crate) struct Watcher<'a, C> {
     observed: Option<(BlockRef, u64, Option<BlockRef>)>,
     /// The judgment of the input counters, with `input_proof` (`inputs`).
     inputs: Option<inputs::Inputs>,
+    /// The check of each logged venue quote when `[quotes]` is set, and what the judge found of each posting for the
+    /// check (`quotes`).
+    quotes: quotes::Part,
 }
 
 /// The gas the prover keeps beyond an estimate for a strike's promotion, which the proof scenario holds to the deployed
@@ -290,8 +303,8 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
     /// - `[prove]`'s key file cannot be read, or holds a key of the deployment's (`prove::Prover::open`)
     /// - `[prove.client.listen]`'s certificate and key cannot be read, or its address cannot be bound
     /// - `[availability]`'s directory or a key file of its own cannot be read, or two of `[prove]`,
-    ///   `[availability.challenger]`, `[availability.responder]` and `[dispute]` share an account
-    ///   (`availability::apart`)
+    ///   `[availability.challenger]`, `[availability.responder]`, `[dispute]` and `[quotes.challenger]` share an
+    ///   account (`availability::apart`)
     /// - `input_proof` has no code, serves another vault, or is not one of the vault's dispute contracts
     ///   (`inputs::Refused`)
     pub(super) async fn open(cfg: &'a WatchConfig, chain: C, instances: Gauge) -> anyhow::Result<Self> {
@@ -407,6 +420,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             }
             None => None,
         };
+        let quotes = cfg.quotes.as_ref().map(|section| quotes::Watch::open(cfg, section)).transpose()?;
         let mut following = following;
         if availability.is_some()
             && let Some(follower) = following.follower()
@@ -469,6 +483,7 @@ impl<'a, C: WatchChain> Watcher<'a, C> {
             reread: VecDeque::new(),
             prover,
             inputs,
+            quotes: quotes::Part::of(quotes, dir)?,
             answering: None,
         };
         // What the start read is judged at once, so a restart pages for a posting it finds already there and the

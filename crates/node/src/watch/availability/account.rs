@@ -5,19 +5,25 @@
 
 use std::time::Duration;
 
-use alloy::primitives::{Address, Bytes};
+use alloy::primitives::{Address, B256, Bytes};
 use anyhow::{Context, anyhow, bail};
 
 use crate::custody::BlockRef;
 use crate::dispute::chain::Refusal;
 use crate::watch::WatchConfig;
-use crate::watch::availability::chain::AvailabilityChain;
-use crate::watch::prove::account::{Account, Gas};
+use crate::watch::availability::chain::{AvailabilityChain, BroadcastRefused};
+use crate::watch::prove::account::{Account, Gas, Sent};
 
 /// How often a sent transaction's receipt is asked for.
 const RECEIPT_EVERY: Duration = Duration::from_millis(500);
 /// The most gas a transaction's limit names, its margin included: Arbitrum's per-transaction limit.
 pub(crate) const MAX_LIMIT: u64 = 32_000_000;
+
+/// The hash of a transaction whose broadcast no provider took, while not every provider rejected it. It is added as
+/// context to a `Failed::Unsent`. A provider that did not answer may have taken the transaction. A caller that must not
+/// send a transaction twice therefore tells this case apart from a rejection, which stays a plain `BroadcastRefused`.
+#[derive(Debug)]
+pub(crate) struct Unbroadcast(pub B256);
 
 /// Why a call failed: before its transaction went out, which takes no nonce, or after, which takes the nonce it was
 /// signed at whether it reverted or has not landed yet.
@@ -25,6 +31,12 @@ pub(crate) const MAX_LIMIT: u64 = 32_000_000;
 pub(crate) enum Failed {
     Unsent(anyhow::Error),
     Sent(anyhow::Error),
+}
+
+impl std::fmt::Display for Unbroadcast {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "broadcasting transaction {}", self.0)
+    }
 }
 
 impl Failed {
@@ -61,19 +73,51 @@ pub(crate) async fn call_from(
 pub(crate) async fn call_counted(
     account: &Account,
     chain: &impl AvailabilityChain,
-    (at, earlier): (BlockRef, u64),
+    at: (BlockRef, u64),
     to: Address,
     input: Bytes,
     wait: Duration,
 ) -> Result<u64, Failed> {
-    let Some(gas) = chain.estimate(account.address, to, input.clone()).await.map_err(Failed::Unsent)? else {
-        return Err(Failed::Unsent(Refusal(format!("the chain would refuse the call to {to}")).into()));
+    let sent = sign_call(account, chain, at, to, input).await.map_err(Failed::Unsent)?;
+    broadcast(chain, &sent, wait).await
+}
+
+/// Returns the call `input` to `to` from `account`, signed and not yet sent. The nonce is the one voted at the agreed
+/// block `at`, plus `earlier`. The fees are the chain's. The gas limit is a quarter over the providers' estimate, and
+/// at most `MAX_LIMIT`. A caller that stores what it signs before sending it sends it with `broadcast`.
+/// Error cases:
+/// - The estimate shows that the chain would reject the call (`Refusal`).
+/// - The estimate, the nonce or the fees cannot be read.
+pub(crate) async fn sign_call(
+    account: &Account,
+    chain: &impl AvailabilityChain,
+    (at, earlier): (BlockRef, u64),
+    to: Address,
+    input: Bytes,
+) -> anyhow::Result<Sent> {
+    let Some(gas) = chain.estimate(account.address, to, input.clone()).await? else {
+        return Err(Refusal(format!("the chain would refuse the call to {to}")).into());
     };
-    let nonce = chain.nonce(at, account.address).await.map_err(Failed::Unsent)? + earlier;
-    let (price, priority) = chain.fees().await.map_err(Failed::Unsent)?;
+    let nonce = chain.nonce(at, account.address).await? + earlier;
+    let (price, priority) = chain.fees().await?;
     let limit = gas.saturating_add(gas / 4).min(MAX_LIMIT);
-    let sent = account.sign(nonce, Gas::at(price, priority, limit), to, input);
-    chain.send(&sent.raw).await.map_err(Failed::Unsent)?;
+    Ok(account.sign(nonce, Gas::at(price, priority, limit), to, input))
+}
+
+/// Sends `sent`, signed by `sign_call`, to every provider, and waits up to `wait` for it to land. Returns the block
+/// that it landed in.
+/// Error cases:
+/// - Every provider rejected the transaction. The error is `Failed::Unsent` with `BroadcastRefused`.
+/// - No provider took the transaction, while not every provider rejected it. The error is `Failed::Unsent` with
+///   `Unbroadcast` as context.
+/// - The transaction went out and reverted. The error is `Failed::Sent` with `Refusal`.
+/// - The transaction went out, and its receipt cannot be read or it does not land in time. The error is
+///   `Failed::Sent`.
+pub(crate) async fn broadcast(chain: &impl AvailabilityChain, sent: &Sent, wait: Duration) -> Result<u64, Failed> {
+    chain.send(&sent.raw).await.map_err(|e| match e.is::<BroadcastRefused>() {
+        true => Failed::Unsent(e),
+        false => Failed::Unsent(e.context(Unbroadcast(sent.hash))),
+    })?;
     let until = tokio::time::Instant::now() + wait;
     loop {
         match chain.landed(sent.hash).await.map_err(Failed::Sent)? {
@@ -89,20 +133,23 @@ pub(crate) async fn call_counted(
     }
 }
 
-/// Checks that each account `cfg`'s senders send from is apart from the others. Two senders at one account would take
-/// each other's nonces. The senders are the proofs' (`[prove]`), the availability challenges'
-/// (`[availability.challenger]`), the availability answers' (`[availability.responder]`) and the replay disputes'
-/// (`[dispute]`). The start reads the key files for this before it reads anything else.
+/// Checks that each account that one of `cfg`'s senders sends from is apart from the others. Two senders at one
+/// account would take each other's nonces. The senders are the proofs (`[prove]`), the availability challenges
+/// (`[availability.challenger]`), the availability answers (`[availability.responder]`), the replay disputes
+/// (`[dispute]`) and the quote challenges (`[quotes.challenger]`). The start reads the key files for this check
+/// before it reads anything else.
 /// Error cases:
 /// - a key file cannot be read or holds no key, or two hold one account's key
 pub(crate) fn apart(cfg: &WatchConfig) -> anyhow::Result<()> {
     let challenger = cfg.availability.as_ref().and_then(|section| section.challenger.as_ref());
     let responder = cfg.availability.as_ref().and_then(|section| section.responder.as_ref());
+    let quotes = cfg.quotes.as_ref().and_then(|section| section.challenger.as_ref());
     let senders = [
         ("[prove]", cfg.prove.as_ref().map(|prove| &prove.key_file)),
         ("[availability.challenger]", challenger.map(|challenger| &challenger.key_file)),
         ("[availability.responder]", responder.map(|responder| &responder.key_file)),
         ("[dispute]", cfg.dispute.as_ref().map(|dispute| &dispute.key_file)),
+        ("[quotes.challenger]", quotes.map(|challenger| &challenger.key_file)),
     ];
     let mut accounts: Vec<(&str, Address)> = Vec::new();
     for (section, key_file) in senders {

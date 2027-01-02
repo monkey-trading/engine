@@ -3778,9 +3778,22 @@ many trades, quotes, candles or bars it held. `engine vote --show` prints it. Th
 raises Warning `price_challenged` while a price challenge holds one of its checkpoints. It answers
 nothing, since the voters decide.
 
+**The watcher's check.** `engine watch` can check the venue quotes in the log. With that check on,
+the watcher opens its own connections to each source that the trading server's published config
+names, and records each source's books. It compares every logged quote with its record, within the
+window and tolerance of the current rule set.
+
+When a quote lies outside the record's range by more than the tolerance, the watcher checks the
+quote again on the venue's published history. The watcher challenges only a quote that lies
+outside both ranges.
+
 **Known limits:**
 
 - One honest watcher must notice a false quote and challenge it within the checkpoint's window.
+- A watcher reads each class from the trading server's own vendor. An outage of that vendor leaves
+  both the watcher and the trading server without the source, so a quote skewed during it goes
+  unchecked.
+- A watcher checks only the quotes logged after it starts, and only those from sources it records.
 - A new rule set, or the settlement of a lost challenge that raises the bond, can land just before a
   challenge. The contract then rejects the challenge, and the challenger loses only its gas. The
   challenger must read the rule set and the bond again, and challenge again within the checkpoint's
@@ -7378,9 +7391,28 @@ only from accounts of its own. Each of these config sections specifies the key f
 - `[dispute]`, for an account that challenges checkpoints in the replay dispute game and plays the
   games of those challenges. With the section's `defend` setting true, the watcher also defends
   challenges of checkpoints that its copy reaches, as
-  [The replay dispute game](#the-replay-dispute-game) describes.
+  [The replay dispute game](#the-replay-dispute-game) describes;
+- `[quotes.challenger]`, for an account that challenges false venue quotes on `PriceVote`. It
+  approves a challenge's bond and challenges a quote. The watcher stores each challenge before it
+  sends the challenge.
 
 The watcher does not start when two of these sections specify the same account.
+
+The watcher sends each stored quote challenge again until the chain uses its nonce. It replaces a
+stored challenge with a zero-value transfer from the quote challenger's account to itself, at the
+challenge's nonce, in these cases:
+
+- the challenge's quote no longer warrants a challenge;
+- the current rule set has another version than the one that the challenge names;
+- the current rule set gives the quote another window or tolerance under the same version;
+- the checkpoint store holds another checkpoint at the sequence number that the challenge names;
+- the price bond is higher than the most that the challenge pays.
+
+The watcher sends the transfer only while the account's balance pays for its gas. When the balance
+cannot pay, nothing is sent at that nonce, and the account's later transactions wait.
+
+A stored challenge may already have reached the network. Once the transfer takes the nonce, the
+stale challenge cannot land, and the account's later transactions can go out.
 
 The watcher follows the current operator's signed stream and public archive into a copy of the
 log, as a standby does. Where neither serves a range published on chain, the copy takes the range,

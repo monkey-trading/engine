@@ -344,6 +344,8 @@ fn build(short: ShortConfig, mut released: Vec<Released>) -> anyhow::Result<Watc
         availability,
         dispute,
         vote: None,
+        // The short form checks no venue quote. A watcher that checks quotes writes its config in full.
+        quotes: None,
     })
 }
 
@@ -360,8 +362,8 @@ fn vault_of(released: &Released) -> anyhow::Result<(u64, Address)> {
 /// environment variables.
 /// Error cases:
 /// - a route's variable holds no valid webhook URL, or no Critical route is set without `allow_mock`
-/// - a key file of `[prove]`, the challenger, the responder or `[dispute]` holds no key, or two hold one account's key
-///   (`availability::apart`)
+/// - a key file of `[prove]`, `[availability.challenger]`, `[availability.responder]`, `[dispute]` or
+///   `[quotes.challenger]` holds no key, or two hold one account's key (`availability::apart`)
 /// - a file that the dispute's prover reads at its start is missing or unusable (`check_prover`)
 pub(super) fn check(
     cfg: &WatchConfig,
@@ -422,6 +424,17 @@ pub(super) fn check(
         }
         None => "off".to_owned(),
     };
+    let quoting = match &cfg.quotes {
+        Some(quotes) => match &quotes.challenger {
+            Some(challenger) => {
+                let account =
+                    Account::load(&challenger.key_file, cfg.custody.chain_id).context("quotes.challenger.key_file")?;
+                format!("on PriceVote {}, challenging from {}", quotes.price_vote, account.address)
+            }
+            None => format!("on PriceVote {}, not challenging", quotes.price_vote),
+        },
+        None => "off".to_owned(),
+    };
     Ok([
         format!("chain {}, vault {}", cfg.custody.chain_id, cfg.custody.vault),
         format!("operators: {}", cfg.follow.operators.join(", ")),
@@ -434,6 +447,7 @@ pub(super) fn check(
         format!("availability challenges: {challenging}"),
         format!("availability answers: {answering}"),
         format!("replay disputes: {disputing}"),
+        format!("quote checks: {quoting}"),
         alerts,
         format!("data: {}", cfg.data_dir.display()),
     ]
