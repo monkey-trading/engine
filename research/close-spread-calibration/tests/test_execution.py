@@ -1,4 +1,9 @@
-"""Hand calculations distinguish close charges from market moves and opening impact, at V17 and V52."""
+"""Tests the price models of `execution.py` for protocol versions `V17` and `V52`.
+
+The tests check each charge against a hand calculation. They separate the charge for closing from the market's move
+and from the impact of opening. They also check that each model agrees with the engine's `Engine::apply` fills in
+the shared vectors of `fixtures/`.
+"""
 
 import importlib.util
 import json
@@ -19,6 +24,7 @@ class ExecutionTests(unittest.TestCase):
                 raw(value)
 
     def price(self, **changes):
+        """Returns the `V17` adjustment of a sale of 5 from a long of 10 at 100, with `changes` to the arguments."""
         arguments = dict(mid=raw("100"), current=raw("10"), quantity=raw("5"), buy=False,
                          tiers=[(None, 100)], minimum_bps=10, toxicity_bps=3)
         return EXEC.adjustment(**(arguments | changes))
@@ -31,7 +37,8 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(self.price(liquidation=True)["price_raw"], raw("99.9"))
 
     def test_reversal_applies_size_only_to_new_side_then_divides_by_entire_fill(self):
-        # Sell 15 from long 10: five new units * $100 * 1% / 15, rounded upwards.
+        # The order sells 15 from a long of 10. The five new units cost 5 * $100 * 1%, spread over the 15 units and
+        # rounded up.
         result = self.price(quantity=raw("15"), minimum_bps=0, toxicity_bps=0)
         self.assertEqual(result["adjustment_raw"], 333_333_334)
 
@@ -84,19 +91,25 @@ class ExecutionTests(unittest.TestCase):
 
 
 class V52Tests(unittest.TestCase):
-    """From V52 the closing slice pays the bands too, in tenths of a bp, and a pure close clamps first."""
+    """Tests the `V52` model, in which the closing slice also pays through the bands, in tenths of a bp.
+
+    A pure close is clamped to its ceiling before the check that the spread stays under the price.
+    """
 
     BANDS = [(raw("1000"), 15), (raw("3000"), 37), (None, 120)]
 
     def price(self, **changes):
+        """Returns the `V52` adjustment of a sale of 10 from a long of 50 at 100, with `changes` to the arguments."""
         arguments = dict(mid=raw("100"), current=raw("50"), quantity=raw("10"), buy=False, tiers=self.BANDS,
                          minimum_bps=0, toxicity_bps=0, ceiling_bps=9_999)
         return EXEC.adjustment_v52(**(arguments | changes))
 
     def test_closing_slice_pays_each_band_it_closes_through(self):
-        # Sell 25 of 50 at $100: $2,000 at 12 bps and $500 at 3.7 bps, $2.585 over 25 units.
+        # The order sells 25 of 50 units at $100, so it closes from $5,000 down to $2,500 of notional. It pays $2,000
+        # at 12 bps and $500 at 3.7 bps, which is $2.585 over 25 units.
         self.assertEqual(self.price(quantity=raw("25"))["adjustment_raw"], raw("0.1034"))
-        # Close $800 to $300 inside the first band: $500 at 1.5 bps over 5 units.
+        # The order sells 5 of 8 units at $100, so it closes from $800 down to $300 of notional, inside the first
+        # band. It pays $500 at 1.5 bps over 5 units.
         self.assertEqual(self.price(current=raw("8"), quantity=raw("5"))["adjustment_raw"], raw("0.015"))
 
     def test_tenths_round_each_band_upwards(self):
@@ -107,8 +120,9 @@ class V52Tests(unittest.TestCase):
         self.assertEqual(EXEC.staircase_tenths([(None, 1)], 0, 99_999, False), 0)
 
     def test_multiplier_applies_once_to_the_summed_slices(self):
-        # A reversal from long 10 selling 25 at 4x: closing $1,000 costs $0.15 and opening $1,500 costs
-        # $0.335; 4 x $0.485 over 25 units is $0.0776, on top of the 13-bp minimum and add-on.
+        # The order sells 25 from a long of 10, at a multiplier of 4x. Closing $1,000 costs $0.15, and opening
+        # $1,500 costs $0.335. The multiplier applies to their sum of $0.485, which is $1.94. Over 25 units that is
+        # $0.0776, in addition to the 13 bps of the stress minimum and the add-on.
         result = self.price(current=raw("10"), quantity=raw("25"), minimum_bps=10, toxicity_bps=3,
                             multiplier_bps=40_000, ceiling_bps=30)
         self.assertEqual(result["adjustment_raw"], raw("0.2076"))
@@ -122,7 +136,8 @@ class V52Tests(unittest.TestCase):
         self.assertEqual(result["adjustment_raw"], raw("0.16"))
 
     def test_pure_close_clamps_to_its_ceiling_before_the_price_check(self):
-        # The unclamped close costs three times the price; the ceiling floors it to the exact bound.
+        # With no ceiling, the close costs three times the price ($1,200 a unit against $400), so the order fails. The ceiling clamps the charge to
+        # its exact bound, which is the index times the ceiling in bps over 10,000, rounded down to a raw unit.
         steep = [(raw("1000"), 10), (None, 100_000)]
         arguments = dict(mid=raw("400"), current=raw("10"), quantity=raw("10"), tiers=steep, minimum_bps=10,
                          toxicity_bps=3, multiplier_bps=40_000)

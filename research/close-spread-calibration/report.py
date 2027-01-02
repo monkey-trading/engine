@@ -1,4 +1,12 @@
-"""Build the per-market report and figures from the pipeline's machine-readable results."""
+"""Writes the per-market report and the two figures from the study's machine-readable results.
+
+The module reads `results/ceilings.json` and `results/market_statistics.json`, which `calibrate.py` and `run.py`
+write. It writes `results/report.md`, `results/ceilings_vs_need.png` and `results/hourly_tails.png`. A market with
+no proposed ceiling is marked as blocked in the report and is left out of both figures.
+
+The module does not compute the results, which `calibrate.py` does. It states and plots what the result files hold,
+and it derives summary figures from them, such as counts, shares, maxima and ratios.
+"""
 
 import csv
 import json
@@ -6,23 +14,31 @@ import os
 import tempfile
 from pathlib import Path
 
+# Matplotlib draws to files with no display, and it keeps its cache in a temporary directory when the caller sets
+# none. The temporary directory is removed when the process exits.
 os.environ.setdefault("MPLBACKEND", "Agg")
 if "MPLCONFIGDIR" not in os.environ:
-    _CONFIG_DIR = tempfile.TemporaryDirectory(prefix="close-spread-matplotlib-")  # removed at exit
+    _CONFIG_DIR = tempfile.TemporaryDirectory(prefix="close-spread-matplotlib-")
     os.environ["MPLCONFIGDIR"] = _CONFIG_DIR.name
 import matplotlib.pyplot as plt
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / "results"
+# The colours of the figures.
 BLUE, ORANGE, GREY = "#174d91", "#ba4d22", "#7a7f87"
 
 
 def percent(value):
+    """Returns `value`, a fraction, as a percentage with two decimals, or `n/a` when `value` is `None`."""
     return "n/a" if value is None else f"{value * 100:.2f}%"
 
 
 def table(rows):
+    """Returns the lines of the per-market table of the report, in Markdown.
+
+    A market with no proposed ceiling has a row that says `Blocked`.
+    """
     lines = ["| Market | Class | Divergence | Hourly p99 (cal. upper) | Need | Calibration-only | Proposed | % of min margin | Validation hours over calibration-only | Confidence |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
@@ -39,6 +55,10 @@ def table(rows):
 
 
 def write_report(data):
+    """Writes `results/report.md` from the result dictionary `data`, which `calibrate.py` builds.
+
+    The report states each figure from `data`, so it changes whenever the results change.
+    """
     rows = data["markets"]
     live = [row for row in rows if row["proposed_ceiling_bps"] is not None]
     uncovered = [row["symbol"] for row in live if not row["validation_covered_by_calibration_ceiling"]]
@@ -152,7 +172,12 @@ def write_report(data):
 
 
 def plots(data, statistics):
-    """Both figures; returns the plotted market labels of the ceilings figure and the hourly-tails figure."""
+    """Writes the ceilings figure and the hourly-tails figure, and returns the market labels that each plots.
+
+    The ceilings figure compares each proposed ceiling with the need, the calibration-only ceiling and the floor. The
+    hourly-tails figure shows each market's calibration and validation hourly p99 and the calibration bootstrap
+    interval. Both figures leave out a market with no proposed ceiling.
+    """
     rows = [row for row in data["markets"] if row["proposed_ceiling_bps"] is not None]
     ceiling_labels = [row["symbol"] for row in rows]
     proposed = set(ceiling_labels)

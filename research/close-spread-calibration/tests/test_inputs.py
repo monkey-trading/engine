@@ -1,4 +1,9 @@
-"""Tests for historical-data units, closed hours, and fail-closed pinning."""
+"""Tests how `run.py` reads the historical bars: their units, closed hours, and the pins that reject changed inputs.
+
+The tests check that the hourly tail is the in-bar move and leaves out gaps and closed hours. They check that the
+bootstrap is seeded and resamples whole weeks, and that a changed input is rejected. They also check the pinned
+inventory, and that the validation sample does not change the calibration statistics.
+"""
 
 import importlib.util
 import tempfile

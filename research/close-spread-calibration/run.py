@@ -1,4 +1,18 @@
-"""Generate the pinned market inventory and per-market hourly statistics."""
+"""Computes each launch market's hourly statistics from pinned inputs, and the conditional gap sweep.
+
+The study calibrates close-spread ceilings from hourly bars that the exposure-cap study in
+`research/cap-calibration/` derives. This module reads those bars and the launch genesis, and it splits the bars into
+a calibration sample, the first 78 weeks, and a validation sample, the remaining 24 weeks. For each market and
+sample it computes the active hours, the hourly tail of the in-bar move, and a bootstrap interval of that tail.
+
+The hourly bars, the genesis inventory and three files of the exposure-cap study are each pinned by a SHA-256
+digest. The module raises `ValueError` when one of them differs from its pin, so a result never silently comes from
+other data.
+
+Run as a script, the module writes `results/market_statistics.json` and `results/conditional_gap_sweep.csv.gz`.
+
+The module does not propose ceilings, which `calibrate.py` does with `ceilings.py`.
+"""
 
 import hashlib
 import csv
@@ -13,26 +27,35 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent
 REPO = ROOT.parents[1]
+# The engine revision that the study was computed at. `results/market_statistics.json` records it as `engine_revision`.
 PIN = "41a9ef4a52cb26ac592c5a0e372f610d8d1ba067"
-# The genesis file also carries calendars and contract rolls this study does not read, so the pin
-# is the canonical JSON of what it does read: the protocol parameters and the market inventory.
+# The genesis file also has calendars and contract rolls that this study does not read. The pin is therefore the
+# SHA-256 of the canonical JSON of what the study reads, which is the protocol parameters and the market inventory.
 INVENTORY_SHA256 = "1cb6d3fc29eec527183cb9aa0b3a21f9fcc770b0bd4b777cf1eb543c9f9ef761"
+# The SHA-256 of the hourly bars file `research/cap-calibration/data/derived/hourly_bars.npz`.
 BARS_SHA256 = "d742bab6c751e97338bbb82d7801f22aec3a5bed7d01904b7dcdd9ed076ec522"
+# The SHA-256 of each file of the exposure-cap study that produces the bars. A change to one of these files,
+# including to its comments, changes its hash and makes `build` raise `ValueError`.
 SOURCE_HASHES = {
     "catalogue.py": "90bda1cc31a5b885318a7d475a4095c464ee589f79fec7b78028fa9294ae1f9c",
     "derive/markets.py": "32629c08a2adcb27109f4dddd529828ccc81421fd583245e673d9108d1edd428",
     "fetch/markets.py": "11d775b4a2fb9bbb226abf79c6d8f3484b60a035e31fc0058aedcf0d41fba855",
 }
+# The number of weeks of the grid that form the calibration sample. The grid has 102 weeks, and the rest is the
+# validation sample.
 CALIBRATION_WEEKS = 78
+# The seed and the number of samples of the weekly block bootstrap.
 BOOTSTRAP_SEED = 147
 BOOTSTRAP_SAMPLES = 200
 
 
 def digest(path):
+    """Returns the SHA-256 of the file at `path`, as hexadecimal text."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def verify(path, expected):
+    """Returns the SHA-256 of the file at `path` when it equals `expected`, and raises `ValueError` otherwise."""
     actual = digest(path)
     if actual != expected:
         raise ValueError(f"input changed: {path}: expected {expected}, got {actual}")
@@ -40,7 +63,11 @@ def verify(path, expected):
 
 
 def inventory_digest(genesis_path):
-    """Hash the parameters and market fields that calibration reads, so comments and calendars can move."""
+    """Returns the SHA-256 of the parameters and market fields that the calibration reads from the genesis file.
+
+    The digest leaves out each market's schedule, contracts and financing, so a change to a comment or a calendar
+    does not change it.
+    """
     catalogue = runpy.run_path(str(REPO / "research/cap-calibration/catalogue.py"))
     used = [{key: value for key, value in market.items() if key not in ("schedule", "contracts", "financing")}
             for market in catalogue["load_genesis"](genesis_path)["markets"]]
@@ -50,7 +77,16 @@ def inventory_digest(genesis_path):
 
 
 def summarize(rows, unit):
-    """Measure inherited hourly returns without interpolating closed hours."""
+    """Returns the statistics of one market's hourly bars `rows`, in bps, for one sample.
+
+    A closed hour, marked by the smallest `int32` in its first column, is skipped and is not filled in. The in-bar
+    move is the fourth column, the bar's close against its own open. The gap is the first column, the open against
+    the previous close, and the result reports it apart.
+
+    The result has the number of active hours, the 99th percentile and the maximum of the absolute in-bar move, the
+    largest absolute gap, and the bootstrap interval from `uncertainty`. When no hour is active, the result has
+    zero active hours and `None` for the percentile and the gap.
+    """
     active = rows[:, 0] != np.iinfo(np.int32).min
     values = rows[active].astype(np.float64) / unit
     if not len(values):
@@ -69,7 +105,15 @@ def summarize(rows, unit):
 
 
 def uncertainty(rows, unit):
-    """Resample complete calendar weeks; this is an exploratory interval, not a risk guarantee."""
+    """Returns the weekly block bootstrap interval of the hourly 99th percentile of the absolute in-bar move.
+
+    The function draws whole weeks of 168 hours with replacement, for `BOOTSTRAP_SAMPLES` samples, and takes the
+    99th percentile of each sample. The interval is from the 2.5th to the 97.5th percentile of those estimates.
+    It is exploratory. It is not a guarantee about risk.
+
+    Returns `None` when `rows` is shorter than one week, is not a whole number of weeks, or has no active hour in any
+    sample.
+    """
     if len(rows) < 168 or len(rows) % 168:
         return None
     weeks = rows.reshape(-1, 168, 4)
@@ -94,6 +138,14 @@ def uncertainty(rows, unit):
 
 
 def build():
+    """Returns the statistics of every launch market, after it has checked each input against its pin.
+
+    Each market has the statistics of the calibration and the validation samples. The result also has the input
+    hashes, the genesis protocol parameters and the dates that split the samples.
+
+    Raises `ValueError` when an input differs from its pin, or when the hourly grid does not have the pinned shape
+    or lacks a launch market.
+    """
     genesis = REPO / "config/production-genesis.toml"
     bars_path = REPO / "research/cap-calibration/data/derived/hourly_bars.npz"
     actual = inventory_digest(genesis)
@@ -110,8 +162,8 @@ def build():
         symbols = data["symbols"].tolist()
         bars = data["bars"]
         unit = float(data["unit"])
-        # The pinned bars also hold markets the launch genesis has since deferred; each launch market
-        # reads its own column.
+        # The pinned bars also hold markets that the launch genesis defers, so each launch market reads the column
+        # of its own symbol.
         wanted = [m["symbol"] for m in markets]
         if bars.shape != (102 * 168, len(symbols), 4) or not set(wanted) <= set(symbols):
             raise ValueError("market inventory or hourly grid does not match pinned source")

@@ -1,4 +1,4 @@
-"""The report builds figures when a market is blocked, and both figures leave it out."""
+"""Tests that the figures of `report.py` are built when a market is blocked, and that both leave it out."""
 
 import importlib.util
 import json

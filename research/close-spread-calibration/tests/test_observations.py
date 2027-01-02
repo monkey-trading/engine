@@ -1,4 +1,7 @@
-"""Synthetic fixtures only: no provider captures, network, or statistical estimates."""
+"""Tests how `observations.py` validates retained response bytes and decodes their observations.
+
+The fixtures are synthetic. They hold no provider captures. The tests use no network and estimate nothing.
+"""
 
 import copy
 import importlib.util
@@ -28,10 +31,12 @@ BOOK = {"error": [], "result": {"XXBTZUSD": {
 
 
 def encoded(value):
+    """Returns `value` as JSON bytes."""
     return json.dumps(value).encode()
 
 
 def manifest(body, fmt="binance-rest-ms", **extra):
+    """Returns a complete manifest for `body` in format `fmt`, with the fields in `extra` added."""
     return dict(url="https://synthetic.invalid/fixture", data_origin="synthetic",
                 retrieval_started_utc="2026-10-23T22:00:00Z",
                 retrieval_finished_utc="2026-10-23T22:00:01Z", http_status=200,
@@ -40,6 +45,7 @@ def manifest(body, fmt="binance-rest-ms", **extra):
 
 
 def fx_metadata(body, symbol="EURUSD"):
+    """Returns the manifest of a Dukascopy hour file `body`, with a verified price scale for `symbol`."""
     return manifest(body, "dukascopy-legacy-hour-lzma-alone", symbol=symbol,
                     hour_anchor_utc="2025-01-03T21:00:00Z",
                     price_scale={"symbol": symbol, "points_per_price_unit": 100000,
@@ -47,6 +53,7 @@ def fx_metadata(body, symbol="EURUSD"):
 
 
 def ticks(records):
+    """Returns `records`, rows of the five tick fields, as an LZMA file in the legacy Dukascopy format."""
     return lzma.compress(b"".join(struct.pack(">IIIff", *row) for row in records), format=lzma.FORMAT_ALONE)
 
 
