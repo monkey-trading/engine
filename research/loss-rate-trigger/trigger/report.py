@@ -12,7 +12,7 @@ import numpy as np
 
 from trigger import inputs
 
-OPERATOR_KEEPS = 0.8  # The share of its own accounts' profit that the operator keeps.
+OPERATOR_KEEPS = 0.8  # The share of its own accounts' take that the operator keeps.
 CURVE = "100% to 10 s"
 
 

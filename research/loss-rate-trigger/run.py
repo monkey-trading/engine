@@ -37,7 +37,7 @@ def compact(obj) -> str:
 
 
 # The income runs use the 10-second curve. The `owner_income` stage of the spread-calibration study runs the income
-# model at the 1-second curve `fee.D3_POINTS`. Both use tier 3's fee, which is the least that any tier pays past the
+# model at the curve `fee.D3_POINTS`, which holds the full fee to 1 second. Both use tier 3's fee, which is the least that any tier pays past the
 # curve. The churn holds are those that give the least fee that the hold moments allow.
 SHARE_RUNS = ("current", "target")
 SHARE_FLOORS = slice(6, 9)  # The floors of the retained grid on either side of $107M, as in the spread-calibration study.

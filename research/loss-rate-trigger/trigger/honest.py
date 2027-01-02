@@ -41,7 +41,7 @@ class FlowClass:
     kind: str  # Either "directional" or "hedged".
     notional_per_s: float  # The notional in US dollars opened each open second, with both legs of a pair counted.
     mu: float  # The location of the lognormal hold, in log-seconds.
-    sigma: float  # The scale of the lognormal hold, in log-seconds.
+    sigma: float  # The scale of the lognormal hold, as the standard deviation of its logarithm.
     min_hold_s: float  # The shortest hold in seconds.
     max_hold_s: float  # The longest hold in seconds.
     long_share: float  # The share of positions that are long.
@@ -98,7 +98,7 @@ def staircase(notional, tiers: list) -> np.ndarray:
 
 
 def margin_for(notional, margin_tiers: list) -> np.ndarray:
-    """Returns the margin that `notional` needs under the bands. Each slice of the notional pays the rate of its band."""
+    """Returns the margin that `notional` needs under the bands. Each slice of the notional is charged at the rate of its band."""
     tiers = [(float(t.get("up_to", np.inf)), t["bps"] / 1e4) for t in margin_tiers]
     return staircase(notional, tiers) * np.asarray(notional, dtype=float)
 
@@ -225,7 +225,7 @@ def deviation(returns: np.ndarray, ar1: float, slope: float, resid_sd: float, rn
 
 
 def simulate(path: Path, mf: MarketFlow, dev: np.ndarray, fee_fn, rng: np.random.Generator, chunk_hours: int = 168) -> Closes:
-    """Settles every honest position that opens on `path`, and returns the house's realised loss in each bin and the related quantities."""
+    """Settles every honest position that opens on `path`, and returns a `Closes` that holds the house's realised loss in each bin, with the open exposure and quantity, and the bad debt."""
     n = path.bins
     out = Closes.empty(n)
     cross = Crossings(path)

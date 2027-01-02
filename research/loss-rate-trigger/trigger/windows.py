@@ -51,8 +51,8 @@ def disjoint_room(honest: np.ndarray, w: int, threshold: float) -> np.ndarray:
     """Returns, for each disjoint window of `w` bins, the most that an attacker adds before the reading meets `threshold`.
 
     The value is `max(0, threshold - honest loss in the window)`. The reading must stay under the threshold over
-    these windows, as over any other window. The sum over the windows of a day, less the overshoot of the command that
-    crosses the threshold, is an upper limit on the attacker's loss for the day."""
+    these windows, as over any other window. The sum over the windows of a day bounds the attacker's loss for the
+    day from above, except for the overshoot of the command that crosses the threshold."""
     k = len(honest) // w
     per = honest[: k * w].reshape(k, w).sum(axis=1)
     return np.maximum(threshold - per, 0.0)
