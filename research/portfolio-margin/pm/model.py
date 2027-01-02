@@ -1,25 +1,37 @@
-"""The requirement under both rules, per the design on #913 as revised (D5, 2026-11-17).
+"""This module computes an account's margin requirement under two rules, per-position margin and the portfolio rule.
 
-For one account, `N` is the signed USD notional of each position. Within a group, each position's
-loading-weighted exposure is `x_m = beta_m N_m`; `L` is the sum of the positive ones and `S` the sum of
+Per-position margin charges each position at its market's margin bands. The portfolio rule gives a credit for
+positions in one group that offset each other. This module is the study's model of the rule, not the engine's
+implementation.
+
+For one account, `N` is the signed USD notional of each position. Within a group, the loading-weighted
+exposure of a position is `x_m = beta_m N_m`. `L` is the sum of the positive exposures and `S` is the sum of
 the absolute negative ones. The side with the larger total is matched only in part:
 
     matched notional of m:  f_m |N_m|,   f_m = min(1, other side's total / own side's total)
-    gross matched exposure = sum_m |x_m| f_m = 2 min(L, S) = sum_m |x_m| - |sum_m x_m|   (when net is nonzero,
-                              the gross loading-weighted exposure less the absolute value of its net)
+    gross matched exposure = sum_m |x_m| f_m = 2 min(L, S) = sum_m |x_m| - |sum_m x_m|
 
-A lone position, or one whose group has nothing on the other side, has f = 0 and keeps its requirement.
-With PP_m the market's bands on the whole position (each band at least the tier floor):
+The gross matched exposure also equals the gross loading-weighted exposure less the absolute value of its net.
+
+A lone position, or one whose group has nothing on the other side, has f = 0 and keeps its requirement. Let
+`PP_m` be the charge of the market's bands on the whole position, with each band at least the tier floor. Then
+the requirement has these parts:
 
     unmatched part:  (1 - f_m) PP_m                         per-position margin, exactly
     matched part:    C_g = min(P_g, max(phi_g P_g, M_g)),    P_g = sum_m f_m PP_m
     M_g = sum_m rho_m beta_m |Nt_m| + sum_m |Nt_m| c_m / level,   Nt_m = f_m N_m   (rho per unit of loading-weighted exposure)
     R = sum over ungrouped PP_m + sum over groups (sum_m (1 - f_m) PP_m + C_g),  at least the tier floor on gross
 
-with `c_m` the close-spread ceiling. The shocks `F_g` and `rho_m` are the tail quantile of the move over
-the horizon divided by the close-out level, so `level * M` covers the move (D2). With the matched part
-loading-neutral by construction the factor term is zero. At a weekend gap's start the weekend values and
-rates replace the shocks and bands, and the threshold is R in full.
+`c_m` is the close-spread ceiling. The shock `rho_m` is the tail quantile of the move over the horizon divided
+by the close-out level, so `level * M` covers the move. The matched part is loading-neutral by construction,
+so the requirement has no factor term. The `factor` fields of `Group` are not read.
+
+Over a weekend gap, each band charges at least the market's weekend rate. A group that has weekend shocks uses
+them in place of its normal shocks. At a weekend gap's start, the threshold is `R` in full. In protocol
+version `V60` and later, a market with no weekend rate has no requirement over a weekend gap. `requirement`
+applies that rule. `per_position` and `model_term` do not.
+
+This module does not simulate accounts, which `sim` does.
 """
 
 from dataclasses import dataclass, field
@@ -31,6 +43,8 @@ from pm.common import genesis
 
 @dataclass
 class Spec:
+    """The terms of one market that the requirement reads."""
+
     symbol: str
     asset_class: str
     bands: list[tuple[float, float]]  # (up_to in USD or inf, rate)
@@ -40,6 +54,11 @@ class Spec:
 
 
 def load_specs() -> dict[str, Spec]:
+    """Returns the specification of every genesis market, by symbol.
+
+    The bands, the spreads, the weekend rate and the close-spread ceiling come from
+    `config/production-genesis.toml`.
+    """
     g = genesis()
     ceil = {c["market"]: c["max_close_spread_bps"] / 1e4 for c in g["close_spread_ceilings"]}
     out = {}
@@ -51,7 +70,10 @@ def load_specs() -> dict[str, Spec]:
 
 
 def staircase(bands: list[tuple[float, float]], n: np.ndarray, floor: float = 0.0) -> np.ndarray:
-    """Sum of each band's slice of |n| times the band's rate, raised to at least `floor`."""
+    """Returns the sum, over the bands, of the slice of `|n|` in the band times the band's rate.
+
+    Each band's rate is raised to at least `floor` first.
+    """
     n = np.abs(np.asarray(n, dtype=float))
     out, lo = np.zeros_like(n), 0.0
     for up_to, rate in bands:
@@ -61,33 +83,42 @@ def staircase(bands: list[tuple[float, float]], n: np.ndarray, floor: float = 0.
 
 
 def spread_cost(spec: Spec, n: np.ndarray) -> np.ndarray:
-    """What a fill of |n| pays at the market's spread bands (a size's slices each at its band)."""
+    """Returns what a fill of size `|n|` pays at the market's spread bands, with each slice of the size at its band."""
     return staircase(spec.spreads, n)
 
 
 @dataclass
 class Group:
+    """An offset group, with its members' loadings and shocks and its floor share."""
+
     name: str
     members: list[str]
     beta: dict[str, float]
-    factor: float  # F_g
+    factor: float  # A factor shock. No function reads it.
     rho: dict[str, float]
-    phi: float = 1.0  # this group's floor share
+    phi: float = 1.0  # The group's floor share.
     factor_weekend: float = 0.0
     rho_weekend: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
 class Params:
+    """The groups of a requirement, and the close-out level."""
+
     groups: list[Group]
-    phi: float | None = None  # overrides every group's floor share (for scans)
+    phi: float | None = None  # If set, it replaces every group's floor share. The scans use it.
     level: float = 0.5
 
     def group_of(self) -> dict[str, Group]:
+        """Returns the group of each grouped market."""
         return {m: g for g in self.groups for m in g.members}
 
 
 def per_position(specs, book: dict[str, np.ndarray], floor: float = 0.0, weekend: bool = False) -> np.ndarray:
+    """Returns the per-position requirement of `book`, which maps each market to its notionals.
+
+    Each band charges at least `floor`. With `weekend`, it also charges at least the market's weekend rate.
+    """
     total = 0.0
     for s, n in book.items():
         sp = specs[s]
@@ -96,10 +127,12 @@ def per_position(specs, book: dict[str, np.ndarray], floor: float = 0.0, weekend
 
 
 def closing_cost(specs, book, level: float) -> np.ndarray:
+    """Returns the cost of closing every position of `book` at its close-spread ceiling, divided by `level`."""
     return sum(np.abs(n) * specs[s].ceiling for s, n in book.items()) / level
 
 
 def _group_arrays(g: Group, book, weekend: bool):
+    """Returns the matched share `f_m` of each position of the group `g` in `book`, which is 0 for a flat position."""
     x = {m: g.beta[m] * book[m] for m in g.members if m in book}
     pos = sum(np.maximum(v, 0.0) for v in x.values())
     neg = sum(np.maximum(-v, 0.0) for v in x.values())
@@ -116,7 +149,12 @@ def matched_exposure(g: Group, book) -> np.ndarray:
 
 
 def model_term(specs, params: Params, book, floor: float = 0.0, weekend: bool = False) -> np.ndarray:
-    """The grid and closing costs on the whole book, grouped markets as one (used for the bounds)."""
+    """Returns the sum of three parts for `book`.
+
+    The parts are the per-position requirement of each ungrouped market, the grid of each group and the closing
+    cost of the book. The grid applies the residual shocks to the whole exposure of each group. The function
+    applies no floor share. The `bounds` function in `extra` uses it.
+    """
     gof = params.group_of()
     total = 0.0
     seen = set()
@@ -131,20 +169,29 @@ def model_term(specs, params: Params, book, floor: float = 0.0, weekend: bool = 
 
 
 def _grid(g: Group, book, weekend: bool):
-    """The residual shocks on the loading-weighted exposures. The factor shock is gone: the matched part's net is zero."""
-    use_weekend = weekend and bool(g.rho_weekend)  # a group that never closes has none
+    """Returns the sum, over the group's members, of each residual shock times the absolute loading-weighted exposure.
+
+    There is no factor term. `requirement` passes the matched part, whose net exposure is zero.
+    """
+    # A group whose markets never close has no weekend shocks. It uses its normal shocks.
+    use_weekend = weekend and bool(g.rho_weekend)
     rho = g.rho_weekend if use_weekend else g.rho
     return sum(rho[m] * np.abs(g.beta[m] * book[m]) for m in g.members if m in book)
 
 
 def requirement(specs, params: Params, book, tier_floor: float = 0.0, weekend: bool = False) -> np.ndarray:
-    """R at the initial requirement's bands (tier floor) or, with `weekend`, over a weekend gap."""
+    """Returns the requirement `R` of `book` under the portfolio rule.
+
+    Without `weekend`, it is the initial requirement, with each band at least `tier_floor`. With `weekend`, it
+    is the requirement over a weekend gap. `R` is never above the per-position requirement.
+    """
     gof = params.group_of()
     total, seen, gross = 0.0, set(), 0.0
     for s, n in book.items():
         gross = gross + np.abs(n)
         if s not in gof:
-            # over a weekend gap only a market with a weekend rate has a requirement today (V60)
+            # In protocol version V60 and later, a market has a requirement over a weekend gap only if it has a
+            # weekend rate.
             if not weekend or specs[s].weekend > 0:
                 total = total + staircase(specs[s].bands, n, max(tier_floor, specs[s].weekend if weekend else 0.0))
     for g in params.groups:
@@ -157,7 +204,7 @@ def requirement(specs, params: Params, book, tier_floor: float = 0.0, weekend: b
         pp_m, pp_u = 0.0, 0.0
         for m in f:
             if weekend and specs[m].weekend <= 0:
-                continue  # no requirement over a weekend gap today (V60), for the matched part too: R never exceeds it
+                continue  # The same holds for the matched part, so `R` never exceeds the per-position requirement.
             pp = staircase(specs[m].bands, book[m], max(tier_floor, specs[m].weekend if weekend else 0.0))
             pp_m = pp_m + f[m] * pp
             pp_u = pp_u + (1.0 - f[m]) * pp

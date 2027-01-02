@@ -1,3 +1,5 @@
+"""These tests check the loading fit, the rounding of shocks and the statistics helpers."""
+
 import numpy as np
 
 from pm import calibrate, stats
@@ -11,7 +13,8 @@ def test_fit_recovers_loadings_that_average_one():
     _, b, e = calibrate.fit(r)
     assert abs(b.mean() - 1) < 0.02
     assert np.allclose(b / b.mean(), beta, atol=0.05)
-    assert np.allclose(e.mean(axis=1), 0, atol=1e-12)  # the factor is the members' mean, so the residuals average to zero
+    # The factor is the members' mean, so the residuals average to zero.
+    assert np.allclose(e.mean(axis=1), 0, atol=1e-12)
 
 
 def test_shocks_round_up_to_a_tenth_of_a_basis_point():

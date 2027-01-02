@@ -85,7 +85,8 @@ def stage_coverage(ctx):
     io.write_rows("coverage_books.csv", rows)
     io.write_rows("coverage.csv", coverage.summarise(rows, ctx.q))
     io.write_rows("lone_leverage.csv", coverage.lone_leverage(ctx, params))
-    # every candidate group, kept or not, at the proposal's share and at none and half, for BTC-USD and ETH-USD's 100x
+    # Every candidate group, kept or not, at floor shares of 0 and 0.5.
+    # The rows serve to check that BTC-USD and ETH-USD keep their leverage of 100 times.
     every = [coverage.lone_leverage(ctx, context.params_from(io.read_json("groups.json"), phi, kept_only=False), f"all_groups_phi{phi}")
              for phi in (0.0, 0.5)]
     io.write_rows("lone_leverage_all_groups.csv", [r for rows in every for r in rows])
