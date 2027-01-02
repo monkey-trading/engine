@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail, ensure};
 use clap::Args;
 use engine_core::types::AccountId;
-use engine_verify::AttestationBundle;
 use engine_wire::{
     BarePoint, CHALLENGE_HEADER, Connection, Deployment, EPOCH_HEADER, FrameVerifier, HISTORY_SEQ_HEADER, Head,
     POSITION_HEADER, PQ_SIGNATURE_HEADER, PREFIX_HEADER, PqPublicKey, Received, SEQ_HEADER, SIGNATURE_HEADER, Signer,
@@ -348,19 +347,15 @@ fn parse_headers(text: &str) -> anyhow::Result<(u16, BTreeMap<String, String>)> 
     parsed.context("no status line: not the headers curl -D writes")
 }
 
-/// The ML-DSA-65 key the attestation in `file` serves for `address`, once its v2 bundle names that
-/// address and binds that key. Whether a quote vouches for the bundle is `engine verify-attestation`'s
-/// to check, on the same file.
+/// Returns the ML-DSA-65 key the attestation in `file` serves for `address`, once its v2 bundle names that address and
+/// binds that key. Whether a quote vouches for the bundle is `engine verify-attestation`'s to check, on the same file.
 /// Error cases:
 /// - the file cannot be read or is not an attestation
-/// - the served key is not base64 of an ML-DSA-65 key, or the bundle does not decode with it
+/// - a served key is malformed, or the bundle does not decode with the served keys
 /// - the bundle names another address, or is a v1 bundle, which binds no ML-DSA key
 fn attested_key(file: &Path, address: AccountId) -> anyhow::Result<PqPublicKey> {
     let attestation = crate::verify::load_attestation(file)?;
-    let served = attestation.pq_public_key.as_deref().map(PqPublicKey::from_base64).transpose();
-    let served = served.context("the attestation's ML-DSA key")?;
-    let bundle = hex::decode(attestation.bundle.trim_start_matches("0x")).context("the attestation's bundle")?;
-    let bundle = AttestationBundle::decode(&bundle, served).context("the attestation's bundle")?;
+    let bundle = attestation.served_bundle().context("the attestation's bundle")?;
     ensure!(
         bundle.enclave_address == address.0,
         "the attestation names the enclave 0x{}, not --signer {address}",

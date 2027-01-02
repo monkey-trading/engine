@@ -183,7 +183,8 @@ async fn a_tampered_bundle_hash_fails_verification() {
     // served report data; only the tampered bundle's hash differing from it can refuse this.
     let mut bundle = enclave.bundle.encode();
     bundle[80] ^= 1;
-    let decoded = AttestationBundle::decode(&bundle, enclave.bundle.pq_public_key.clone()).unwrap();
+    let keys = (enclave.bundle.pq_public_key.clone(), enclave.bundle.encryption_key.clone());
+    let decoded = AttestationBundle::decode(&bundle, keys.0, keys.1).unwrap();
     let served_report_data = attestation(&enclave.bundle, &[]).report_data;
     let quote = forged_report(&chain, LAUNCH_DIGEST, enclave.bundle.report_data(), enclave.chip_id);
     let tampered = Attestation {
@@ -192,6 +193,7 @@ async fn a_tampered_bundle_hash_fails_verification() {
         config_sha256: format!("0x{}", hex::encode(decoded.config_sha256)),
         tls_public_key_sha256: format!("0x{}", hex::encode(decoded.tls_public_key_sha256)),
         pq_public_key: decoded.pq_public_key.as_ref().map(engine_wire::PqPublicKey::to_base64),
+        encryption_key: decoded.encryption_key.as_ref().map(engine_wire::wrap::EncryptionKey::to_base64),
         report_data: served_report_data,
         quote: format!("0x{}", hex::encode(quote)),
         provider: "sev_guest".into(),
@@ -325,6 +327,7 @@ fn the_signer_reconciliation_feeds_the_attested_address_and_rejects_a_mismatch()
         release_name: "test-release-v1".into(),
         enclave_address: address,
         pq_public_key: enclave.bundle.pq_public_key.clone().expect("the fixture enclave binds an ML-DSA key"),
+        encryption_key: None,
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };
@@ -347,6 +350,7 @@ fn signers_pass_only_when_they_match_the_verified_enclave_address() {
         release_name: "test-release-v1".into(),
         enclave_address: engine_core::types::AccountId(enclave.bundle.enclave_address),
         pq_public_key: enclave.bundle.pq_public_key.clone().expect("the fixture enclave binds an ML-DSA key"),
+        encryption_key: None,
         config_name: "node.toml".into(),
         tls_public_key_sha256: enclave.bundle.tls_public_key_sha256,
     };

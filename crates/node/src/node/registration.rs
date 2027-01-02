@@ -157,6 +157,7 @@ mod tests {
             enclave_address: key.address(),
             config_sha256: [1; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            encryption_key: None,
             pq_public_key: None,
         };
         let attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
@@ -225,6 +226,7 @@ mod tests {
             enclave_address: [1; 20],
             config_sha256: [1; 32],
             tls_public_key_sha256: tls.public_key_sha256,
+            encryption_key: None,
             pq_public_key: None,
         };
         let attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
@@ -250,6 +252,7 @@ mod tests {
                     enclave_address: [1; 20],
                     config_sha256: [1; 32],
                     tls_public_key_sha256: tls.public_key_sha256,
+                    encryption_key: None,
                     pq_public_key: None,
                 },
             )

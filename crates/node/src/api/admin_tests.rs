@@ -43,6 +43,7 @@ mod pair_rotation;
 mod queued_payouts;
 mod status_notice;
 mod tls;
+mod wrapped;
 
 /// The dev operator key, whose public key `config/dev.toml` names.
 const DEV_KEY: [u8; 32] = [0x42; 32];
@@ -323,11 +324,14 @@ impl Node {
         let (tx, rx) = mpsc::channel(1024);
         let task = tokio::spawn(seq.run(rx));
         let tls = TlsIdentity::generate().unwrap();
+        // The keys the API signs and unwraps with (`test_support::signing`), so `engine admin` wraps its calls.
+        let signing_key = EnclaveKey::test_key();
         let bundle = AttestationBundle {
             enclave_address: key.address(),
             config_sha256: [0; 32],
             tls_public_key_sha256: tls.public_key_sha256,
-            pq_public_key: None,
+            encryption_key: Some(signing_key.decryption_key().encryption_key().clone()),
+            pq_public_key: Some(signing_key.pq_public_key().clone()),
         };
         let state = ApiState {
             protocol: if latest { ProtocolVersion::LATEST } else { ProtocolVersion::V23 },

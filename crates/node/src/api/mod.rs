@@ -50,6 +50,7 @@ mod stream;
 mod sub_accounts;
 pub(crate) mod trader_view;
 mod withdrawal_queue;
+pub(crate) mod wrapped;
 pub(crate) use stream::{Feed, MAX_BACKFILLS};
 
 use std::path::PathBuf;
@@ -283,10 +284,29 @@ fn retry_after(wait: Duration, body: Value) -> Response {
     (StatusCode::TOO_MANY_REQUESTS, [(RETRY_AFTER, secs.max(1).to_string())], Json(body)).into_response()
 }
 
-/// Every route, with the request span outermost, then the browser origin check, the per-client rate,
-/// the body read, the response signature, and a frozen node's refusal of client requests.
+/// Returns every route, with the request span outermost, then the browser origin check, the per-client rate, the
+/// rejection of an unwrapped request under `api.require_wrapped`, the body read, the response signature, and a frozen
+/// node's rejection of client requests. `POST /v1/wrapped` sits outside the signature and the frozen check, which run
+/// on the request it carries (`wrapped`).
 pub fn router(state: ApiState) -> Router {
     let limits = state.limits.clone();
+    let routes = routes()
+        .with_state(state.clone())
+        .layer(from_fn_with_state(limits.clone(), frozen::refuse_when_frozen))
+        .layer(DefaultBodyLimit::max(limits.max_body_bytes))
+        .layer(from_fn_with_state(state.clone(), signing::sign_responses));
+    let wrapped = wrapped::Wrapped { api: state, routes: routes.clone() };
+    routes
+        .route(engine_wire::wrap::WRAPPED_PATH, post(wrapped::wrapped).with_state(wrapped))
+        .layer(from_fn_with_state(limits.clone(), read_body))
+        .layer(from_fn_with_state(limits.clone(), wrapped::require_wrapped))
+        .layer(from_fn_with_state(limits.clone(), limit_client))
+        .layer(from_fn_with_state(limits, origin::browser_origin))
+        .layer(from_fn(trace_request))
+}
+
+/// Returns every route but `POST /v1/wrapped`, whose handlers take the API's state.
+fn routes() -> Router<ApiState> {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/attestation", get(attestation::attestation))
@@ -347,14 +367,6 @@ pub fn router(state: ApiState) -> Router {
         .route("/v1/stream", get(stream::stream))
         .route("/v1/archive/{file}", get(archive::archive))
         .route("/v1/archive/snapshots/{file}", get(archive::snapshot))
-        .with_state(state.clone())
-        .layer(from_fn_with_state(limits.clone(), frozen::refuse_when_frozen))
-        .layer(DefaultBodyLimit::max(limits.max_body_bytes))
-        .layer(from_fn_with_state(state, signing::sign_responses))
-        .layer(from_fn_with_state(limits.clone(), read_body))
-        .layer(from_fn_with_state(limits.clone(), limit_client))
-        .layer(from_fn_with_state(limits, origin::browser_origin))
-        .layer(from_fn(trace_request))
 }
 
 /// Opens the request's correlation span; handlers record the account as its `id`.

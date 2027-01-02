@@ -363,6 +363,27 @@ new one.
     replays the public log with `engine replay` needs this release or a later one.
   - A rollback past this release needs a fresh log, and goes through
     [New keys](key-recovery.md#new-keys), never a handover.
+- **The release that brings in wrapped requests changes what its attestation and its keys hold.**
+  Its attestation is a v3 bundle, which binds the enclave's X-Wing encryption key, and its keys
+  carry that key's seed.
+  - An earlier `engine verify-attestation`, `engine ct-watch` or browser verifier rejects a v3
+    bundle. So does an earlier `engine replay`, `engine verify-response` or `engine verify-frames`
+    run with `--attestation`, so anyone who runs them needs this release or a later one.
+  - Before the current operator upgrades, move `engine ct-watch` to this release and ship a console
+    build that carries this release's browser verifier. Both read v2 and v3 bundles.
+  - A member, a standby or an `engine watch` log watcher on an earlier release cannot read the
+    operator's v3 attestation either. It keeps following an operator that it already follows at the
+    same origin. After a restart, or at another origin, it cannot start following. A log watcher
+    that cannot follow cannot challenge a false checkpoint.
+  - As a successor, this release receives the keys from a running release from before it and adds a
+    new encryption key. As a holder, it rejects a successor from before it.
+  - Upgrade every member, standby and `engine watch` log watcher first, then the current operator.
+    With rotation on, finish before the next turn boundary. A member on this release follows an
+    operator on the earlier one, and reads its v2 attestation.
+  - **A rollback to a release from before wrapped requests therefore goes through
+    [New keys](key-recovery.md#new-keys), never a `predecessor` file.**
+  - Leave `api.require_wrapped` off until a console build that wraps every request is live. The
+    setting rejects every client that does not wrap.
 - **Staging is not yet running.** [Staging](#staging) runs each release for 24 hours before
   production does, once its host is in place. Until then, run each procedure against a testnet vault
   first. The steps are the same.
@@ -2298,9 +2319,9 @@ Before step 1, complete and check each of the following:
    describes.
 
    `verify-attestation` exits 0, and prints
-   `verified: release <name>, enclave 0x… and ML-DSA key 0x…, config production.toml`. In staging,
-   it names the member's file, such as `config staging.toml`. The configuration that it names is the
-   `[config_hashes]` entry whose hash is `$CONFIG_HASH`.
+   `verified: release <name>, enclave 0x… and ML-DSA key 0x…, encryption key 0x…, config production.toml`.
+   In staging, it identifies the member's file, such as `config staging.toml`. The configuration
+   that it identifies is the `[config_hashes]` entry whose hash is `$CONFIG_HASH`.
 
 5. **Register the signing key.** Deploy the enclave's ML-DSA key blob, check it, and have the
    timelock call `setSigner($SIGNER, $PQ_KEY_ID)`, as
@@ -2640,7 +2661,11 @@ Rolling back is then another upgrade, to `A`'s release.
 1. Check the protocol version rule in [Know before you start](#know-before-you-start). If `B`
    activated a newer protocol version, no rollback is possible. Ship a fix as a further release,
    `C`.
-2. Follow [Upgrade to a new release](#upgrade-to-a-new-release) with `A`'s image and configuration
+2. Check the release notes in [Know before you start](#know-before-you-start). If `B` brought in a
+   change that `A` cannot take the keys across, such as X-Wing, the hybrid identity or wrapped
+   requests, `A` cannot receive the keys from `B`. Start `A` with new keys, as
+   [New keys](key-recovery.md#new-keys) describes, and skip step 3.
+3. Follow [Upgrade to a new release](#upgrade-to-a-new-release) with `A`'s image and configuration
    as the new release. The vault names it in a new generation, so `A` receives the keys afresh from
    `B`.
 

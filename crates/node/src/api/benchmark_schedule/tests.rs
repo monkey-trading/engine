@@ -125,6 +125,7 @@ fn state() -> (ApiState, mpsc::Receiver<Request>) {
         enclave_address: EnclaveKey::test_key().address(),
         config_sha256: [0; 32],
         tls_public_key_sha256: [0; 32],
+        encryption_key: None,
         pq_public_key: None,
     };
     let state = ApiState {

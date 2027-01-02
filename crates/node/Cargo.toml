@@ -45,10 +45,11 @@ crc32fast.workspace = true
 csv.workspace = true
 ed25519-dalek.workspace = true
 futures-util.workspace = true
+getrandom = { workspace = true, features = ["sys_rng"] }
 governor.workspace = true
 hex.workspace = true
 hmac.workspace = true
-hpke.workspace = true
+hpke = { workspace = true, features = ["getrandom"] }
 http-body-util.workspace = true
 humantime-serde.workspace = true
 hyper.workspace = true
@@ -80,6 +81,9 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 toml.workspace = true
+# The API's routes as a service a wrapped request's inner request runs through (`api::wrapped`); already in the tree
+# through axum.
+tower.workspace = true
 tower-service.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -109,7 +113,6 @@ loom.workspace = true
 ml-dsa.workspace = true
 proptest.workspace = true
 tokio = { workspace = true, features = ["io-util", "process", "test-util"] }
-tower.workspace = true
 # ring-backed signature checks of the certificate requests the ACME tests receive; the verifier
 # itself checks signatures without this feature, which does not build for the browser.
 x509-parser = { workspace = true, features = ["verify"] }

@@ -1,9 +1,16 @@
 //! The enclave's keys and what belongs with them: what a restart keeps and an upgrade hands to the
-//! next release. The signing key is the vault's signer and the attested address; the ML-DSA-65 seed
-//! derives the key whose id the attestation binds beside it, and the journal key keys the enclave's
-//! own symmetric checks. Keys a release from before the hybrid identity hands over carry neither, so
-//! the successor fills both in once, as they arrive, and seals them (`complete_post_quantum`). The
-//! TLS key is the
+//! next release.
+//!
+//! - The signing key is the vault's signer and the attested address.
+//! - The ML-DSA-65 seed derives the key whose id the attestation binds beside the address.
+//! - The journal key keys the enclave's own symmetric checks.
+//! - The X-Wing seed derives the encryption key that clients wrap their requests to. The attestation binds its id too.
+//!
+//! A release from before the hybrid identity hands over keys with none of the last three. A release from before the
+//! encryption key hands over keys with no X-Wing seed. The successor generates what the keys lack once, as they
+//! arrive, and seals them (`complete_post_quantum`).
+//!
+//! The TLS key is the
 //! attested key the API serves, with the ACME account it orders certificates under, which moves with
 //! it so a CAA `accounturi` can name the enclave's own account across every handover. A member's
 //! standby keys hold the account of the standby TLS key, which a promotion reseals as the turn's.
@@ -49,6 +56,11 @@ pub(crate) struct KeySet {
     /// The journal key's 32 bytes, absent and filled as the seed is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     journal_key: Option<String>,
+    /// The X-Wing key's 32-byte seed, which is its decapsulation key. It derives the encryption key that the
+    /// attestation binds. Only keys that a release from before the encryption key handed over lack it, until
+    /// `complete_post_quantum` fills it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encryption_seed: Option<String>,
     /// The API's TLS key, PKCS#8 DER.
     tls_key: String,
     /// The ACME account, once registered.
@@ -179,8 +191,8 @@ impl fmt::Debug for KeySet {
 }
 
 impl KeySet {
-    /// A fresh signing key, ML-DSA-65 seed, journal key and TLS key from the enclave's RNG, with no
-    /// account or certificate yet.
+    /// Returns a fresh signing key, ML-DSA-65 seed, journal key, X-Wing seed and TLS key from the enclave's RNG, with
+    /// no account or certificate yet.
     /// Error cases:
     /// - the TLS key cannot be generated
     pub fn generate() -> anyhow::Result<Self> {
@@ -189,6 +201,7 @@ impl KeySet {
             signing_key: hex::encode(SigningKey::generate().to_bytes()),
             ml_dsa_seed: Some(hex::encode(random_secret())),
             journal_key: Some(hex::encode(random_secret())),
+            encryption_seed: Some(hex::encode(random_secret())),
             tls_key: hex::encode(tls.serialize_der()),
             acme_account: None,
             certificate: None,
@@ -204,10 +217,9 @@ impl KeySet {
         })
     }
 
-    /// A set holding `key`'s signing key, the published development identity's ML-DSA seed and
-    /// journal key (which `EnclaveKey::test_key` and `from_secret` hold too), and a fresh TLS key:
-    /// tests that replay a log the shared test key sealed a checkpoint under seal it, so a node's
-    /// sealed keys open as that key.
+    /// Returns a set holding `key`'s signing key, the published development identity's ML-DSA seed, journal key and
+    /// X-Wing seed (which `EnclaveKey::test_key` and `from_secret` hold too), and a fresh TLS key: tests that replay a
+    /// log the shared test key sealed a checkpoint under seal it, so a node's sealed keys open as that key.
     /// Error cases:
     /// - the TLS key cannot be generated
     #[cfg(test)]
@@ -215,46 +227,56 @@ impl KeySet {
         let mut set = Self::generate()?;
         set.signing_key = hex::encode(key.key.to_bytes());
         (set.ml_dsa_seed, set.journal_key) = (Some(hex::encode([0x43; 32])), Some(hex::encode([0x43; 32])));
+        set.encryption_seed = Some(hex::encode([0x43; 32]));
         Ok(set)
     }
 
-    /// This set as a release from before the hybrid identity seals and hands it over: without the
-    /// ML-DSA-65 seed or the journal key.
+    /// Returns this set as a release from before the hybrid identity seals and hands it over: without the ML-DSA-65
+    /// seed, the journal key or the X-Wing seed.
     #[cfg(test)]
     pub(crate) fn without_post_quantum(self) -> Self {
-        Self { ml_dsa_seed: None, journal_key: None, ..self }
+        Self { ml_dsa_seed: None, journal_key: None, encryption_seed: None, ..self }
     }
 
-    /// Whether the set carries the ML-DSA-65 seed or the journal key.
+    /// Returns this set as a release from before the encryption key seals and hands it over: without the X-Wing seed.
+    #[cfg(test)]
+    pub(crate) fn without_encryption_key(self) -> Self {
+        Self { encryption_seed: None, ..self }
+    }
+
+    /// Returns whether the set carries the ML-DSA-65 seed, the journal key or the X-Wing seed.
     pub(crate) fn carries_post_quantum(&self) -> bool {
-        self.ml_dsa_seed.is_some() || self.journal_key.is_some()
+        self.ml_dsa_seed.is_some() || self.journal_key.is_some() || self.encryption_seed.is_some()
     }
 
-    /// Fills in the ML-DSA-65 seed and the journal key from the enclave's RNG where the set lacks
-    /// them, as keys a release from before the hybrid identity hands over do, and returns whether it
-    /// filled any. Run once on keys as they arrive, before they are used or sealed: sealed keys keep
-    /// what it filled, and the start refuses sealed keys without them.
+    /// Fills in the ML-DSA-65 seed, the journal key and the X-Wing seed from the enclave's RNG where the set lacks
+    /// them. Returns whether it filled any. Keys that a release from before the hybrid identity or the encryption key
+    /// hands over lack some of them. Run it once on keys as they arrive, before they are used or sealed. Sealed keys
+    /// keep what it filled, and the start rejects sealed keys without them.
     pub(crate) fn complete_post_quantum(&mut self) -> bool {
-        let filled = self.ml_dsa_seed.is_none() || self.journal_key.is_none();
+        let filled = self.ml_dsa_seed.is_none() || self.journal_key.is_none() || self.encryption_seed.is_none();
         self.ml_dsa_seed.get_or_insert_with(|| hex::encode(random_secret()));
         self.journal_key.get_or_insert_with(|| hex::encode(random_secret()));
+        self.encryption_seed.get_or_insert_with(|| hex::encode(random_secret()));
         filled
     }
 
-    /// The signing key, the ML-DSA-65 key and the journal key.
+    /// Returns the signing key, the ML-DSA-65 key, the journal key and the X-Wing key.
     /// Error cases:
     /// - a secret is not 32 bytes of hex, or the signing secret is not a valid secp256k1 scalar
-    /// - the set carries no ML-DSA seed or journal key: keys a release from before the hybrid identity
-    ///   handed over that were not completed
+    /// - the set carries no ML-DSA seed, journal key or X-Wing seed: keys a release from before the hybrid identity
+    ///   or the encryption key handed over that were not completed
     pub fn enclave_key(&self) -> anyhow::Result<EnclaveKey> {
-        let missing = "the keys carry no ML-DSA-65 seed or journal key: a release from before the hybrid identity \
-                       handed them over, and they were not completed";
+        let missing = "the keys carry no ML-DSA-65 seed, journal key or X-Wing seed: a release from before the \
+                       hybrid identity or the encryption key handed them over, and they were not completed";
         let ml_dsa_seed = self.ml_dsa_seed.as_deref().context(missing)?;
         let journal_key = self.journal_key.as_deref().context(missing)?;
+        let encryption_seed = self.encryption_seed.as_deref().context(missing)?;
         EnclaveKey::from_secrets(
             &secret(&self.signing_key, "signing key")?,
             &secret(ml_dsa_seed, "ML-DSA-65 seed")?,
             secret(journal_key, "journal key")?,
+            &secret(encryption_seed, "X-Wing seed")?,
         )
     }
 
@@ -320,11 +342,20 @@ mod tests {
 
         let restored_key = restored.enclave_key().unwrap();
         assert_eq!(restored_key.pq_public_key(), keys.enclave_key().unwrap().pq_public_key());
+        assert_eq!(
+            restored_key.decryption_key().encryption_key(),
+            keys.enclave_key().unwrap().decryption_key().encryption_key()
+        );
         assert_eq!(restored_key.marks_key(), keys.enclave_key().unwrap().marks_key());
 
         let printed = format!("{keys:?}");
-        let secrets =
-            [&keys.signing_key, &keys.tls_key, keys.ml_dsa_seed.as_ref().unwrap(), keys.journal_key.as_ref().unwrap()];
+        let secrets = [
+            &keys.signing_key,
+            &keys.tls_key,
+            keys.ml_dsa_seed.as_ref().unwrap(),
+            keys.journal_key.as_ref().unwrap(),
+            keys.encryption_seed.as_ref().unwrap(),
+        ];
         assert!(secrets.iter().all(|secret| !printed.contains(*secret)), "{printed}");
     }
 
@@ -334,6 +365,7 @@ mod tests {
         let fields = handed.as_object_mut().unwrap();
         fields.remove("ml_dsa_seed");
         fields.remove("journal_key");
+        fields.remove("encryption_seed");
         let mut keys: KeySet = serde_json::from_value(handed).expect("a set from before the hybrid identity parses");
         let refusal = keys.enclave_key().err().expect("an incomplete set loads no enclave key");
         assert!(refusal.to_string().contains("no ML-DSA-65 seed"), "{refusal:#}");
@@ -347,6 +379,24 @@ mod tests {
         let reopened: KeySet = serde_json::from_slice(&serde_json::to_vec(&keys).unwrap()).unwrap();
         assert_eq!(reopened.enclave_key().unwrap().pq_public_key(), completed.pq_public_key());
         assert_eq!(reopened.enclave_key().unwrap().marks_key(), completed.marks_key());
+        let encryption_key = |key: &EnclaveKey| key.decryption_key().encryption_key().clone();
+        assert_eq!(encryption_key(&reopened.enclave_key().unwrap()), encryption_key(&completed));
+    }
+
+    #[test]
+    fn keys_from_before_the_encryption_key_gain_one_and_keep_their_identity() {
+        let complete = KeySet::generate().unwrap();
+        let handed = complete.clone().without_encryption_key();
+        assert!(handed.carries_post_quantum(), "the ML-DSA seed and journal key still count");
+        let refusal = handed.enclave_key().err().expect("a set without an X-Wing seed loads no enclave key");
+        assert!(refusal.to_string().contains("X-Wing seed"), "{refusal:#}");
+        let mut keys = handed.clone();
+        assert!(keys.complete_post_quantum());
+        let (before, after) = (complete.enclave_key().unwrap(), keys.enclave_key().unwrap());
+        // The signing and ML-DSA keys are the ones handed over; only the encryption key is new.
+        assert_eq!((after.address(), after.pq_public_key()), (before.address(), before.pq_public_key()));
+        assert_ne!(after.decryption_key().encryption_key(), before.decryption_key().encryption_key());
+        assert_eq!(keys.journal_key, complete.journal_key);
     }
 
     #[test]
@@ -400,6 +450,7 @@ mod tests {
         assert_ne!(a.enclave_key().unwrap().address(), b.enclave_key().unwrap().address());
         assert_ne!(a.enclave_key().unwrap().pq_public_key(), b.enclave_key().unwrap().pq_public_key());
         assert_ne!(a.journal_key, b.journal_key);
+        assert_ne!(a.encryption_seed, b.encryption_seed);
         assert_ne!(a.tls_key, b.tls_key);
     }
 
@@ -412,6 +463,7 @@ mod tests {
             ("non-hex TLS key", Box::new(|k: &mut KeySet| k.tls_key = "zz".into())),
             ("short ML-DSA seed", Box::new(|k: &mut KeySet| k.ml_dsa_seed = Some("00".repeat(31)))),
             ("non-hex journal key", Box::new(|k: &mut KeySet| k.journal_key = Some("zz".repeat(32)))),
+            ("short X-Wing seed", Box::new(|k: &mut KeySet| k.encryption_seed = Some("00".repeat(31)))),
         ] {
             let mut damaged = keys.clone();
             change(&mut damaged);

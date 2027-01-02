@@ -14,10 +14,15 @@ crate-type = ["cdylib", "rlib"]
 anyhow.workspace = true
 engine-verify.workspace = true
 engine-wire.workspace = true
+# The browser's `crypto.getRandomValues` (`wasm_js`) as the generator a wrap takes (`sys_rng`), which `hpke`, built
+# without its own OS random source here, does not bring.
+getrandom = { workspace = true, features = ["sys_rng", "wasm_js"] }
 hex.workspace = true
+hpke.workspace = true
 serde_json.workspace = true
 wasm-bindgen.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 engine-verify = { workspace = true, features = ["test-fixtures"] }
 serde.workspace = true

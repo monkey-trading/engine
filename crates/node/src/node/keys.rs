@@ -96,6 +96,7 @@ pub(super) async fn attested(
     info!(
         enclave = %enclave.address_hex(),
         pq_key_id = %format!("0x{}", hex::encode(enclave.pq_public_key().key_id())),
+        encryption_key_id = %format!("0x{}", hex::encode(enclave.decryption_key().encryption_key().key_id())),
         config_sha256 = %attestation.config_sha256,
         tls_public_key_sha256 = %attestation.tls_public_key_sha256,
         provider = %attestation.provider,

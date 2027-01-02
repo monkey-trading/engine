@@ -69,6 +69,7 @@ fn a_signer_none_of_several_attestations_names_is_refused() {
         release_name: "test-release".into(),
         enclave_address: AccountId([byte; 20]),
         pq_public_key: key(byte),
+        encryption_key: None,
         config_name: "node.toml".into(),
         tls_public_key_sha256: [byte; 32],
     };

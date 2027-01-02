@@ -22,7 +22,8 @@ pub(super) struct Challenge {
     /// before X-Wing names none, and a successor from before it refuses a challenge that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) kem: Option<u16>,
-    /// The format of the key set the holder hands over, `KEY_SET_FORMAT`, whose keys carry an ML-DSA-65 seed. A holder
+    /// The format of the key set the holder hands over, `KEY_SET_FORMAT`, whose keys carry an ML-DSA-65 seed and an
+    /// X-Wing seed. A holder from before the encryption key states format 2, whose keys carry no X-Wing seed. A holder
     /// from before the hybrid identity names none, and a successor from before it refuses a challenge that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) key_set: Option<u32>,

@@ -62,6 +62,7 @@ impl StubNode {
             enclave_address: enclave,
             config_sha256: [2; 32],
             tls_public_key_sha256: tls_key_sha256,
+            encryption_key: None,
             pq_public_key,
         };
         let attestation = attest_bundle(&MockAttestor, &bundle).unwrap();

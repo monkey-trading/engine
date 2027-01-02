@@ -36,6 +36,10 @@
 //! Version 2 answers and frames (`history`) also bind the signer epoch, the turn assignment and the released log head,
 //! so one that names another history than the published log is evidence against the key that signed it. A client
 //! asks for them, and the node answers v1 to a client that does not.
+//!
+//! A client may also wrap what it sends to the enclave's attested encryption key, and open what the enclave wraps
+//! back (`wrap`), so a party that reads the TLS traffic reads neither. The signatures above cover the plaintext, as
+//! they do for an answer that is not wrapped.
 
 use sha2::{Digest as _, Sha256};
 use sha3::{Digest, Keccak256};
@@ -54,6 +58,7 @@ pub use history::{
 };
 mod hybrid;
 pub mod pq_blob;
+pub mod wrap;
 pub use hybrid::{
     HYBRID_TAG, PQ_PUBLIC_KEY_BYTES, PQ_SIGNATURE_BYTES, PqPublicKey, Signer, decode_pq_signature, encode_pq_signature,
     pq_message, verify_ecdsa, verify_hybrid, verify_pq,

@@ -55,6 +55,9 @@ pub struct VerifiedAttestation {
     /// The enclave's ML-DSA-65 key, whose id the bundle binds and whose signature every answer then
     /// carries.
     pub pq_public_key: PqPublicKey,
+    /// The enclave's encryption key, which a v3 bundle binds and clients wrap their requests to; `None` for a v2
+    /// bundle, from a release before it.
+    pub encryption_key: Option<engine_wire::wrap::EncryptionKey>,
     /// The published configuration the enclave's config file hash matches.
     pub config_name: String,
     /// SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS key, which the report data binds.
@@ -156,6 +159,7 @@ pub async fn verify_attestation(
         release_name: verified.release_name,
         enclave_address: AccountId(verified.enclave_address),
         pq_public_key: verified.pq_public_key,
+        encryption_key: verified.encryption_key,
         config_name: verified.config_name,
         tls_public_key_sha256: verified.tls_public_key_sha256,
     })

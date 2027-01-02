@@ -900,8 +900,9 @@ Verify from outside the guests, with an `engine` built on the host. The verifier
    ```
 
    Each run prints
-   `verified: release <guest>, enclave 0x... and ML-DSA key 0x..., config node.toml`. The verifier
-   fetches the chip's VCEK from AMD's key distribution service, and the three guests share one chip.
+   `verified: release <guest>, enclave 0x... and ML-DSA key 0x..., encryption key 0x..., config node.toml`.
+   The verifier fetches the chip's VCEK from AMD's key distribution service, and the three guests
+   share one chip.
 
    The service answers `429 Too Many Requests` to a request for the same VCEK a second after the
    last, and answers requests for that VCEK that come at least ten seconds apart. Run a rejected

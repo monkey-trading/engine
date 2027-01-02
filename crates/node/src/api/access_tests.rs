@@ -35,6 +35,7 @@ mod tier_limits;
 mod volume_benefits;
 mod volume_tiers;
 mod weekend_margin;
+mod wrapped_scenario;
 
 use std::collections::BTreeSet;
 use std::net::SocketAddr;

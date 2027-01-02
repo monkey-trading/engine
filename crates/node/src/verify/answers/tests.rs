@@ -2,6 +2,7 @@
 //! capture, its chain points stripped past their deadline or forged.
 
 use super::*;
+use engine_verify::AttestationBundle;
 use engine_wire::{FRAME_VERSION, Response, SignedFrame};
 
 use crate::tee::{EnclaveKey, MockAttestor, attest_bundle};
@@ -178,7 +179,8 @@ fn the_ml_dsa_key_comes_from_a_key_file_or_an_attestation() {
     std::fs::write(dir.join("v2.json"), serde_json::to_vec(&attested).unwrap()).unwrap();
     assert_eq!(args(None, Some("v2.json")).signer(address).unwrap(), hybrid);
 
-    let classical = AttestationBundle { pq_public_key: None, ..key.attestation_bundle([1; 32], [2; 32]) };
+    let classical =
+        AttestationBundle { pq_public_key: None, encryption_key: None, ..key.attestation_bundle([1; 32], [2; 32]) };
     let v1 = attest_bundle(&MockAttestor, &classical).unwrap();
     std::fs::write(dir.join("v1.json"), serde_json::to_vec(&v1).unwrap()).unwrap();
     let swapped = engine_verify::Attestation { pq_public_key: Some(other_pq_key().to_base64()), ..attested };

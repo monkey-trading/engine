@@ -33,12 +33,17 @@ pub(super) struct Operator {
 }
 
 impl Operator {
-    /// Serves `node`'s API over TLS on a free loopback port.
+    /// Serves `node`'s API over TLS on a free loopback port, with an attestation that binds the TLS key, in the same
+    /// way as a node's attestation. `engine admin` reads the encryption key from the attestation, and rejects one that
+    /// binds another key.
     pub(super) async fn serving(node: &Node) -> Self {
         let tls = TlsIdentity::generate().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("https://{}", listener.local_addr().unwrap()).parse().unwrap();
-        let (acceptors, app, limits) = (tls.acceptors.clone(), router(node.state.clone()), node.state.limits.clone());
+        let mut state = node.state.clone();
+        let bundle = EnclaveKey::test_key().attestation_bundle([0; 32], tls.public_key_sha256);
+        state.attestation = Arc::new(attest_bundle(&MockAttestor, &bundle).unwrap());
+        let (acceptors, app, limits) = (tls.acceptors.clone(), router(state), node.state.limits.clone());
         tokio::spawn(serve(listener, acceptors, app, limits, dev_config().api));
         Self { api: NodeApi { url, pin: tls.public_key_sha256 } }
     }

@@ -8,12 +8,14 @@
 //! the chip's CPU model, named alike by its report, its VCEK and its chain, against the models the
 //! release lists, the reported TCB against that model's minimum, and the report data's binding of
 //! the enclave's identity and a configuration the release lists. The identity is the enclave address
-//! and its ML-DSA-65 key, which a v2 bundle binds and signed answers then require; a v1 bundle, which
-//! binds the address alone, is refused. A mock quote never verifies; `verify_mock_attestation` reads
+//! and its ML-DSA-65 key, which a v2 or v3 bundle binds and signed answers then require; a v1 bundle, which
+//! binds the address alone, is rejected. A v3 bundle also binds the encryption key clients wrap their requests to,
+//! which a v2 bundle, from a release before it, lacks. A mock quote never verifies; `verify_mock_attestation` reads
 //! one for development.
 
 use anyhow::{Context, bail, ensure};
 use engine_wire::PqPublicKey;
+use engine_wire::wrap::EncryptionKey;
 use sha2::Digest as _;
 use x509_parser::time::ASN1Time;
 
@@ -52,6 +54,9 @@ pub struct VerifiedAttestation {
     /// The enclave's ML-DSA-65 key, whose id the bundle binds and whose signature every answer then
     /// carries.
     pub pq_public_key: PqPublicKey,
+    /// The enclave's encryption key, which a v3 bundle binds and clients wrap their requests to; `None` for a v2
+    /// bundle, from a release before it, which a client that wraps rejects.
+    pub encryption_key: Option<EncryptionKey>,
     /// The published configuration the enclave's config file hash matches.
     pub config_name: String,
     /// SHA-256 of the DER SubjectPublicKeyInfo of the API's TLS key, which the report data binds.
@@ -96,6 +101,7 @@ pub fn verify_attestation(
         release_name,
         enclave_address: bundle.enclave_address,
         pq_public_key,
+        encryption_key: bundle.encryption_key.clone(),
         config_name,
         tls_public_key_sha256: bundle.tls_public_key_sha256,
         product_name: chip.product_name,
@@ -191,24 +197,15 @@ pub fn verify_mock_attestation(attestation: &Attestation) -> anyhow::Result<Atte
     Ok(bundle)
 }
 
-/// The bundle `attestation` serves, the ML-DSA key it binds and the report data that binds it, after
-/// checking that the report data is the bundle's SHA-256, that the served fields are the bundle's, and
-/// that the bundle is v2 and its PQ key id the served ML-DSA key's. The caller still checks that a quote
-/// vouches for the report data.
+/// Returns the bundle `attestation` serves, the ML-DSA key it binds and the report data that binds it, after checking
+/// that the report data is the bundle's SHA-256, that the served fields are the bundle's, and that the bundle is v2 or
+/// v3 and the ids it binds the served keys'. The caller still checks that a quote vouches for the report data.
 /// Error cases:
-/// - the served ML-DSA key is not base64 of 1,952 bytes
-/// - the bundle does not decode with the served key (see `AttestationBundle::decode`), the report
+/// - the served keys or bundle do not decode (see `Attestation::served_bundle`), the report
 ///   data is not the bundle's hash padded with zeros, or a served field differs from the bundle's
 /// - the bundle is v1, which binds no ML-DSA key
 fn served_bundle(attestation: &Attestation) -> anyhow::Result<(AttestationBundle, PqPublicKey, Vec<u8>)> {
-    let pq_public_key = attestation
-        .pq_public_key
-        .as_deref()
-        .map(PqPublicKey::from_base64)
-        .transpose()
-        .context("the served ML-DSA key")?;
-    let bundle = AttestationBundle::decode(&unhex(&attestation.bundle)?, pq_public_key)
-        .context("the served bundle is not an attestation bundle")?;
+    let bundle = attestation.served_bundle()?;
     let report_data = unhex(&attestation.report_data)?;
     ensure!(report_data.len() == 64, "the served report data is not 64 bytes");
     ensure!(

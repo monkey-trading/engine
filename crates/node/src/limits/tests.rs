@@ -331,27 +331,32 @@ async fn each_signed_request_admitted_is_timed_to_its_reply_and_nothing_else_is(
 
     let latency = crate::metrics::LatencyMetrics::default();
     let (seconds, market) = (latency.request.clone(), latency.market_order.clone());
-    let limits = Arc::new(ApiLimits::new(&section(1, 4)).with_timing(&latency));
+    let limits = Arc::new(ApiLimits::new(&section(1, 5)).with_timing(&latency));
     let marked = || async { (axum::Extension(crate::metrics::latency::TimedMarketOrder), "filled") };
+    // A wrapped request is a POST whatever it carries, and the answer to one that carries a read is marked.
+    let wrapped_read = || async { (axum::Extension(crate::api::wrapped::WrappedRead), "read, wrapped") };
     let app = Router::new()
         .route("/signed", post(|| async { "replied" }))
         .route("/market", post(marked))
         .route("/revoked", delete(|| async { "revoked" }))
         .route("/read", get(|| async { "read" }))
+        .route("/wrapped-read", post(wrapped_read))
         .layer(from_fn_with_state(limits, limit_client));
     let request = |method: &str, path: &str| {
         let mut request = axum::http::Request::builder().method(method).uri(path).body(Body::empty()).unwrap();
         request.extensions_mut().insert(ConnectInfo(SocketAddr::from(([203, 0, 113, 9], 4_000))));
         request
     };
-    for (method, path) in [("POST", "/signed"), ("POST", "/market"), ("DELETE", "/revoked"), ("GET", "/read")] {
+    let requests =
+        [("POST", "/signed"), ("POST", "/market"), ("DELETE", "/revoked"), ("GET", "/read"), ("POST", "/wrapped-read")];
+    for (method, path) in requests {
         let response = app.clone().oneshot(request(method, path)).await.unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK, "{method} {path}");
     }
     let observed = |histogram| crate::metrics::latency::observed(histogram).0;
-    assert_eq!(observed(&seconds), 3, "only the POSTs and the DELETE are signed requests");
+    assert_eq!(observed(&seconds), 3, "only the POSTs but the wrapped read, and the DELETE, are signed requests");
     assert_eq!(observed(&market), 1, "only the reply marked as a timed market order is timed as one");
-    // The client's burst of 4 is spent: a request refused for its rate never reaches a reply's timing.
+    // The client's burst of 5 is spent: a request rejected for its rate never reaches a reply's timing.
     let refused = app.oneshot(request("POST", "/market")).await.unwrap();
     assert_eq!(refused.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
     assert_eq!((observed(&seconds), observed(&market)), (3, 1));
@@ -384,6 +389,7 @@ fn section(per_second: u32, burst: u32) -> ApiSection {
         stats_light_interval: Duration::from_secs(5),
         operators_interval: Duration::from_secs(60),
         allowed_origins: Vec::new(),
+        require_wrapped: false,
         tls: None,
         proxy_protocol: None,
         fresh_accounts: FreshAccountBudgets {

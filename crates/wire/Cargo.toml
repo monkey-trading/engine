@@ -10,7 +10,9 @@ repository.workspace = true
 # for WebAssembly.
 [dependencies]
 base64.workspace = true
+chacha20.workspace = true
 hex.workspace = true
+hpke.workspace = true
 k256.workspace = true
 ml-dsa.workspace = true
 serde.workspace = true

@@ -1,17 +1,24 @@
 //! Enclave identity and remote attestation.
 //!
-//! The enclave's identity is hybrid: a secp256k1 key, whose EVM address the vault and the log name,
-//! and an ML-DSA-65 key (`engine_wire::hybrid`), whose id the attestation binds beside it; with them, a
-//! journal key that keys the enclave's own symmetric checks. None of the three leaves the enclave in
-//! plaintext: they are generated inside, sealed to the release on the host's disk (`sealing`) so a
-//! restart keeps them, and handed to the next release only encrypted to that release's attested key
-//! (`handover`). Mock configurations can explicitly select a published development identity;
-//! hardware configurations refuse that option. The attestation report data carries the SHA-256 of an
-//! attestation bundle: the address, the ML-DSA key's id, the SHA-256 of the config file, and the
-//! hash of the API's TLS public key (see `tls`). So a hardware quote proves "this identity belongs to
-//! an enclave running this measurement with this config, and this key terminates its client
-//! connections". Every signed digest carries a domain tag, the chain id and vault it is meant for,
-//! and a sequence number or nonce, so no signature can be replayed in another context.
+//! The enclave holds four keys:
+//!
+//! - a secp256k1 key, whose EVM address the vault and the log identify;
+//! - an ML-DSA-65 key (`engine_wire::hybrid`), whose id the attestation binds beside the address, so that the
+//!   enclave's identity is hybrid;
+//! - a journal key, which keys the enclave's own symmetric checks;
+//! - an X-Wing key, which clients wrap their requests to (`engine_wire::wrap`).
+//!
+//! None of the four leaves the enclave in plaintext. They are generated inside, and sealed to the release on the host's
+//! disk (`sealing`) so that a restart keeps them. They are handed to the next release only encrypted to that release's
+//! attested key (`handover`). Mock configurations can explicitly select a published development identity, and hardware
+//! configurations reject that option.
+//!
+//! The attestation report data carries the SHA-256 of an attestation bundle. The bundle holds the address, the ML-DSA
+//! key's id, the encryption key's id, the SHA-256 of the config file, and the hash of the API's TLS public key (see
+//! `tls`). A hardware quote therefore proves that this identity belongs to an enclave running this measurement with
+//! this config. It also proves that this TLS key terminates the enclave's client connections, and that only the enclave
+//! opens what clients wrap to this encryption key. Every signed digest carries a domain tag, the chain id and vault it
+//! is meant for, and a sequence number or nonce, so no signature can be replayed in another context.
 //!
 //! `sign_hybrid` signs an API answer, a stream frame at a chain point, a checkpoint the vault takes, a
 //! withdrawal authorization and what the enclave stores outside itself (`stored`) with both keys;
@@ -31,6 +38,7 @@ use engine_core::types::AccountId;
 pub(crate) use engine_verify::MOCK_QUOTE_MARKER;
 pub use engine_verify::{Attestation, AttestationBundle};
 use engine_wire::PqPublicKey;
+use engine_wire::wrap::DecryptionKey;
 use k256::ecdsa::SigningKey;
 use k256::elliptic_curve::Generate;
 use ring::rand::{SecureRandom, SystemRandom};
@@ -64,13 +72,14 @@ pub trait Attestor: Send + Sync {
 }
 
 /// The enclave's keys: the secp256k1 signing key, the ML-DSA-65 key with its public half as
-/// verifiers read it, and the journal key. Generated inside the enclave and leave it only sealed or
-/// encrypted to an attested successor.
+/// verifiers read it, the journal key, and the X-Wing key clients wrap their requests to. Generated inside the
+/// enclave and leave it only sealed or encrypted to an attested successor.
 pub struct EnclaveKey {
     key: SigningKey,
     pq: PqdsaKeyPair,
     pq_public: PqPublicKey,
     journal_key: [u8; 32],
+    decryption: DecryptionKey,
 }
 
 /// The two halves of a hybrid signature: ECDSA as `0x` hex, and ML-DSA-65 as base64.
@@ -148,7 +157,8 @@ impl EnclaveKey {
     /// across restarts.
     pub fn generate() -> Self {
         let signing = SigningKey::generate().to_bytes().into();
-        Self::from_secrets(&signing, &random_secret(), random_secret()).expect("freshly generated keys load")
+        Self::from_secrets(&signing, &random_secret(), random_secret(), &random_secret())
+            .expect("freshly generated keys load")
     }
 
     /// The secret authenticating the derived marks cache's rows: SHA-256 of a domain tag and the
@@ -174,8 +184,8 @@ impl EnclaveKey {
         crate::log::JournalKey::derive(&self.journal_key)
     }
 
-    /// The keys these secrets hold, from sealed or handed-over keys: the secp256k1 scalar, the
-    /// ML-DSA-65 seed (FIPS 204's ξ) and the journal key.
+    /// Returns the keys that these secrets hold, from sealed or handed-over keys. The secrets are the secp256k1 scalar,
+    /// the ML-DSA-65 seed (FIPS 204's ξ), the journal key and the X-Wing seed (its decapsulation key).
     /// Error cases:
     /// - `signing` is not a valid secp256k1 scalar
     /// - the ML-DSA-65 key does not derive from `ml_dsa_seed`
@@ -183,13 +193,14 @@ impl EnclaveKey {
         signing: &[u8; 32],
         ml_dsa_seed: &[u8; 32],
         journal_key: [u8; 32],
+        encryption_seed: &[u8; 32],
     ) -> anyhow::Result<Self> {
         let key = SigningKey::from_bytes(signing.into()).context("not a secp256k1 signing key")?;
         let pq = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, ml_dsa_seed)
             .map_err(|e| anyhow::anyhow!("the ML-DSA-65 key does not derive from its seed: {e}"))?;
         let pq_public = PqPublicKey::from_bytes(aws_lc_rs::signature::KeyPair::public_key(&pq).as_ref())
             .context("AWS-LC's ML-DSA-65 public key")?;
-        Ok(Self { key, pq, pq_public, journal_key })
+        Ok(Self { key, pq, pq_public, journal_key, decryption: DecryptionKey::from_seed(encryption_seed) })
     }
 
     /// Selects an explicitly configured public mock authority or generates a private fresh key.
@@ -203,18 +214,19 @@ impl EnclaveKey {
         Ok(if cfg.use_published_mock_key { Self::published_mock_key() } else { Self::generate() })
     }
 
-    /// The public 0x4343…43 development identity: its secp256k1 scalar, listed in
-    /// config/test-keys.toml, its ML-DSA-65 seed and its journal key are each 32 bytes of 0x43. Never a
-    /// hardware identity.
+    /// Returns the public 0x4343…43 development identity, which is never a hardware identity. Its secp256k1 scalar,
+    /// listed in config/test-keys.toml, its ML-DSA-65 seed, its journal key and its X-Wing seed are each 32 bytes of
+    /// 0x43.
     fn published_mock_key() -> Self {
-        Self::from_secrets(&[0x43; 32], &[0x43; 32], [0x43; 32]).expect("the public development identity loads")
+        Self::from_secrets(&[0x43; 32], &[0x43; 32], [0x43; 32], &[0x43; 32])
+            .expect("the public development identity loads")
     }
 
-    /// Keys holding `secret` as the signing key, with the published development identity's ML-DSA
-    /// seed and journal key: tests that sign vectors fixed by their ECDSA key.
+    /// Returns keys holding `secret` as the signing key, with the published development identity's ML-DSA seed, journal
+    /// key and X-Wing seed: tests that sign vectors fixed by their ECDSA key.
     #[cfg(test)]
     pub(crate) fn from_secret(secret: &[u8; 32]) -> Self {
-        Self::from_secrets(secret, &[0x43; 32], [0x43; 32]).expect("a valid test scalar")
+        Self::from_secrets(secret, &[0x43; 32], [0x43; 32], &[0x43; 32]).expect("a valid test scalar")
     }
 
     /// The same explicit public authority used by the committed mock configurations.
@@ -244,15 +256,21 @@ impl EnclaveKey {
         engine_wire::Signer::hybrid(self.address(), self.pq_public.clone())
     }
 
-    /// The bundle an attestation of these keys binds: v2, with the ML-DSA key's id, and the config
-    /// file's and API TLS key's hashes.
+    /// Returns the v3 bundle that an attestation of these keys binds. It holds the ML-DSA key's and the encryption
+    /// key's ids, and the config file's and API TLS key's hashes.
     pub fn attestation_bundle(&self, config_sha256: [u8; 32], tls_public_key_sha256: [u8; 32]) -> AttestationBundle {
         AttestationBundle {
             enclave_address: self.address(),
             config_sha256,
             tls_public_key_sha256,
             pq_public_key: Some(self.pq_public.clone()),
+            encryption_key: Some(self.decryption.encryption_key().clone()),
         }
+    }
+
+    /// Returns the X-Wing key clients wrap their requests to, which opens what they wrap (`api::wrapped`).
+    pub(crate) fn decryption_key(&self) -> &DecryptionKey {
+        &self.decryption
     }
 
     /// The hybrid signature over `digest` (`engine_wire::hybrid`): ECDSA over it, and ML-DSA-65,
@@ -401,8 +419,8 @@ impl EnclaveKey {
     }
 }
 
-/// Attests `bundle`: the quote binds its report data, and the attestation serves the bundle, and the
-/// ML-DSA key whose id a v2 bundle binds, so a verifier can recompute it.
+/// Attests `bundle`: the quote binds its report data, and the attestation serves the bundle, and the ML-DSA key
+/// and encryption key whose ids it binds, so a verifier can recompute it.
 /// Error cases:
 /// - the attestor cannot produce a quote
 pub fn attest_bundle(attestor: &dyn Attestor, bundle: &AttestationBundle) -> anyhow::Result<Attestation> {
@@ -414,6 +432,7 @@ pub fn attest_bundle(attestor: &dyn Attestor, bundle: &AttestationBundle) -> any
         config_sha256: format!("0x{}", hex::encode(bundle.config_sha256)),
         tls_public_key_sha256: format!("0x{}", hex::encode(bundle.tls_public_key_sha256)),
         pq_public_key: bundle.pq_public_key.as_ref().map(PqPublicKey::to_base64),
+        encryption_key: bundle.encryption_key.as_ref().map(engine_wire::wrap::EncryptionKey::to_base64),
         bundle: format!("0x{}", hex::encode(bundle.encode())),
         report_data: format!("0x{}", hex::encode(report_data)),
         quote: format!("0x{}", hex::encode(quote)),

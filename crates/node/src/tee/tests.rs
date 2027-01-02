@@ -127,21 +127,25 @@ fn a_verifier_recomputes_the_report_data_from_the_served_bundle() {
     let report_data = unhex(&att.report_data);
     assert_eq!(report_data[..32], Sha256::digest(&served)[..]);
     assert_eq!(report_data[32..], [0u8; 32]);
-    assert_eq!(served.len(), 137);
-    assert_eq!(&served[..21], b"engine.attestation.v2");
+    let encryption_key = key.decryption_key().encryption_key();
+    assert_eq!(served.len(), 169);
+    assert_eq!(&served[..21], b"engine.attestation.v3");
     assert_eq!(served[21..41], key.address());
     assert_eq!(served[41..73], bundle.config_sha256);
     assert_eq!(served[73..105], bundle.tls_public_key_sha256);
     assert_eq!(served[105..137], key.pq_public_key().key_id());
-    // The served fields are the bundle's, the served ML-DSA key is the one whose id it binds, and
+    assert_eq!(served[137..169], encryption_key.key_id());
+    // The served fields are the bundle's, the served ML-DSA and encryption keys are the ones whose ids it binds, and
     // the mock quote echoes the report data it binds.
     assert_eq!(unhex(&att.enclave_address), bundle.enclave_address);
     assert_eq!(unhex(&att.config_sha256), bundle.config_sha256);
     assert_eq!(unhex(&att.tls_public_key_sha256), bundle.tls_public_key_sha256);
     assert_eq!(att.pq_public_key.as_deref(), Some(&key.pq_public_key().to_base64()[..]));
     assert!(att.quote.ends_with(&hex::encode(&report_data)));
+    assert_eq!(att.encryption_key.as_deref(), Some(&encryption_key.to_base64()[..]));
     let read = engine_verify::verify_mock_attestation(&att).expect("the mock attestation reads");
     assert_eq!(read.pq_public_key.as_ref(), Some(key.pq_public_key()));
+    assert_eq!(read.encryption_key.as_ref(), Some(encryption_key));
 }
 
 #[test]
@@ -166,7 +170,9 @@ fn a_hybrid_signature_verifies_under_the_attested_identity_alone() {
 
 #[test]
 fn the_marks_key_derives_from_the_journal_key_alone() {
-    let key = |signing: u8, journal: u8| EnclaveKey::from_secrets(&[signing; 32], &[0x43; 32], [journal; 32]).unwrap();
+    let key = |signing: u8, journal: u8| {
+        EnclaveKey::from_secrets(&[signing; 32], &[0x43; 32], [journal; 32], &[0x43; 32]).unwrap()
+    };
     assert_eq!(key(0x11, 0x22).marks_key(), key(0x33, 0x22).marks_key());
     assert_ne!(key(0x11, 0x22).marks_key(), key(0x11, 0x23).marks_key());
     // Nor is it the earlier derivation from the signing secret, so a cache keyed by it reads as
@@ -202,7 +208,13 @@ fn changing_any_bundle_field_changes_the_report_data() {
 // ── Helpers ──
 
 fn bundle(enclave_address: [u8; 20], config_sha256: [u8; 32], tls_public_key_sha256: [u8; 32]) -> AttestationBundle {
-    AttestationBundle { enclave_address, config_sha256, tls_public_key_sha256, pq_public_key: None }
+    AttestationBundle {
+        enclave_address,
+        config_sha256,
+        tls_public_key_sha256,
+        pq_public_key: None,
+        encryption_key: None,
+    }
 }
 
 fn unhex(hex: &str) -> Vec<u8> {

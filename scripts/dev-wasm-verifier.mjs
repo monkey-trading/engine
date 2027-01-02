@@ -3,16 +3,23 @@
 // `engine` CLI, and fails unless every verdict and message matches and each ends as recorded. A
 // response and a connection's frames verify under the attested hybrid identity, its address and
 // ML-DSA-65 key, the frames each at its recorded arrival. A v2 vector, which names the history it
-// comes from, is checked as a client that asked for v2 checks it.
+// comes from, is checked as a client that asked for v2 checks it. Each wrap vector is wrapped and opened with the
+// package alone, under the encryption key the verified attestation names, and must give the vector's bytes.
 //
 // Usage: node dev-wasm-verifier.mjs <package-dir> <engine binary> <fixtures-dir> <vectors.json> <work-dir>
+//   <wrap_vectors.json>
 
 import { spawnSync } from 'node:child_process';
+import { webcrypto } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [packageDir, engine, fixtures, vectorsPath, work] = process.argv.slice(2);
+// A page's wraps draw randomness from the browser's Web Crypto. Node.js 18 has it only as `node:crypto`'s
+// `webcrypto`, and later releases also as the global `crypto`.
+globalThis.crypto ??= webcrypto;
+
+const [packageDir, engine, fixtures, vectorsPath, work, wrapVectorsPath] = process.argv.slice(2);
 const wasm = await import(pathToFileURL(join(resolve(packageDir), 'engine_verify.js')).href);
 await wasm.default({ module_or_path: readFileSync(join(packageDir, 'engine_verify_bg.wasm')) });
 mkdirSync(work, { recursive: true });
@@ -57,6 +64,8 @@ const { processor, root, cases } = JSON.parse(text(fixtures, 'cases.json'));
 let attested;
 let attestedPq;
 let attestedPqId;
+// The verified attestation itself, which alone carries its encryption key to a wrap.
+let verifiedAttestation;
 for (const c of cases) {
   const verdict = wasmVerdict(() => {
     const v = wasm.verifyAttestation(
@@ -71,8 +80,12 @@ for (const c of cases) {
       attested ??= v.enclaveAddress;
       attestedPq ??= v.pqPublicKey;
       attestedPqId ??= v.pqKeyId;
+      verifiedAttestation ??= v;
     }
-    return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ML-DSA key ${v.pqKeyId}, config ${v.configName}`;
+    const encryption = v.encryptionKeyId === undefined
+      ? 'no encryption key (a release from before it)' : `encryption key ${v.encryptionKeyId}`;
+    return `verified: release ${v.releaseName}, enclave ${v.enclaveAddress} and ML-DSA key ${v.pqKeyId}, `
+      + `${encryption}, config ${v.configName}`;
   });
   // The CLI takes one release: with several, the first it verifies against is the one to name.
   // A case where the CLI refuses every release of several has no CLI message to compare.
@@ -202,6 +215,89 @@ if ('ok' in wasmVerdict(() => wasm.verifyMockAttestation(text(fixtures, 'attesta
   failures.push('the development entry point read a hardware quote as a mock');
 }
 console.log('mock      the development entry point reads the mock attestation and reports mock');
+
+// 4. Wrapping, to the encryption key the verified attestation names.
+const wrapVectors = JSON.parse(readFileSync(wrapVectorsPath, 'utf8'));
+const unhex = (s) => Buffer.from(s.slice(2), 'hex');
+const sameBytes = (a, b) => Buffer.from(a).equals(Buffer.from(b));
+// Records one wrap check: `run` returns nothing, or throws what differs.
+function wrapped(name, run) {
+  compared += 1;
+  const verdict = wasmVerdict(run);
+  if ('err' in verdict) failures.push(`${name}: ${verdict.err}`);
+  console.log(`${'ok' in verdict ? 'wrapped ' : 'FAILED  '}  ${name}`);
+}
+// A seeded wrap accepts only a mock attestation, so the vectors replay under the mock of the same bundle.
+const mockAttestation = wasm.verifyMockAttestation(text(fixtures, 'mock.json'));
+for (const [name, v] of [['attestation', verifiedAttestation], ['mock attestation', mockAttestation]]) {
+  if (v?.encryptionKey !== wrapVectors.encryption_key) {
+    failures.push(`the ${name} does not name the wrap vectors' encryption key ${wrapVectors.encryption_key_id}`);
+  }
+}
+for (const v of wrapVectors.requests) {
+  wrapped(`wrapped request: ${v.name}`, () => {
+    const r = v.request;
+    const body = r.body === undefined ? new Uint8Array() : Buffer.from(r.body, 'base64');
+    const request = wasm.wrapRequestForTests(mockAttestation, r.method, r.path, r.challenge, r.version, body,
+      unhex(v.client_entropy));
+    if (!sameBytes(request.body, unhex(v.wrapped_request))) throw 'the wrapped request differs from the vector';
+    const answer = wasm.unwrapAnswer(request, unhex(v.wrapped_answer));
+    if (answer.status !== v.answer.status) throw `the answer's status is ${answer.status}`;
+    if (!sameBytes(answer.body, Buffer.from(v.answer.body, 'base64'))) throw 'the answer body differs';
+    for (const [header, value] of v.answer.headers) {
+      if (answer.header(header.toUpperCase()) !== value) throw `the answer's ${header} differs`;
+    }
+  });
+}
+for (const v of wrapVectors.streams) {
+  wrapped(`wrapped stream: ${v.name}`, () => {
+    const stream = wasm.wrapStreamForTests(mockAttestation, v.messages[0], unhex(v.client_entropy));
+    if (!sameBytes(stream.message, unhex(v.wrapped_messages[0]))) throw 'the first message differs';
+    v.messages.slice(1).forEach((message, index) => {
+      if (!sameBytes(stream.wrapNext(message), unhex(v.wrapped_messages[index + 1]))) throw `message ${index + 1} differs`;
+    });
+    v.wrapped_frames.forEach((frame, index) => {
+      if (stream.unwrapFrame(unhex(frame)) !== v.frames[index]) throw `frame ${index} differs`;
+    });
+  });
+}
+wrapped("a page's wraps draw the browser's randomness", () => {
+  const request = () => wasm.wrapRequest(verifiedAttestation, 'GET', '/v1/markets', undefined, undefined,
+    new Uint8Array()).body;
+  const stream = () => wasm.wrapStream(verifiedAttestation, '{"op":"quotes","account":"0x07","markets":[]}').message;
+  const [first, second] = [request(), request()];
+  // The suite's six bytes, the encapsulation, the answer key, one padded block and the tag.
+  if (first.length !== 6 + 1120 + 1216 + 256 + 16) throw `a wrapped request is ${first.length} bytes`;
+  if (sameBytes(first, second)) throw 'two wrapped requests drew the same randomness';
+  if (sameBytes(stream(), stream())) throw 'two wrapped stream messages drew the same randomness';
+});
+wrapped('a seeded wrap to an attestation that is not a mock is refused', () => {
+  const seed = new Uint8Array(32);
+  for (const wrap of [
+    () => wasm.wrapRequestForTests(verifiedAttestation, 'GET', '/v1/markets', undefined, undefined,
+      new Uint8Array(), seed),
+    () => wasm.wrapStreamForTests(verifiedAttestation, '{}', seed),
+  ]) {
+    try {
+      wrap();
+    } catch (error) {
+      if (String(error).includes('accepts only a mock attestation')) continue;
+      throw error;
+    }
+    throw 'a seeded wrap was made to a verified hardware attestation';
+  }
+});
+wrapped('wrapping to an attestation from before the encryption key is refused', () => {
+  const earlier = wasm.verifyAttestation(text(fixtures, 'bundle-v2.json'), [text(fixtures, 'release.toml')],
+    text(fixtures, 'collateral.json'), Date.now(), text(fixtures, root));
+  try {
+    wasm.wrapRequest(earlier, 'GET', '/v1/markets', undefined, undefined, new Uint8Array());
+  } catch (error) {
+    if (String(error).includes('names no encryption key')) return;
+    throw error;
+  }
+  throw 'a request was wrapped to an attestation that names no encryption key';
+});
 
 if (failures.length > 0) {
   console.error(failures.map((failure) => `FAIL: ${failure}`).join('\n'));

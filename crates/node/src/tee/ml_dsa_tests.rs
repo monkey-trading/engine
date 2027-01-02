@@ -18,7 +18,7 @@ proptest! {
         flip in any::<(u16, u8)>(),
         randomness in any::<[u8; 32]>(),
     ) {
-        let key = EnclaveKey::from_secrets(&[0x43; 32], &seed, [0x43; 32]).unwrap();
+        let key = EnclaveKey::from_secrets(&[0x43; 32], &seed, [0x43; 32], &[0x43; 32]).unwrap();
         let rust_crypto = ml_dsa::ExpandedSigningKey::<ml_dsa::MlDsa65>::from_seed(&ml_dsa::Seed::from(seed));
         let oracle = libcrux::generate_key_pair(seed);
         prop_assert_eq!(key.pq_public_key().as_bytes(), &rust_crypto.verifying_key().encode()[..]);

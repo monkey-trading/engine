@@ -60,7 +60,7 @@ async fn dev_scenario_replay_dispatch_trusts_the_attested_signer() -> anyhow::Re
     // The attestation binds the key's address and ML-DSA key, for a configuration the release lists; a v1 bundle
     // binds the address alone.
     let bundle = key.attestation_bundle([0xc0; 32], [0x71; 32]);
-    let classical = AttestationBundle { pq_public_key: None, ..bundle.clone() };
+    let classical = AttestationBundle { pq_public_key: None, encryption_key: None, ..bundle.clone() };
     let chip_id = [0x9d; 64];
     let chain = test_chain(chip_id, REPORTED_TCB);
     let stub = kds_stub(&chain).await;

@@ -1,14 +1,17 @@
 <!-- prose-check -->
 # engine-verify-wasm
 
-The attestation and signed-answer checks of the `engine` command-line tools, compiled to
-WebAssembly for web browsers.
+The attestation and signed-answer checks of the `engine` command-line tools, and the wrapping of
+requests to the enclave's encryption key, compiled to WebAssembly for web browsers.
 
 A web page that talks only to the trading server can use this package to check the server for
 itself. The server runs inside an enclave, a virtual machine whose memory the host machine can
-neither read nor change. The processor signs an attestation of the code that the enclave runs. The
-page first verifies the server's attestation against the release manifests that it pins. It then
-verifies every signed response and stream frame that it relies on.
+neither read nor change. The processor signs an attestation of the code that the enclave runs.
+
+The page first verifies the server's attestation against the release manifests that it pins. It then
+verifies every signed response and stream frame that it relies on. To keep its requests private from
+a party that reads the TLS traffic, the page wraps each one to the encryption key that the verified
+attestation identifies.
 
 The checks are the same Rust code that `engine verify-attestation`, `engine verify-response` and
 `engine verify-frames` run. That code is [`engine-verify`](../verify/README.md) and
@@ -53,6 +56,11 @@ The package exports the following:
 | `verifyResponseV2(expected, method, pathAndQuery, requestBody, status, signature, pqSignature, time, seq, echoedChallenge, epoch, turn, position, historySeq, prefix, body)` | Checks a version 2 answer, which a page asks for with `X-Engine-Version: 2`. It takes the same inputs as `verifyResponse` and the five header values that name the answer's history. It returns `history`, with `epoch`, `turn`, `position`, `seq` and `prefix`. It also returns `inner`, the hash that a fault proof takes beside the history. It rejects an answer without those headers. |
 | `FrameVerifier.newV2(expected, pathAndQuery, heartbeatIntervalMs?)`, `.history`, `.inner` | A verifier for a stream opened with `version=2`, which takes only version 2 frames. `history` is what the last verified frame names, and `inner` is the hash that a fault proof takes beside it. |
 | `FrameVerifier(expected, pathAndQuery, heartbeatIntervalMs?)`, `.verifyFrame(text, nowMs)`, `.confirmPoint(text, nowMs)`, `.check(nowMs)`, `.confirmed`, `.confirmedOffset`, `.unconfirmedFrom` | Checks each frame's text in the order received, at `nowMs` on the page's monotonic clock (`performance.now()`), and returns the message. It checks each frame's ECDSA signature, and at chain points the ML-DSA-65 signature, under the expected identity. `confirmed` is the last frame that a chain point covered, which a page may hold as final. The rules that reject a connection follow the table. |
+| `wrapRequest(attestation, method, pathAndQuery, challenge, version, body)` | Wraps a request to the encryption key that a verified attestation identifies. The attestation is the result of `verifyAttestation` or `verifyMockAttestation`. `challenge` and `version` are the `X-Engine-Challenge` and `X-Engine-Version` values, or `undefined` for none. The page posts the result's `body` to its `path`, `/v1/wrapped`. The function rejects an attestation that identifies no encryption key, as one of a release from before the key does. |
+| `unwrapAnswer(request, answer)` | Opens the answer to a wrapped request. The page then passes the result's `status`, `header(name)` and `body` to `verifyResponse`, against the request that it wrapped. |
+| `wrapStream(attestation, op)`, `.message`, `.wrapNext(op)`, `.unwrapFrame(bytes)` | Wraps a signed stream connection's first quote request, which the page sends as the binary message `message`. `wrapNext` wraps each later request. `unwrapFrame` opens each binary message that the server sends afterwards, in order. The result is the text that `verifyFrame` or `confirmPoint` takes. |
+| `wrapRequestForTests(…, seed)`, `wrapStreamForTests(attestation, op, seed)` | The same wraps with randomness from a 32-byte seed, for the known-answer vectors alone. Whoever knows the seed can read every wrap made with it, so they accept only a mock attestation, which only a development trading server serves. |
+| `VerifiedAttestation.encryptionKey`, `.encryptionKeyId` | The attested encryption key in base64 and its id, or `undefined` for an attestation of a release from before the key. A page that wraps rejects such an attestation. |
 
 `FrameVerifier` rejects the connection in these cases:
 
@@ -72,6 +80,8 @@ message whose top-level `type` property equals `point` to `confirmPoint`.
 After a connection ends, the page resumes it after `confirmedOffset`, the newest log message that a
 chain point confirmed. The page takes what the new connection sends in place of what it showed after
 that message.
+
+Each wrap that a page makes draws its randomness from the browser's `crypto.getRandomValues`.
 
 A failed check throws its message as a string, which is the same message that the command-line tools
 print.
@@ -98,6 +108,7 @@ Each release publishes the package with its `SHA256SUMS` and the release's `rele
 | `src/lib.rs` | The exported functions and classes |
 | `src/tests.rs` | The exports run natively against the attestation fixtures and the signed-answer vectors |
 | `src/v2.rs`, `src/v2/tests.rs` | The version 2 exports, run natively against the version 2 vectors |
+| `src/wrap.rs`, `src/wrap/tests.rs` | The wrapping exports, run natively against the wrap vectors |
 
 ## Testing
 
@@ -115,7 +126,8 @@ JavaScript together exceed 1.5 MB gzipped.
 
 The third runs the package under Node.js 18 or later against every attestation fixture and
 signed-answer vector. It compares the package's verdicts with those of the `engine` command-line
-tools. The check has passed when it prints `PASS: wasm and native verdicts match on <n> fixtures`.
+tools. It also wraps and opens every wrap vector and compares the bytes with the vector's. The
+check has passed when it prints `PASS: wasm and native verdicts match on <n> fixtures`.
 
 ## License
 

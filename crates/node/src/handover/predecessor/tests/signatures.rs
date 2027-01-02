@@ -194,9 +194,12 @@ async fn a_successor_takes_the_keys_from_a_holder_from_before_hybrid_signatures_
     let admission = read.admission.expect("the admission from before the ML-DSA-65 id");
     let operator = eip712::address(operator_key().verifying_key());
     assert_eq!(admitted_by(domain_of(&successor), &admission), Some(operator), "the operator's admission");
-    // The keys crossed X-Wing with their seed, which the successor keeps.
+    // The keys crossed X-Wing with their seed, which the successor keeps. They carried no X-Wing seed, key-set
+    // format 2, so the successor made the encryption key once as they arrived.
     let taken = store.keys().enclave_key().unwrap();
     assert_eq!(taken.pq_public_key(), old.enclave_key().unwrap().pq_public_key(), "the holder's seed was replaced");
+    let encryption_key = |key: &crate::tee::EnclaveKey| key.decryption_key().encryption_key().clone();
+    assert_ne!(encryption_key(&taken), encryption_key(&old.enclave_key().unwrap()), "the format-2 keys carried one");
     assert!(file_for(&successor_dir, &vault_release(&successor), GENERATION).exists(), "the keys were not sealed");
     let alert = alerts.try_recv().expect("the Warning");
     assert_eq!((alert["alert"].as_str(), alert["level"].as_str()), ("handover_classical_signatures", "WARN"));

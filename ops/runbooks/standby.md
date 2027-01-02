@@ -165,7 +165,8 @@ with the operator's trading server or with the operator.
      describes.
 
    `verify-attestation` exits with status 0, and prints
-   `verified: release …, enclave 0x… and ML-DSA key 0x…, config …`. The key id goes in `pq_key_id`.
+   `verified: release …, enclave 0x… and ML-DSA key 0x…, encryption key 0x…, config …`. The ML-DSA
+   key id goes in `pq_key_id`.
    The last command prints the enclave address to put in `enclave`.
 
    **Keep `op.json` and the release manifest.** A replay across a change of signer needs one

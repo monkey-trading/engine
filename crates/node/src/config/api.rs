@@ -90,6 +90,12 @@ pub struct ApiSection {
     /// `https` origins.
     #[serde(default)]
     pub allowed_origins: Vec<String>,
+    /// Whether every client request must come wrapped to the enclave's attested encryption key, as `POST
+    /// /v1/wrapped`, and every quote subscription wrapped on the stream (`api::wrapped`). It is off by default, so a
+    /// client that does not wrap is still served. Either way, the server accepts these unwrapped: the attestation, its
+    /// collateral, health, the archive, the stream's opening, the operator's admin route and a member's vouch request.
+    #[serde(default)]
+    pub require_wrapped: bool,
     /// A public CA certificate for the API's domain; without it the API serves only its
     /// self-signed certificate, which clients trust by pinning the attested key.
     pub tls: Option<ApiTlsSection>,
