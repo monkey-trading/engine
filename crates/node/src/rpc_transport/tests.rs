@@ -1,5 +1,11 @@
 //! The bound on a provider's answer: refused from its declared length or as it streams, never decoded whole, and
 //! sized by the method's class.
+//!
+//! One test, `no_node_client_of_a_chain_provider_reads_an_answer_unbounded`, scans the text of the crate's source
+//! files. The scan leaves out test-only files and directories (`test_only`). The test fails if a scanned file other
+//! than `rpc_transport.rs` holds one of eight fixed texts. A text counts only on a line that does not start with
+//! `//` once its leading whitespace is removed. The test also fails unless at least seven scanned files contain the
+//! text `bounded_client(`. That count includes `rpc_transport.rs`, which defines `bounded_client`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

@@ -1,4 +1,9 @@
 //! Publisher failures must preserve dates made selectable by a legal calendar change.
+//!
+//! In both tests, a signed parameter change moves the rollover to 21:00 in Honolulu. Honolulu's date at that hour
+//! is a day behind the UTC date. The publishers then fail. Each test checks that the next rollover still charges
+//! financing at the stored observation for that earlier date. One test restarts the node after the publishers fail.
+//! The other lets trusted time halt instead.
 
 use super::*;
 use crate::test_support::sources_of;

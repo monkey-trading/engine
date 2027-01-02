@@ -1,4 +1,16 @@
 //! Legal rollover changes must invalidate cached worker deadlines and in-flight observations.
+//!
+//! The tests check these cases:
+//!
+//! - A rollover moved to an earlier hour, or to a time zone where it falls earlier, makes the benchmark worker
+//!   fetch again before the new rollover.
+//! - Two schedule changes can coalesce while a publisher fetch is in flight. The worker reads the operator nonce
+//!   before that fetch, and the signed schedule changes use that nonce first. The node therefore rejects the batch
+//!   from the stale fetch, and never accepts its observation, even for a moment.
+//! - A schedule change shortly before the new rollover holds the financing that falls due. The financing waits
+//!   until the worker's batch completes, even when the publishers fail.
+//! - Parameters that leave the schedule unchanged, that are rejected, or that change something else start no
+//!   publisher fetch.
 
 use super::*;
 

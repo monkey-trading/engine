@@ -398,7 +398,8 @@ async fn next_status(status: &mut Option<StatusFeed>) -> Vec<String> {
 }
 
 /// Closes a subscriber whose backfill reached a segment this host no longer holds, `e`, naming the archive,
-/// a signed one after its `close` frame.
+/// a signed one after its `close` frame. The node raises no alert for this close, because the subscriber can read
+/// the rest of the log from the public archive.
 async fn left_the_host<S: Sink<Message> + Unpin>(
     sink: &mut S,
     framing: Option<&mut Framing>,

@@ -3,6 +3,11 @@
 //! passphrase-encrypted file (`pq_file`). Every surface it signs is EIP-712 typed data, so it signs from the two
 //! hashes a Ledger takes: the ECDSA half over their digest `d`, and the ML-DSA-65 half, hedged, over
 //! `engine.hybrid.v1 ‖ d`, as the enclave signs (`hybrid`).
+//!
+//! The benchmark worker, `benchmark_feed`, and the binary options volatility worker, `binary_vol`, also sign their
+//! admin commands with `sign_admin`. Each worker reads the identity that the log records, with `recorded_identity`,
+//! before it signs. The workers' commands therefore carry both halves once the log records the operator's ML-DSA-65
+//! key id.
 
 use std::fmt;
 

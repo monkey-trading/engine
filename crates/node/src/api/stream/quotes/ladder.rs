@@ -1,8 +1,20 @@
 //! One account's executable quotes in one market, read from the engine with `Engine::quote`: the
-//! same pricing and risk checks a fill uses. Each step's `declined` is the verdict on an order of exactly
-//! its size; an order of any other size has its own (`GET /v1/accounts/{address}/preview`).
+//! same pricing and risk checks a fill uses.
+//!
+//! Some of the ladder's steps fall where the account's position, after the order, would reach the upper limit of one
+//! of the spread bands that the account pays. `Quoter::account_bands` gives those bands. In protocol version `V59`
+//! and later, the account's volume tier sets where the first band ends, as `AccountBands::new` describes. A side can
+//! also have steps that a search finds, at sizes that are not band limits, as the documentation of `steps`
+//! describes.
+//!
+//! Each step's `declined` is the verdict on an order of exactly its size; an order of any other size has its
+//! own (`GET /v1/accounts/{address}/preview`).
 //! In a knock-out market the ladder is the trader's (`api::trader_view`): its position positive whichever way the engine
 //! holds it, a buy opening and a sell only reducing, with no reversal quoted.
+//!
+//! A bet on a binary option is not a CFD fill that the ladder could step through. A binary option's strike
+//! therefore has no ladder. The quote's `ask` and `bid` lists are empty, and its `close` field is unset. The quote's
+//! `unavailable` field is `BinaryUnavailable`, whose reason refers the client to `GET /v1/binaries`.
 
 use engine_core::event::Reject;
 use engine_core::fixed::Rounding;

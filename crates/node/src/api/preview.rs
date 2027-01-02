@@ -1,8 +1,28 @@
 //! `GET /v1/accounts/{address}/preview`: what a market order of an exact size would do now, from the same
 //! pricing and checks a fill runs (`Engine::preview_order`): the price it would fill at, the account's equity
-//! and its initial and maintenance requirements after it, and why it would be refused. Read on the API's
-//! engine copy, off the sequencer's thread, and naming the seq it read. It is by address and unsigned, as
-//! the account read is, and counts against its client's request rate, as every read does.
+//! and its initial and maintenance requirements after it, and why it would be refused. It is by address and
+//! unsigned, as the account read is, and counts against its client's request rate, as every read does.
+//!
+//! `GET /v1/accounts/{address}/preview/multi` previews a multi-leg order, through `Engine::preview_multi_order`.
+//! The answer lists the legs in the sequence that the request gives them, each with its fill. The answer's list stops
+//! before the first leg that is rejected, so neither that leg nor any leg after it is listed.
+//!
+//! No leg is listed when the engine rejects the order as a whole before it prices any leg. The engine does so in
+//! these cases:
+//!
+//! - in protocol versions up to `V100`;
+//! - when the order's shape is rejected;
+//! - when one of the order's markets is a knock-out market or a binary option's strike, which accept single market
+//!   orders only.
+//!
+//! The answer gives the account's equity and its initial and maintenance requirements once, after all the legs. It
+//! also says why the order would be rejected. When the rejection is for one leg, the answer gives that leg's position
+//! in the request's list of legs, counting from zero. When the order would be rejected for any reason other than
+//! margin, the equity and requirements are the account's current ones.
+//!
+//! Both endpoints read the engine through `ApiState::read`, usually on the stats worker's copy, and give the seq
+//! that they read. When there is no worker, or the worker cannot accept the job, the sequencer runs the preview on
+//! its own engine instead.
 
 use axum::Json;
 use axum::extract::{Path, Query, State};

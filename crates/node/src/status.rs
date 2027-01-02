@@ -39,7 +39,10 @@ pub(crate) struct Operating(Arc<[AtomicU64; 4]>);
 
 impl Operating {
     /// Records whether `cause` holds sequencing at `now_ms`; the time a read first saw it is kept while it
-    /// goes on.
+    /// goes on. A call that finds `cause` as it already was writes nothing. A change costs one relaxed atomic
+    /// store. Only `Status::view` calls this function. `ApiState::read` usually runs `Status::view` on the stats
+    /// worker's copy of the engine. When there is no worker, or the worker cannot accept the job, the sequencer's
+    /// thread runs `Status::view` instead.
     pub(crate) fn hold(&self, cause: Cause, held: bool, now_ms: Millis) {
         let slot = &self.0[cause as usize];
         if held == (slot.load(Ordering::Relaxed) != 0) {
