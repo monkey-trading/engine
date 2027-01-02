@@ -1444,7 +1444,7 @@ asks for a new vouch 10 minutes before the expiry.
    cast call $LINEAGE 'chainOf(address)(address[])' <standby key> --rpc-url $RPC
    ```
 
-   The command prints the standby keys in the chain, the one that vouched for your key first. It
+   The command prints the standby keys in the chain. The first is the key that vouched for yours. It
    prints `[]` when the operator's signing key vouched for your key.
 
 3. Have the timelock give the key a root vouch, which no strike marks. Use the pattern in
