@@ -1081,7 +1081,9 @@ stage's own settings: the effective scenario, the hours of the move tables, and 
 The move tables sample 400 hours of history per market at the same seed.
 
 To rebuild the data, run `fetch-papertrade` (which resumes, and whose `--to-block` pins the end),
-`fetch-markets`, `derive-papertrade` and `derive-markets`. Yahoo serves hourly bars for the last
+`fetch-markets`, `derive-papertrade` and `derive-markets`. The two fetch stages write their raw pulls
+to `data/raw/`, which git ignores. The two derive stages read those pulls and write the committed
+dataset to `data/derived/`. Yahoo serves hourly bars for the last
 730 days only, so a later rebuild needs a later window in `fetch/markets.py`.
 
 To recalibrate with live data:

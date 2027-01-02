@@ -281,6 +281,8 @@ episode_quiet = "15m"
 warn_free_percent = 2
 critical_free_percent = 1
 
+# This file sets no `[genesis.notes]` section, so a log started from it has no senior notes. The
+# notes start on such a log when a passed vote first sets their terms.
 [genesis]
 # Mock custody only. With EVM custody, house capital enters through vault deposits to the house.
 house_capital = "10000000"
@@ -336,6 +338,15 @@ profit_fee_curve = [
 # calibrated values: 10%, 20% and 30% at tiers 1 to 3, so a 0.5% band opens at about 222x, 250x and 286x.
 # A log started from this file before it names them needs a fresh start, as its genesis parameters differ.
 # The table moves only after a seven-day notice, never more generously (D7).
+# This table sets no tier limits. Tier limits are a resting-order limit and a request rate for each tier, in
+# protocol version `V66` and later. A log started from this file in `V66` or later therefore has no tier limits. On
+# such a log, the protocol parameter `max_resting_orders` above limits an account's resting orders. A notice or a
+# vote can set tier limits later. Each tier limit then applies to a credited account at that tier.
+# This table also sets no tier benefits. Tier benefits are a fee discount, a financing discount and an emissions
+# boost for each tier, in protocol version `V68` and later. A log started from this file in `V68` or later has no
+# tier benefits. No notice or vote can add one, because a benefit never rises above its launch value.
+# Setting tier limits or benefits here would change the genesis. A log already started from this file would then
+# need a fresh start.
 volume_tiers = [
   { threshold = "0", day_divisor = 1, best_price_share_bps = 2500 },
   { threshold = "1000000", day_divisor = 2, best_price_share_bps = 5000, margin_discount_bps = 1000 },

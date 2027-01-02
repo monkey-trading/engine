@@ -31,7 +31,8 @@
 # The guest address the host forwards port 443 to. The CA validates on it too.
 listen = "0.0.0.0:8080"
 log_dir = "/data/log"
-# About 5.5 MB of launch flow a segment.
+# About 5.5 MB of launch flow a segment. The count matches one archive range, which holds 10,000
+# sequence numbers, as `ops/runbooks/log-archive.md` describes.
 segment_commands = 10000
 # A ceiling: at most one checkpoint is in flight, so the cadence follows the chain's finality.
 checkpoint_every = 1000
@@ -229,6 +230,10 @@ interval = "1h" # OWNER: the truncation window is the interval plus chain inclus
 # often than every 30 s, whatever this says. While none does, it also reads every second from each turn's
 # boundary, by trusted time, until 30 s past it or the first head of a turn it found.
 read_interval = "30s"
+
+# The alpha's vault lists no dispute contracts, as the section "Know before you start" of
+# `ops/runbooks/vault-move.md` says. This configuration therefore sets no `[availability]` section
+# and no `[price_vote]` section. The launch release sets both, in step 4 of the same runbook.
 
 [liveness]
 # This member's liveness caller: it witnesses missed heartbeat slots, promotes the next member once
