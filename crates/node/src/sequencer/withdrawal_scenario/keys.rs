@@ -5,6 +5,9 @@
 //! paths relative to the node's working directory and ephemeral ports, which the scenario reads
 //! from the node's log, so a copy of the data directory runs the same release beside the original.
 //! Its releases also name a delivered webhook, whose bundle a restart keeps and an upgrade takes first.
+//! The test checks that the node attests the address and ML-DSA-65 key of its first boot after the
+//! restart and after the upgrade. The test checks the same after governance makes the old release
+//! current again, and for the second copy of the data directory.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

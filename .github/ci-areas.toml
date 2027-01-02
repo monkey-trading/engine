@@ -1008,6 +1008,8 @@ paths = ["ops/runbooks/production-node.toml"]
 areas = ["node_load", "soak", "vault_deposits", "venue_load", "recovery_scale", "scenario_tests"]
 
 [[rules]]
+# The runbooks, which no build reads. engine-node's tests read `deploy-and-rollback.md` and `vault-move.md`, so its
+# `test-inputs` list both. A change to either of those two runbooks therefore also runs engine-node's lane.
 paths = ["ops/runbooks/*.md"]
 areas = ["prose"]
 

@@ -40,8 +40,11 @@ jobs:
   # lane of every crate that depends on it, and a `Cargo.lock` change the lanes whose dependency tree holds a package
   # whose entry changed. A push to `main`, the nightly run, a manual run, a failed diff, a change to any workflow but the
   # release's two or to the classifier, and any path the table does not place set every area true, so only the paths it
-  # places can skip a job. The job also outputs `draft`, which is true only for a pull request that is a draft. Every
-  # long job's `if` requires `draft` not to be true, so a draft runs only the fast jobs.
+  # places can skip a job. A job that a pull request or a merge group skipped because its area was false therefore runs
+  # on a later run for `main`. The exception is `release-dry-run`, which runs only on a pull request or a merge group.
+  # A newer run for `main` cancels an older run that is still waiting to start. The later run may therefore not be the
+  # run of the push that landed the change. The job also outputs `draft`, which is true only for a pull request that
+  # is a draft. Every long job's `if` requires `draft` not to be true, so a draft runs only the fast jobs.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2959,10 +2962,12 @@ jobs:
 
   # The single check to require in branch rules. It runs even when a job it needs fails, is
   # cancelled, or is skipped, and passes only if every one of them succeeded or was skipped while
-  # `changes` set its area false. On a draft pull request, a long job may also skip. Add every new
-  # job to `needs`, and a gated one to `$area` below. A new long job also goes in `$long`, and its
-  # `if` requires `draft` not to be true. A new fast job goes in the `fast` list of
-  # `scripts/ci-changes-test.sh`.
+  # `changes` set its area false. A compare job in `$compare` runs only on a push to `main`, the
+  # nightly run and a manual run. It may therefore also skip on a pull request or a merge group.
+  # `release-dry-run` may also skip on any other event, because it runs only on a pull request or a
+  # merge group. On a draft pull request, a long job may also skip. Add every new job to `needs`,
+  # and a gated one to `$area` below. A new long job also goes in `$long`, and its `if` requires
+  # `draft` not to be true. A new fast job goes in the `fast` list of `scripts/ci-changes-test.sh`.
   ci-passed:
     if: always()
     needs: [changes, fmt, file-loc, clippy, test-core, test-rest, test-production, reference-examples, reference-logs, reference-logs-frozen, cargo-deny, contracts, dev-vault-deposits, dev-sub-accounts, dev-daily-rotation, dev-short-turns, dev-trace-horizon, dev-stark-verifier, engine-build, dev-metrics-alerts, dev-alert-outbox, dev-ct-watch, dev-browser-origin, dev-dashboard-data, dev-proxy-protocol, dev-scenario-tests, dev-batch-orders, dev-snapshot-restart, dev-rwa-feeds, dev-cme-feeds, dev-share-feeds, dev-toxicity, dev-venue-load, dev-load, dev-soak, dev-recovery-scale, dev-loss-trigger, dev-attestation-verifier, dev-signed-api, dev-production-secrets, dev-log-heads, dev-watch, dev-acme, wasm-verifier, wasm-verifier-compare, guest-node, guest, guest-compare, image, image-compare, release-dry-run, release-checks, review-delta, merge-approval, ci-changes, snp-host, prose, papers, docs-site]

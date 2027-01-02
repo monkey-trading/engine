@@ -2,10 +2,13 @@
 //! takes over the launch book in `FINAL_CAPTURE_BENCH_DIR`, a new or empty directory, and writes
 //! `RECOVERY_LAUNCH_SECS` (two hours) of `REPLAY_BENCH_MULTIPLE` (10) times launch flow on accelerated
 //! sequenced time, capturing a cache every `FINAL_CAPTURE_INTERVAL_SECS` (300) of it, as the soak's node does,
-//! while its history owner indexes behind the flow. Then it stops as a drained node does: it waits for the
-//! capture in flight, captures its final checkpoint and waits for the owner to publish that cache, within
-//! `FINAL_CAPTURE_WITHIN_SECS` (120, the soak's drain) in all. It prints the index's size and how far it
-//! lagged, and the time to the final cache, or that it did not come in time.
+//! while its history owner indexes behind the flow. Then it stops as a drained node does: it waits for the capture
+//! in flight, captures its final checkpoint and waits for the owner to publish that cache, within
+//! `FINAL_CAPTURE_WITHIN_SECS` (120, the soak's drain) in all. It prints the index's size and how far it lagged, and
+//! the time to the final cache, or that it did not come in time.
+//!
+//! `RECOVERY_ACCOUNTS` sets the number of accounts on the book, and defaults to 100,000. `RECOVERY_TRADERS` sets the
+//! number of traders that send orders in the flow, and defaults to 2,000.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

@@ -1,9 +1,17 @@
-//! The replay's cost on a log of launch flow kept between runs, for profiling: `REPLAY_BENCH_DIR` holds
-//! the book's encoding and the log, written on the first run and replayed on each, its seals checked at
-//! the end of each run, as `engine replay` checks them, or with `REPLAY_BENCH_SEALS=every` each in full
-//! ahead of the replay by `RECOVERY_REPLAY_WORKERS` threads (one per core); `REPLAY_BENCH_MULTIPLE` (1)
-//! sets the flow the first run writes, in multiples of launch flow. Each run prints its wall
-//! time and the CPU time the process spent on it, on every thread.
+//! Measures the replay's cost on a log of launch flow kept between runs, for profiling.
+//!
+//! `REPLAY_BENCH_DIR` holds the book's encoding and the log. The first run of `replay_bench` or
+//! `member_start_bench` writes them, and each run of `replay_bench` replays the log. The first run writes
+//! `RECOVERY_LAUNCH_SECS` of launch flow on a book of `RECOVERY_ACCOUNTS` accounts. The two default to an
+//! hour and to 100,000 accounts. `REPLAY_BENCH_MULTIPLE` sets that flow as a multiple of launch flow, and
+//! defaults to 1.
+//!
+//! By default, each replay checks its seals in the same way as `engine replay`. It checks every seal's form, and
+//! checks in full the first and last seal of each run of seals. `sequencer::origin::seals` defines a run of seals.
+//! With `REPLAY_BENCH_SEALS=every`, `RECOVERY_REPLAY_WORKERS` threads check every seal in full ahead of the replay.
+//! The number of threads is one per core by default.
+//!
+//! Each run prints its wall time and the CPU time the process spent on it, on every thread.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -123,6 +131,16 @@ fn ranges_bench() {
     }
 }
 
+/// Times a member's replica built from a daily snapshot against one built by a whole replay. Both builds read the
+/// log of launch flow that `REPLAY_BENCH_DIR` holds.
+///
+/// The first run writes the log in the same way as `replay_bench`. The member's copy hard-links the log's completed
+/// segments. The target seq is `MEMBER_BENCH_PERCENT` per cent of the copy's last checkpoint's seq, rounded down. The
+/// percentage is 90 by default. The snapshot is taken at the first checkpoint at or past the target. The copy is
+/// written once, and the snapshot is written once for each percentage.
+///
+/// The test prints each build's time on a `BENCH member_whole` line and a `BENCH member_snapshot` line. The replica
+/// built from the snapshot must run no whole replay, and must reach the same head link as the whole replay.
 #[test]
 #[ignore = "a member's start from a daily snapshot against a whole replay, on a kept log, for profiling"]
 fn member_start_bench() {
@@ -236,6 +254,14 @@ fn kind(cmd: &engine_core::command::Command) -> &'static str {
     }
 }
 
+/// Times the apply thread's parts on the log that `REPLAY_BENCH_DIR` holds. The test writes no log, so it needs an
+/// earlier run of `replay_bench` or `member_start_bench` on the same directory.
+///
+/// The test prints the time that each kind of command takes to apply. The kinds are prices, ticks and all other
+/// commands. The test also prints the time spent computing the state root at each checkpoint, and the time spent
+/// computing the command links. The test times the seal checks only until they have taken 5 s in all, and checks no
+/// seal after that. The rest of the wall time is printed as `rest_s`. It includes the time spent reading the log
+/// and comparing each command's events with the logged events.
 #[test]
 #[ignore = "the apply thread's parts on a kept log, for profiling"]
 fn apply_bench() {

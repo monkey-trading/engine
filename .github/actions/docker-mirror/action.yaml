@@ -1,3 +1,6 @@
+# The `build-image`, `build-watcher-image` and `build-guest` actions call this action before they
+# build an image. CI's `image` and `guest` jobs and the release's builds reach it through them. The
+# `image` job also calls it directly before its retry check, which pulls a base image too.
 name: Pull Docker Hub images through a mirror
 description: >-
   Points the runner's Docker daemon at mirror.gcr.io, Google's pull-through cache of Docker Hub, and
