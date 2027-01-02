@@ -1,4 +1,7 @@
-"""Tests the holding-time fee: the fee schedule and its calibration, the hold clock, the engine's fee table, the tier tables that the bounds admit, and the rounding of a spread to tenths of a basis point."""
+"""Tests the holding-time fee and its calibration, the hold clock, the engine's fee table and the tier tables that the bounds admit.
+
+The module also tests the rounding of a spread to tenths of a basis point.
+"""
 
 import math
 
@@ -28,7 +31,7 @@ def test_required_is_the_fee_that_brings_the_best_theta_to_the_budget():
     # 60% of the gains.
     year = {(5.0, 1.0): (10.0, 4.0), (5.0, 2.0): (2.0, 1.9)}
     assert fee.required(year, 1.0, 0.0)[5.0] == pytest.approx(0.6)
-    # A budget a day relaxes the fee by a slack of `365 * budget / size`.
+    # A budget a day adds `365 * budget / size` to the negative sum, which lowers the fee to 50%.
     assert fee.required(year, 1.0, 1.0 / 365)[5.0] == pytest.approx(0.5)
 
 

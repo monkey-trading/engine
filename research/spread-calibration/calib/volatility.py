@@ -1,8 +1,8 @@
 """Measures each launch market's expected move over the price-lag window.
 
 The module has two sources:
-- The sampled hours of venue trades of the crypto markets (`research/rogue-operator`). The mean absolute move
-  over `h` seconds is measured directly on them, hour by hour, and weighted to the year by the sample's strata.
+- The sampled hours of venue trades of the crypto markets (`research/rogue-operator`). The mean absolute
+  move over `h` seconds is measured directly on them, hour by hour. The sample's strata weight it to the year.
 - The two years of hourly bars of every market (`research/cap-calibration`). The Parkinson volatility of each
   open hour is `ln(high / low) / sqrt(4 ln 2)`. The module scales it to `h` seconds as a Brownian path would
   scale, which is `sigma * sqrt(h / 3600) * sqrt(2 / pi)`. It then multiplies the result by `rho(hours)[h]`. That ratio
@@ -45,8 +45,7 @@ def crypto_hours(rogue: Path = STUDIES["rogue"]) -> list[dict]:
 
     A row holds the hour's market, its stratum weight, its Parkinson volatility over the hour, and its mean
     absolute move at each horizon in `HORIZONS_S`. The weight is the stratum's hours in the year divided by
-    the number of hours sampled from it. The hours are those of the venue that the rogue-operator study
-    samples, which is Coinbase.
+    the number of hours sampled from it. The hours are Coinbase's.
     """
     derived = rogue / "data" / "derived"
     z = np.load(derived / "grids.npz")

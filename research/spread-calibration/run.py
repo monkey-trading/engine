@@ -26,7 +26,7 @@ Run a stage from a virtualenv that has `requirements.txt` installed, in this dir
 
 Each stage reads only committed data and the results of earlier stages. Each stage is deterministic.
 The stages that re-run the rogue-operator study and the cap calibration use their code and data in
-place, and this module does not change their results.
+place. This module writes only into its own `results/` directory.
 """
 
 import argparse
@@ -95,7 +95,7 @@ def _latency_job(args):
     return rows
 
 
-DIVERGENCE_BPS = 25  # the divergence in basis points from Kraken's last trade past which the engine has no price
+DIVERGENCE_BPS = 25  # the divergence, in basis points from Kraken's last trade, past which the engine has no price
 # The first-tier spreads, in basis points, at which the latency strategy runs on BTC-USD with no stress
 # minimum. Scaled by each market's lag move, the results give the take that a tighter first tier would
 # leave in FX and index markets.
@@ -208,7 +208,8 @@ def latency_market_year(lag_s: float, market: str, index: str = "held", stress: 
 
 
 # The measured holds of the fee end at 30 minutes, because the sample's hours leave no longer hold. Past
-# that, the calibrated schedules of the variants fall linearly in the logarithm of the hold. They reach
+# that, the schedules that `stage_fee` calibrates for each index and stress variant fall linearly in the
+# logarithm of the hold. They reach
 # 20% at one hour and the standard 10% at two hours. The keys are holds in seconds.
 TAIL = {3600.0: 0.20, 7200.0: 0.10}
 FAST_BUDGET = 10_000.0  # the most in dollars a day that an honest node's fastest client may make, which is near zero
@@ -270,9 +271,10 @@ def stage_fee(args):
 def stage_retained(args):
     """Runs the cap calibration's retained-NAV simulation at launch, and writes `retained.json`.
 
-    The simulation covers the genesis's markets on `args.paths` paths. Every fill pays its market's best-tier
-    spread, and the profit fee falls with the holding time. The simulation uses the cap calibration's own model.
-    It runs four variants: current and target flow, each at the calibrated pricing and at the genesis pricing.
+    The simulation covers the genesis's markets on `args.paths` paths. It uses the cap calibration's own model.
+    It runs four variants, which are current and target flow, each at the calibrated pricing and at the genesis
+    pricing. In the calibrated pricing, every fill pays its market's best-tier spread, and the profit fee
+    falls with the holding time. In the genesis pricing, fills pay no spread and the profit fee is the standard 10%.
     """
     derived, bars, flow, markets = cap_inputs()
     from model import expansion, retained, simulate
@@ -483,7 +485,8 @@ def stage_frontier(args):
 
 
 FX_TIER_TRIALS_BPS = (0.1, 0.25, 0.5, 1.0)
-# The reference spread tiers of an EUR/USD-like market, as (size limit in dollars, spread in basis points): 0.1 bp up to $2M, 1 bp up to $10M, and 3 bps above.
+# The reference spread tiers of an EUR/USD-like market, as (size limit in dollars, spread in basis points).
+# The spread is 0.1 bp up to $2M, 1 bp up to $10M, and 3 bps above.
 REFERENCE_TIERS = ((2e6, 0.1), (10e6, 1.0), (float("inf"), 3.0))
 OPEN_HOURS = {"fx": 24 * 5 * 52, "index": 23 * 5 * 52}  # the hours a year that a market of each asset class is open
 
@@ -615,8 +618,8 @@ def cap_inputs():
     """Returns the cap calibration's data directory, hourly bars, flow and markets, at the genesis margins.
 
     The genesis margins are 100x on BTC-USD and ETH-USD. The bars cover every market that this study
-    calibrated. The model prices only the markets that the genesis lists. The flow that an unlisted market
-    carried is not moved to the others.
+    calibrated, which are 37 markets. The model prices only the 34 markets that the genesis lists. The flow that
+    an unlisted market carried is not moved to the others.
     """
     from calib.common import use
 
@@ -704,8 +707,8 @@ def stage_gaps(args):
 
     For each BTC-USD and ETH-USD hour, and at each second, the stage takes the larger of the index's moves in
     either direction over the next `lag`. It counts the seconds a day where that move passes half the margin,
-    and it finds the mean excess over half the margin. It gives the seconds a day as a year estimate and for
-    the four stress hours.
+    and it finds the mean excess over half the margin. It gives the seconds a day as a year estimate. For the
+    four stress hours, it gives the summed seconds and the summed excess.
     """
     import numpy as np
 
@@ -755,11 +758,11 @@ def stage_gaps(args):
 # values. They also run the attacks of the rogue-operator study across the profit-fee bases and the tier
 # discounts that the operator's bounds admit.
 
-# The fee bases that the operator's bounds admit, which run from launch's 10% to 15%. A base of 15% is 50% above
-# launch's. The study does not admit a base below launch's.
+# The fee bases that the study runs, from launch's 10% to 15%, which is 50% above it. The study runs no base
+# below launch's, except `OWNER_CUT_BASE`.
 OWNER_BASES = (0.10, 0.1125, 0.125, 0.1375, 0.15)
 # A base 50% below launch's, which is the downward limit of the bound in protocol version `V35` and later. The
-# study does not admit it. The stages run it only to show what a cut of the fee at long holds would cost.
+# stages run it only to show what a cut of the fee at long holds would cost.
 OWNER_CUT_BASE = 0.05
 DISCOUNT_STEP = 0.05  # the step of the grid of tier discounts
 # The tier whose discount the honest share uses for every account. Tier 3 has the largest discount, so its
@@ -834,7 +837,7 @@ def stage_owner_fee(args):
           "ordered:", all(r["higher_tier_never_pays_more"] for r in admitted), "held from below:", all(r["held_from_below"] for r in admitted))
 
 
-# Steeper short ends for the hold curve, each still reaching 10% at 15 minutes, so that target flow pays nothing
+# Steeper short ends for the hold curve, each reaching 10% at 15 minutes, so that target flow pays nothing
 # more. They show what the curve, and not the base, does to the latency takes. Each value is None for the
 # launch curve, or the (hold in seconds to which the fee stays full, hold in seconds at which it reaches 10%) pair.
 OWNER_CURVES = {"100% to 1 s (D3)": None, "100% to 10 s": (10.0, 900.0), "100% to 60 s": (60.0, 900.0)}
@@ -984,8 +987,9 @@ def owner_fx_btc_year(btc_spreads: list[float], workers: int) -> dict:
 def owner_fx_market_year(year: dict, btc_spread: float, lag: float, ratio: float, open_share: float) -> dict:
     """Returns a market's map from (hold, theta) to year sums (positive, negative, trades) per unit of size.
 
-    The sums are at the spread that BTC-USD's `btc_spread` stands for. They are `ratio` times BTC-USD's
-    results at that spread, multiplied by `open_share`, which is the market's share of the year's hours that it is open.
+    The sums are at the spread that BTC-USD's `btc_spread` stands for. The positive and negative sums are
+    `ratio` times BTC-USD's results at that spread. The trades are BTC-USD's trades. The function multiplies
+    all three by `open_share`, which is the share of the year's hours that the market is open.
     """
     return {(hold, theta): (ratio * pos * open_share, ratio * neg * open_share, n * open_share)
             for (sp, lg, hold, theta), (pos, neg, n) in year.items() if sp == btc_spread and lg == lag}
@@ -997,8 +1001,8 @@ def stage_owner_fx(args):
     The stage uses the fee function `fee.d7`, at each market's exact spread. A market's take at spread `s` is
     its ratio `r` to BTC-USD's 3 s move, times BTC-USD's take at `s / r`. The stage measures that take on
     BTC-USD's sampled hours at that spread, and does not interpolate it. It gives two measures:
-    - `upper` is the measure that `fx_tiers` takes. It is the whole operator-sized position at the candidate's
-      average spread, with no stick and with tier 3's fee past the curve.
+    - `upper` is the measure that `fx_tiers` takes. It applies the candidate's average spread to the whole
+      operator-sized position, with no stick and with tier 3's fee past the curve.
     - `best` is the measure of the crypto markets' takes (`carrot.best_responses`). It is the better of keeping
       a wallet under the stick and recycling wallets at tier 0, with each tier's best-price size and fee.
     """
@@ -1115,23 +1119,23 @@ def stage_owner_unprice(args):
 
 
 # The income runs, each as (name, flow, fee base, tier, churn holds). The headline run uses tier 3's fee at
-# launch, with the lower bound on the holds of churn. The other runs use the central estimate of the holds, the
-# other bases that the bounds admit, and no discount.
+# launch, with the lower bound on churn's fee, which is `"bound"`. The other runs use the central estimate of
+# churn's fee, which is `"central"`, the other fee bases, and no discount.
 OWNER_INCOME = [(f"{flow}, {name}", flow, base, tier, holds) for flow in ("current", "target") for name, base, tier, holds in (
     ("launch, bound", 0.10, HONEST_TIER, "bound"),
     ("launch, central", 0.10, HONEST_TIER, "central"),
     ("base 12.5%, bound", 0.125, HONEST_TIER, "bound"),
     ("base 15%, bound", 0.15, HONEST_TIER, "bound"),
     ("no discount, bound", 0.10, 0, "bound"))]
-OWNER_INCOME_FLOORS = slice(6, 9)  # the floors of the retained grid on either side of the $107M retained NAV that the runs find
+OWNER_INCOME_FLOORS = slice(6, 9)  # the floors of the retained grid on either side of the $107M retained NAV of the cap calibration's baseline
 
 
 def stage_owner_income(args):
     """Runs the retained-NAV simulation on the corrected income model, and writes `owner_income.json`.
 
     The stage finds the retained NAV and the operator's honest share at the launch values. Each fill's
-    first-tier spread comes from `owner_first_tiers`. The fee is the fee function `fee.d7` on the engine's
-    table, charged on realised PnL after both fills' spreads. Churn's fee is charged over its holds
+    first-tier spread comes from `owner_first_tiers`. The fee is `accounting.HoldFee` on the engine's table
+    `fee.D3_POINTS`, with the run's base and the tier's discount. It is charged on realised PnL after both fills' spreads. Churn's fee is charged over its holds
     (`research/cap-calibration/model/holdfee.py`). A run can resume, because a variant that `owner_income.json`
     already holds is kept. `args.only` limits the run to the variants whose name contains it.
     """
@@ -1193,8 +1197,9 @@ def stage_floors(args):
     sigma = volatility.hourly_sigma()
     ratios = floors.rho(measured, sigma)
     ratio = float(np.mean(list(ratios.values())))
-    # The honest markouts are in units of their hour's own markout spread. They are pooled over the crypto
-    # hours by stratum weight, in the same way as the `toxicity` stage draws them.
+    # The honest markouts are in units of their hour's own markout spread. They are pooled over all the crypto
+    # hours by stratum weight. The `toxicity` stage draws random markouts of each hour in the same way, but
+    # pools them for each market.
     pop = population()
     hours = [h for h in load_hours() if h.stratum != "stress"]
     counts = {}

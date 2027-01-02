@@ -5,7 +5,7 @@ The rogue-operator study measured paired positions across a market's unpriced sp
 of the stress level's minimum. That covers both legs, on opening and on closing. This module reuses the
 measures of that study, with its spread function raised by `s1`, in the worker process that runs them.
 
-The profit fee stays at the standard 10%. A pair that stands for long enough before a spell pays the
+The profit fee stays at the standard 10%, except where the `owner_unprice` stage of `run.py` sets it. A pair that stands for long enough before a spell pays the
 standard fee under the proposed schedule, which is the case most favourable to the pair.
 
 The margins are the leverage that each volume tier allows (`calib/carrot.py`). BTC-USD and ETH-USD have 1% at
@@ -21,8 +21,8 @@ MARGINS = {"BTC-USD": (0.01, 0.02, 0.05), "ETH-USD": (0.01, 0.02, 0.05), "SOL-US
 def hour_rows(h, s1: float) -> list[dict]:
     """Returns the unpriced-spell rows of one sampled hour `h` at the first-tier spread `s1`, as a fraction of the mid.
 
-    There is one row for each margin of the market, and for each spell length. The `best` rows give the best
-    spell, and the `causal` rows give the causal rule at each trigger. The function raises the rogue-operator
+    For each margin of the market and each spell length, there is one `best` row and one `causal` row at each
+    trigger. The `best` row gives the best spell, and the `causal` rows give the causal rule. The function raises the rogue-operator
     study's spread function by `s1` for the duration of the call, and it restores the function afterwards.
     """
     import numpy as np

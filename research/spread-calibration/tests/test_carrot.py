@@ -1,4 +1,7 @@
-"""Tests the volume tiers: the tier that volume and days earn, the cost of farming a threshold, and the best responses of a keeper and a recycler."""
+"""Tests the volume tiers, which cover the tier that volume and days earn and the cost of farming a threshold.
+
+The module also tests the best responses of a keeper and a recycler.
+"""
 
 import pytest
 

@@ -1,4 +1,7 @@
-"""Tests the markout-spread floors: the year's markout spread, the floor, the scaling of markouts in each case, and the genesis lines."""
+"""Tests the markout-spread floors, which cover the year's markout spread, the floor and the scaling of markouts in each case.
+
+The module also tests the genesis lines.
+"""
 
 import numpy as np
 import pytest
