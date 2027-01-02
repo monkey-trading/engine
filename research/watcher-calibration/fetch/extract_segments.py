@@ -3,11 +3,12 @@ week of the log fits on the machine.
 
 Usage: python -I fetch/extract_segments.py [--stopped] <node log dir> <quotes dir>
 
-The script runs a pass every ten minutes. In each pass it handles every finished segment except the newest `KEEP`, in
-three steps. First, it writes the segment's quotes to `<quotes dir>/<first timestamp>-<segment stem>.tsv.gz`. The file
-has one tab-separated line for each quote of a `Prices` command. The line holds the command's timestamp in milliseconds,
-the market, the source, the quote's timestamp in milliseconds and the mid. Second, the script reads the file back and
-counts its lines. Third, it removes the segment.
+The script runs a pass every ten minutes. A pass handles every finished segment except the newest `KEEP`. A segment with
+no whole command is skipped, and the script neither extracts nor removes it. For any other segment, the script takes
+three steps. First, it writes the segment's quotes to `<quotes dir>/<first timestamp>-<segment stem>.tsv.gz`, unless
+that file already exists. The file has one tab-separated line for each quote of a `Prices` command. The line holds the
+command's timestamp in milliseconds, the market, the source, the quote's timestamp in milliseconds and the mid. Second,
+the script reads the file back and counts its lines. Third, it removes the segment.
 
 The newest `KEEP` segments stay on disk, so that the node's own readers never miss one. The file name uses the segment's
 first command timestamp. This keeps a fresh log's segments, which are numbered from zero again, apart from an earlier
@@ -19,8 +20,7 @@ node has stopped and with the old log's extractor loop stopped too. With `--stop
 including the newest, into the same `<quotes dir>`. It removes no segment and exits. It leaves out an unfinished last
 line, which a stopped node can leave.
 
-The script does not analyse the quotes. `derive/quotes.py` reads the extracts. The script does not remove any of the
-newest `KEEP` segments, and with `--stopped` it removes no segment.
+The script does not analyse the quotes. `derive/quotes.py` reads the extracts.
 """
 
 import gzip
@@ -36,8 +36,8 @@ def extract(segment: Path, out: Path, stopped: bool = False) -> int:
     """Writes the quotes of `segment` to `out`, reads the file back, and returns the number of quotes.
 
     The function parses only the lines that contain `"type":"prices"`. A parsed line that is not valid JSON raises
-    JSONDecodeError. The exception is the unfinished last line of a stopped node's log, when `stopped` is set. There the
-    function stops reading the segment.
+    JSONDecodeError. The exception applies when `stopped` is set and the line has no trailing newline. That line is the
+    unfinished last line of a stopped node's log, and the function stops reading the segment there.
 
     The function writes the quotes through a temporary file, and reads that file back. It raises ValueError when the
     number of lines read back differs from the number of quotes. Otherwise it renames the file to `out`.
@@ -67,10 +67,11 @@ def extract(segment: Path, out: Path, stopped: bool = False) -> int:
 
 
 def sweep(log: Path, quotes: Path, stopped: bool = False) -> int:
-    """Runs one pass over `log` and returns the number of extracts written.
+    """Runs one pass over `log` and returns the number of extracts written in this pass.
 
-    The pass extracts and removes every segment except the newest `KEEP`. With `stopped`, it extracts every segment and
-    removes none.
+    The pass handles every segment except the newest `KEEP`. It skips a segment with no whole command, without
+    extracting or removing it. A segment whose extract already exists is removed but is not counted. With `stopped`, the
+    pass handles every segment and removes none.
     """
     segments = sorted(p for p in log.glob("*.jsonl") if p.name != "manifest.jsonl")
     written = 0

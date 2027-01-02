@@ -4,10 +4,12 @@ The benchmark builds the launch book of 100,000 accounts (`crates/core/tests/com
 launch flow, or of ten times that flow, through a node's sequencer. It then times the replay of the log by `engine
 replay` (`crates/node/src/sequencer/recovery_scale/bench.rs`). Each run prints a `BENCH replay` line.
 
-For each file, this script stores the run whose rate is closest to the median rate of the file's runs. It also stores
-the median rate, the number of runs and the seal-checking mode from the `BENCH replay_start` line.
+`model/window.py` compares this rate with the log's rate to time how long a watcher takes to catch up. For each file,
+this script stores the run whose rate is closest to the median rate of the file's runs. It also stores the median rate,
+the number of runs and the seal-checking mode from the `BENCH replay_start` line.
 
-The script does not run the benchmark. It reads only the output that the benchmark printed.
+The script does not run the benchmark. `replay_bench` in `crates/node/src/sequencer/recovery_scale/bench.rs` runs it.
+The script reads only the output that the benchmark printed.
 
 Usage: python -I derive/replay.py <out json> <name>=<bench output> [...]
 """

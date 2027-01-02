@@ -48,10 +48,10 @@ symbols = {CRYPTO % ("BTC/USD", "ETH/USD", "SOL/USD")}
 def node_config(text: str, data: str) -> str:
     """Returns the text of `config/dev.toml` changed as this script describes.
 
-    Each replacement of a single line changes the first matching line. It raises ValueError when no line matches.
+    Error cases: - A replacement of a single line matches no line. - The venue connections are not Coinbase then Kraken.
+    - No ETH-USD market 2 is listed. - The close-spread ceiling for market 2 does not appear exactly once.
 
-    The function raises ValueError when the venue connections are not Coinbase then Kraken. It raises ValueError when no
-    ETH-USD market 2 is listed. It raises ValueError unless the close-spread ceiling for market 2 appears exactly once.
+    Each of these raises ValueError. A replacement of a single line changes the first matching line.
     """
     def sub(pattern, replacement):
         nonlocal text

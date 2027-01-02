@@ -22,8 +22,9 @@ Writes `<out>/references.npz`. It holds these arrays.
   empty windows. For the trade windows it also holds the count, the sum and the sum of squares of each quote's signed
   distance from the window's mean trade.
 - For every market, source and rule, and for each band of hours, a histogram of the room that the range leaves. The
-  bands are `all`, `calm` and `top 1%`, as `model/tolerance.py` groups them. The room is the distance from the quote to
-  the farther of the range's two edges, in basis points. A skewed quote can use the room beside the tolerance. The
+  bands are `all`, `calm` and `top 1%`, as `model/tolerance.py` groups them. Each hour is in `all`, and in `calm` or
+  `top 1%` by its volatility stratum, so the bands do not partition the hours. The room is the distance from the quote
+  to the farther of the range's two edges, in basis points. A skewed quote can use the room beside the tolerance. The
   histograms are stored by band because the hourly histograms would fill tens of megabytes.
 - The hourly fill test's statistic on the honest log (`fill_stats`).
 - Each hour's Parkinson volatility from its Coinbase trades.
@@ -356,8 +357,8 @@ def gaps(raw: Path) -> dict[tuple[str, str, str], int]:
 def room_by_band(room: dict, vol: dict) -> dict:
     """Returns the room histograms summed over hours into the bands that `tolerance.summarise` reports.
 
-    The result maps the market, source, rule and band to a histogram. Each hour's band comes from its volatility
-    stratum.
+    The result maps the market, source, rule and band to a histogram. Each hour is in the band `all`. It is also in
+    `calm` or `top 1%` when its volatility stratum puts it there, so the bands do not partition the hours.
     """
     keys = sorted(room)
     vol_keys = sorted(vol)

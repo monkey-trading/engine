@@ -8,11 +8,15 @@ server's prefix differs from the line. For a command without a v2 seal, the iden
 same bytes. The script does not compute the chunked identity of a command with a v2 seal, which `engine.log.command.v2`
 names.
 
-The script keeps `count` consecutive command lines of a segment, from `first seq` on. It writes each line without the
-envelope, one to a line, so that the probe and its check hash the same bytes as the engine. The segment must be the
-node's own. The identity commits to the seal as its writer wrote it.
+The publication probe must hash the bytes that the engine hashes for a command's identity, and the log line carries an
+envelope that the identity does not cover. The script keeps `count` consecutive command lines of a segment, from `first
+seq` on. It writes each line without the envelope, one to a line, so that the probe and its check hash the same bytes as
+the engine. The segment must be the node's own. The identity commits to the seal as its writer wrote it.
 
 Usage: python -I fetch/log_sample.py <segment file> <first seq> <count> <out .jsonl.gz>
+
+The script does not hash the commands. `chain/measure.py` hashes them for the probe's check, and
+`crates/node/src/log/commitment.rs` hashes them in the engine.
 """
 
 import gzip

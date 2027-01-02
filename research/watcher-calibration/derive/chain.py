@@ -1,11 +1,13 @@
 """Adds the ETH-USD price at the time of the gas measurement to the measurement's JSON, using the recording node's log.
 
-The script reads each source's ETH-USD mids from the node's log. A mid counts only when its quote time is at or before
-the time at which ArbGasInfo was read on Arbitrum One (`chain/measure.py`). The price is the mean, over the sources, of
-each source's last counted mid. With two sources, the engine's index for the market is the mean of their mids. The
-script does not apply the engine's freshness or divergence rules to these mids.
+`model/chain.py` converts gas to dollars with this price. The script reads each source's ETH-USD mids from the node's
+log. A mid counts only when its quote time is at or before the time at which ArbGasInfo was read on Arbitrum One
+(`chain/measure.py`). The price is the mean, over the sources, of each source's last counted mid. With two sources, the
+engine's index for the market is the mean of their mids. The script does not apply the engine's freshness or divergence
+rules to these mids.
 
-The script does not read prices from a venue. It reads only the node's log.
+The script does not record prices from a venue. It reads only the node's log. `fetch/node_config.py` writes the config
+of the node that produces that log, and `fetch/record_venues.py` records the venues' books.
 
 Usage: python -I derive/chain.py <measure json> <node log dir> <out json>
 """

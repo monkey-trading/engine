@@ -1,16 +1,18 @@
 """Measures the gas of `postCheckpoint` on Arbitrum Sepolia for a first checkpoint and for checkpoints that extend it.
 
 The script deploys a `Vault` (`contracts/src/Vault.sol`) from a staging key. That key is the vault's checkpoint signer
-and its guardian. The token is staging's mock USDC, and the governance contract is staging's timelock. The script reads
-nothing from the timelock. It passes the timelock's address to the constructor.
+and its guardian. The token is staging's mock USDC, and the governance contract is staging's timelock. The vault's
+constructor reads the timelock's minimum delay. It requires the timelock to have code and a nonzero `getMinDelay()`, so
+the address must be a real timelock. The script itself reads nothing from the timelock.
 
 The script matches an older `Vault` constructor, which takes seven arguments. The current `Vault` constructor takes ten.
 The script therefore fails against the current vault.
 
 The script then posts four checkpoints. It signs each over the `engine.checkpoint.v2` digest, with the same formula as
-`checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`. A version 3 digest also exists, which this script does not
-use. For each post the script records the receipt's gas. It also records the gas that Arbitrum One would charge for
-posting the same calldata to Ethereum. It reads that value from NodeInterface's estimate without sending a transaction.
+`checkpoint_digest_v2` in `crates/node/src/tee/digests.rs`. The enclave's `sign_checkpoint_v2` is compiled only for
+tests. The enclave signs `checkpoint_digest_v3` for the checkpoints that it posts, which this script does not use. For
+each post the script records the receipt's gas. It also records the gas that Arbitrum One would charge for posting the
+same calldata to Ethereum. It reads that value from NodeInterface's estimate without sending a transaction.
 `chain/measure.py` records the publications in the same way.
 
 The script does not price the vault's deployment transaction on Arbitrum One. It records only that receipt. The script

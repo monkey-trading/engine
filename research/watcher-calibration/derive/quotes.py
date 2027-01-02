@@ -5,6 +5,9 @@ venue quote that the node accepted, in a `Prices` command. Each quote has a mark
 time. The effective time is the venue's own timestamp. For a quiet book it is the venue's clock at an answered ping
 (`crates/core/src/price.rs`, `crates/node/src/feeds/venue/standing.rs`).
 
+The distances that this script measures are honest, because the node logged what the venues sent. The tolerance of a
+price-vote rule must exceed the largest honest distance, or an honest quote fails a vote (`model/tolerance.py`).
+
 For each logged quote, the script reads the source's top of book from each vantage point's recording, as of the quote's
 effective time. That book is the newest one that the venue timestamped at or before that time. A change below the top of
 the book counts as the same book with a fresh timestamp. For the `coinbase` source the script reads both of Coinbase's
@@ -76,7 +79,8 @@ def first_stamp(segment: Path) -> int | None:
 
 
 def node_quotes(log_dir: Path, until_ms: int | None = None):
-    """Yields every logged quote of the crypto markets, one at a time, as (command ms, market, source, quote ms, mid).
+    """Yields every logged quote of the crypto markets in log order, one at a time, as (command ms, market, source,
+    quote ms, mid).
 
     The quotes come from two places. First come the extracts of finished segments, `<node>/quotes/*.tsv.gz`, which the
     recording keeps in place of the segments. Each extract is named by its segment's first timestamp. Then come the
@@ -94,7 +98,8 @@ def node_quotes(log_dir: Path, until_ms: int | None = None):
         try:
             listed.append((p, f"{first_stamp(p)}-{p.stem}"))
         except FileNotFoundError:
-            # The segment was extracted and removed after it was listed. Its extract is read later.
+            # The segment was extracted and removed after it was listed.
+            # Its quotes are read from its extract, unless that extract was already read.
             listed.append((p, None))
     extracted = log_dir.parent.parent / "quotes"
     done = set()
@@ -202,8 +207,8 @@ def by_command_hour(quotes):
 
 
 def stream(log_dir: Path, until_ms: int | None, process, in_order=None):
-    """Feeds `process(quotes, indices)` every logged quote and the logged index at its command, and returns the number
-    of quotes read.
+    """Calls `process(quotes, indices)` with batches of logged quotes and the logged index at each quote's command
+    timestamp, and returns the number of quotes read.
 
     The quotes are grouped by the hour of the quote's own timestamp. An hour is fed once the log has reached a command
     in a later hour. A quote timestamped in one hour can be logged in the first commands of the next hour, and it is fed
@@ -330,8 +335,9 @@ def recording(directory: Path, hours: set[str]):
 
 
 def view(books, source: str, symbol: str, ts: int):
-    """Returns the mid and the age in milliseconds of the observer's newest book of `source` timestamped at or before
-    `ts`.
+    """Returns the mid and the age in milliseconds of the vantage point's newest book of `source`.
+
+    The book is the newest one timestamped at or before `ts`.
 
     Returns None when there is no such book. When the source has two feeds, the book with the later timestamp is used.
     """
@@ -359,8 +365,8 @@ def hour_before(hour: str) -> str:
 def views(books, source: str, symbol: str, ts: np.ndarray):
     """Returns `view` for many timestamps at once, as two arrays.
 
-    The arrays hold each timestamp's newest book mid of `source`, and its age. Where the observer has no such book, the
-    mid is NaN and the age is infinite.
+    The arrays hold each timestamp's newest book mid of `source`, and its age. Where the vantage point has no such
+    book, the mid is NaN and the age is infinite.
     """
     mid = np.full(len(ts), np.nan)
     stamp = np.full(len(ts), np.iinfo(np.int64).min, dtype=np.int64)
@@ -388,7 +394,7 @@ def recorded_span(directory: Path) -> tuple[str, str] | None:
 
 
 def totals():
-    """Returns the observers' running totals, as two dicts that are each keyed by vantage point, market, source and
+    """Returns the running totals, as two dicts that are each keyed by vantage point, market, source and
     hour.
 
     The first dict holds a histogram of absolute distances. The second holds an array of four counts. The counts are
@@ -433,10 +439,10 @@ def compare(quotes, vantages: dict[str, Path], indices=None, into=None):
                 counts[key] += (len(ts), int((distance == 0).sum()), int((~fresh).sum()),
                                 int(np.round(distance * 1e4).sum()))
                 hist[key] += np.histogram(np.abs(distance), BINS)[0]
-                # Compare the logged index at each command's timestamp with the observer's index at the same timestamp.
-                # The observer's index is the mean of its two sources' mids. The comparison counts a quote only in
-                # three cases. The logged index must exist, both views must be at most `MAX_AGE_MS` old, and the
-                # views' spread must be within `MAX_DIVERGENCE_BPS` in whole basis points.
+                # Compare the logged index at each command's timestamp with the vantage point's index at the same
+                # timestamp. The vantage point's index is the mean of its two sources' mids. The comparison counts a
+                # quote only when all three conditions hold. The logged index must exist, both views must be at most
+                # `MAX_AGE_MS` old, and the views' spread must be within `MAX_DIVERGENCE_BPS` in whole basis points.
                 observed = [views(books, s, symbol, cmd_ms) for s in FEEDS]
                 both = np.all([a <= MAX_AGE_MS for _, a in observed], axis=0) & ~np.isnan(logged)
                 mids = np.array([m for m, _ in observed])

@@ -14,7 +14,7 @@ Writes `<raw>/history/<venue>/<market>/<hour>.jsonl.gz`, with one `[ms, price, s
 file that already exists, so an interrupted pull resumes.
 
 The script does not pull Kraken's candles, which `fetch/kraken_ohlc.py` saves. It does not read the trades back, which
-`derive/references.py` does. It pulls Coinbase Exchange trades only, and does not pull Advanced Trade separately.
+`derive/references.py` does.
 """
 
 import importlib.util
