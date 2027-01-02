@@ -1,33 +1,49 @@
 #!/usr/bin/env bash
-# Runs the minute-scale liveness scenario (#595) on an isolated Anvil chain whose blocks stand in for
-# Arbitrum's (a ChainArbSys stand-in etched at 0x64), with the enclaves' trusted time on the chain's
-# clock. A, B and C register with standby keys the vault's signer vouches for, a close adopts them,
-# and a turn is drawn; its member, the operator, runs the real head poster and liveness rule, asking
-# the other members' real member links for their copies, and the others run the real liveness caller.
-# It checks: v2 heads land at the confirmed seqs and the first latches the turn, its ML-DSA half verified
-# on chain; with the operator's
-# relayer silenced the members relay its heads and nothing is promoted; through a benchmark-sync hold
-# and then a trusted-time halt in which no enclave gets a sample past the grace, each past the detection
-# window, held heads land and nothing is promoted; through a paused chain the operator stops by its own clock and resumes on its first read
-# after it, with no promotion; with the operator's chain reads blocked, the members witness each slot,
-# the operator fences before the earliest promotion, and the promotion moves the vault's signer to the
-# next member's standby key, whose seal opens as that promotion's; and a reorg that removes the
-# promotion reads as unsettled until a block passes it, then as gone.
-# Then the promotion on real nodes: A, B and C run the node binary's own start as child processes on a
-# chain running on true time, the turn in effect drawn for A. A holds it, posting heads at the seqs B
-# and C confirm, takes a deposit, fills an order and authorizes a withdrawal, and is killed; the
-# callers promote the next member, whose node starts from its copy under its standby key, fills an
-# order within its start budget (printed), posts its first checkpoint once the promotion is final, under both halves
-# of the standby key pair the promotion installed, vouches for its replacement standby key pair with its own signer
-# pair in a registration its candidate sends as written, storing the key's ML-DSA-65 blob, and reissues A's
-# authorization, which pays once while A's reverts, and its log replays across the change of signer. Then the strike
-# leg runs the same until the other member follows the promoted one, waits for the third member's node to have its
-# standby key vouched for under the promoted epoch beside the first, proves that the promoted member's key signed two
-# histories, and checks that the struck member refuses orders and that the third member, promoted in the strike,
-# starts from its copy cut back to the checkpoint the promotion fixed, with the rollback in its notice and every market
-# in its pre-open window once the first operator, started again as a member, confirms its log, posts its first
-# checkpoint over it and replays. Together they take about forty-five minutes.
-# Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# This script runs the minute-scale liveness scenario on isolated Anvil chains. It runs three tests, one after the
+# other, and together they take about forty-five minutes. The script needs Anvil, Forge, Python 3, Cargo and the
+# installed Soldeer dependencies. It uses no external RPC and no keys.
+#
+# Test 1 runs on a chain whose blocks stand in for Arbitrum's. A `ChainArbSys` stand-in is etched at `0x64`, and the
+# enclaves' trusted time follows the chain's clock. A, B and C register with standby keys that the vault's signer
+# vouches for. A close adopts them, and a turn is drawn. The turn's member is the operator. It runs the real head
+# poster and liveness rule, and asks the other members' real member links for their copies. The other members run the
+# real liveness caller. The test checks that:
+#   1. Heads of version 2 land at the confirmed seqs, and the first head latches the turn. The chain verifies the
+#      head's ML-DSA half.
+#   2. While the operator's relayer is silenced, the members relay its heads and nothing is promoted.
+#   3. Two holds each pass the detection window: a benchmark-sync hold, and then a trusted-time halt in which no
+#      enclave gets a sample past the grace. In both, held heads land and nothing is promoted.
+#   4. While the chain is paused, the operator stops by its own clock. It resumes on its first read after the pause,
+#      and nothing is promoted.
+#   5. While the operator's chain reads are blocked, the members witness each slot, and the operator fences before
+#      the earliest promotion. The promotion moves the vault's signer to the next member's standby key. The seal of
+#      that key opens as the promotion's.
+#   6. A reorganisation that removes the promotion reads as unsettled until a block passes it, and then as gone.
+#
+# Test 2 runs the promotion on real nodes. A, B and C run the node binary's own start as child processes, on a chain
+# that runs on true time. The turn in effect is drawn for A. The test runs these steps:
+#   1. A holds the turn, and posts heads at the seqs that B and C confirm. A takes a deposit, fills an order and
+#      authorizes a withdrawal. A is then killed.
+#   2. The callers promote the next member. Its node starts from its copy under its standby key. Every market is in
+#      a pre-open window, so the order that the node takes waits. The node takes it within its start budget, which the
+#      test prints.
+#   3. The promoted member posts its first checkpoint once the promotion is final. The checkpoint carries both halves
+#      of the standby key pair that the promotion installed.
+#   4. The promoted member vouches for its replacement standby key pair with its own signer pair. Its candidate
+#      sends the registration as written, and the registration stores the key's ML-DSA-65 blob.
+#   5. The promoted member reissues A's authorization. The authorization pays once, while A's own authorization
+#      reverts.
+#   6. The log replays across the change of signer.
+#
+# Test 3 is the strike leg. It runs in the same way as test 2 until the other member follows the promoted one. It then
+# checks that:
+#   1. The third member's node has its standby key vouched for under the promoted epoch, beside the first.
+#   2. A proof shows that the promoted member's key signed two histories.
+#   3. The struck member rejects orders.
+#   4. The third member, promoted in the strike, starts from its copy cut back to the checkpoint that the promotion
+#      fixed. Its notice shows the rollback, and every market is in its pre-open window.
+#   5. The first operator starts again as a member and confirms its log. The third member then posts its first
+#      checkpoint over the one that the promotion fixed, and its log replays.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)

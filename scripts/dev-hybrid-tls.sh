@@ -1,12 +1,26 @@
 #!/usr/bin/env bash
-# The hybrid key exchange on loopback TLS. The node's provider agrees on X25519MLKEM768 with a peer that offers it
-# and on X25519 with one that does not, and reqwest's own clients (custody RPC, the checkpoint and log-heads
-# endpoints, the archive bucket) offer it first. The API serves a hybrid client and a classical one, and takes the
-# hybrid group from a client that lists it second. `engine admin`, `engine ct-watch`'s reads of the node and every
-# link between trading servers (a follower's stream, its vouch client, and its archive and snapshot reads from a
-# trading server, each read site through its own client) take nothing else, while reads from a mirror, the bucket, a
-# trading server's redirect to it and a URL on the command line offer it first. Venue links offer it first and report
-# what they agree.
+# This script runs the dev scenario for the hybrid key exchange on loopback TLS. The key exchange combines X25519 and
+# ML-KEM-768 and is named `X25519MLKEM768`. The scenario runs a list of `engine-node` library tests, and fails when
+# any of them does not run.
+#
+# The tests check that:
+#   1. The node's TLS provider agrees on `X25519MLKEM768` with a peer that offers it. With a peer that does not offer
+#      it, the provider agrees on X25519.
+#   2. The clients that `reqwest` builds offer the hybrid group first. They serve the custody RPC, the checkpoint and
+#      log-heads endpoints, and the archive bucket.
+#   3. The API serves a hybrid client and a classical client. It takes the hybrid group from a client that lists the
+#      group second.
+#   4. These clients accept the hybrid group alone. Each of them rejects a peer without ML-KEM:
+#      - `engine admin`;
+#      - the reads that `engine ct-watch` makes of the node;
+#      - every link between trading servers, that is a follower's stream, its vouch client, and the archive and
+#        snapshot reads that one trading server makes from another. Each read site uses its own client.
+#   5. These reads offer the hybrid group first:
+#      - reads from a mirror;
+#      - reads from the bucket;
+#      - reads from a trading server's redirect to the bucket;
+#      - reads from a URL on the command line.
+#   6. Venue links offer the hybrid group first, and report the key exchange that they agreed on.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(

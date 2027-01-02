@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-# Dev scenario for metrics and alert routing, on a node with config/dev.toml's mocks:
-#   1. start a local webhook receiver and route Critical alerts to it;
-#   2. run a node with its metrics listener, alerts.no_price_after at 3 seconds, and the mock feed for
-#      BTC-USD (market 1) set to stop time.max_drift + 15 seconds after boot: nothing is sequenced
-#      before the first trusted time sample, and a Roughtime round waits up to time.max_drift for
-#      its slowest server;
-#   3. wait up to time.max_drift + 5 seconds for the first trusted time sample, then for both
-#      markets to be priced, then for BTC-USD to go without a usable price, then stop the node.
-# Passes when the metrics show BTC-USD open but unpriced, with every venue's BTC-USD quote stale and
-# ETH-USD still fresh; the receiver got exactly one market_no_price page, a firing one for market 1, whatever other
-# alert a loaded runner raises; and the node never logged the webhook URL.
+# This script runs the dev scenario for metrics and alert routing, on a node with the mocks of `config/dev.toml`. The
+# scenario does these steps:
+#   1. It starts a local webhook receiver, and routes Critical alerts to it.
+#   2. It runs a node with its metrics listener and `alerts.no_price_after` set to 3 seconds. The node's mock feed for
+#      BTC-USD, which is market 1, stops `time.max_drift` plus 15 seconds after boot. The node sequences nothing
+#      before the first trusted time sample, and a Roughtime round waits up to `time.max_drift` for its slowest server.
+#   3. It waits up to `time.max_drift` plus 5 seconds for the first trusted time sample. It then waits for both
+#      markets to be priced, and then for BTC-USD to go without a usable price. It then stops the node.
 #
-# Needs python3, curl, and jq. API_PORT, METRICS_PORT, and HOOK_PORT override 18080, 19464, and
+# The scenario passes when all of these hold:
+#   - The metrics show BTC-USD open but unpriced, with every venue's BTC-USD quote stale and ETH-USD still fresh.
+#   - The receiver got exactly one `market_no_price` page, and it is a firing page for market 1. The receiver may
+#     also get other alerts, which a loaded runner raises.
+#   - The node never logged the webhook URL.
+#
+# The script needs `python3`, `curl` and `jq`. `API_PORT`, `METRICS_PORT` and `HOOK_PORT` override 18080, 19464 and
 # 18099.
 set -euo pipefail
 
@@ -41,17 +44,18 @@ fail() {
   exit 1
 }
 
-# The value of one sample, by its full name and labels, e.g. engine_market_priced{market="1"}.
+# Returns the value of one metric sample, selected by its full name and labels. An example is
+# `engine_market_priced{market="1"}`.
 metric() {
   curl -sf "http://127.0.0.1:$metrics_port/metrics" | awk -v name="$1" '$1 == name { print $2 }' || true
 }
 priced() { metric "engine_market_priced{market=\"$1\"}"; }
-# The pages for BTC-USD's missing price. A page for another alert, such as a log sync a loaded runner's disk held for
-# five seconds, is no part of this scenario, so it is neither counted nor checked.
+# The pages for BTC-USD's missing price. A page for another alert is no part of this scenario, so the script neither
+# counts nor checks it. An example is a page for a log sync that a loaded runner's disk held for five seconds.
 price_pages() { if [[ -f "$work/pages.jsonl" ]]; then jq -c 'select(.alert == "market_no_price")' "$work/pages.jsonl"; fi; }
 pages() { price_pages | wc -l | tr -d ' '; }
 
-# Polls `$1 $2` until it prints `$3`, for up to 30 seconds.
+# Polls `$1 $2` for up to 30 seconds, until it prints `$3`.
 wait_for() {
   local got=""
   for _ in $(seq 1 150); do
@@ -62,7 +66,7 @@ wait_for() {
   fail "$1 $2: expected $3, got $got"
 }
 
-# Seconds since the newest quote from `venue` for `market`, by the node's metrics.
+# Returns the seconds since the newest quote from venue `$2` for market `$1`, as the node's metrics report them.
 quote_age() {
   local ts
   ts="$(metric "engine_quote_timestamp_seconds{market=\"$1\",venue=\"$2\"}")"
@@ -98,8 +102,9 @@ http.server.HTTPServer(("127.0.0.1", port), Hook).serve_forever()
 PY
 hook_pid=$!
 
-# The first sample may wait max_drift for a slow server, and a lookup on top: allow 5 seconds past
-# it, and keep BTC-USD quoting 10 seconds beyond that, since quotes before the sample are refused.
+# The first sample may wait `max_drift` for a slow server, and then a lookup. The script allows 5 seconds past
+# `max_drift` for the sample. BTC-USD keeps quoting for 10 seconds beyond that, because the node rejects quotes that
+# arrive before the sample.
 max_drift="$(awk -F'"' '/^max_drift = / { print $2 }' "$root/config/dev.toml")"
 [[ "$max_drift" =~ ^[0-9]+s$ ]] || fail "expected time.max_drift in whole seconds, got '$max_drift'"
 sample_within="$(( ${max_drift%s} + 5 ))"
@@ -135,16 +140,17 @@ wait_for priced 2 1
 [[ "$(pages)" == 0 ]] || fail "a price page arrived while every market was priced"
 
 step "wait for BTC-USD to go unpriced and page"
-# Polls are bounded from the moment its quotes stop, whenever the trusted time sample came.
+# The polls are bounded from the moment the quotes stop, whenever the trusted time sample came.
 until_stop="$(( started + stop_after - $(date +%s) ))"
 if (( until_stop > 0 )); then sleep "$until_stop"; fi
 wait_for priced 1 0
 wait_for pages "" 1
-# Further samples see the same episode: no second page.
+# Further samples see the same episode, so the node sends no second page.
 sleep 3
 [[ "$(metric 'engine_market_open{market="1"}')" == 1 ]] || fail "BTC-USD is not open"
 [[ "$(priced 2)" == 1 ]] || fail "ETH-USD lost its price"
-# The mock quotes each market from the sources its listing names: dev.toml's BTC-USD and ETH-USD name these three.
+# The mock quotes each market from the sources that its listing names. The listings of BTC-USD and ETH-USD in
+# `dev.toml` name these three sources.
 for venue in coinbase kraken bitstamp; do
   age="$(quote_age 1 "$venue")"
   (( age >= 5 )) || fail "market 1 quote from $venue is only ${age}s old"

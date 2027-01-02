@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Runs the enclave key lifecycle on Anvil under the mock TEE and its stand-in for sealing: a first
-# boot refused until the timelock makes its release current, then waiting for it to register the new
-# key; a restart that keeps the key with a withdrawal outstanding; a refused start without the
-# sealed file; an edited config that neither opens nor seals keys; an upgrade refused until the
-# timelock makes it current and then handed the keys; the superseded release refused; the same
-# release named again, refusing its older copy and taking the keys afresh; and a second copy that
-# stops on the vault's checkpoint conflict. Needs Cargo, Forge, Anvil and pinned Soldeer
-# dependencies. Uses no external server or real funds.
+# This script runs the enclave key lifecycle scenario on Anvil, under the mock TEE and its stand-in for sealing. The
+# scenario checks that:
+#   1. A first boot is rejected until the timelock makes its release current. The node then waits for the timelock to
+#      register the new key.
+#   2. A restart keeps the key while a withdrawal is outstanding.
+#   3. A start without the sealed file is rejected.
+#   4. An edited config neither opens nor seals keys.
+#   5. An upgrade is rejected until the timelock makes it current. It is then handed the keys.
+#   6. The superseded release is rejected.
+#   7. When the same release is named again, its older copy is rejected and the release takes the keys afresh.
+#   8. A second copy stops on the vault's checkpoint conflict.
+#
+# The script needs Cargo, Forge, Anvil and the pinned Soldeer dependencies. It uses no external server and no real
+# funds.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
