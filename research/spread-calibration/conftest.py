@@ -1,4 +1,4 @@
-"""Puts this directory on the import path for the tests."""
+"""Puts the study's directory on the import path, so that the tests can import `calib` and `run`."""
 
 import sys
 from pathlib import Path

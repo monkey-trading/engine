@@ -1,19 +1,30 @@
-"""#549's unpriced-spell measure at the calibrated spreads.
+"""Re-runs the rogue-operator study's unpriced-spell measure at the calibrated first-tier spreads.
 
-#549 measured paired positions across a market's unpriced spells at a zero first tier
-(`research/rogue-operator/model/unprice.py`). With a first tier `s1`, every fill of the pair pays
-`s1` on top of the stress level's minimum: both legs on opening and on closing. This reuses that
-module's measures with its spread function raised by `s1`, in the worker process that runs them.
-The profit fee stays at the standard 10%: a pair that stands long enough before a spell pays the
+The rogue-operator study measured paired positions across a market's unpriced spells at a zero first tier
+(`research/rogue-operator/model/unprice.py`). With a first tier `s1`, every fill of the pair pays `s1` on top
+of the stress level's minimum. That covers both legs, on opening and on closing. This module reuses the
+measures of that study, with its spread function raised by `s1`, in the worker process that runs them.
+
+The profit fee stays at the standard 10%. A pair that stands for long enough before a spell pays the
 standard fee under the proposed schedule, which is the case most favourable to the pair.
-Margins are the leverage each volume tier allows (`calib/carrot.py`): 1% at full leverage, 2% at
-tier 1's half, 5% at a fresh wallet's fifth; SOL-USD's 10% is its own first band.
+
+The margins are the leverage that each volume tier allows (`calib/carrot.py`). BTC-USD and ETH-USD have 1% at
+full leverage, 2% at tier 1's half leverage, and 5% at a fresh wallet's fifth of the leverage. SOL-USD has 10%,
+which is its own first band.
+
+This module does not choose the spreads or the fee. `run.py` passes them in.
 """
 
 MARGINS = {"BTC-USD": (0.01, 0.02, 0.05), "ETH-USD": (0.01, 0.02, 0.05), "SOL-USD": (0.10,)}
 
 
 def hour_rows(h, s1: float) -> list[dict]:
+    """Returns the unpriced-spell rows of one sampled hour `h` at the first-tier spread `s1`, as a fraction of the mid.
+
+    There is one row for each margin of the market, and for each spell length. The `best` rows give the best
+    spell, and the `causal` rows give the causal rule at each trigger. The function raises the rogue-operator
+    study's spread function by `s1` for the duration of the call, and it restores the function afterwards.
+    """
     import numpy as np
 
     from model import hourly, stress, unprice

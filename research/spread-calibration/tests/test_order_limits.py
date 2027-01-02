@@ -1,3 +1,5 @@
+"""Tests the parsing of the resting-order benchmark's output, the cost of each order, and the number of orders that the budget allows."""
+
 import pytest
 
 from calib import order_limits

@@ -1,3 +1,5 @@
+"""Tests the toxicity score: the fills to a tier, the honest accounts that reach a tier, the cost of diluting the score, and the hourly markout spread."""
+
 import numpy as np
 import pytest
 

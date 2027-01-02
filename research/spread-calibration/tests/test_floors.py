@@ -1,3 +1,5 @@
+"""Tests the markout-spread floors: the year's markout spread, the floor, the scaling of markouts in each case, and the genesis lines."""
+
 import numpy as np
 import pytest
 
@@ -11,7 +13,7 @@ def test_a_measured_market_scales_back_to_its_measured_spread():
 
 
 def test_the_year_spread_is_the_rms_of_the_hours_brownian_moves():
-    # One hour of 1% Parkinson volatility moves 1% * sqrt(5 / 3600) in root mean square over 5 s.
+    # One hour of 1% Parkinson volatility moves `1% * sqrt(5 / 3600)` in root mean square over 5 s.
     assert floors.year_spread_bps(np.array([0.01]), 1.0) == pytest.approx(1e4 * 0.01 * np.sqrt(5 / 3600))
     assert floors.year_spread_bps(np.array([0.01, 0.03]), 1.0) == pytest.approx(1e4 * np.sqrt(0.0005) * np.sqrt(5 / 3600))
 

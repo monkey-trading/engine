@@ -1,3 +1,5 @@
+"""Tests the split of the within-hour flow into its long holds and short holds, and the target client's flow built from it."""
+
 from dataclasses import dataclass
 
 import pytest
