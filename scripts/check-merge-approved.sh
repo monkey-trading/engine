@@ -2,7 +2,7 @@
 # Passes a merge group only when every pull request in it has the owner's go-ahead. A pull request has it when the
 # latest `merge-approved` commit status on its current head is `success` and was posted by $APPROVER.
 # `.github/workflows/merge-approval.yaml` runs the script on every merge group. The script exits 0 when every pull
-# request in the group has the go-ahead, and exits with a nonzero status otherwise.
+# request in the group has the go-ahead, and exits 1 otherwise.
 #
 # The script finds the group's pull requests through the merge queue. Each queue entry's commit sits on the entry
 # ahead of it, so following base commits down from the group's head names every pull request in the group. The chain
