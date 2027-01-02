@@ -358,13 +358,13 @@ impl Engine {
         let tier_margin = match basis {
             Basis::Market => TierMargin::NONE,
             Basis::Initial { tier_margin, weekend: true, .. } if market.weekend_margin_applies(self.now) => {
-                market.spec.tier_margin_for(tier_margin).over(market.spec.weekend_margin_bps)
+                market.spec.tier_margin_for(tier_margin).over(market.spec.weekend_margin_bps())
             }
             Basis::Initial { tier_margin, .. } => market.spec.tier_margin_for(tier_margin),
             Basis::Weekend { at, discount_bps } => {
                 let margin = market.spec.tier_margin_for(TierMargin { discount_bps, ..TierMargin::NONE });
                 if market.weekend_margin_applies(at) {
-                    margin.over(market.spec.weekend_margin_bps.max(0))
+                    margin.over(market.spec.weekend_margin_bps().max(0))
                 } else {
                     margin
                 }

@@ -26,11 +26,12 @@ use std::sync::Arc;
 
 use alloy_primitives::B256;
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use crate::Fixed;
 use crate::engine::{Engine, MarketState, StressState};
 use crate::futures::FuturesState;
-use crate::lazy::Lazy;
+use crate::lazy::{Lazy, Shared};
 use crate::levels::TrailPeaks;
 use crate::market::{LazySpec, QuoteCurrency};
 use crate::merkle::{MarketLeaf, REST_OPENING, REST_QUOTES, keccak, market_key};
@@ -41,17 +42,18 @@ use crate::types::{MarketId, Millis};
 use crate::weekend::WeekendGap;
 use crate::witness::WitnessError;
 
-/// What a market's state hash covers from `V116` after its spec and quotes (`MarketTail`).
+/// What a market's state hash covers after its spec and quotes in protocol version `V116` and later (`MarketTail`). Its
+/// futures state is an `F`, which is `Futures` as the JSON gives it, or `FuturesState` once read.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Tail {
+#[serde(deny_unknown_fields, bound(deserialize = "F: Deserialize<'de>"))]
+struct Tail<F> {
     open: bool,
     reduce_only: bool,
     stress: StressState,
     #[serde(default)]
     processed_index: Option<Index>,
     #[serde(default)]
-    futures: Option<FuturesState>,
+    futures: Option<F>,
     #[serde(default)]
     corporate_action_blocked: bool,
     #[serde(default)]
@@ -70,6 +72,73 @@ struct Tail {
     binary_no_paid: Fixed,
     #[serde(default)]
     pre_open: Option<PreOpen>,
+}
+
+/// A market's futures state as `FuturesState` decodes it, but for its next contract's quotes. It stores those quotes as
+/// their JSON. They are then read without a JSON parser where they have the shape that `canonical::quotes` accepts.
+#[derive(Deserialize)]
+struct Futures<'a> {
+    contract: String,
+    adjustment: Fixed,
+    #[serde(borrow)]
+    next_quotes: &'a RawValue,
+    #[serde(default)]
+    gap: Option<Fixed>,
+    #[serde(default)]
+    front_unpriced_since: Option<Millis>,
+}
+
+impl Tail<Futures<'_>> {
+    /// Returns the tail with its futures state read (`Futures::state`).
+    /// Error cases:
+    /// - next contract's quotes that do not decode
+    fn read(self) -> Result<Tail<FuturesState>, WitnessError> {
+        let Tail {
+            open,
+            reduce_only,
+            stress,
+            processed_index,
+            futures,
+            corporate_action_blocked,
+            last_split_at,
+            weekend,
+            trail_stops,
+            holders,
+            guaranteed_notional,
+            binary_yes_paid,
+            binary_no_paid,
+            pre_open,
+        } = self;
+        Ok(Tail {
+            open,
+            reduce_only,
+            stress,
+            processed_index,
+            futures: futures.map(Futures::state).transpose()?,
+            corporate_action_blocked,
+            last_split_at,
+            weekend,
+            trail_stops,
+            holders,
+            guaranteed_notional,
+            binary_yes_paid,
+            binary_no_paid,
+            pre_open,
+        })
+    }
+}
+
+impl Futures<'_> {
+    /// Returns the futures state, with the next contract's quotes read from their JSON.
+    /// Error cases:
+    /// - quotes that do not decode
+    fn state(self) -> Result<FuturesState, WitnessError> {
+        let json = self.next_quotes.get().as_bytes();
+        let next_quotes = crate::canonical::quotes(json)
+            .map_or_else(|| serde_json::from_slice(json).map_err(|e| WitnessError::Malformed(e.to_string())), Ok)?;
+        let Futures { contract, adjustment, gap, front_unpriced_since, .. } = self;
+        Ok(FuturesState { contract, adjustment, next_quotes, gap, front_unpriced_since })
+    }
 }
 
 /// The markets a witness gives and their leaves' value hashes, by key.
@@ -197,8 +266,9 @@ pub(super) fn encode_markets<'a>(
 ///   at its spec and quotes or whose members after them do not decode, or given peaks that cover a count of stops
 ///   other than the one the market's JSON names; a spec or quotes that do not decode end the step only once a unit
 ///   reads them
-pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
-    let mut reader = Reader { bytes, at: 0 };
+pub(super) fn decode(section: &Shared) -> Result<GivenMarkets, WitnessError> {
+    let (buffer, offset) = section.buffer();
+    let mut reader = Reader { bytes: &section[..], at: 0 };
     let count = reader.u64()?;
     let (mut markets, mut leaves) = (BTreeMap::new(), BTreeMap::new());
     let mut last: Option<MarketId> = None;
@@ -227,8 +297,8 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
             other => other,
         };
         let (spec, quotes, rest) = split(json, spec_len, quotes_len).map_err(named)?;
-        // The spec and quotes keep their JSON as ranges of the section's bytes, which they share.
-        let at = reader.at - json.len();
+        // The spec and quotes store their JSON as ranges of the buffer that holds the section, which they share.
+        let at = offset + reader.at - json.len();
         let (spec, quotes) = (at + spec.start..at + spec.end, at + quotes.start..at + quotes.end);
         let trail_peaks = match peaks {
             None => TrailPeaks::counting(rest.trail_stops),
@@ -244,8 +314,8 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
         let leaf = MarketLeaf { mark, quote_currency, fx_mark, client_qty, client_cost, state_hash: keccak(&[json]) };
         leaves.insert(market_key(id), leaf.value_hash());
         let market = MarketState {
-            spec: LazySpec::encoded(Arc::clone(bytes), spec, quote_currency),
-            quotes: Lazy::encoded(Arc::clone(bytes), quotes),
+            spec: LazySpec::encoded(Arc::clone(buffer), spec, quote_currency),
+            quotes: Lazy::encoded_read(Arc::clone(buffer), quotes, crate::canonical::quotes),
             open: rest.open,
             reduce_only: rest.reduce_only,
             mark,
@@ -270,18 +340,21 @@ pub(super) fn decode(bytes: &Arc<[u8]>) -> Result<GivenMarkets, WitnessError> {
         };
         markets.insert(id, market);
     }
-    if reader.at != bytes.len() {
+    if reader.at != section.len() {
         return Err(malformed("bytes past the markets"));
     }
     Ok(GivenMarkets { markets, leaves })
 }
+
+/// Where a market's spec and quotes lie in its JSON, and what follows them, decoded.
+type Split = (Range<usize>, Range<usize>, Tail<FuturesState>);
 
 /// A market's JSON as the places in it of its spec's, the `spec_len` bytes after `{"spec":`, and its quotes', the
 /// `quotes_len` bytes after the spec's and `,"quotes":`, and what follows them, decoded.
 /// Error cases:
 /// - JSON that does not open with the spec and quotes, no comma where its quotes end, or what follows them does not
 ///   decode
-fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<(Range<usize>, Range<usize>, Tail), WitnessError> {
+fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<Split, WitnessError> {
     let spec_end = REST_OPENING.len().checked_add(spec_len);
     let quotes_at = spec_end.and_then(|end| end.checked_add(REST_QUOTES.len()));
     let after = quotes_at.and_then(|at| at.checked_add(quotes_len)).filter(|after| *after < json.len());
@@ -293,8 +366,8 @@ fn split(json: &[u8], spec_len: usize, quotes_len: usize) -> Result<(Range<usize
     }
     let mut tail = json[after..].to_vec();
     tail[0] = b'{';
-    let tail = serde_json::from_slice(&tail).map_err(|e| WitnessError::Malformed(e.to_string()))?;
-    Ok((REST_OPENING.len()..spec_end, quotes_at..after, tail))
+    let tail: Tail<Futures<'_>> = serde_json::from_slice(&tail).map_err(|e| WitnessError::Malformed(e.to_string()))?;
+    Ok((REST_OPENING.len()..spec_end, quotes_at..after, tail.read()?))
 }
 
 /// The ids of the markets `bytes` give, for the tests that leave each one out.

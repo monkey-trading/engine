@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::Fixed;
 use crate::engine::Engine;
 use crate::fixed::Rounding;
-use crate::market::MarketSpec;
+use crate::market::LazySpec;
 use crate::params::ProtocolParams;
 use crate::protocol::ProtocolVersion;
 use crate::types::MarketId;
@@ -74,8 +74,8 @@ impl Engine {
 
     /// The cap on the house's absolute net notional in `spec`'s market at house NAV `nav`: its share
     /// of NAV, or from `V6` the larger of that and the market's floor.
-    pub(crate) fn market_cap(&self, spec: &MarketSpec, nav: Fixed) -> Fixed {
-        self.floored(nav.mul_bps(spec.house_cap_bps), spec.house_cap_floor)
+    pub(crate) fn market_cap(&self, spec: &LazySpec, nav: Fixed) -> Fixed {
+        self.floored(nav.mul_bps(spec.house_cap_bps()), spec.house_cap_floor())
     }
 
     /// The cap on the house's gross exposure across markets at house NAV `nav`: its share of NAV,

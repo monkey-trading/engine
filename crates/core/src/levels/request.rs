@@ -263,7 +263,7 @@ impl Engine {
     ) -> Result<(), Reject> {
         // Every market listed under `V79` names one, and its activation gives the others their ceiling;
         // a log with no ceiling registry may still hold one with none, which takes no levels.
-        let Some(min_distance_bps) = self.markets[&market].spec.min_level_distance_bps else {
+        let Some(min_distance_bps) = self.markets[&market].spec.min_level_distance_bps() else {
             return Err(Reject::InvalidOrder { reason: "the market names no minimum level distance".into() });
         };
         let distance = reference.mul_bps_rounded(min_distance_bps, Rounding::Up);

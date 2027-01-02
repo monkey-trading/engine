@@ -65,7 +65,7 @@ impl Visitor<'_> for DateTimeVisitor {
 
 /// Returns the date that `text` writes as `YYYY-MM-DD`. Returns `None` when `text` has another shape. Also returns
 /// `None` for a date that does not exist.
-fn date(text: &str) -> Option<NaiveDate> {
+pub(crate) fn date(text: &str) -> Option<NaiveDate> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
@@ -76,7 +76,7 @@ fn date(text: &str) -> Option<NaiveDate> {
 
 /// Returns the date and time that `text` writes as `YYYY-MM-DDTHH:MM:SS`. Returns `None` when `text` has another
 /// shape. Also returns `None` for a value that chrono's constructors reject.
-fn encoded_date_time(text: &str) -> Option<NaiveDateTime> {
+pub(crate) fn encoded_date_time(text: &str) -> Option<NaiveDateTime> {
     let bytes = text.as_bytes();
     if bytes.len() != 19 || bytes[10] != b'T' || bytes[13] != b':' || bytes[16] != b':' {
         return None;

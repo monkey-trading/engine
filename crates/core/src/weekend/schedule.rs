@@ -30,7 +30,7 @@ impl Engine {
         let now = self.now;
         let state = &self.markets[&market];
         let kept = state.weekend;
-        let (gap, close_out) = if self.protocol_version < ProtocolVersion::V60 || state.spec.weekend_margin_bps == 0 {
+        let (gap, close_out) = if self.protocol_version < ProtocolVersion::V60 || state.spec.weekend_margin_bps() == 0 {
             (None, false)
         } else if let Some(reopen) = state.spec.schedule().weekend_gap_at(now) {
             let ran = kept.filter(|gap| gap.closed_out && !gap.is_frontier() && now < gap.reopen);
@@ -74,7 +74,7 @@ impl Engine {
     /// now, held to its reopening with no close-out, or its next, held the same way when it starts within
     /// `WEEKEND_LEAD_MS`, which would leave positions opened under the version before less than the lead.
     pub(crate) fn start_weekend_close(&mut self, id: MarketId) {
-        if self.markets[&id].spec.weekend_margin_bps == 0 {
+        if self.markets[&id].spec.weekend_margin_bps() == 0 {
             return;
         }
         let now = self.now;

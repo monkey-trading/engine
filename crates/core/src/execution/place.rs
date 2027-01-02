@@ -77,7 +77,7 @@ impl Engine {
         let OrderKind::Market { quoted, max_slippage_bps } = req.kind else {
             unreachable!("only a market order fills at once")
         };
-        let house_bound = self.markets[&req.market].spec.max_slippage_bps;
+        let house_bound = self.markets[&req.market].spec.max_slippage_bps();
         // The client may tighten the house bound but not widen it.
         let max_bps = max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound));
         let guard = if task.waited { PriceGuard::None } else { PriceGuard::Quote { quoted, max_bps } };

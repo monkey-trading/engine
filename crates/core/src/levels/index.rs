@@ -291,7 +291,7 @@ impl Engine {
             stress_level: state.stress.level,
             min_spread_bps: stress.min_spread_bps,
             size_multiplier_bps: stress.size_spread_multiplier_bps,
-            spread_tiers: state.spec.spread_tiers.clone(),
+            spread_tiers: state.spec.spread_tiers().to_vec(),
             ceiling: self.close_spread_ceiling(market),
         })
     }

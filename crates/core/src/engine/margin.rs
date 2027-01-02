@@ -148,7 +148,8 @@ impl Engine {
             .iter()
             .filter(|(_, market)| !market.spec.derived_mark())
             .map(|(id, market)| {
-                let weekend = if market.weekend_margin_applies(self.now) { market.spec.weekend_margin_bps } else { 0 };
+                let weekend =
+                    if market.weekend_margin_applies(self.now) { market.spec.weekend_margin_bps() } else { 0 };
                 let reach = self.knock_out_max_leverage(*id, market, tier_margin.floor_bps);
                 (*id, reach.unwrap_or_else(|| market.spec.max_leverage(tier_margin.over(weekend))))
             })

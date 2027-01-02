@@ -152,7 +152,7 @@ impl CloseoutIndex {
     /// Enters `account` unkeyed under `markets`, at or above its level until it is assessed.
     fn enter_unkeyed(&mut self, engine: &Engine, account: AccountId, markets: Vec<MarketId>) {
         for id in &markets {
-            let spec = engine.markets.get(id).map(|market| &*market.spec);
+            let spec = engine.markets.get(id).map(|market| &market.spec);
             self.markets.entry(*id).or_insert_with(|| MarketKeys::new(spec)).unkeyed.insert(account);
         }
         self.accounts.insert(account, Standing::Unkeyed { markets, below: false });

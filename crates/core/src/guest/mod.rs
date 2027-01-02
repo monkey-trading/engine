@@ -1,7 +1,7 @@
 //! The step a release's zkVM guest proves for a replay dispute: one micro-step of a disputed command, run from its
 //! witness (`witness`) with the lists each side posted, and the statement a proof of it makes public.
 //!
-//! The guest program (`guest/program`) reads a `GuestInput`, runs `run` and commits the `Statement`'s encoding; a side
+//! The guest program (`guest/program`) reads a `GuestInput`, runs `run_owned` and commits the `Statement`'s encoding; a side
 //! of a dispute runs the same natively to know what its proof will say. The statement names what the dispute names of
 //! the step (`Binding`: the deployment, the game, the checkpoint's release and the step's index), the command's input
 //! commitment I, the claims before and after the step, HALT's d once the step leaves the command halted, the hash of
@@ -25,6 +25,8 @@ mod statement;
 mod version;
 pub use inputs::{Inputs, InputsError, Selection, StepInput};
 pub use statement::Statement;
+
+use std::sync::Arc;
 
 use alloy_primitives::{Address, B256, keccak256};
 use serde::{Deserialize, Serialize};
@@ -176,15 +178,31 @@ impl<'a> Parts<'a> {
 /// Runs the guest on its input's encoding: the witness's step with the posted lists, from the claim the witness names,
 /// and the statement a proof of it makes public; or, for command bytes that hash to the claim's I but are no canonical
 /// encoding of a command at its seq and stamp, the statement that says so.
-/// Error cases:
-/// - the input or its witness does not decode, or the witness's continuation does not hash to its claim's
-/// - the command and seal bytes do not hash to the continuation's I, or name a protocol version this build does not
-///   know, or its state does
-/// - the step index is not the units the claim before the step counts, or, from HALT, fewer
-/// - the step refuses its witness (`Witness::step`)
+/// Error cases: as `run_owned`.
 pub fn run(bytes: &[u8]) -> Result<Statement, GuestError> {
-    let Parts { binding, lists, command, seal, witness: encoded } = Parts::read(bytes)?;
-    let mut witness = Witness::decode(encoded)?;
+    run_owned(bytes.to_vec())
+}
+
+/// Runs the guest on its input's encoding, in the same way as `run`. The markets' specs and quotes stay in `input`, where
+/// the step reads them, and are not copied to another buffer. Each market's tail, the JSON after its quotes, is still
+/// copied when the witness is decoded (`witness::markets`).
+///
+/// Command bytes that are no canonical encoding of a command at its seq and stamp give a statement marked malformed,
+/// not an error. So does a command that names a protocol version this build does not know, and a command that the
+/// state cannot sequence.
+/// Error cases:
+/// - the input does not decode
+/// - the witness does not decode
+/// - the witness's continuation does not hash to its claim's
+/// - before HALT, the step index is not the number of units the claim before the step counts
+/// - from HALT, the step index is less than that number
+/// - the command and seal bytes do not hash to the continuation's I
+/// - the state names a protocol version this build does not know (`GuestError::VersionAhead`)
+/// - the step rejects its witness (`Witness::step`)
+pub fn run_owned(input: Vec<u8>) -> Result<Statement, GuestError> {
+    let input = Arc::new(input);
+    let Parts { binding, lists, command, seal, witness: encoded } = Parts::read(&input)?;
+    let mut witness = Witness::decode_at(&input, input.len() - encoded.len())?;
     if witness.continuation.hash() != witness.claim.continuation {
         return Err(WitnessError::Continuation.into());
     }

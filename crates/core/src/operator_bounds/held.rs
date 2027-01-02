@@ -76,7 +76,10 @@ impl Engine {
     /// Whether market `id` holds positions: from `V116` as its leaf counts them, so the test reads no account.
     pub(crate) fn holds_positions(&self, id: MarketId) -> bool {
         if self.protocol_version >= ProtocolVersion::V116 {
-            return self.markets.get(&id).is_some_and(|market| market.spec.binary.is_none() && market.holders > 0);
+            return self
+                .markets
+                .get(&id)
+                .is_some_and(|market| market.spec.binary_underlying().is_none() && market.holders > 0);
         }
         let holders = &self.hot_indexes.as_ref().expect("apply builds derived indexes").holders;
         holders.get(&id).is_some_and(|accounts| !accounts.is_empty())

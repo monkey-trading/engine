@@ -88,7 +88,7 @@ impl Engine {
         let rate = if held.guaranteed && held.stop_loss == Some(level) {
             held.premium_tenth_bps
         } else {
-            let spec = self.markets[&exec.market].spec.guaranteed_stop?;
+            let spec = self.markets[&exec.market].spec.guaranteed_stop()?;
             let (share, toxicity) = (self.best_price_share(exec.account), self.toxicity_add_on_bps(exec.account));
             let at = crate::account::Position { qty, entry: priced.price };
             let stress = self.markets[&exec.market].stress.level;
@@ -132,9 +132,10 @@ impl Engine {
     /// before parameters are set.
     pub(crate) fn knock_out_max_leverage(&self, id: MarketId, market: &MarketState, floor_bps: i64) -> Option<Fixed> {
         self.knock_out_spec(id)?;
-        let spec = market.spec.guaranteed_stop?;
+        let spec = market.spec.guaranteed_stop()?;
         self.params.as_ref()?;
-        let distance = self.guaranteed_min_distance_bps(id, spec).max(market.spec.min_level_distance_bps.unwrap_or(0));
+        let distance =
+            self.guaranteed_min_distance_bps(id, spec).max(market.spec.min_level_distance_bps().unwrap_or(0));
         let away = distance.max(floor_bps);
         let bear = self.knock_out_spec(id)?.direction == KnockOutDirection::Bear;
         // No level is offered where the nearest is beyond the maximum distance or a bear's bound of twice the price.
@@ -152,7 +153,7 @@ impl Engine {
         let rate = self.guaranteed_rate_tenth_bps(id, spec, !bear, level, reference).unwrap_or(spec.premium_tenth_bps);
         let at_level = level.raw() / Fixed::from_int(1).raw();
         let premium = (i128::from(rate) * at_level + 99_999) / 100_000;
-        let band = market.spec.margin_tiers.last().map_or(0, |tier| tier.bps);
+        let band = market.spec.margin_tiers().last().map_or(0, |tier| tier.bps);
         let held = away + i64::try_from(premium).ok()? + band;
         Some(Fixed::from_int(10_000).div_rounded(Fixed::from_int(held), Rounding::Down))
     }

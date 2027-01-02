@@ -108,7 +108,7 @@ impl<'a> Builder<'a> {
             lodged_left: engine.lodged_left_out(&keep),
         };
         let encoding = engine.witness_encoding(&keep);
-        let markets: std::sync::Arc<[u8]> = crate::witness::markets::encode(engine, &keep.markets, &keep.peaks).into();
+        let markets: crate::lazy::Shared = crate::witness::markets::encode(engine, &keep.markets, &keep.peaks).into();
         let mut wanted: BTreeSet<B256> = keys.clone();
         wanted.extend([globals_key(), exit_terms_key(), market_key(NOTES_MARKET)]);
         for id in &keep.markets {

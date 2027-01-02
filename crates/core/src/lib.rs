@@ -97,6 +97,7 @@ pub mod awards;
 pub mod benchmark;
 pub mod binary;
 pub mod bounds;
+mod canonical;
 pub mod carry;
 pub mod close_spread;
 mod closeout;

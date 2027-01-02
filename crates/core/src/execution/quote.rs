@@ -429,7 +429,7 @@ impl Quoter<'_> {
         let (Some(_), true) = (engine.knock_out_spec(market), priced.increases) else { return Ok(None) };
         let held = engine.accounts[&account].levels.get(&market).filter(|levels| levels.guaranteed);
         let none = || Reject::KnockOutUnavailable { reason: "no level the rules admit at this price".into() };
-        let spec = engine.markets[&market].spec.guaranteed_stop.ok_or_else(none)?;
+        let spec = engine.markets[&market].spec.guaranteed_stop().ok_or_else(none)?;
         let qty = engine.accounts[&account].position(market).qty + priced.delta;
         let left = crate::account::Position { qty, entry: priced.price };
         let share = self.tier(account).map(|tier| tier.best_price_share_bps);

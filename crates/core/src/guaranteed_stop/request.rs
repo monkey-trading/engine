@@ -80,7 +80,7 @@ impl Engine {
             .get(&market)
             .ok_or(Reject::UnknownMarket)?
             .spec
-            .guaranteed_stop
+            .guaranteed_stop()
             .ok_or_else(|| unavailable("the market offers no guaranteed stops"))
     }
 
@@ -256,7 +256,7 @@ impl Engine {
         if held.guaranteed && held.stop_loss == Some(level) {
             return held.premium_tenth_bps;
         }
-        let spec = self.markets.get(&market)?.spec.guaranteed_stop?;
+        let spec = self.markets.get(&market)?.spec.guaranteed_stop()?;
         let long = self.accounts.get(&account)?.position(market).qty.is_positive();
         let reference = self.levels_reference(account, market)?;
         self.guaranteed_rate_tenth_bps(market, spec, long, level, reference)
@@ -267,7 +267,7 @@ impl Engine {
     /// closing price at the fill's index. `None` where the spec's rate applies as it is.
     pub(crate) fn order_stop_rate(&self, exec: &Exec, priced: &Priced, after: Position, level: Fixed) -> Option<i64> {
         let market = &self.markets[&exec.market];
-        let spec = market.spec.guaranteed_stop?;
+        let spec = market.spec.guaranteed_stop()?;
         let reference = self
             .closing_price_at(
                 exec.account,

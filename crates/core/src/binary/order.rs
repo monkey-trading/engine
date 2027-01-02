@@ -162,7 +162,7 @@ impl Engine {
         let OrderKind::Market { quoted, max_slippage_bps } = req.kind else {
             return Err(unavailable("a binary takes market orders only"));
         };
-        let house_bound = self.markets[&req.market].spec.max_slippage_bps;
+        let house_bound = self.markets[&req.market].spec.max_slippage_bps();
         let bound = Fixed::from_bps(max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound)));
         let past = match req.side {
             Side::Buy => quote.ask > quoted + bound,

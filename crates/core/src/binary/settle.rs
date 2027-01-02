@@ -347,7 +347,7 @@ impl Engine {
             let Some(expiry) = settlement.expiry.as_ref() else { return false };
             match &strike.step {
                 StrikeStep::Payouts { paid, payouts, .. } => {
-                    let binary = self.markets.get(&strike.market).and_then(|market| market.spec.binary.as_ref());
+                    let binary = self.markets.get(&strike.market).and_then(|market| market.spec.binary());
                     binary.is_some_and(|binary| (binary.underlying, binary.expiry_ms, binary.kind) == expiry.due)
                         && payouts.well_formed()
                         && far_from_overflow(*paid)

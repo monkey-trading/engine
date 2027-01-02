@@ -278,12 +278,12 @@ impl Engine {
         if increases && self.is_reduce_only(market) {
             return Err(Reject::ReduceOnly);
         }
-        if increases && usd(qty.mul(mid), Rounding::Down) < market.spec.min_order_notional {
+        if increases && usd(qty.mul(mid), Rounding::Down) < market.spec.min_order_notional() {
             return Err(Reject::InvalidOrder { reason: "below minimum order notional".into() });
         }
 
         let stress = &params.stress_levels[level];
-        let bands = AccountBands::at(&market.spec.spread_tiers, share);
+        let bands = AccountBands::at(market.spec.spread_tiers(), share);
         // From `V52` the slice that closes the position pays the size spread too.
         let finer = self.protocol_version >= ProtocolVersion::V52;
         let (close_from, close_to) = if finer { closing(pos.qty, delta) } else { (Fixed::ZERO, Fixed::ZERO) };

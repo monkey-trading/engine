@@ -119,7 +119,7 @@ impl Engine {
     ) -> Fixed {
         let bps = self
             .guaranteed_min_distance_bps(market, spec)
-            .max(self.markets[&market].spec.min_level_distance_bps.unwrap_or(0));
+            .max(self.markets[&market].spec.min_level_distance_bps().unwrap_or(0));
         let distance = reference.mul_bps_rounded(bps, Rounding::Up);
         let floor = price.mul_bps_rounded(self.margin_floor_bps(account), Rounding::Up);
         match long {
@@ -145,7 +145,7 @@ impl Engine {
         price: Fixed,
     ) -> Result<(), Reject> {
         self.check_knock_out_level(account, market, long, level, reference, price)?;
-        let Some(spec) = self.markets[&market].spec.guaranteed_stop else { return Ok(()) };
+        let Some(spec) = self.markets[&market].spec.guaranteed_stop() else { return Ok(()) };
         let nearest = self.nearest_knock_out_level_to(account, market, spec, long, reference, price);
         match if long { level <= nearest } else { level >= nearest } {
             true => Ok(()),
@@ -190,7 +190,7 @@ impl Engine {
         }
         // From `V102` a guaranteed stop lies within the market's maximum distance, widened by stress, which a knock-out's
         // level, a guaranteed stop, keeps too; with a tier floor beyond it no level is allowed.
-        if let Some(spec) = self.markets[&market].spec.guaranteed_stop {
+        if let Some(spec) = self.markets[&market].spec.guaranteed_stop() {
             // Against the maximum as the spec names it, so the refusal does not come and go with the stress level.
             if spec.max_distance_bps.is_some_and(|max| floor_bps > max) {
                 let tier = self.volume_tier(account);

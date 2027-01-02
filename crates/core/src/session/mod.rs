@@ -10,16 +10,16 @@ use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, TimeZone, Timelike, U
 use chrono_tz::Tz;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-mod decode;
+pub(crate) mod decode;
 mod opens;
 mod weekend;
 pub use weekend::*;
 
 use crate::types::Millis;
 
-const MINUTES_PER_DAY: u32 = 24 * 60;
+pub(crate) const MINUTES_PER_DAY: u32 = 24 * 60;
 const MS_PER_MINUTE: Millis = 60_000;
-const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub(crate) const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// A market's trading hours. It encodes as an object whose first key, `kind`, says which variant it is. It decodes
 /// without serde's buffer for internally tagged enums (`decode`). That module lists the variants and fields again, with
@@ -88,6 +88,11 @@ impl WeekTime {
     /// The minute in the venue's civil week, for calendar-boundary validation.
     pub(crate) fn minute_of_week(self) -> u32 {
         self.0
+    }
+
+    /// Returns the week time `minute` minutes after Monday 00:00. The caller passes a minute inside the week.
+    pub(crate) const fn at_minute(minute: u32) -> Self {
+        WeekTime(minute)
     }
 }
 

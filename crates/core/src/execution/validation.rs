@@ -110,7 +110,7 @@ impl Engine {
                     }
                 };
                 let fx = currency.fx_market().map(fx_at).transpose()?;
-                if currency.to_usd(req.qty.mul(price), fx, Rounding::Down) < market.spec.min_order_notional {
+                if currency.to_usd(req.qty.mul(price), fx, Rounding::Down) < market.spec.min_order_notional() {
                     return invalid("below minimum order notional");
                 }
             }

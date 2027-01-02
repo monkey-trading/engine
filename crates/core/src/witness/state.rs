@@ -3,7 +3,6 @@
 //! over their families, and every market need.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use alloy_primitives::B256;
 
@@ -44,7 +43,8 @@ pub(super) struct Checked {
 /// (`markets`), with the pending markouts at their places in a queue as long as the committed one, the peaks it leaves
 /// out marked so a read of them ends the step, each set's committed size, and the resting orders and binary holders of
 /// each market rebuilt from what it holds. Nothing here decodes a market's spec or quotes, whose JSON its leaf proves
-/// only in the check (`check`), but a spec's last member to tell whether it is a binary.
+/// only in the check (`check`). The one member of a spec that it reads is whether the spec contains a binary
+/// (`LazySpec::is_binary`).
 /// Error cases:
 /// - an encoding that is not an engine's, under a version before `V116` or after the latest, or that holds custody
 ///   indexes under a version before `V119`, or none under `V119` or later
@@ -60,7 +60,7 @@ pub(super) struct Checked {
 ///   (`Engine::leave_out_lodged`)
 pub(super) fn sparse_engine(
     encoding: &[u8],
-    markets: &Arc<[u8]>,
+    markets: &crate::lazy::Shared,
     given: &Given,
 ) -> Result<(Engine, BTreeMap<B256, B256>), WitnessError> {
     let malformed = |what: &str| WitnessError::Malformed(what.to_owned());
@@ -108,7 +108,8 @@ pub(super) fn sparse_engine(
     // A CFD position and a bet share the position leaf, which the account leaf counts across both, so each must name
     // a market of its own kind; an account's levels and open times are leaves of its positions; and a levels leaf binds
     // every field only in the forms the engine keeps (`levels_bound`). The witness gives no other entries.
-    // A spec whose JSON decodes as no spec's, as one split past its end at a quotes source named `quotes`, is refused.
+    // A witness is rejected when the pass over a spec's members cannot walk the spec's JSON and the JSON does not decode
+    // as a spec. A witness gives such JSON when it ends a spec inside its sources, at a contract named `quotes`.
     let binary = |market: &MarketId| match (*engine.markets).get(market) {
         Some(held) => held.spec.is_binary().ok_or_else(|| malformed("a market's spec that is no spec")),
         // The kind of a market left out is not shown, so the witness gives the market of each position and bet.

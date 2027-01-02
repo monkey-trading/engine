@@ -241,7 +241,7 @@ impl Engine {
         events: &mut Events,
     ) -> Result<(Exec, Priced, LegFill), Reject> {
         self.refresh_session(leg.market, events);
-        let house_bound = self.markets[&leg.market].spec.max_slippage_bps;
+        let house_bound = self.markets[&leg.market].spec.max_slippage_bps();
         // The client may tighten the house bound but not widen it.
         let max_bps = req.max_slippage_bps.map_or(house_bound, |client| client.clamp(0, house_bound));
         let order_id = self.alloc_order_id();
