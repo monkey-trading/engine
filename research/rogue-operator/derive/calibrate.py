@@ -24,11 +24,12 @@ For the index and for the proxy, the script reports:
 For the index alone, the script also reports:
 - the half gap between the two venues' mids, in bps of the index, as a mean and as percentiles. Choosing one
   venue instead of the midpoint moves the index by this amount;
-- the share of the hour in which the gap between the mids reaches each of 16 and 24 bps. These are the
-  thresholds at which the level-1 and level-2 divergence triggers fire, on the crypto markets' divergence limit of
+- the share of the hour in which the gap between the mids reaches each of 16 and 24 bps. These are about the
+  gaps at which the level-1 and level-2 divergence triggers fire, on the crypto markets' divergence limit of
   25 bps.
 
-The script writes every hour's figures and a per-symbol summary to `<out calibration.json>`, and prints the
+The script skips an hour and symbol for which Coinbase has no trades, or for which the recording starts or stops
+inside the hour. The script writes every hour's figures and a per-symbol summary to `<out calibration.json>`, and prints the
 summary. `model/report.py` reads that file. The script does not record the books, which
 `fetch/record_books.py` does, and it does not run the attack models.
 """

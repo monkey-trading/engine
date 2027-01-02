@@ -40,7 +40,7 @@ SEQUENCED = ((1, 0), (2, 0), (3, 0), (3, 1))
 HOLDS_S = (1, 2, 5, 10, 30)
 HOLD_LAGS_S = (0.25, 1, 3)
 HOLD_EVERY_S = 10
-# Unpricing: the longest lengths of an unpriced spell in seconds.
+# Unpricing: the maximum lengths of an unpriced spell in seconds.
 SPELLS_S = (5, 15, 30, 60, 120, 300)
 # The margin rates that the legs of a pair post on BTC-USD and ETH-USD: the genesis rate of 1%, which is a leverage of
 # 100x, and the rates of 2% and 5%, which are leverages of 50x and 20x.
@@ -81,8 +81,8 @@ def latency_rows(h: Hour) -> list[dict]:
 def skim_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
     """Returns the skimming rows of the hour `h`, for each flow scale in `flows`. The arrivals and sizes of the
     client fills are drawn with a random generator that is seeded by the hour and the scale. The bound and the
-    causal measures are computed at flow scale 1 only. Per fill they do not depend on the scale, because each
-    order's measure depends on that order alone. The sequenced schedule depends on the flow, so it is computed at every scale."""
+    causal measures are computed at flow scale 1 only, because per fill they do not depend on the scale. The
+    sequenced schedule depends on the flow, so it is computed at every scale."""
     rows = []
     span = h.analysis
     for scale, f in flows.items():

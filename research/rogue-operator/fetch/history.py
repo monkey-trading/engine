@@ -44,9 +44,9 @@ TAIL_S = 120
 AGENT = "monkeytrading-research/1.0"
 
 
-# Returns the JSON that `url` answers. The function waits `pause` seconds before each attempt, to stay inside the
-# venue's rate limit. After a network error, a timeout or an answer that is not JSON, it waits `min(60, 2 ** attempt)`
-# seconds and tries again. Raises `RuntimeError` after `tries` failed attempts.
+# Returns the JSON that `url` answers. The function waits `pause` seconds before each attempt. After a network error,
+# a timeout or an answer that is not JSON, it waits `min(60, 2 ** attempt)` seconds and tries again. Raises
+# `RuntimeError` after `tries` failed attempts.
 def get(url: str, pause: float, tries: int = 8):
     for attempt in range(tries):
         time.sleep(pause)
@@ -120,11 +120,10 @@ def coinbase_trade(market: str, after: int | None, limit: int):
 KNOWN: dict[str, list[tuple[int, int]]] = {}
 
 
-# Returns a trade id whose trade is at or after `target_ms`, and that is at most 1,000 ids above a trade before
-# `target_ms`. The function starts from the closest trades seen so far on either side of `target_ms`. It guesses an id
-# by interpolating the id against the time, and it guesses the middle id on every other step, so that an interpolation
-# that keeps landing on one side cannot stall the search. Each trade that it fetches is added to `KNOWN`. Raises
-# `RuntimeError` after 80 steps without a result.
+# Returns the id of a trade at or after `target_ms`. Some trade before `target_ms` has an id that is at most 1,000
+# lower. The search starts from the closest trades seen so far on either side of `target_ms`. Each step guesses an id,
+# by interpolation on one step and by the middle id on the next. It fetches the trade after that id, and adds it to
+# `KNOWN`. Raises `RuntimeError` after 80 steps without a result.
 def coinbase_id_at(market: str, target_ms: int) -> int:
     """A trade id at or just after `target_ms`, by interpolation on id against time between the
     closest trades seen so far, bisecting every other step so a one-sided interpolation cannot

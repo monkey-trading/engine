@@ -1,4 +1,4 @@
-"""Adds this study's directory to the import path, so that the tests can import `model` and `derive` by name."""
+"""Adds this study's directory to the import path, so that the tests can import the study's packages by name."""
 
 import sys
 from pathlib import Path

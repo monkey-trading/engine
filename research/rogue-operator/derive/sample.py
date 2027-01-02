@@ -2,10 +2,8 @@
 
 Usage: python -I derive/sample.py <raw dir> <out sample.json>
 
-Volatility varies by orders of magnitude between hours, and the attacks pay most in the most volatile ones. A
-simple random sample of hours would hold few of them, and pulling every hour's trades would take too long. The
-script therefore samples each volatility stratum separately, and `model/stats.py` weights each stratum by its
-share of the year's hours. The busiest hours are then sampled densely without being over-weighted.
+The script samples each volatility stratum separately, and `model/stats.py` weights each stratum by its share of
+the year's hours. The busiest hours are therefore sampled densely without being over-weighted.
 
 For each market in `MARKETS`, the script reads the hourly candles that `fetch/history.py` pulled, and takes the
 hours from `START` to `END`. It ranks them by Parkinson volatility, `ln(high / low) / sqrt(4 ln 2)`, and splits
@@ -16,8 +14,9 @@ random seed `SEED`.
 The script also lists, separately, the `STRESS_HOURS` most volatile hours of the stress day. The stress day lies
 outside the year. It is labelled `"stress"` in place of a stratum number.
 
-`<out sample.json>` holds the seed, the dates, each market's strata with their rank and volatility ranges, the
-hours in each and the sampled hours, and the flat list of all sampled hours. The script does not pull the trades
+`<out sample.json>` holds the seed and the dates. For each market it holds the number of hours in the year, the
+number of hours that the candles lack, the strata with their rank and volatility ranges, the hours in each and the
+sampled hours, and the stress hours with their volatility. It also holds the flat list of all sampled hours. The script does not pull the trades
 of the sampled hours, which `fetch/history.py` does.
 """
 
