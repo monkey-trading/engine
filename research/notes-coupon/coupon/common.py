@@ -2,8 +2,8 @@
 
 The study reads three sibling studies in place:
 
-- `research/cap-calibration` provides the hourly house simulation and its client flow. The `caps` package of
-  `research/launch-caps` builds them at the launch pricing.
+- `research/cap-calibration` provides the hourly house simulation and its client flow.
+- `research/launch-caps` provides the `caps` package, which builds that simulation and flow at the launch pricing.
 - `research/spread-calibration` provides the farming cost, in its `calib.carrot`.
 
 This study's own code is named `coupon`.

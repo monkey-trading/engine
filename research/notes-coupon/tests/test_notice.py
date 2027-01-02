@@ -4,7 +4,7 @@ from coupon import notice
 
 
 def test_a_holder_asking_as_the_vote_applies_is_paid_before_it_does():
-    # The vote applies 7 days after it is logged, and the change then waits for a cut notice of 28 days, so it applies on day 35.
+    # The vote applies 7 days after it is logged. The change then waits for a cut notice of 28 days, so it takes effect on day 35.
     # A holder who asks on day 7 has a redemption due after the redemption notice of 28 days, which is also day 35.
     assert notice.request_window_days(28, 28) == 7
 
