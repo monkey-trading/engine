@@ -15,7 +15,7 @@ For each hour and market, the simulation does the following, in this order:
 4. New flow opens only in orders that the engine would fill. An order that grows the house's net exposure must fit
    under the market cap and the total cap. An order that shrinks the net exposure always fills. Among the orders
    that fit, the side that reduces the house's net exposure fills in full, and the crowded side fills up to the cap.
-   The simulation counts the notional that does not fill as refused.
+   The simulation counts the notional that does not fill as rejected.
 5. Hedged flow opens offsetting pairs in two accounts. A pair leaves the house's net exposure unchanged. The engine
    checks each leg as an order in turn, so a pair opens only while the returning leg lands the exposure back within
    the caps. A pair ends when either leg is closed out, and the other leg then closes with it, or at its hold.
@@ -234,9 +234,9 @@ def first_crossings(paths: pricing.Paths, balance: np.ndarray, margin_rate: np.n
     """Returns the hours from each entry until the first bar that closes out a one-position account.
 
     An entry is at an hour's close. The account has `balance`, shaped (buckets, markets), per unit of notional.
-    The account falls below the close-out level when, in an hour that the market is open, its equity is below
-    the level at the bar's low for a long, or at the bar's high for a short. Equity is valued in USD at the hour's
-    FX rate. The result is 0 for an entry whose account does not fall below the level within `horizon` hours.
+    The bar closes the account out when the market is open in that hour and the account's equity is below the
+    close-out level. Equity is taken at the bar's low for a long and at its high for a short. It is valued in USD at
+    the hour's FX rate. The result is 0 for an entry whose account is not closed out within `horizon` hours.
     """
     close = paths.close.astype(np.float32)
     low = paths.low.astype(np.float32)
@@ -543,11 +543,12 @@ def pair_units(prep: Prepared, scenario: Scenario, markets: Markets, cls, t0: in
 def gap_pair_units(prep: Prepared, markets: Markets, t0: int, t1: int, hours: int):
     """Returns, per unit of each leg's notional, the settlement of pairs held through a closure.
 
-    The pairs have the maximum leverage. Each opens at an hour in [t0, t1) that is the last open hour before a
-    closure, where the market reopens at least 3 hours after the start of that hour. The pair closes at the open
-    when the market reopens. This is the stress that
-    `gap_pair_share` sets. The result is zero where the hour does not start such a closure. The last element of
-    the result is the mask of hours that start one.
+    The pairs have the maximum leverage. This is the stress that `gap_pair_share` sets. A pair opens at an hour in
+    [t0, t1) that is the last open hour before a closure. The market must reopen, within the run, at least 3 hours
+    after the start of that hour. The pair closes at the open when the market reopens.
+
+    The result is a tuple of the exit hour, the ring channels, the total channels and a mask of the hours that start
+    such a closure. The channels are zero where the hour does not start one.
     """
     paths = prep.paths
     t = np.arange(t0, t1)[None, :, None]
@@ -611,7 +612,7 @@ def run_batch(
     `capital`, shaped (lanes,), is the house's opening cash, which the simulation deposits in the vault at hour 0.
     With `scenario.sweep_epoch_h`, `capital` is also the retained NAV. At the end of every that many hours, the
     house pays out the amount by which the smaller of its NAV and its cash exceeds the capital. This models an epoch
-    close, which distributes the excess over the liquidity floor (`staking.rs`, `excess_over`). The engine also makes
+    close, which distributes the excess over the liquidity floor (`excess_over` in `staking/excess.rs`). The engine also makes
     deductions that this model leaves out. They only keep more in the house.
     """
     rng = np.random.default_rng(seed)
@@ -741,7 +742,7 @@ def run_batch(
 
             entry = paths.close[:, t]
             fx = paths.fx[:, t]
-            exposure = (entry * fx)[..., None] * (longs - shorts)  # USD notional at the mark
+            exposure = (entry * fx)[..., None] * (longs - shorts)  # This is the USD notional at the mark.
             nav = (house - (exposure - fx[..., None] * cost)).sum(axis=1) + extra
             cap = accounting.exposure_cap(nav[:, None, :], cap_bps, market_floors)
             total_cap = accounting.exposure_cap(nav, markets.total_cap_bps, total_floors[None])
@@ -813,7 +814,7 @@ def run_batch(
                 long_ok = np.where((change > 0) & (want_long > 0), np.maximum(long_ok - cut / want_long, 0.0), long_ok)
                 short_ok = np.where((change < 0) & (want_short > 0), np.maximum(short_ok - cut / want_short, 0.0), short_ok)
 
-            # Count the desired and the refused opening notional. Notional that does not fit counts as refused.
+            # Count the desired and the rejected opening notional. Notional that does not fit counts as rejected.
             accepted = long_ok * (long_total + churn_long) + short_ok * (short_total + churn_short)
             refused = desired_full - accepted
             desired_by_market += desired_full[..., 0]
@@ -877,7 +878,7 @@ def run_batch(
             # A hedged churn class is a pair in two accounts, as `pair_units` settles it. Each account pays the
             # fee on its own positive realised PnL. The expected fee per pair is therefore 10% of both legs'
             # expected gains, which is 0.2 * N * gain for a leg of notional N and a symmetric return. `pair_exit`
-            # charges the same amount after the fact (`execution.rs`, `profit_fee`).
+            # charges the same amount after the fact, as `profit_fee` in `execution/validation.rs` does.
             churn_gain = gain_long * long_ok + gain_short * short_ok + gain_hedged
             accepted = {est: v[0] * long_ok + v[1] * short_ok + v[2] for est, v in churn_fees.items()}
             churn_fee = accounting.profit_fee(churn_gain) if fee_tables is None else accepted["fee"]

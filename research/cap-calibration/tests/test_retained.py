@@ -170,7 +170,7 @@ def test_the_retained_floor_serves_the_flow_and_stays_safe_at_every_higher_floor
     rows = [row(1, 0.5, 0.0), row(2, 0.02, 0.0), row(3, 0.005, 0.02), row(4, 0.0, 0.0), row(5, 0.0, 0.0)]
     got = retained.retained_nav(rows)
     assert got["serve_floor"] == 3 and got["safe_floor"] == 4 and got["retained_nav"] == 4
-    # Throttled small floors look safe but do not serve the flow. Only the limit on refusals excludes them.
+    # Throttled small floors look safe but do not serve the flow. Only the limit on rejections excludes them.
     assert retained.retained_nav([row(1, 0.5, 0.0), row(2, 0.0, 0.0)])["retained_nav"] == 2
     assert retained.retained_nav([row(1, 0.0, 0.5), row(2, 0.0, 0.5)])["retained_nav"] is None
 

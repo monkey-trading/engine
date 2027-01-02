@@ -33,7 +33,7 @@ The calibration runs for each market and in aggregate. It has these parts:
   effect of that on a shared price path, and the module reports the result without using it to choose. Tier 2 is
   twice tier 1. Tier 1's spread is the sustained per-fill markout that an account needs to reach tier 1 in the
   chosen number of fills. Tier 2's spread is the markout that reaches tier 2 in twice that number of fills. The
-  engine validates that tiers ascend and that spreads are in 0..=10000 basis points.
+  house therefore recoups the edge of the marginal toxic account. The engine validates that tiers ascend and that spreads are in 0..=10000 basis points.
 """
 import numpy as np
 
@@ -84,7 +84,7 @@ def sigma_markout_bps(bars: np.ndarray, horizon_ms: int = HORIZON_MS) -> np.ndar
 
     The scale is the Parkinson volatility of the market's median open hour, which is the model's per-hour scale as in
     `prices.build`. It is scaled to the horizon as `sigma_hour / sqrt(3600) * sqrt(horizon seconds)`. A typical hour
-    prices a typical fill. The memory choice then accounts for the tail of fill sizes through the drift limit.
+    prices a typical fill.
     """
     is_open = bars[..., 0] != prices.CLOSED
     parkinson = np.where(is_open, (bars[..., 1] - bars[..., 2]).astype(np.float64) / 1e6 / np.sqrt(4 * np.log(2)), np.nan)
@@ -227,7 +227,7 @@ def require_coverage(symbols: list[str], sizes: dict[str, dict], genesis: dict) 
 def choose_memory(sigma_bps: np.ndarray, symbols: list[str], sizes: dict[str, dict], drift_bps: float = DRIFT_BPS) -> dict:
     """Returns the smallest memory, in USD, that keeps the drift at most `drift_bps` at every market's p99 fill.
 
-    The result also names the market that needs the most memory and gives each market's need. Raises `ValueError`
+    The result also gives the market that needs the most memory, and each market's need. Raises `ValueError`
     for a market without an observed size distribution.
     """
     worst, worst_symbol, bound = 0.0, None, 0.0

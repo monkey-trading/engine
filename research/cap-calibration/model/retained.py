@@ -12,7 +12,7 @@ floor is therefore also the NAV that the caps are a share of. Markets beyond the
 For each market count and variant, the floor rises along a geometric grid on the same paths. The retained NAV is the
 lowest grid floor that meets two conditions, both at that floor and at every higher grid floor:
 
-- The floor serves the flow. It refuses at most `REFUSAL_LIMIT` of the directional notional. A floor that refuses
+- The floor serves the flow. It rejects at most `REFUSAL_LIMIT` of the directional notional. A floor that rejects
   more is excluded because the caps would throttle the house into looking safe.
 - House cash is below zero in at most `TARGET` of the paths.
 """
@@ -28,7 +28,7 @@ from model.expansion import expand, require_profiles, with_crypto_bands
 
 # The largest share of paths in which house cash may be below zero.
 TARGET = 0.01
-# The largest share of directional notional that a floor may refuse and still serve the flow.
+# The largest share of directional notional that a floor may reject and still serve the flow.
 REFUSAL_LIMIT = 0.01
 MARKET_COUNTS = (37, 50, 75, 100, 150, 200, 300, 500)
 # The ratio between consecutive floors of the grid, and the grid's lowest and highest floors in USD.
@@ -212,9 +212,10 @@ def append_rows(path, rows: list[dict]) -> None:
 def retained_nav(rows: list[dict], target: float = TARGET, refusal: float | None = REFUSAL_LIMIT) -> dict:
     """Returns the retained NAV of one variant and market count, from that run's rows.
 
-    The retained NAV is the lowest floor that serves the flow and keeps house cash below zero in at most `target` of
-    the paths, both at that floor and at every higher grid floor. A floor serves the flow when it refuses at most
-    `refusal` of the directional notional. With `refusal` set to None, every floor serves the flow.
+    The retained NAV is the lowest floor that meets two conditions, both at that floor and at every higher grid
+    floor. The floor serves the flow, and it keeps house cash below zero in at most `target` of the paths. A floor
+    serves the flow when it rejects at most `refusal` of the directional notional. With `refusal` set to None, every
+    floor serves the flow.
 
     The result has the serve floor, the safe floor, the retained NAV and the row at the retained NAV. A value is
     None when even the top of the grid does not meet its condition.

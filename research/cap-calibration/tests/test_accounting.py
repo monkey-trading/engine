@@ -48,7 +48,7 @@ def test_negative_balance_protection_writes_off_the_loss_past_the_balance():
     # which is 3.6. The model omits that spread, so it books 800.
     pnl = accounting.realised_pnl(1, 0.8)
     fee, bad, proceeds = accounting.settle(pnl, 1_000.0 / 9_000.0)
-    assert (-pnl + fee - bad) * 9_000 == pytest.approx(1_000.0)  # the house keeps the balance
+    assert (-pnl + fee - bad) * 9_000 == pytest.approx(1_000.0)  # The house keeps the balance.
     assert bad * 9_000 == pytest.approx(800.0)
     assert proceeds == 0.0
     fee, bad, proceeds = accounting.settle(accounting.realised_pnl(-1, 0.97), 0.01)
@@ -58,7 +58,7 @@ def test_negative_balance_protection_writes_off_the_loss_past_the_balance():
 def test_financing_moves_the_balance_that_negative_balance_protection_protects():
     # The engine debits financing at each rollover (`crates/core/src/funds.rs`). A charge leaves less balance to
     # lose, so more of a loss is bad debt. A credit leaves more balance, so less of the loss is bad debt.
-    pnl = accounting.realised_pnl(1, 0.98)  # -0.02 on a balance of 0.01
+    pnl = accounting.realised_pnl(1, 0.98)  # The loss is 0.02 on a balance of 0.01.
     assert accounting.settle(pnl, 0.01, 0.001)[1] == pytest.approx(0.011)
     assert accounting.settle(pnl, 0.01, -0.001)[1] == pytest.approx(0.009)
     assert accounting.settle(pnl, 0.01, 0.0)[1] == pytest.approx(0.01)
@@ -66,7 +66,7 @@ def test_financing_moves_the_balance_that_negative_balance_protection_protects()
 
 def test_a_quoted_market_converts_its_pnl_at_the_fill_fx():
     assert accounting.realised_pnl(1, 1.01, 1.1) == pytest.approx(0.011)
-    assert accounting.realised_pnl(-1, 1.0, 1.1) == 0.0  # a currency move alone moves nothing
+    assert accounting.realised_pnl(-1, 1.0, 1.1) == 0.0  # A currency move alone moves nothing.
 
 
 def test_financing_charges_longs_benchmark_plus_markup_and_shorts_markup_minus_benchmark():
@@ -99,7 +99,7 @@ def test_accepted_share_fills_the_reducing_side_and_the_crowded_side_up_to_the_c
     assert (long_ok, short_ok) == (pytest.approx(120 / 150), 1.0)
     long_ok, short_ok = accounting.accepted_share(-90.0, 100.0, 0.0, 50.0)
     assert (long_ok, short_ok) == (1.0, pytest.approx(10 / 50))
-    long_ok, short_ok = accounting.accepted_share(150.0, 100.0, 10.0, 0.0)  # already past the cap
+    long_ok, short_ok = accounting.accepted_share(150.0, 100.0, 10.0, 0.0)  # The exposure is already past the cap.
     assert (long_ok, short_ok) == (0.0, 1.0)
     assert accounting.accepted_share(0.0, 100.0, 50.0, 40.0) == (1.0, 1.0)
 

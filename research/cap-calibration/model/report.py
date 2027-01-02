@@ -30,7 +30,7 @@ def usd(x) -> str:
 
 
 def pct(x, digits: int = 2) -> str:
-    x = max(float(x), 0.0)  # A refused share can come out a rounding error below zero.
+    x = max(float(x), 0.0)  # A rejected share can come out a rounding error below zero.
     if x == 0:
         return "0"
     if x < 0.0001:
@@ -245,7 +245,7 @@ def retained_section(results: Path) -> str:
         got = retained.retained_nav(run_rows, refusal=None if dollar else retained.REFUSAL_LIMIT)
         at = got["row"]
         # The worst value is the highest share of paths with house cash below zero, at any floor that serves the
-        # flow. Dollar-cap variants measure no refusals, so every floor serves the flow. For them, the worst value
+        # flow. Dollar-cap variants measure no rejections, so every floor serves the flow. For them, the worst value
         # is taken at the retained NAV and above it.
         floor_from = got["retained_nav"] if dollar else got["serve_floor"]
         served = [r for r in run_rows if r["floor"] >= (floor_from if floor_from is not None else float("inf"))]

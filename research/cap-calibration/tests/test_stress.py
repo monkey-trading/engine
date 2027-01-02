@@ -175,7 +175,7 @@ def test_utilisation_rows_aggregate_histograms_and_keep_levels_ordered():
         levels = [r["level_bps"] for r in market_rows]
         fires = [r["fire_rate"] for r in market_rows]
         assert levels == sorted(levels)
-        assert fires == sorted(fires, reverse=True)  # higher levels fire no more often
+        assert fires == sorted(fires, reverse=True)  # Higher levels fire no more often.
         assert all(0.0 <= f <= 1.0 for f in fires)
         # Open hours fill the histogram; exposure is recorded on open hours only.
         assert hist[:, m, 0].sum() == pytest.approx(market_rows[0]["open_hours"])
@@ -230,7 +230,7 @@ def test_utilisation_records_exact_buckets_exposure_and_batches():
     assert hist[10, 1] == 2 and hist[20, 1] == 2 * 167
     assert expo[40, 0] == pytest.approx(400.0 * 2 * 167)
     assert expo[20, 1] == pytest.approx(400.0 * 2 * 167)
-    assert hist.sum() == 2 * 2 * 168  # two lanes, every hour of the week recorded
+    assert hist.sum() == 2 * 2 * 168  # The test has two lanes and records every hour of the week.
     assert hist[41:, 0].sum() == 0 and expo[:10, 1].sum() == 0
 
 

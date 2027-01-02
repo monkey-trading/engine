@@ -29,7 +29,7 @@ def test_a_level_takes_the_largest_floor_before_the_first_miss():
 
 
 def test_a_level_never_sets_a_floor_past_the_binding_point():
-    # Refusals end at a floor of 2. A level that every floor meets therefore stops at that floor.
+    # Rejections end at a floor of 2. A level that every floor meets therefore stops at that floor.
     rows = sweep([(0, 0.0, 0.3), (1, 0.0, 0.2), (2, 0.0, 0.005), (3, 0.0, 0.0)])
     assert experiments.floor_at_level(rows, "p", 0.01) == 2
 

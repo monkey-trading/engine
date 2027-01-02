@@ -14,7 +14,7 @@ cooldown hysteresis. They also give the volatility percentile of the hours in wh
   level 2 must be at most `MOVE_L2_TIME`. Every market's time at level 1 must be at most `MOVE_L1_MAX_TIME`.
 - The module takes the most protective candidate that passes, which is the one with the lowest thresholds.
 - The module reports the mean volatility percentile of the firing hours but does not use it to choose. The
-  percentile rises with the threshold whatever the thresholds are.
+  percentile rises with the threshold.
 
 Divergence. A reading of `d` basis points means that the venue mids are `d` apart.
 
@@ -34,7 +34,7 @@ the Monte Carlo.
 
 - A candidate level's fire rate is the share of open hours at or above that level, for each family of floors.
 - The levels are chosen from the fire rates and from the house's mean exposure on the hours that fire.
-- Level 2 is fixed just inside the cap, because widening is the last protection before refusals start.
+- Level 2 is fixed just inside the cap, because widening is the last protection before rejections start.
 - Level 1 is the lowest candidate whose flow-weighted fire rate is at most `UTIL_L1_TIME` on the launch-relevant floor
   families. Every market with at least 1% of the flow must also have a fire rate of at most `UTIL_L1_MAX_TIME`.
 - The risk of one fire is the exposure at the fire times the market's p99 next-mark gap (`gap_tables`).
@@ -434,7 +434,7 @@ def utilisation_rows(out: dict, symbols: list[str], families: list[str], gaps: d
 def choose_utilisation(rows: list[dict], flow_by_symbol: dict[str, float]) -> dict:
     """Returns the chosen utilisation levels, with the fire rates that support them.
 
-    Level 2 is 9500, just inside the cap. Widening is the last protection before refusals start.
+    Level 2 is 9500, just inside the cap. Widening is the last protection before rejections start.
 
     Level 1 is the lowest candidate whose flow-weighted fire rate is at most `UTIL_L1_TIME`. Every market with at
     least 1% of the flow must also have a fire rate of at most `UTIL_L1_MAX_TIME`. Both limits apply on the
@@ -443,7 +443,7 @@ def choose_utilisation(rows: list[dict], flow_by_symbol: dict[str, float]) -> di
     whatever the level, so the table reports that family and the calibration ignores it.
 
     When no candidate passes, level 1 is None. The fire rates returned are then those of the highest candidate
-    below level 2, and `highest_level_checked_bps` names that candidate.
+    below level 2, and `highest_level_checked_bps` gives that candidate.
     """
     flow = {s: w for s, w in flow_by_symbol.items() if w > 0}
     total = sum(flow.values())

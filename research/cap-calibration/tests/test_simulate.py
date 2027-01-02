@@ -113,7 +113,7 @@ def test_a_winning_close_pays_the_profit_fee():
 
 def test_the_cap_refuses_the_crowded_side_past_the_floor():
     out = run(bars(), market(), flow(), floor=100.0)
-    # Each hour wants 200 of long notional against a cap of 100 at zero NAV, so half is refused. The same holds in
+    # Each hour wants 200 of long notional against a cap of 100 at zero NAV, so half is rejected. The same holds in
     # the first week.
     assert out["refused"] / out["desired"] == pytest.approx(0.5)
     assert out["refused_week1"] / out["desired_week1"] == pytest.approx(0.5)
@@ -333,7 +333,7 @@ def test_pairs_stop_opening_once_the_exposure_is_past_the_cap():
     f.classes = f.classes + [FlowClass(kind="hedged", hold_h=1, bucket=0, margin_share=1.0, mean_hold_h=1.0, mean_sqrt_hold_h=1.0, long_share=0.5)]
     out = run(b, market(), f, floor=1000.0, days=1)
     # In hours 0 to 9, the pairs fit. In hours 10 to 23, the exposure is past the cap, so no pair opens. That is 14
-    # hours, and each hour refuses two legs of 100.
+    # hours, and each hour rejects two legs of 100.
     assert out["refused_hedged"] == pytest.approx(14 * 2 * 100.0, rel=1e-9)
 
 
@@ -348,7 +348,7 @@ def test_a_shrinking_order_past_the_cap_is_not_refused(accumulate, gap, churn_sh
     # Clients accumulate positions on one side until a gap at hour 10 takes |exposure| past the floor of 1,000. Churn
     # on the other side then arrives in orders larger than cap + |exposure|. The engine exempts every fill that moves
     # the exposure toward zero, including a fill that moves it across zero. The final acceptance stage therefore
-    # accepts the churn in full and counts no refusal.
+    # accepts the churn in full and counts no rejection.
     long_side = accumulate == "long"
     b = bars(gap_at=10, gap=gap)
     f = flow(hold_h=24, long_share=1.0 if long_side else 0.0)
