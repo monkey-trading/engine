@@ -7,8 +7,8 @@
 #      the first range that the bucket lacks to the checkpoint's own seq.
 #   2. A copy that parts from the vault's history after an earlier checkpoint uploads its own tail under another key.
 #      A returning operator's copy does this. Every object that is already in the bucket stays as it was.
-#   3. The node, the copy and their uploaders are stopped, and no node or mirror serves the log. In that state, the
-#      following command prints the proofs that the node's disk gives, for an account and for the house:
+#   3. The node, the copy and their uploaders are stopped, and no node or mirror serves the log. The following
+#      command then prints the proofs that the node's disk gives, for an account and for the house:
 #      `engine exit-proof --log <the log's URL in the bucket> --seq <latestSeq> --state-root <latestRoot>`.
 #   4. `engine replay` from the bucket alone reaches the vault's root, through the node's commands and checkpoints.
 #
