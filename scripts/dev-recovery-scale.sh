@@ -14,9 +14,9 @@
 #     log head posted an hour before the log's end;
 #   - a node's recovery by full replay to its first command;
 #   - a member's replica build and the history index's catch-up;
-#   - tail handovers grown under launch flow to about each tail size, 1 MiB, 64 MiB and 512 MiB by default. No
-#     tail is grown past 1 MiB under the handover's limit of 512 MiB. Each handover ends with the member's start
-#     from its replica.
+#   - tail handovers grown under launch flow to about each tail size, 1 MiB, 64 MiB and 512 MiB by default. A
+#     tail is grown to at most 1 MiB under the handover's limit of 512 MiB, so the largest is 511 MiB. Each
+#     handover ends with the member's start from its replica.
 #
 # The test prints each day's commands and bytes. It prints each capture's hold on the sequencer, against the
 # 500 ms that one command may take. It prints the 30-day full replay, projected from the markets' calendars and
