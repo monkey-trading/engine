@@ -237,7 +237,35 @@ the launch book's 34 markets. It samples the shape of each kind of unit and boun
 The executor can sample which functions a unit's cycles go to. `scripts/guest-profile.py` explains how to build the
 host tool with SP1's profiler and run it with `TRACE_FILE` and `TRACE_SAMPLE_RATE`. It then prints the functions with
 the most cycles, on their own and with their callees. A rate of 1,000 suits 1.5 billion cycles, and 4,000 suits 6 billion.
-`budget/` holds a run's table, its logs and the profiles of the `fixed` and `families` inputs.
+`budget/` holds a run's table (`table.txt`), its results and proofs (`results.jsonl` and `proofs.jsonl`) and the
+profiles of the `fixed` and `families` inputs. The profiles come from an earlier run than the table.
+
+The table was measured at [`e443bab9d`](https://github.com/monkey-trading/engine/commit/e443bab9d60fdfa6c4f0b866bd8c25aa5b6d4c07),
+protocol version `V127`. The run was on 1 and 2 January 2027 on the SEV-SNP host. Later changes to the guest's cycle
+costs are not in it.
+
+Of its 482 inputs, 72 are over the budget of 250 million cycles. All of them are on a state that the size caps allow
+and the launch book does not reach:
+
+- The `active` inputs are for an account that holds every market. 7 units of an order cost up to 2,125 million cycles,
+  6 of a crash up to 2,360 million and 8 of a rollover up to 1,405 million.
+- The `scales` inputs are a `Tick` with the remaining state's parts at their caps. The `begin`, `dispatch`, `prices`,
+  `stress_markets` and `timeline` units cost up to 708 million cycles. Under `V126`, the `dispatch` unit of the
+  `params` command costs 1,685 million.
+- The `scales/v122-*` inputs at 50, 100 and 200 per cent of the caps cost 265, 513 and 1,036 million cycles.
+
+The `fixed` input costs 29 million cycles, `families` 100 million, and every `kinds` input at most 36 million.
+
+Four inputs were proved, one at a time on the CPU with one worker of each kind:
+
+| Input | Cycles | Wall time | Peak memory |
+| --- | --- | --- | --- |
+| `fixed` | 29 million | 18 minutes | 40 GiB |
+| The largest `kinds` unit | 36 million | 20 minutes | 41 GiB |
+| `families` | 100 million | 42 minutes | 49 GiB |
+| The largest unit within the budget | 231 million | 3 hours 7 minutes | 60 GiB |
+
+The `active` inputs are executed and not proved. At the 20,600 cycles a second of the largest proof, a proof of 2,000 million cycles would take about a day.
 
 ## License
 
