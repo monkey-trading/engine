@@ -1,7 +1,7 @@
 """These tests check `opts.window`, which measures the settlement average of a binary bet.
 
-They cover the expiry indices, the lag of the average, how often it changes a bet's answer, and what it costs to sweep
-an order book.
+They cover the expiry indices, the complete windows, the lag of the average, how often it changes a bet's answer, and
+the shift that a bad minute causes. They also cover the half-life reference and the cost of sweeping an order book.
 """
 
 import numpy as np

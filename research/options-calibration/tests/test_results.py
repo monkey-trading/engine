@@ -1,7 +1,8 @@
 """These tests check that the committed results hold together.
 
-The proposal is what the stages' figures give, and the vectors cover the proposal's limits. History never hit the
-level limits and rarely hit the step limits. The README quotes the proposal verbatim.
+The proposal is what the stages' figures give, and the vectors cover the proposal's limits. The caps are the budgeted loss,
+and the spread falls with the window. History never hit the level limits and rarely hit the step limits. The README
+quotes the proposal verbatim.
 """
 
 import json
