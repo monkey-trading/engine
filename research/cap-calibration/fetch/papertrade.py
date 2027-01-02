@@ -1,12 +1,20 @@
-"""Pull papertrade.xyz's Exchange event logs from HyperEVM (chain 999) public RPCs.
+"""Downloads the event logs of papertrade.xyz's Exchange contract from public RPC endpoints of HyperEVM (chain 999).
 
-Writes one gzipped JSON-lines file per 1000-block chunk under `<out>/logs/`, each line
-`[block, tx_index, log_index, topics, data]`, and block timestamps every `ANCHOR_STEP` blocks to
-`<out>/block_times.csv`. A chunk is written only from a well-formed response, so a re-run resumes
-where the last one stopped. `<out>/manifest.json` records the range, the endpoints, and a
-cross-check of a sample of chunks fetched again.
+The model takes its trader behaviour from these logs, and `derive/papertrade.py` decodes them. Several
+public endpoints serve the logs, and each limits the block range of one request and rate limits its callers.
+This module therefore runs one worker for each endpoint. The workers take chunks of blocks from one shared
+list and hand a failed chunk back for any endpoint to retry.
 
-Run through `run.py fetch-papertrade`.
+It writes one gzipped JSON-lines file for each chunk of 1,000 blocks under `<out>/logs/`. Each line is
+`[block, tx_index, log_index, topics, data]`. It also writes block timestamps to `<out>/block_times.csv`.
+There is one timestamp for every `ANCHOR_STEP` blocks from the deployment block, and one for the first
+block after the last whole chunk.
+
+A chunk is written only from a well-formed response, so a later run resumes where the last run stopped.
+`<out>/manifest.json` records the block range, the endpoints and a cross-check. The cross-check fetches
+a sample of the chunks again and compares their log counts.
+
+This module does not decode the logs. It runs through `run.py fetch-papertrade`.
 """
 
 import csv
@@ -19,11 +27,15 @@ import time
 import urllib.request
 from pathlib import Path
 
-EXCHANGE = "0x6cd5661646289fb6e65ea5c032310fded797d0a2"  # docs.papertrade.xyz/dev/contract-addresses
-DEPLOY_BLOCK = 47_854_719  # block of the Exchange proxy's creation tx 0x6f6c80fd...79ce
-CHUNK = 1000  # the public endpoints' getLogs block-range limit
+# The address of the Exchange contract, as listed at docs.papertrade.xyz/dev/contract-addresses.
+EXCHANGE = "0x6cd5661646289fb6e65ea5c032310fded797d0a2"
+# The block of the transaction that created the Exchange proxy, transaction 0x6f6c80fd...79ce.
+DEPLOY_BLOCK = 47_854_719
+# The number of blocks in one chunk. Every endpoint but one serves a chunk in one `eth_getLogs` request.
+CHUNK = 1000
+# The number of blocks between the block timestamps that `block_times.csv` stores.
 ANCHOR_STEP = 10_000
-# Public endpoint -> the largest getLogs block range it serves.
+# Maps each public endpoint to the largest `eth_getLogs` block range that it serves.
 ENDPOINTS = {
     "https://rpc.hyperliquid.xyz/evm": 1000,
     "https://rpc.hypurrscan.io": 1000,
@@ -32,7 +44,8 @@ ENDPOINTS = {
     "https://rpc.hyperlend.finance": 1000,
     "https://hyperliquid.drpc.org": 100,
 }
-PACE_S = 0.8  # per-endpoint gap between requests
+# The seconds that an endpoint's worker waits between its requests.
+PACE_S = 0.8
 
 
 def rpc(url: str, method: str, params: list, timeout: float = 30.0):
@@ -46,9 +59,13 @@ def rpc(url: str, method: str, params: list, timeout: float = 30.0):
 
 
 def get_logs(url: str, start: int, size: int = CHUNK) -> list:
-    """Logs of the Exchange in [start, start + size), validated and compacted. A range wider than
-    the endpoint serves is fetched in pieces, and one whose response is over its size limit in
-    halves."""
+    """Returns the Exchange's logs in the blocks `[start, start + size)`, validated and compacted.
+
+    Each row is `[block, tx_index, log_index, topics, data]`. A range wider than the endpoint serves is
+    fetched in pieces. A range whose response the endpoint rejects as too big is fetched in two halves.
+    Raises `RuntimeError` when the endpoint returns an error or a result that is not a list, or when a
+    log lies outside the filter or is malformed.
+    """
     limit = ENDPOINTS[url]
     if size > limit:
         return [row for piece in range(start, start + size, limit) for row in get_logs(url, piece, min(limit, start + size - piece))]
@@ -88,9 +105,12 @@ def write_chunk(out: Path, start: int, rows: list) -> None:
 
 
 def worker(url: str, todo: list, pending: list, lock: threading.Lock, out: Path, failures: dict) -> None:
-    """Fetches chunks from `todo` until every chunk is written. A failed chunk goes back on `todo`
-    for any endpoint to take, and the failing endpoint backs off; `pending` holds the count of
-    chunks not yet written, so a worker waits rather than exits while another holds one."""
+    """Fetches chunks from `todo` through the endpoint `url` until every chunk is written.
+
+    A failed chunk goes back on `todo` for any endpoint to take, and the failing endpoint doubles its
+    wait, up to 60 seconds. `pending[0]` is the count of chunks not yet written. A worker therefore
+    waits, and does not exit, while another worker holds the last chunks.
+    """
     backoff = PACE_S
     while True:
         with lock:
@@ -105,7 +125,7 @@ def worker(url: str, todo: list, pending: list, lock: threading.Lock, out: Path,
             with lock:
                 pending[0] -= 1
             backoff = PACE_S
-        except Exception as exc:  # rate limits and upstream errors: hand the chunk back and slow down
+        except Exception as exc:  # Rate limits and upstream errors land here. The chunk goes back on the list and the worker slows down.
             with lock:
                 todo.append(start)
                 failures[url] = failures.get(url, 0) + 1
@@ -126,8 +146,12 @@ def block_time(start: int) -> int:
 
 
 def cross_check(out: Path, starts: list, sample: int) -> list:
-    """Re-fetches a random sample of chunks, each from an endpoint chosen at random, and compares
-    log counts."""
+    """Returns, for a random sample of up to `sample` chunks, the stored log count and the count from a new fetch.
+
+    The sample is fixed by a seeded random generator. Each chunk is fetched again from an endpoint chosen
+    at random, with up to 20 attempts. A chunk that fails every attempt is left out. The caller compares
+    the two counts.
+    """
     checks = []
     for start in random.Random(0).sample(starts, min(sample, len(starts))):
         with gzip.open(chunk_path(out, start), "rt") as fh:
@@ -143,13 +167,15 @@ def cross_check(out: Path, starts: list, sample: int) -> list:
 
 
 def fetch(out: Path, to_block: int | None) -> None:
-    """Pulls every whole chunk from the deployment block to `to_block` (default: the manifest's,
-    else the latest block)."""
+    """Downloads every whole chunk from the deployment block up to `to_block`, then writes the block times and the manifest.
+
+    When `to_block` is `None`, it is the manifest's `to_block`, or the latest block when there is no manifest.
+    """
     (out / "logs").mkdir(parents=True, exist_ok=True)
     manifest_path = out / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     to_block = to_block or manifest.get("to_block") or int(rpc(next(iter(ENDPOINTS)), "eth_blockNumber", []), 16)
-    last_start = to_block + 1 - (to_block + 1 - DEPLOY_BLOCK) % CHUNK  # whole chunks up to to_block
+    last_start = to_block + 1 - (to_block + 1 - DEPLOY_BLOCK) % CHUNK  # This covers the whole chunks up to `to_block`.
     starts = list(range(DEPLOY_BLOCK, last_start, CHUNK))
     todo = [s for s in starts if not chunk_path(out, s).exists()]
     print(f"{len(starts)} chunks to block {last_start - 1}, {len(todo)} missing", file=sys.stderr)

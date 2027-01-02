@@ -1,29 +1,44 @@
-"""Decode papertrade.xyz's Exchange logs into positions and derive the trader behaviour dataset.
+"""Decodes papertrade.xyz's Exchange logs into positions and derives the trader behaviour dataset.
 
-The Exchange's source is not verified on the explorer, so the event layouts below are inferred
-from the logs and checked: every close and liquidation must match an earlier open, a close's fee
-must be 2% of its adjusted PnL (the documented win fee, and the LP-side loss fee), BTC entry
-prices must sit on Binance's price of the same hour, and deposits less withdrawals give the
-contract's USDC balance. The open-interest event is not used: its changes do not follow position
-flows, and until block 48,217,087 it carried a fixed offset of about $5B a side.
+The flow model samples its trader behaviour from this dataset. `fetch/papertrade.py` downloads the
+logs. `model/flow.py` reads the files that this module writes.
 
-Event layouts (topic 0 -> indexed topics; data words):
-- OPEN: position id, user; asset (0 BTC, 1 ETH), is_long, flag, entry price, margin, leverage.
-- CLOSE: position id, user; exit price, PnL after the deadband, PnL after the impact haircut,
-  unused, fee. PnL words are signed.
-- LIQUIDATION: position id, user; trigger price, bust price, fee, lost margin, mint basis.
-- DEPOSIT: user, deposit proxy; amount (8 decimals). WITHDRAWAL: user; amount (18 decimals),
-  amount (8 decimals); inferred from the 18-to-8-decimal conversion to HyperCore.
-Prices are Hyperliquid's integer prices: 1 decimal for BTC, 2 for ETH. Money words have 18
-decimals.
+The Exchange's source is not verified on the explorer, so the event layouts below are inferred from
+the logs. The derivation reports four checks in `papertrade_summary.json` and does not stop when one
+fails:
+- Every close and liquidation should match an open event. `unmatched_closes` counts those that do not.
+- A close's fee should be 2% of its adjusted PnL, which is the documented win fee and the LP-side
+  loss fee. `fee_over_adjusted_pnl_median` is the median ratio of fee to adjusted PnL.
+- BTC entry prices should sit on Binance's price of the same hour.
+  `btc_entry_vs_binance_hour_close_median_gap` is the median absolute relative gap to that hour's close.
+- Deposits less withdrawals should equal the contract's USDC balance. The summary reports them as
+  `net_deposits_usd`, and this module does not read the balance.
 
-Outputs under `data/derived/`: `papertrade_flow.csv` (the flow profile the model samples),
-`papertrade_sizes.csv` (per launch margin schedule, the margin-weighted distribution of each
-position's notional, which sets the share of flow in orders small enough to fit a cap),
-`papertrade_leverage.csv` (per launch margin schedule and leverage bin, the notional that margin
-buys), `papertrade_daily.csv`, `papertrade_holding.csv`, and `papertrade_summary.json`. The flow,
-size, and leverage profiles count the closed positions opened on the full days that set the daily
-margin path.
+The derivation does not use the open-interest event. Its changes do not follow position flows, and up
+to block 48,217,087 it carried a fixed offset of about $5B on each side.
+
+Each event's topic 0 selects its layout. The lists below give the indexed topics, then the data words:
+- OPEN: position id and user, then asset (0 for BTC, 1 for ETH), is_long, a flag, entry price, margin
+  and leverage.
+- CLOSE: position id and user, then exit price, PnL after the deadband, PnL after the impact haircut,
+  an unused word and fee.
+- LIQUIDATION: position id and user, then trigger price, bust price, fee, lost margin and mint basis.
+- DEPOSIT: user and deposit proxy, then the amount with 8 decimals.
+- WITHDRAWAL: user, then the amount with 18 decimals and the amount with 8 decimals. The layout is
+  inferred from the conversion from 18 to 8 decimals on the way to HyperCore.
+The module reads every data word as a signed integer. Prices are Hyperliquid's integer prices,
+with 1 decimal for BTC and 2 for ETH. Money words have 18 decimals.
+
+The derivation writes these files under `data/derived/`:
+- `papertrade_flow.csv` is the flow profile that the model samples.
+- `papertrade_sizes.csv` gives, for each launch margin schedule, the margin-weighted distribution of
+  each position's notional. It sets the share of the flow in orders small enough to fit a cap.
+- `papertrade_leverage.csv` gives, for each launch margin schedule and leverage bin, the notional
+  that the margin buys.
+- `papertrade_daily.csv`, `papertrade_holding.csv` and `papertrade_summary.json` hold the daily,
+  holding-time and summary figures.
+The flow, size and leverage profiles count the closed positions that opened on the full days. The same
+full days set the daily margin path.
 """
 
 import csv
@@ -45,13 +60,19 @@ DEPOSIT = "0x02d61879cd72906e0951e3a96096407dd2b1f2cd2d063dae983bb20216cf3025"
 WITHDRAWAL = "0x95d1a93901f24eeaa294588802f66fa008f9f3741060c9f79e5dab4709de5e75"
 PRICE_SCALE = {0: 10.0, 1: 100.0}
 WAD = 1e18
-# Hold classes: upper bounds in hours, and the hold the model gives each persistent class.
+# The upper bounds of the hold classes, in hours.
 HOLD_EDGES_H = [1.0, 2.0, 8.0, 32.0, np.inf]
-HOLD_CLASS_H = [None, 1, 4, 16, 48]  # class 0 is churn: opened and closed within the hour
-LEVERAGE_EDGES = [50, 300, 1001]  # papertrade leverage bins: <=50, 51-300, 301-1000
+# The hold in hours that the model gives each persistent class. Class 0 is churn, which is opened and
+# closed within an hour, so it has no hold here.
+HOLD_CLASS_H = [None, 1, 4, 16, 48]
+# The upper limits of the three papertrade leverage bins: 50 or less, 51 to 300, and 301 to 1000.
+LEVERAGE_EDGES = [50, 300, 1001]
+# The number of blocks within which positions of two accounts count as opened, or closed, together.
 PAIR_WINDOW_BLOCKS = 2
-SIZE_BOUNDS = np.geomspace(1.0, 1e9, 73)  # eight a decade
-LOG_ORDER = 100_000  # orders logs as block * LOG_ORDER + log index
+# The notional bounds of the size profile, with eight bounds for each decade from 1 to 1e9.
+SIZE_BOUNDS = np.geomspace(1.0, 1e9, 73)
+# Logs are ordered by `block * LOG_ORDER + log index`.
+LOG_ORDER = 100_000
 
 
 def signed(word: int) -> int:
@@ -63,8 +84,11 @@ def words(data: str) -> list[int]:
 
 
 def read_logs(raw: Path):
-    """Yields (block, tx_index, log_index, topics, data) in chain order, from the chunks inside
-    the manifest's pulled range only."""
+    """Yields each log as `(block, tx_index, log_index, topics, data)` in chain order.
+
+    It reads only the chunks whose first block lies between the manifest's `from_block` and
+    `last_block_pulled`.
+    """
     manifest = json.loads((raw / "manifest.json").read_text())
     first, last = manifest["from_block"], manifest["last_block_pulled"]
     for path in sorted((raw / "logs").glob("*.jsonl.gz")):
@@ -77,8 +101,11 @@ def read_logs(raw: Path):
 
 
 def block_clock(raw: Path):
-    """Block -> UTC seconds, interpolated between the fetched anchors; a block outside them is
-    an error rather than a clamped time."""
+    """Returns a function that converts block numbers to UTC seconds.
+
+    The function interpolates linearly between the timestamps in `block_times.csv`. It raises
+    `ValueError` for a block outside the first and last timestamps, and it does not clamp the time.
+    """
     with (raw / "block_times.csv").open() as fh:
         anchors = np.array([(int(r["block"]), int(r["timestamp"])) for r in csv.DictReader(fh)], dtype=float)
 
@@ -92,7 +119,11 @@ def block_clock(raw: Path):
 
 
 def decode(raw: Path) -> dict:
-    """Positions as column arrays, plus deposit and withdrawal events."""
+    """Returns the positions as column arrays, with the deposit and withdrawal events and the account count.
+
+    Each open event makes a position. A close or liquidation with the same position id ends it, and the
+    last such event wins. An end with no matching open is counted in `orphan_ends`.
+    """
     opens, ends = {}, {}
     deposits, withdrawals = [], []
     users: dict[str, int] = {}
@@ -151,7 +182,7 @@ def decode(raw: Path) -> dict:
 
 
 def price_check(pos: dict, open_t: np.ndarray, raw_markets: Path) -> dict:
-    """Median gap between BTC entry prices and Binance's BTCUSDT close of the same hour."""
+    """Returns the median absolute relative gap between BTC entry prices and Binance's BTCUSDT close of the same hour."""
     rows = json.loads(gzip.decompress((raw_markets / "binance" / "BTCUSDT_1h_papertrade.json.gz").read_bytes()))
     close = {r[0] // 3_600_000: float(r[4]) for r in rows}
     btc = pos["asset"] == 0
@@ -168,19 +199,25 @@ def fee_check(pos: dict) -> dict:
 
 
 def hedges(pos: dict) -> np.ndarray:
-    """Each position's hedged share of its notional, both legs of each hedge counted:
-    - within an account: the part of a new position that offsets the account's open opposite
-      notional not already offset, and the same amount of those opposite positions, earliest
-      first; when a position closes, what it offset is free to be offset again;
-    - across accounts: opposite positions of two accounts at the same notional (to the cent) that
-      opened and closed within `PAIR_WINDOW_BLOCKS` blocks of each other, neither hedged within its
-      own account, are hedged in full."""
+    """Returns each position's hedged share of its notional, counting both legs of each hedge.
+
+    A hedge is found in one of two ways:
+    - Within an account, the part of a new position that offsets the account's open opposite
+      notional is hedged, as is the same amount of those opposite positions, earliest first. Notional
+      that another position already offsets does not count again. When a position closes, the
+      notional that it offset is free to be offset again.
+    - Across accounts, two positions of the same asset are hedged in full. They are on opposite
+      sides with the same notional to the cent. They opened within `PAIR_WINDOW_BLOCKS` blocks of each
+      other, and they closed within that many blocks of each other. Neither is hedged within its own
+      account.
+    """
     n = len(pos["id"])
     matched = np.zeros(n)
     closed_at = np.where(np.isnan(pos["close_block"]), np.inf, pos["close_block"])
 
-    # Same account: sweep each (user, asset) in log order. `free` holds each open position's
-    # notional not offset by an open opposite position, by side in open order.
+    # Within an account, the loop below handles each (user, asset) pair in log order. `free` maps each
+    # side to the open positions on it, in open order, with the notional that no open opposite position
+    # offsets.
     order = np.lexsort((pos["open_order"], pos["asset"], pos["user"]))
     users, assets, sides = pos["user"].tolist(), pos["asset"].tolist(), pos["side"].tolist()
     close_order = np.where(np.isnan(pos["close_order"]), np.inf, pos["close_order"])
@@ -193,7 +230,7 @@ def hedges(pos: dict) -> np.ndarray:
             _, j = heapq.heappop(live)
             del free[sides[j]][j]
             for p, amount in partners.pop(j):
-                if p in free[sides[p]]:  # still open
+                if p in free[sides[p]]:  # The partner is still open.
                     free[sides[p]][p] += amount
         left, partners[i] = notionals[i], []
         for j, available in free[-sides[i]].items():
@@ -212,7 +249,8 @@ def hedges(pos: dict) -> np.ndarray:
         heapq.heappush(live, (ends[i], i))
     share = np.minimum(matched / np.maximum(pos["notional"], 1e-12), 1.0)
 
-    # Across accounts: same asset and notional (to the cent), opposite sides, matching open and close.
+    # Across accounts, this step finds positions of the same asset and the same notional to the cent. The
+    # positions are on opposite sides, and they open and close together.
     groups: dict = defaultdict(list)
     for i in range(n):
         groups[(pos["asset"][i], round(pos["notional"][i], 2))].append(i)
@@ -239,8 +277,12 @@ def hedges(pos: dict) -> np.ndarray:
 
 
 def netting(pos: dict, open_t: np.ndarray, close_t: np.ndarray) -> dict:
-    """Notional-time netting: how much of the gross open notional is offset within an account,
-    and across the whole market."""
+    """Returns how much of the gross open notional, counted over time, is offset within each account and across all accounts.
+
+    The offset at any time is twice the smaller of the open long and short notional. The result is the
+    offset's integral over time divided by the integral of the gross notional. Both offsets are taken
+    asset by asset, and an account's offset is taken for each of its assets. A position that never closes ends at the last close time.
+    """
     end = np.where(np.isnan(close_t), np.nanmax(close_t), close_t)
 
     def offset(keys: np.ndarray) -> tuple[float, float]:
@@ -260,7 +302,7 @@ def netting(pos: dict, open_t: np.ndarray, close_t: np.ndarray) -> dict:
         longs = running(np.where(is_long, signed_notional, 0.0))
         shorts = running(np.where(is_long, 0.0, signed_notional))
         dt = np.r_[t[1:] - t[:-1], 0.0]
-        dt[np.r_[start[1:], True]] = 0.0  # no time runs past a key's last event
+        dt[np.r_[start[1:], True]] = 0.0  # No time runs after a key's last event.
         return float((2 * np.minimum(longs, shorts) * dt).sum()), float(((longs + shorts) * dt).sum())
 
     account_hedged, gross = offset(pos["user"] * 2 + pos["asset"])
@@ -273,9 +315,12 @@ def netting(pos: dict, open_t: np.ndarray, close_t: np.ndarray) -> dict:
 
 
 def long_share_dynamics(pos: dict, open_t: np.ndarray, hedged: np.ndarray, sample: np.ndarray, hourly_close: dict) -> dict:
-    """Hourly long share of new directional notional in BTC, over the `sample` positions: its
-    mean, AR(1) coefficient, the residual spread, and its slope on the previous hour's return
-    (negative = buying dips)."""
+    """Returns statistics of the hourly long share of new directional notional in BTC, over the `sample` positions.
+
+    The statistics are the notional-weighted mean, the AR(1) coefficient, the standard deviation of the
+    residual, and the slope on the previous hour's return. A negative slope means that traders buy dips.
+    `hourly_close` maps an hour to that hour's log return.
+    """
     sel = sample & (pos["asset"] == 0)
     hour = (open_t[sel] // 3600).astype(np.int64)
     h0 = hour.min()
@@ -305,14 +350,16 @@ def leverage_bin_label(b: int) -> str:
 
 
 def kinds(hedged: np.ndarray):
-    """Each kind with the share of every position's notional it takes."""
+    """Returns each kind with the share of every position's notional that the kind takes."""
     return (("directional", 1.0 - hedged), ("hedged", hedged))
 
 
 def flow_profile(pos: dict, hold_h: np.ndarray, hedged: np.ndarray, sample: np.ndarray) -> list[dict]:
-    """Opened notional and margin of the `sample` positions by kind (directional or hedged), hold
-    class, and leverage bin; a partly hedged position counts in both kinds by share. Means are
-    notional-weighted."""
+    """Returns the opened notional and margin of the `sample` positions by kind, hold class and leverage bin.
+
+    The kinds are directional and hedged. A partly hedged position counts in both kinds, by its share.
+    The means are weighted by notional times the kind's share.
+    """
     hold_class = np.searchsorted(HOLD_EDGES_H, hold_h, side="right")
     lev_bin = np.searchsorted(LEVERAGE_EDGES, pos["leverage"], side="left")
     rows = []
@@ -341,7 +388,7 @@ def flow_profile(pos: dict, hold_h: np.ndarray, hedged: np.ndarray, sample: np.n
 
 
 def launch_schedules() -> list[list[dict]]:
-    """The launch markets' distinct margin band schedules, and the planned crypto ones."""
+    """Returns the distinct margin band schedules of the launch markets and of the planned and previous crypto bands."""
     from model.flow import schedule_key
 
     markets = launch_markets()
@@ -350,8 +397,11 @@ def launch_schedules() -> list[list[dict]]:
 
 
 def mapped_notional(margin: np.ndarray, leverage: np.ndarray, tiers: list[dict], mapping: str) -> np.ndarray:
-    """Each position's notional on a launch market: its leverage mapped onto the first tier's
-    maximum, and no more than its margin buys under the market's bands."""
+    """Returns each position's notional on a launch market.
+
+    The notional is the margin times the position's leverage mapped onto the first tier's maximum. It
+    is at most the notional that the margin buys under the market's bands.
+    """
     from model.flow import banded_notional, mapped_leverage
 
     first = np.array(1e4 / tiers[0]["bps"])
@@ -359,9 +409,12 @@ def mapped_notional(margin: np.ndarray, leverage: np.ndarray, tiers: list[dict],
 
 
 def size_profile(pos: dict, hedged: np.ndarray, sample: np.ndarray) -> list[dict]:
-    """Per kind, leverage mapping, and launch margin schedule, the share of the `sample`
-    positions' margin in positions whose notional on that schedule (`mapped_notional`) is at or
-    below each bound."""
+    """Returns, for each kind, leverage mapping and launch margin schedule, the cumulative share of margin by notional.
+
+    For each bound in `SIZE_BOUNDS`, the share is the part of the `sample` positions' margin that sits in
+    positions with a notional at or below the bound. The notional is the one on that schedule
+    (`mapped_notional`). The margin is weighted by the kind's share of each position.
+    """
     from model.flow import schedule_key
 
     rows = []
@@ -369,7 +422,7 @@ def size_profile(pos: dict, hedged: np.ndarray, sample: np.ndarray) -> list[dict
         margin, leverage = pos["margin"][sample], pos["leverage"][sample].astype(float)
         w = margin * weight[sample]
         if w.sum() <= 0:
-            continue  # the kind has no weight in the sample: no profile rows to emit
+            continue  # The kind has no weight in the sample, so it has no profile rows.
         for mapping in ("capped", "relative"):
             for tiers in launch_schedules():
                 notional = mapped_notional(margin, leverage, tiers, mapping)
@@ -382,8 +435,11 @@ def size_profile(pos: dict, hedged: np.ndarray, sample: np.ndarray) -> list[dict
 
 
 def leverage_profile(pos: dict, hedged: np.ndarray, sample: np.ndarray) -> list[dict]:
-    """Per kind, leverage mapping, launch margin schedule, and papertrade leverage bin, the
-    `sample` positions' margin and their notional on that schedule (`mapped_notional`)."""
+    """Returns, for each kind, leverage mapping, launch margin schedule and papertrade leverage bin, the margin and the notional.
+
+    The margin is that of the `sample` positions. The notional is theirs on that schedule
+    (`mapped_notional`). Both are weighted by the kind's share of each position.
+    """
     from model.flow import schedule_key
 
     lev_bin = np.searchsorted(LEVERAGE_EDGES, pos["leverage"], side="left")
@@ -440,7 +496,7 @@ def derive(raw: Path, raw_markets: Path, out: Path) -> None:
     hold_s = close_t - open_t
     hold_h = np.where(closed, hold_s / 3600, np.nan)
     hedged = hedges(pos)
-    # The flow profiles come from the full days that also set the daily margin path.
+    # The flow profiles use the positions that opened on the full days. The same days set the daily margin path.
     first_t, last_t = open_t.min(), np.nanmax(close_t)
     day = (open_t // 86400).astype(np.int64)
     full_day = (day * 86400 >= first_t) & ((day + 1) * 86400 <= last_t)

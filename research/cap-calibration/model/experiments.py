@@ -1,26 +1,36 @@
-"""The calibration runs: per-market floor sweeps, joint runs of candidate floor sets, and the
-sensitivities.
+"""Runs the calibration: per-market floor sweeps, joint runs of candidate floor sets and the sensitivities.
 
-Insolvency measures, each the share of paths in which, over the 90 days:
-- `p_end`: house NAV is below zero at the end;
-- `p_ever`: house NAV is below zero at some hour-end;
-- `p_short`: at some hour-end house cash is below zero, so the vault holds less than clients'
-  balances. What clients may withdraw at once is never more than their balances, so this bounds
-  from above the chance that the vault cannot pay a withdrawal on demand;
-- `p_queue`: under the modelled withdrawals, some withdrawal waits in the #49 queue.
-Each is the share the paths show; nothing is extrapolated past what they count. `p_ever` and
-`p_short` also carry their count and `_upper`, the exact one-sided 95% upper bound, which with no
-failing path is about 3 in the number of paths. `p_dip_100k` and `p_dip_1m` give the chance the
-lowest NAV falls below -$100k and -$1M.
+The house limits its exposure in each market to the larger of a share of NAV and a floor. This module
+finds the floors at which the house's risk of insolvency meets a target, and it measures how much
+flow the floors reject.
 
-Calibration, per measure: each market alone gives a curve of the measure against its floor. A
-risk level `q` sets every market's floor to the largest tested floor at which the market alone
-stays at or below `q`, every smaller floor too, no higher than the floor at which it stops
-refusing orders, and zero when even a zero floor exceeds `q`; the total floor is the sum. The
-joint run puts every level's floors, for both measures, and uniform floors on every market
-(`UNIFORM_FLOORS`) on the same paths. A target takes, of the candidates whose measure meets it,
-the one that refuses the least directional notional over the 90 days. At the choice for
-`BASE_TARGET`, a second joint run sweeps the total floor below the sum.
+Each insolvency measure is the share of paths in which the following happens over the 90 days:
+- `p_end` is the share in which house NAV is below zero at the end.
+- `p_ever` is the share in which house NAV is below zero at some hour-end.
+- `p_short` is the share in which house cash is below zero at some hour-end, so the vault holds less
+  than the clients' balances. What clients may withdraw at once is never more than their balances.
+  The measure therefore bounds from above the chance that the vault cannot pay a withdrawal on demand.
+- `p_queue` is the share in which some withdrawal waits in the withdrawal queue, under the modelled
+  withdrawals.
+Each measure is the share that the paths show, and nothing is extrapolated past what they count.
+`p_ever` and `p_short` also carry their path counts, and their `_upper` values, which are the exact
+one-sided 95% upper bounds. With no failing path, an upper bound is about 3 in the number of paths.
+`p_dip_100k` and `p_dip_1m` give the share of paths in which the lowest NAV falls below -$100k and
+-$1M.
+
+The calibration runs for each measure as follows. Each market alone gives a curve of the measure
+against its floor. A risk level `q` sets every market's floor to the largest tested floor at which
+the market alone stays at or below `q`, and stays so at every smaller floor. The floor is also no
+higher than the market's binding point. The binding point is the smallest floor at which the
+share of directional notional that the market rejects falls below 1% (`binding_point`). The floor is zero when
+even a zero floor exceeds `q`. The total floor is the sum of the market floors.
+
+The joint run puts the floors of every level, for both measures, and uniform floors on every market
+(`UNIFORM_FLOORS`) on the same paths. A target takes the candidate that rejects the least directional
+notional over the 90 days, out of the candidates whose measure meets the target. At the choice for
+`BASE_TARGET` in `run.py`, a second joint run sweeps the total floor below the sum.
+
+This module does not simulate the house. `model/simulate.py` does, and `run.py` calls the functions here.
 """
 
 import csv
@@ -36,16 +46,23 @@ from model import simulate
 TARGETS = (0.01, 0.001, 0.0001)
 MEASURES = ("p_ever", "p_short")
 MARKET_FLOORS = np.concatenate([[0.0], np.geomspace(1e4, 1e8, 17)])
-LEVELS = (0.0, 1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 0.1, 0.2, 0.3, 0.5, 1.0)  # 1.0: every market at its binding point
-UNIFORM_FLOORS = np.array([1e5, 3e5, 1e6, 3e6, 1e7])  # the same floor on every market
-TOTAL_FRACTIONS = np.array([0.25, 0.5, 0.75, 1.0])  # total floor as a share of the market floors' sum
-SCALES = np.array([0.1, 0.3, 1.0])  # sensitivity floor scales
+# The risk levels `q`. At the level 1.0, every market's floor is its binding point, or the largest tested floor when it has none.
+LEVELS = (0.0, 1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2, 0.1, 0.2, 0.3, 0.5, 1.0)
+# Floors that are the same on every market.
+UNIFORM_FLOORS = np.array([1e5, 3e5, 1e6, 3e6, 1e7])
+# The total floor as a share of the sum of the market floors.
+TOTAL_FRACTIONS = np.array([0.25, 0.5, 0.75, 1.0])
+# The scales that the sensitivities apply to the floors.
+SCALES = np.array([0.1, 0.3, 1.0])
 NO_TOTAL_LIMIT = 1e15
 
 
 def upper_bound(hits: int, n: int, confidence: float = 0.95) -> float:
-    """The exact (Clopper-Pearson) one-sided upper bound on a probability seen `hits` times in `n`
-    paths: the rate under which `hits` or fewer would happen with probability 1 - `confidence`."""
+    """Returns the exact Clopper-Pearson one-sided upper bound on a probability that was seen `hits` times in `n` paths.
+
+    The bound is the rate at which `hits` or fewer would happen with probability `1 - confidence`. It is
+    1 when `hits` is `n`.
+    """
     if hits >= n:
         return 1.0
     i = np.arange(hits + 1)
@@ -70,16 +87,16 @@ def upper_bound(hits: int, n: int, confidence: float = 0.95) -> float:
 def lane_stats(out: dict, lane: int) -> dict:
     nav_end = out["nav_end"][:, lane]
     n = len(nav_end)
-    opened = bool(np.isfinite(out["min_nav"][:, lane]).any())  # some path had cash or exposure
+    opened = bool(np.isfinite(out["min_nav"][:, lane]).any())  # True when some path had cash or exposure.
     first_negative = out["first_negative_h"][:, lane][out["first_negative_h"][:, lane] >= 0]
-    lowest_nav = np.where(np.isfinite(out["min_nav"][:, lane]), out["min_nav"][:, lane], 0.0)  # 0 where nothing opened
+    lowest_nav = np.where(np.isfinite(out["min_nav"][:, lane]), out["min_nav"][:, lane], 0.0)  # It is 0 where nothing opened.
     ever = int(out["ever_negative"][:, lane].sum())
     short = int((out["min_cash"][:, lane] < 0).sum())
     return {
         "p_end": float((nav_end < 0).mean()),
         "p_ever": ever / n,
         "ever_paths": ever,
-        "p_ever_upper": upper_bound(ever, n) if opened else 0.0,  # nothing open, nothing to lose
+        "p_ever_upper": upper_bound(ever, n) if opened else 0.0,  # With nothing open, there is nothing to lose.
         "p_short": short / n,
         "short_paths": short,
         "p_short_upper": upper_bound(short, n) if opened else 0.0,
@@ -108,7 +125,10 @@ def lane_stats(out: dict, lane: int) -> dict:
 
 
 def binding_point(rows: list[dict], share: float = 0.01) -> float | None:
-    """The smallest floor at which the directional refused share falls below `share`."""
+    """Returns the smallest floor at which the share of directional notional that is rejected falls below `share`.
+
+    Returns `None` when no floor reaches it.
+    """
     for row in sorted(rows, key=lambda r: r["floor"]):
         if row["refused_share_directional"] < share:
             return row["floor"]
@@ -116,8 +136,11 @@ def binding_point(rows: list[dict], share: float = 0.01) -> float | None:
 
 
 def floor_at_level(rows: list[dict], key: str, level: float) -> float:
-    """One market's floor at risk level `level`: the largest floor with every floor up to it at or
-    below the level, no higher than the binding point; zero when a zero floor exceeds the level."""
+    """Returns one market's floor at the risk level `level`.
+
+    The floor is the largest one for which the measure `key` is at or below the level at it and at every
+    smaller floor. It is no higher than the binding point. It is zero when a zero floor exceeds the level.
+    """
     bind = binding_point(rows)
     best = 0.0
     for row in sorted(rows, key=lambda r: r["floor"]):
@@ -128,13 +151,16 @@ def floor_at_level(rows: list[dict], key: str, level: float) -> float:
 
 
 def level_floors(rows: list[dict], symbols: list[str], key: str) -> np.ndarray:
-    """(levels, markets) floors for `LEVELS`."""
+    """Returns an array of shape `(levels, markets)` with the floors for each level in `LEVELS`."""
     by_market = {s: [r for r in rows if r["symbol"] == s] for s in symbols}
     return np.array([[floor_at_level(by_market[s], key, level) for s in symbols] for level in LEVELS])
 
 
 def per_market(scenario, markets, bars, flow, workers: int) -> list[dict]:
-    """Each market alone, at its own share of the flow, over the floor grid, with no total cap."""
+    """Returns one row for each market and floor, with each market run alone at its own share of the flow.
+
+    The floors are those in `MARKET_FLOORS`, and the total cap is so high that it never binds.
+    """
     floors = MARKET_FLOORS[:, None]
     total = np.full(len(MARKET_FLOORS), NO_TOTAL_LIMIT)
     tasks = [(scenario, markets.subset([i]), bars, flow, floors, total) for i in range(len(markets.symbols))]
@@ -166,8 +192,11 @@ def joint_rows(markets, out: dict, floors: np.ndarray, totals: np.ndarray, label
 
 
 def joint(scenario, markets, bars, flow, sweep: list[dict], workers: int) -> dict[str, list[dict]]:
-    """All markets together on the same paths: each measure's floors at every level in `LEVELS`,
-    and `UNIFORM_FLOORS`. Returns the rows by family: each measure's levels, and "uniform"."""
+    """Runs all markets together on the same paths, with each measure's floors at every level in `LEVELS` and with `UNIFORM_FLOORS`.
+
+    Returns the rows by family. The families are the levels of each measure in `MEASURES`, and "uniform".
+    The total floor of each lane is the sum of its market floors.
+    """
     families, lanes, labels = [], [], []
     for key in MEASURES:
         lanes.append(level_floors(sweep, markets.symbols, key))
@@ -183,8 +212,10 @@ def joint(scenario, markets, bars, flow, sweep: list[dict], workers: int) -> dic
 
 
 def total_sweep(scenario, markets, bars, flow, base: dict[str, dict], workers: int) -> dict:
-    """For each measure, the floors chosen for it (`base`) with the total floor at
-    `TOTAL_FRACTIONS` of their sum, all on the same paths."""
+    """Runs, for each measure, the floors chosen for it (`base`) with the total floor at each of `TOTAL_FRACTIONS` of their sum.
+
+    All the runs use the same paths. Returns the rows by measure.
+    """
     floors = [market_floors(base[key], markets.symbols) for key in MEASURES]
     lanes = np.concatenate([np.repeat(f[None, :], len(TOTAL_FRACTIONS), axis=0) for f in floors])
     totals = np.concatenate([TOTAL_FRACTIONS * f.sum() for f in floors])
@@ -195,20 +226,22 @@ def total_sweep(scenario, markets, bars, flow, base: dict[str, dict], workers: i
 
 
 def market_floors(row: dict, symbols: list[str]) -> np.ndarray:
-    """A joint row's market floors, from the run or as read back from its CSV."""
+    """Returns a joint row's market floors as an array, whether the row comes from the run or is read back from its CSV."""
     floors = row["market_floors"]
     floors = json.loads(floors) if isinstance(floors, str) else floors
     return np.array([floors[s] for s in symbols])
 
 
 def candidates(families: dict[str, list[dict]], key: str) -> list[dict]:
-    """The floor sets a target for `key` chooses from: its own levels and the uniform floors."""
+    """Returns the floor sets that a target for the measure `key` chooses from, which are its own levels and the uniform floors."""
     return families[key] + families.get("uniform", [])
 
 
 def chosen(rows: list[dict], key: str, target: float) -> dict | None:
-    """Of the rows whose measure meets `target`, the one that refuses the least directional
-    notional over the 90 days, the smaller total floor on a tie; None when none meets it."""
+    """Returns, of the rows whose measure `key` meets `target`, the one that rejects the least directional notional over the 90 days.
+
+    On a tie it returns the row with the smaller total floor. It returns `None` when no row meets the target.
+    """
     meeting = [r for r in rows if r[key] <= target]
     return min(meeting, key=lambda r: (r["refused_share_directional"], r["total_floor"]), default=None)
 
@@ -231,7 +264,10 @@ SENSITIVITIES = {
 
 
 def sensitivity(scenario, markets, bars, flow, floors: np.ndarray, workers: int) -> list[dict]:
-    """Every variant at `floors` scaled by `SCALES`, per-market and total together."""
+    """Runs every variant at `floors` scaled by each of `SCALES`.
+
+    Each lane scales the market floors together, and its total floor is the sum of its market floors.
+    """
     lanes = SCALES[:, None] * floors[None, :]
     names, tasks = [], []
     for name, change in {"baseline": {}, **SENSITIVITIES}.items():

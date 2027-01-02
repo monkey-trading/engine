@@ -1,13 +1,23 @@
-"""Trader flow: papertrade.xyz's measured behaviour, carried over to the launch markets.
+"""Carries papertrade.xyz's measured trader behaviour over to the launch markets as a flow of margin.
 
-Flow is carried over by margin (the collateral traders commit), not by notional, because the
-launch markets allow far less leverage than papertrade's 1000x. Each papertrade flow class (kind,
-hold class, leverage bin) brings its share of daily margin to every market in proportion to the
-market mix. Each position's leverage is mapped onto the market's first margin tier:
-- `capped`: the papertrade leverage, capped at the tier's maximum (most flow lands on the cap);
-- `relative`: the same fraction of the maximum as of papertrade's 1000x;
-and its notional is then what its margin buys under the market's margin bands, which charge each
-slice of notional at its band's rate (`market.rs`, `staircase`).
+The model needs the trading flow that the launch markets would see. The only measured flow is
+papertrade's, so this module loads it from `data/derived/` (`derive/papertrade.py`) and converts it
+into the terms of a launch market. It also holds the functions that read the flow's size profiles.
+
+The flow is carried over by margin, which is the collateral that traders commit, and not by notional.
+The launch markets allow far less leverage than papertrade's 1000x. Each papertrade flow class brings
+its share of the daily margin to every market, in proportion to the market mix. A flow class is a
+kind, a hold class and a leverage bin. The module maps each position's leverage onto the market's first
+margin tier in one of two ways:
+- `capped` uses the papertrade leverage, capped at the tier's maximum. Most of the flow then lands on
+  the cap.
+- `relative` uses the same fraction of the tier's maximum that the papertrade leverage is of
+  papertrade's 1000x, and at least a leverage of 1.
+
+The position's notional is then the notional that its margin buys under the market's margin bands.
+Those bands charge each slice of notional at the rate of its band (`market/mod.rs`, `staircase`).
+
+This module does not simulate anything. `model/simulate.py` applies the flow.
 """
 
 import csv
@@ -22,35 +32,38 @@ PAPERTRADE_MAX_LEVERAGE = 1000
 
 @dataclass
 class FlowClass:
-    kind: str  # "directional" or "hedged"
-    hold_h: int  # 0 = churn, opened and closed within the hour
-    bucket: int  # papertrade leverage bin
-    margin_share: float  # share of all papertrade margin
+    kind: str  # The kind is "directional" or "hedged".
+    hold_h: int  # The hold class in hours. 0 is churn, which is opened and closed within an hour.
+    bucket: int  # The index of the papertrade leverage bin.
+    margin_share: float  # The share of the margin in the flow profile.
     mean_hold_h: float
     mean_sqrt_hold_h: float
     long_share: float
-    min_hold_s: float = 0.0  # no hold in the class is shorter (the target flow's kept part is held 15 minutes or more)
+    min_hold_s: float = 0.0  # The shortest hold in the class, in seconds. The target flow's kept part is held 15 minutes or more.
 
 
 @dataclass
 class Flow:
     classes: list[FlowClass]
-    leverage: dict  # (kind, mapping, margin schedule) -> each leverage bin's notional over margin
-    daily_margin: np.ndarray  # USD of margin opened per full papertrade day
-    sizes: dict  # (kind, mapping, margin schedule) -> (notional bounds, share of margin at or below each)
+    leverage: dict  # Maps (kind, mapping, margin schedule) to the array of each leverage bin's notional over margin.
+    daily_margin: np.ndarray  # The USD of margin opened on each full papertrade day.
+    sizes: dict  # Maps (kind, mapping, margin schedule) to the notional bounds and the share of margin at or below each.
     long_share_ar1: float
     long_share_resid_sd: float
-    long_share_slope: float  # on the previous hour's return
-    holding: tuple = ()  # ((hold_from_s, hold_to_s, notional share), ...): every closed position's holds
+    long_share_slope: float  # The slope of the long share on the previous hour's return.
+    holding: tuple = ()  # Tuples of (hold_from_s, hold_to_s, notional share) that describe every closed position's hold.
 
 
 def schedule_key(tiers: list[dict]) -> str:
-    """A margin band schedule as text, such as `1000@1000000,2000`: each band's bps and upper bound."""
+    """Returns a margin band schedule as text, such as `1000@1000000,2000`.
+
+    Each band gives its rate in basis points and, after an `@`, its upper bound. The last band has no bound.
+    """
     return ",".join(f"{t['bps']}@{t['up_to']}" if "up_to" in t else str(t["bps"]) for t in tiers)
 
 
 def banded_notional(margin, tiers: list[dict]):
-    """The notional that `margin` covers when each slice of notional is charged its band's rate."""
+    """Returns the notional that `margin` covers when each slice of notional is charged the rate of its band."""
     edges = [0.0] + [float(t["up_to"]) for t in tiers if "up_to" in t]
     rates = [t["bps"] / 1e4 for t in tiers]
     costs = np.cumsum([0.0] + [(hi - lo) * r for lo, hi, r in zip(edges, edges[1:], rates)])
@@ -60,7 +73,7 @@ def banded_notional(margin, tiers: list[dict]):
 
 
 def margin_for_notional(notional, tiers: list[dict]):
-    """The margin that buys `notional` under the bands: the inverse of `banded_notional`."""
+    """Returns the margin that buys `notional` under the bands, which is the inverse of `banded_notional`."""
     edges = [0.0] + [float(t["up_to"]) for t in tiers if "up_to" in t]
     rates = [t["bps"] / 1e4 for t in tiers]
     costs = np.cumsum([0.0] + [(hi - lo) * r for lo, hi, r in zip(edges, edges[1:], rates)])
@@ -69,17 +82,22 @@ def margin_for_notional(notional, tiers: list[dict]):
 
 
 def with_schedule(flow: Flow, source: list[dict], tiers: list[dict]) -> Flow:
-    """`flow` with the `capped` size and leverage profiles of the bands `tiers` when it has none,
-    approximated from those of the bands `source`, which must have the same first-tier rate.
+    """Returns `flow` with the `capped` size and leverage profiles of the bands `tiers`, approximated from those of `source`.
 
-    Both bands price a notional up to their first bound alike, so a position whose notional on
-    `source` is at most the first bound of `tiers` keeps it. A larger one is taken to be bound
-    by its bands, not by its own leverage: its margin is what buys that notional on `source`, and
-    its notional on `tiers` is what that margin buys there. The leverage profile scales the two
-    higher bins by one factor, so the notional per margin changes as the sizes' does, up to the
-    maximum leverage.
-    The exact profile needs the papertrade positions (`derive-papertrade` with the bands among the
-    launch schedules), and replaces this when present."""
+    The function returns `flow` unchanged when it already has a `capped` size profile for `tiers` for a kind.
+    It raises `ValueError` when `source` and `tiers` have different first-tier rates.
+
+    Both schedules have the same first-tier rate, so a position whose notional on `source` is at most the
+    first bound of `tiers` keeps that notional. A larger position is taken to be limited by its bands and
+    not by its own leverage. Its margin is the margin that buys its notional on `source`, and its notional
+    on `tiers` is the notional that this margin buys there.
+
+    The leverage profile scales every bin above the first by one factor. The notional per margin then
+    changes in the same proportion as the sizes do, up to the maximum leverage.
+
+    The exact profile needs the papertrade positions. `derive-papertrade` computes it when the bands are
+    among the launch schedules, and the function then leaves `flow` unchanged.
+    """
     key, src_key = schedule_key(tiers), schedule_key(source)
     if tiers[0]["bps"] != source[0]["bps"]:
         raise ValueError("the bands must share a first-tier rate")
@@ -94,8 +112,8 @@ def with_schedule(flow: Flow, source: list[dict], tiers: list[dict]) -> Flow:
         moved = np.where(bounds <= keep_below, bounds, banded_notional(margin_for_notional(bounds, source), tiers))
         sizes[(kind, "capped", key)] = (np.maximum.accumulate(moved), shares)
         moved = np.maximum.accumulate(moved)
-        # Each size cell's notional is its margin share times the notional its margin buys on the
-        # source bands; the profile scales by how much that notional changes on `tiers`.
+        # Each size cell's notional is its margin share times the notional that its margin buys on the
+        # source bands. The profile scales by how much that notional changes on `tiers`.
         buys = bounds / np.maximum(margin_for_notional(bounds, source), 1e-12)
         notional = np.diff(shares, prepend=0.0) * buys
         change = float((notional * moved / bounds).sum() / notional.sum())
@@ -104,16 +122,21 @@ def with_schedule(flow: Flow, source: list[dict], tiers: list[dict]) -> Flow:
         total = float((by_bin * ratio).sum())
         low = by_bin[0] * ratio[0]
         scale = (total * change - low) / (total - low) if total > low else 1.0
-        ratio[1:] = np.minimum(ratio[1:] * scale, 1e4 / tiers[0]["bps"])  # no more than the maximum leverage
+        ratio[1:] = np.minimum(ratio[1:] * scale, 1e4 / tiers[0]["bps"])  # The leverage is at most the maximum leverage.
         leverage[(kind, "capped", key)] = ratio
     return replace(flow, sizes=sizes, leverage=leverage)
 
 
 def with_genesis_profiles(flow: Flow, specs: list[dict]) -> Flow:
-    """`flow` with `capped` profiles for every genesis margin schedule that has none, each
-    approximated (`with_schedule`) from a schedule with profiles and the same first-tier rate.
-    BTC-USD's and ETH-USD's bands (1% to $2M, 2% to $10M, 5% above) have no profile of their own in
-    the derived data, and a market without one would open nothing, which would read as safe."""
+    """Returns `flow` with a `capped` profile for every genesis margin schedule that has none.
+
+    Each missing profile is approximated (`with_schedule`) from a schedule that has profiles and the same
+    first-tier rate. Raises `ValueError` when no such schedule exists.
+
+    BTC-USD's and ETH-USD's bands are 1% up to $2M, 2% up to $10M and 5% above. The committed derived data
+    has no profile for them, unless `derive-papertrade` ran with them among the launch schedules. A market
+    without a profile would open nothing, and that would read as safe.
+    """
     def profiled(tiers):
         key = schedule_key(tiers)
         return all((kind, "capped", key) in flow.sizes and (kind, "capped", key) in flow.leverage for kind in ("directional", "hedged"))
@@ -178,8 +201,12 @@ def load(derived: Path) -> Flow:
 
 
 def fit_share(room, sizes: tuple[np.ndarray, np.ndarray]):
-    """Share of margin in orders whose notional is at most `room`, the largest order the engine
-    fills on that side (`accounting.order_room`); with no room nothing opens."""
+    """Returns the share of margin in orders whose notional is at most `room`.
+
+    `room` is the largest order that the engine fills on that side (`accounting.order_room`). With no room,
+    the share is zero and nothing opens. Between two bounds the function interpolates linearly in the
+    logarithm of the notional.
+    """
     bounds, shares = sizes
     room = np.maximum(np.asarray(room, dtype=float), 0.0)
     fitted = np.interp(np.log(np.maximum(room, 1e-12)), np.log(bounds), shares, left=0.0, right=1.0)
@@ -187,10 +214,15 @@ def fit_share(room, sizes: tuple[np.ndarray, np.ndarray]):
 
 
 def spread_table(sizes: tuple[np.ndarray, np.ndarray], bands) -> tuple[np.ndarray, np.ndarray, float]:
-    """A size profile priced through size bands (`accounting.staircase_rate`): per size bound, the
-    sum over the orders at or below it of their margin share times the spread, in bps, one fill of
-    each pays; and the profile's total share. Each cell of the profile pays the rate at its lower
-    bound, the least any order in it pays, since a band's rate never falls with size."""
+    """Returns a size profile priced through size bands (`accounting.staircase_rate`).
+
+    The result has three parts. The first is the profile's notional bounds. The second gives, for each bound,
+    a sum over the orders at or below it. Each order adds its margin share times the spread, in basis
+    points, that one fill of the order pays. The third part is the profile's total share.
+
+    Each cell of the profile pays the rate at its lower bound. That is the least that any order in the cell
+    pays, as long as a band's rate does not fall with size.
+    """
     from model.accounting import staircase_rate
 
     bounds, shares = sizes
@@ -199,8 +231,11 @@ def spread_table(sizes: tuple[np.ndarray, np.ndarray], bands) -> tuple[np.ndarra
 
 
 def fit_spread(room, table: tuple[np.ndarray, np.ndarray, float]):
-    """The spread table's sum over the orders whose notional is at most `room`, as `fit_share` sums
-    their margin share; their mean spread, in bps, is this over `fit_share`."""
+    """Returns the spread table's sum over the orders whose notional is at most `room`.
+
+    The sum is taken in the same way as `fit_share` sums the margin share of those orders. Their mean
+    spread in basis points is this sum divided by `fit_share`.
+    """
     bounds, paid, _ = table
     room = np.maximum(np.asarray(room, dtype=float), 0.0)
     fitted = np.interp(np.log(np.maximum(room, 1e-12)), np.log(bounds), paid, left=0.0, right=paid[-1])
@@ -216,8 +251,11 @@ def mapped_leverage(papertrade_leverage: float, max_leverage: np.ndarray, mappin
 
 
 def daily_margin_path(flow: Flow, days: int, scale: float) -> np.ndarray:
-    """Margin opened per simulated day: papertrade's full days in order, then the mean of its last
-    seven, times `scale`."""
+    """Returns the margin opened on each of `days` simulated days, multiplied by `scale`.
+
+    The path starts with papertrade's full days in order. After them, each day takes the mean of the last
+    seven full days.
+    """
     observed = flow.daily_margin
     tail = observed[-7:].mean()
     path = np.concatenate([observed[:days], np.full(max(0, days - len(observed)), tail)])
