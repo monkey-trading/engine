@@ -235,8 +235,8 @@ node_public_key "$work/node-second.pub"
 issue "$work/node-second.pub" "$domain" "$work/rotated.pem"
 add_leaf 3 "$work/rotated.pem"
 wait_for_state '(.logs | to_entries[0].value.next_index) == 4 and (.attested | length) == 2'
-# The script waits 12 seconds, which is longer than the watcher's 10-second `grace`. A certificate for the new key that
-# the watcher did not recognise would have raised a finding or a page by then. The next lines check that it did neither.
+# The script waits 12 seconds, which is longer than the watcher's 10-second `grace`. The next lines check that the
+# rotated certificate has neither raised a page nor been added to the findings.
 sleep 12
 wait_for_state '(.findings | length) == 1'
 [[ "$(pages)" == 1 ]] || fail "the rotation raised a page: $(cat "$work/pages.jsonl")"

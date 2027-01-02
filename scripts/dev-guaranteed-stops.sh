@@ -13,7 +13,7 @@
 #   - One price at 90,000 fills the ordinary stop at its closing price, 89,982. It fills the guaranteed stop at its
 #     level with no spread. The account pays the premium, and the house takes the 8,018 USD between the two fills.
 #   - A guaranteed stop that is removed pays nothing and releases its premium.
-#   - A WTI guaranteed stop over the weekend closure cannot be set again or moved nearer while the market is shut. It
+#   - A WTI guaranteed stop over the weekend closure cannot be moved nearer while the market is shut. It
 #     can move further away, and it fills at its level at the first price after the reopening.
 #   - A stop 40% below BTC's closing price is rejected, and the rejection names BTC's 3,000 bp maximum distance. A
 #     stop 25% below is set.
@@ -23,8 +23,8 @@
 #   - A guaranteed stop in ETH-USD has a premium that rises with its distance. The fixture raises the premium by
 #     0.1 bp for each bp beyond the minimum distance. The premium is about 45 bp at 5% away, and about 7 bp near the
 #     minimum.
-#   - The house state shows the worst-case shortfall, and the public log's replay and a restart report the same
-#     accounts.
+#   - The house state shows the worst-case shortfall. The public log's replay reports the same accounts, and a
+#     restarted node recovers the same state root.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test=api::access_tests::levels_scenario::guaranteed_stops::dev_scenario_guaranteed_stops_fill_at_their_level_through_a_gap_and_charge_a_premium

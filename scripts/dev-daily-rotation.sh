@@ -13,8 +13,9 @@
 #   - The other chain stands in for Ethereum. The node's own relayer relays each turn's RANDAO seed from a stand-in
 #     beacon node to the seed receiver.
 #   - Eight days later the set takes effect, and five turns are drawn from relayed seeds, each at its draw deadline.
-#   - At each boundary, the turn's member takes the keys from the incumbent, and takes only the tail past its replica's
-#     tip, unless it holds the turn on. It then starts from the replica, and the incumbent follows it.
+#   - At each boundary, the turn's member takes the keys from the incumbent. It takes only the tail past its replica's
+#     tip, unless that member already holds the turn on through the boundary. It then starts from the replica, and
+#     the incumbent follows it.
 #
 # At each boundary the scenario checks these outcomes:
 #   - The turn's pair is the log's operator. The pair is the admin key and the ML-DSA-65 key that the set named. An
@@ -44,15 +45,18 @@
 #     certificate.
 #
 # The second leg is the successor-fallback leg. It runs on its own Anvil chain, with a take window of two slots.
-#   - B is stopped. The holder A trades through the window, and the members' callers skip the turn to C, whose head
-#     latches it.
-#   - B then takes the keys late from C. A skip names D, passing over C, whose release signed the newest head. B's head
-#     then latches nothing, and D's head latches within a slot.
-#   - Across a paused chain, no skip or promotion is due in the first block after the chain resumes.
-#   - A refuses every successor. A stops by its own clock before the promotion past it, and that promotion lands
-#     within the bound. A's checkpoint is rejected.
-#   - No relay seeded the turn after that. The members' fallback fixers fix its fallback to a block that is made from
-#     its draw deadline.
+#   - B is stopped before its boundary. The holder A trades through the take window, and nothing is promoted. The
+#     members' callers skip the turn to C. The latest agreed block shows the skip, and the newest head's release is
+#     A's, so C asks A first. Once C holds the keys, its head latches its assignment.
+#   - At the next boundary, B takes the keys late from C. A skip names D and passes over C, whose release signed the
+#     newest head. B's first head lands only after that skip, so it latches nothing. D's head latches D's assignment
+#     within a slot.
+#   - Block production pauses across the next boundary and then resumes. No skip or promotion is due in the first
+#     resumed block, and A, the turn's member, takes the turn.
+#   - At the boundary after that, A refuses every successor. A stops by its own clock before the promotion past it,
+#     and that promotion lands within the bound. A's checkpoint is rejected afterwards.
+#   - No relay seeded the turn after that. The members' fallback fixers fix its fallback to the hash of a block that
+#     is made from its draw deadline.
 #
 # Needs Anvil, Forge, Python 3, Cargo, and installed Soldeer dependencies. It uses no external RPC or keys.
 set -euo pipefail
