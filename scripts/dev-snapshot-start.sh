@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# A node's start from its newest daily snapshot and the log after it, on deterministic time with isolated temporary
-# state: a node writing launch flow on a small book across two UTC midnights publishes three snapshots; with the log's
-# segments before the newest snapshot's checkpoint moved out, it starts from that snapshot reading only the log after
-# it, to what a whole replay gives, and sequences; a member with an empty copy starts its replica from the snapshot and
-# takes the node's turn through the tail handover; a snapshot with altered carried state is passed over with Warning
-# `snapshot_start_refused`; and the whole log replays in ranges from the snapshots, each one's carried state checked.
-# Then a node whose log before a snapshot is gone serves the chart history and the dashboard series it served before
-# the start, a marks row before the snapshot deleted from its cache is refused at serve time, and an altered frozen
-# copy of the cache is refused at the start; a start under keys sealed afresh on the same host, as `--new-key` seals
-# them, serves the chart history from before the snapshot on the root over the copy's rows, with no whole replay, while
-# a snapshot re-signed without that root starts the chart history at the snapshot with Warning `marks_cache_rebuilt`;
-# a signed snapshot whose replay state does not check gives way to a whole replay; and the node, started from its
-# snapshot, publishes the next day's whose replay state the whole log folds.
+# Runs the dev scenario of a node's start from its newest daily snapshot and the log after it, on
+# deterministic time with isolated temporary state.
+#
+# The first test of the list checks the following:
+#   - A node writes launch flow on a small book across two UTC midnights and publishes three snapshots.
+#   - The log's segments before the newest snapshot's checkpoint are moved out. The node starts from that
+#     snapshot, reads only the log after it, reaches the state that a whole replay gives, and sequences.
+#   - A member with an empty copy starts its replica from the snapshot and takes the node's turn through the
+#     tail handover.
+#   - A snapshot with altered carried state is passed over with Warning `snapshot_start_refused`.
+#   - The whole log replays in ranges from the snapshots, and each snapshot's carried state is checked.
+# The other tests of the list check the following:
+#   - A node whose log before a snapshot is gone serves the chart history and the dashboard series that it
+#     served before the start.
+#   - A marks row before the snapshot that was deleted from the cache is rejected at serve time. An altered
+#     frozen copy of the cache is rejected at the start.
+#   - A start under keys sealed afresh on the same host, as `--new-key` seals them, serves the chart history
+#     from before the snapshot, using the root over the copy's rows. It needs no whole replay.
+#   - A snapshot that was signed again without that root starts the chart history at the snapshot, with Warning
+#     `marks_cache_rebuilt`.
+#   - A signed snapshot whose replay state does not check gives way to a whole replay.
+#   - The node, started from its snapshot, publishes the next day's snapshot. Its replay state is the state
+#     that folding the whole log gives.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CARGO_INCREMENTAL=0
@@ -26,6 +36,7 @@ tests=(
 for test in "${tests[@]}"; do
   output=$(cargo test -p engine-node --lib --locked "$test" -- --exact --include-ignored --nocapture 2>&1) || { echo "$output"; exit 1; }
   echo "$output"
-  # A renamed or moved test would otherwise pass by running nothing.
+  # Fails the script when the test was renamed or moved. A filter that matches no test
+  # would otherwise run nothing and pass.
   grep -q '^test result: ok. 1 passed' <<<"$output" || { echo "the dev scenario test $test did not run" >&2; exit 1; }
 done

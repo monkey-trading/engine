@@ -1,11 +1,18 @@
-"""Client for scripts/dev-quotes-cases.sh: a signed stream with a quote subscription, and market
-orders sent at the streamed prices.
+"""Opens a signed stream with a quote subscription and sends market orders at the streamed prices.
+
+`scripts/dev-quotes-cases.sh` runs this client against a dev node, and then verifies the frames that the
+client saves.
 
 usage: dev-quotes-client.py PORT SIGNER_BIN CHAIN_ID VAULT ACCOUNT CHALLENGE FRAMES_OUT
 
-Every frame the stream sends is saved to FRAMES_OUT, one a line, for `engine verify-frames`. The
-trader's key is SIGNER_KEY in the environment, as `sign_request` reads it. Exits non-zero, saying
-why, when a check fails. The node's certificate is self-signed, so the CA check is skipped.
+The client checks three things. An order at a streamed ask with a 5 bps bound fills at or below the bound. A
+buy at a stale ask with no slippage allowed is rejected. Quotes arrive no closer together than the
+subscription's interval. When all three checks pass, the client writes every frame that the stream sent to
+FRAMES_OUT, one a line, for `engine verify-frames`. It writes nothing when a check fails.
+
+SIGNER_BIN is the `sign_request` example binary. It reads the trader's key from SIGNER_KEY in the
+environment. The client exits with a non-zero status, and says why, when a check fails. The node's certificate
+is self-signed, so the client skips the CA check.
 """
 import base64
 import http.client
@@ -51,7 +58,7 @@ def post_order(side, quoted, bound):
 
 
 class Stream:
-    """The signed stream, read by a thread that stamps each frame's arrival."""
+    """The signed stream, read by a thread that records the time of each frame."""
 
     def __init__(self):
         sock = context.wrap_socket(socket.create_connection(("127.0.0.1", int(PORT)), timeout=30))
@@ -101,8 +108,9 @@ class Stream:
 
     def take(self, text):
         self.frames.append(text)
-        # The time the node signed the frame at, not when this thread read it: quotes are sent exactly
-        # an interval apart while the index moves, so a delay in reading would show as a closer pair.
+        # Use the `time` field of the frame, which is the time at which the node signed it, and not the time at
+        # which this thread read it. Quotes are sent exactly one interval apart while the index moves, so a
+        # delay in reading would make a pair look closer together than it is.
         arrived = 0.0
         try:
             frame = json.loads(text)
@@ -124,7 +132,7 @@ class Stream:
 
 
 def ask_for(quote, qty):
-    """The price of the first ask step that covers `qty`."""
+    """Returns the price of the first ask step that covers `qty`. Fails when that step is declined."""
     for step in quote["ask"]:
         if Decimal(step["qty"]) >= Decimal(qty):
             if "declined" in step:
@@ -148,8 +156,9 @@ if quote["market"] != 1 or not quote["open"] or "unavailable" in quote:
     fail(f"market 1 is not quotable: {quote}")
 quote_times = [arrived]
 
-# An order at a streamed ask with a 5 bps bound fills at or below the bound. The mock feed walks
-# the index every 200 ms, so a fresh quote is used for each attempt.
+# Send a buy at the streamed ask with a 5 bps bound. It must fill at or below the bound. The mock feed moves
+# the index every 200 ms, so each attempt uses a fresh quote. An order rejected for slippage is tried again at
+# the next quote, for up to five attempts.
 for attempt in range(5):
     quoted = ask_for(quote, QTY)
     events = post_order("buy", quoted, 5)
@@ -166,8 +175,10 @@ for attempt in range(5):
 else:
     fail("five orders at fresh quotes all moved past 5 bps")
 
-# Once the index moves a quote at the old price is stale: a new quote arrives, and a buy at the old
-# ask with no slippage allowed is declined.
+# Once the index moves, a quote at the old price is stale. The loop reads quotes until one has a higher ask
+# than the stale ask. It then sends a buy at the stale ask with no slippage allowed. When the node rejects the
+# buy for slippage, the loop ends. Otherwise the loop takes the next quote's ask as the stale ask and tries
+# again. The client fails after 40 seconds without a rejection.
 stale = ask_for(quote, QTY)
 deadline = time.monotonic() + 40
 while time.monotonic() < deadline:

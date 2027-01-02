@@ -1,29 +1,37 @@
 #!/usr/bin/env bash
-# Runs the replay dispute's proved scenario on a machine that can prove a step: Linux on x86_64 with about 64 GiB of
-# memory and many cores, such as the SEV-SNP test host. A false root is disputed down to one micro-step, proved with the
-# local prover and the release's guest, verified on a local chain by the deployed `Sp1StepVerifier`, and struck.
-#   1. builds the guest (`scripts/build-guest.sh`), its host tool `engine-guest` (`scripts/build-guest-host.sh`) and
-#      the contracts;
-#   2. runs engine-node's ignored test `replay_dispute::proved`, with the watcher's local prover running `engine-guest`
-#      under GNU time:
-#      - on Anvil, the game's verifier is `Sp1StepVerifier`, and the release record names the guest's program hash;
-#      - a dev node has a trader lose a round trip, and a checkpoint with a false root over its last command is posted;
-#      - the watcher challenges it, a liar defends it, and the game narrows to one micro-step of that command;
-#      - the watcher proves the step, feeds the proof's transactions to the verifier and decides the game, and the
-#        checkpoint is struck with its signer;
-#      - the same input, proved again, states the same statement.
-# It prints the proof's setup and proving time, its peak memory, and the gas of the verifier's transactions, then
-# `PASS: the false root at seq <n> was struck by a proof of the release's guest, proved twice alike`.
+# Runs the replay dispute's proved scenario on a machine that can prove a step.
+#
+# Such a machine runs Linux on x86_64, with about 64 GiB of memory and many cores, as the SEV-SNP test host
+# does. The scenario disputes a false root down to one micro-step. It proves that step with the local prover
+# and the release's guest, verifies the proof on a local chain with the deployed `Sp1StepVerifier`, and strikes
+# the checkpoint.
+#   1. The script builds the guest (`scripts/build-guest.sh`), its host tool `engine-guest`
+#      (`scripts/build-guest-host.sh`) and the contracts.
+#   2. The script runs the ignored test `replay_dispute::proved` of `engine-node`. The watcher's local prover
+#      runs `engine-guest` under GNU time. The test does the following:
+#      - On Anvil, the game's verifier is `Sp1StepVerifier`, and the release record names the guest's program
+#        hash.
+#      - A dev node has a trader lose a round trip, and a checkpoint with a false root over its last command is
+#        posted.
+#      - The watcher challenges the checkpoint, a liar defends it, and the game narrows to one micro-step of
+#        that command.
+#      - The watcher proves the step, feeds the proof's transactions to the verifier and decides the game. The
+#        checkpoint is struck with its signer.
+#      - The same input, proved again, states the same statement.
+# The script prints the proof's setup and proving time, its peak memory and the gas of the verifier's
+# transactions. It then prints `PASS: the false root at seq <n> was struck by a proof of the release's guest,
+# proved twice alike`.
 #
 # Environment:
-#   - REPLAY_PROOF_DIR is the working directory, target/replay-proof by default. Its `prover/` must be empty.
+#   - REPLAY_PROOF_DIR is the working directory, `target/replay-proof` by default. Its `prover/` directory
+#     must be empty.
 #   - GUEST_HOST_TARGET_DIR sets the host tool's target directory.
-#   - SP1_WORKER_* set SP1's prover workers. Their defaults are those of `scripts/dev-guest.sh`, one worker of each
-#     kind with small buffers.
+#   - SP1_WORKER_* set SP1's prover workers. The defaults are those of `scripts/dev-guest.sh`, which are one
+#     worker of each kind with small buffers.
 #
-# Needs what `scripts/dev-guest.sh` needs, Anvil, Forge, installed Soldeer dependencies and GNU time
-# (`/usr/bin/time -v`). Nothing here touches a chain but its own Anvil, a key but the published development ones, or the
-# host's configuration.
+# It needs what `scripts/dev-guest.sh` needs, plus Anvil, Forge, installed Soldeer dependencies and GNU time
+# (`/usr/bin/time -v`). The script touches no chain but its own Anvil, no key but the published development
+# keys, and no host configuration.
 #
 # Usage: scripts/dev-replay-proof.sh
 set -euo pipefail
@@ -60,5 +68,6 @@ output=$(REPLAY_PROOF_ENGINE_GUEST="$wrapper" REPLAY_PROOF_GUEST="$work/guest/en
   CARGO_INCREMENTAL=0 cargo test --locked -p engine-node --lib -- --ignored --exact --nocapture --test-threads=1 "$proved" \
   2>&1) || { echo "$output"; exit 1; }
 echo "$output"
-# A renamed or moved test would otherwise pass by running nothing.
+# Fails the script when the test was renamed or moved. A filter that matches no test
+# would otherwise run nothing and pass.
 grep -q '^test result: ok. 1 passed' <<<"$output" || { echo "the proved scenario did not run" >&2; exit 1; }

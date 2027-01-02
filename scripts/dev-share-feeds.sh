@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
-# The US share markets' dev scenario: loopback stand-ins for Massive's stocks feed and Alpaca's
-# consolidated (SIP) feed, each behind TLS a test CA certifies, quote Apple while its market is
-# closed. A relisting opens it two seconds on, and only quotes after the open, from both sources, fill
-# a resting limit at their index. Alpaca stopping (venue_feed_down), and then Massive, each leaves
-# Apple unpriced until it is back; no key ID or secret key reaches a log line, and the written log
-# replays. Alpaca's stand-in key pair reaches its feed through the `key_pair` environment variables
-# (`key_id_env`, `secret_key_env`). Needs only Cargo: the stand-ins are local, so no vendor account or key.
+# Runs the dev scenario of the US share markets.
+#
+# Loopback stand-ins for Massive's stocks feed and Alpaca's consolidated (SIP) feed quote Apple while its
+# market is closed. Each stand-in is behind TLS, with a certificate from a test CA. A relisting opens the
+# market two seconds later. Only quotes after the open, from both sources, fill a resting limit order at their
+# index. When Alpaca stops, and then when Massive stops, each stop leaves Apple unpriced until the feed is back.
+# The node raises `venue_feed_down` for a stopped feed. No key ID or secret key reaches a log line, and the
+# written log replays.
+#
+# The stand-in key pair of Alpaca reaches its feed through the `key_pair` environment variables `key_id_env`
+# and `secret_key_env`.
+#
+# It needs only Cargo. The stand-ins are local, so the scenario uses no vendor account and no key.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_INCREMENTAL=0 cargo test --locked --manifest-path "$root/Cargo.toml" -p engine-node --lib \

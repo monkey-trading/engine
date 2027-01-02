@@ -1,18 +1,23 @@
 #!/usr/bin/env bash
-# Runs the short-turns scenario (#850) on a development build with five-minute operator turns (the
-# `short-turns` feature, which a production build refuses), on real nodes and true time. On an
-# isolated Anvil chain whose blocks stand in for Arbitrum's, A, B and C register with standby keys the
-# vault's signer vouches for, a close adopts them, and the turn in effect now is drawn for A. The chain
-# then runs on true time, and A, B and C run the node binary's own start as child processes, A holding
-# the turn and B and C following it. Once A's log has named the set a turn ahead, the next two turns are
-# drawn for B and then C. At each of the two boundaries the turn's member takes the keys by itself and
-# logs TurnTaken, and its admin key signs while the previous turn's is refused; with C, the incumbent,
-# killed, the members' liveness callers promote the next member, whose node serves from its copy under
-# its standby key; and its log replays across the change of signer. Each member prices the market from
-# a loopback venue stand-in, opening its connection a minute before its own turn: no node pages
-# market_no_price, the log shows no gap as long as alerts.no_price_after across either boundary, and the
-# promoted member prices within its start budget. It takes about twenty minutes.
-# Needs Anvil, Forge, Cargo, and installed Soldeer dependencies. No external RPC or keys are used.
+# Runs the short-turns scenario on a development build with five-minute operator turns, on real nodes and true
+# time.
+#
+# The build uses the `short-turns` feature, which a production build rejects. The scenario runs on an isolated
+# Anvil chain whose blocks stand in for Arbitrum's. It has these steps:
+#   1. A, B and C register with standby keys that the vault's signer vouches for, and a close adopts them. The
+#      turn in effect at that time is drawn for A.
+#   2. The chain then runs on true time. A, B and C run the node binary's own start as child processes. A
+#      holds the turn, and B and C follow it.
+#   3. Once A's log has named the set a turn ahead, the next two turns are drawn for B and then C.
+#   4. At each of the two boundaries, the turn's member takes the keys by itself and logs `TurnTaken`. Its
+#      admin key signs, and the previous turn's admin key is rejected.
+#   5. The incumbent C is killed. The liveness callers of the members promote the next member, whose node
+#      serves from its copy under its standby key. The log replays across the change of signer.
+# Each member prices the market from a loopback venue stand-in and opens its connection a minute before its own
+# turn. No node pages `market_no_price`. The log shows no gap as long as `alerts.no_price_after` across either
+# boundary. The promoted member prices within its start budget. The scenario takes about twenty minutes.
+#
+# It needs Anvil, Forge, Cargo and installed Soldeer dependencies. It uses no external RPC and no keys.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 (cd "$root/contracts" && forge build)
