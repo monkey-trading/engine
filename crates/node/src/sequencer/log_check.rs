@@ -2,6 +2,9 @@
 //! records that attribute each range, the check due while this node holds a turn, at its boundary
 //! when the verified head does not reach it and then at each checkpoint that covers an approval
 //! waiting past the verified head, and the gate `release_payouts` applies.
+//!
+//! A command, custody evidence or a reissue request can change the current turn, or the approvals that wait for a
+//! signature. Either changes the check due, so the sequencer refreshes the check due after every batch.
 
 use std::sync::Arc;
 
@@ -276,7 +279,9 @@ impl Sequencer {
     /// Publishes the check due, when it changed, from the earliest approval waiting for a signature past
     /// the verified head, and raises `log_check_unattributable` while one is outstanding that no member
     /// can be asked for (`LogCheck::unattributable`), and `log_check_awaiting_installation` while
-    /// approvals wait for the installation that ends the turns.
+    /// approvals wait for the installation that ends the turns. It raises the Warning `log_check_unavailable` while
+    /// the gate applies to a node that has no log check setup (`LogCheckSetup`). Such a node takes no turn, asks for
+    /// no check and signs no withdrawal. It resolves that alert once the gate no longer applies.
     pub(super) fn refresh_log_check(&mut self) {
         if self.log_check.carried()
             && !applies(&self.engine)

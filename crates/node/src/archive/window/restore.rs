@@ -308,6 +308,28 @@ pub(crate) fn remove_staged(dir: &Path) -> anyhow::Result<()> {
 /// index and catalog. The manifest is the host's, as the whole replay reads it; that replay checks every segment as
 /// it always does. Returns how many it put back; none without `[archive]`, which leaves the replay to refuse a log
 /// whose oldest segments are absent (`log::NotLocal`).
+///
+/// Outside tests, `restore_whole` has these callers:
+///
+/// - A start without `[snapshots]` calls `restore_whole` before it replays the whole log. Such a start replays the
+///   whole log when it has no daily snapshot to go on from. It also replays the whole log when it rejects the daily
+///   snapshot that it chose.
+/// - A start under `[snapshots]` that resumes from no recovery cache calls `restore_whole` before it replays the
+///   whole log. Such a start rebuilds the history index from the whole log.
+/// - A start without `[snapshots]` that goes on from a daily snapshot can read the log from the posted log head to
+///   the snapshot's checkpoint (`log_heads::prefix::under_daily`). When that reading fails with `log::NotLocal`, the
+///   start calls `restore_whole`. When a segment was put back, the start reads the log again.
+/// - A member that builds its replica from no daily snapshot calls `restore_whole` before it builds the replica from
+///   the whole copy. When opening the replica fails for any reason but a stop, the member calls `restore_whole`
+///   again. When that call puts a segment back, the member opens the replica again. Otherwise the open fails.
+/// - A handover successor with no daily snapshot calls `restore_whole` before it replays its copy whole. When the
+///   successor's replay from a daily snapshot fails with `log::NotLocal`, the successor calls `restore_whole` too.
+///   When that call puts a segment back, the successor replays the whole copy. Otherwise the replay's error is
+///   returned.
+/// - `engine replay`, `engine carry` and `engine flow-report` call `restore_whole` for a log directory when
+///   `--archive-config` is given (`PublishedLog::local_filled`). `engine replay` also calls it for its carry
+///   source's directory when `--carry-source-archive-config` is given.
+///
 /// Error cases:
 /// - the manifest or the directory cannot be read, or a lacking segment cannot be read from the archive or written
 pub(crate) async fn restore_whole(cfg: &NodeConfig, dir: &Path) -> anyhow::Result<u64> {

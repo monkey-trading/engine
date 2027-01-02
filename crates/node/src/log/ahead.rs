@@ -5,6 +5,17 @@
 //! whatever the thread is doing; and an entry the read refuses ends it with the read's error, or its
 //! panic, once `visit` has taken every entry before it. Either is what an in-place read gives, at the
 //! same entry. At most `AHEAD` entries wait between the two threads.
+//!
+//! The reading thread is named `log-reader`. These replays read their log this way:
+//!
+//! - a start's replay of the whole log;
+//! - a start's replay of the log after a daily snapshot;
+//! - the replays of a log on disk in `sequencer::replay`;
+//! - a member's derivation of the rows before its replica's daily snapshot (`RowsStore::derive_retained`).
+//!
+//! When the `log-reader` thread cannot start, each of these replays reads its log in place instead. A start under
+//! `[snapshots]` that resumes from a recovery cache always reads the log after the cache in place
+//! (`SegmentedLog::open_suffix`). No `log-reader` thread runs for that read.
 
 use std::panic;
 use std::path::Path;

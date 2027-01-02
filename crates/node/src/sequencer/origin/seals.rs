@@ -10,6 +10,38 @@
 //! the other seal format, or has none, and where the replay ends or fails, so it never spans a change of the
 //! signer or epoch its seals name. A v2 seal signs its seq and epoch too, so a run's ends also authenticate its
 //! epoch.
+//!
+//! # Which replays check which seals
+//!
+//! `engine replay` checks seals at run ends, unless `--every-seal` is given. The public functions in
+//! `sequencer::replay` that accept no `SealChecks` argument, such as `replay_path`, also check seals at run ends.
+//!
+//! These replays that the node runs check every seal in full:
+//!
+//! - recovery's replay at a start;
+//! - the log-head prefix pass (`log_heads::prefix::verify_from`);
+//! - a member's replica build;
+//! - the replay of a log copy taken from another node (`replay_copy`).
+//!
+//! Each of these replays checks the seals on worker threads ahead of the replay where it can (`log::SealsAhead`).
+//! When the workers cannot start, the replay checks each seal in place. It also checks each seal in place when the
+//! log cannot be read a second time. A seal for which no worker has given a verdict is checked in place too.
+//!
+//! Other passes over the log check no seal. Among them are these:
+//!
+//! - The rebuild of the history index at a start. It reads the entries that recovery's replay read, and requires
+//!   their fingerprint to match that replay's (`rebuild_history_view`).
+//! - A history repair, which runs beside the sequencer. The index it rebuilds must reach the command prefix of a
+//!   trusted history head, which binds every command it reads (`rebuild_history_prefix`).
+//! - A replay that derives commands' rows again, such as a rollover's financing rows (`history::derived`). A member's
+//!   derivation of the rows before its replica's daily snapshot is one (`RowsStore::derive_retained`). Such a replay
+//!   checks no more than that each command gives the events that the log holds for the command.
+//! - The binding of a posted log head, or of a history head, to a checkpoint by the commands between them
+//!   (`log_heads::prefix::since` and `bind_history`). It hashes the commands' bytes and compares the result with a
+//!   signed prefix.
+//! - The check of the log before a daily snapshot's checkpoint (`replay::verified_back`). It checks that each
+//!   command's link extends the one before it, as the snapshot's carried links say.
+//! - `engine flow-report`, which applies the log's commands without checking the log's signatures.
 
 use std::collections::BTreeMap;
 

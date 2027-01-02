@@ -1,7 +1,7 @@
 //! The root worker (#925): a thread that owns the state tree once the sequencer detaches it from its
 //! engine, so that applying the leaf writes a mass change makes, such as the daily rollover's, never
-//! holds a price. The sequencer copies the writes out of its engine in pieces as it goes
-//! (`Engine::take_root_delta`) and sends them here in order; at a checkpoint it sends the rest
+//! holds a price. The worker's thread is named `state-root`. The sequencer copies the writes out of its engine in
+//! pieces as it goes (`Engine::take_root_delta`) and sends them here in order; at a checkpoint it sends the rest
 //! (`Engine::commit_inputs`) and waits for the root, which it bounds by deferring a paced checkpoint
 //! until little is left to write. It releases each checkpoint's version once the log holds the
 //! checkpoint durably, and every proof and claim the API serves is read here from the newest released

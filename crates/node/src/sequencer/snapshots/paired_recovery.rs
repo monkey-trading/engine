@@ -1,4 +1,21 @@
 //! Normal paired-cache recovery reads indexed metadata and the physical suffix, never history rows.
+//!
+//! History resumes from a signed complete history head that the snapshot directory stores. Recovery tries those
+//! heads newest first, and selects the first head that passes these checks (`complete_head`):
+//!
+//! - the head's signed statement reads and verifies;
+//! - the head is at or after the cache's checkpoint;
+//! - the head uses the current history retention;
+//! - the head's store opens, and the history index resumes from the head.
+//!
+//! History resumes from the selected head once the replay of the log after the checkpoint reaches the head's seq.
+//! History resumes from the cache's own paired head instead in two cases:
+//!
+//! - no head passes the checks;
+//! - the log ends before the selected head's seq.
+//!
+//! The paired head is at the checkpoint, or bound to it by the commands between them
+//! (`log_heads::prefix::bind_history`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -203,11 +220,18 @@ type Checks<'a> = (
 /// no head posted, a pass over the on-disk prefix, from `daily`'s checkpoint when a signed daily snapshot
 /// under C is given, stamps a vault-finalized checkpoint under C. With a finalized checkpoint at or past C,
 /// the suffix's signed parent chain from C to it is checked (`AnchorChain`).
+///
+/// Under `[daily_snapshots]`, a cache that carries no replay state of its own is rejected. The daily snapshots that
+/// the node writes carry the replay state of the whole log at their checkpoints. The stats worker updates that state
+/// entry by entry, starting from the state that the start's replay ends with (`sequencer::replay::fold`). A start
+/// from a cache without that state would leave the worker no state to update. The node would then publish no daily
+/// snapshot, and no later cache would carry the state either.
 /// Error cases:
 /// - certificate, fixed metadata, prefix extension, the paired head's binding to C, boundary bytes, replay,
 ///   the posted-head prefix
 ///   check, the parent chain to the finalized checkpoint, or the anchor-stamping pass, or availability
 ///   fails
+/// - under `[daily_snapshots]`, the cache carries no replay state of its own
 fn candidate(
     cfg: &NodeConfig,
     snapshots: &SnapshotSection,

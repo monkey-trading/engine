@@ -5,6 +5,11 @@
 //! anchor outside the log names a later seq: the posted log head, the vault's checkpoint, or the final checkpoint a
 //! handover's sealed keys carry. Then it changes nothing and fails closed, for the operator.
 //!
+//! A promoted member's restart has more anchors. One is the checkpoint that its promotion fixed, when there is one.
+//! Another is the log head that its promotion fixed, when that head is later than the posted one. The last is the end
+//! of the copy that its sealed keys identify (`KeySet::promotion_end`). The log must reach that end, or recovery fails
+//! closed in the same way.
+//!
 //! The walk to the frontier starts where the seal chain's link and the lines since the last MAC are known: at the
 //! log's start, at a checkpoint an outside anchor names with its root, or at the command one of this enclave's `pq`
 //! seals names, whose signature nobody without its key can make. From there it chains each command's link as a replay

@@ -196,7 +196,10 @@ impl Sequencer {
         self.derived.subscribe()
     }
 
-    /// A receiver of the history at the newest durable released head, which v2 answers and frames name.
+    /// A receiver of the history at the newest durable released head, which v2 answers and frames name. A start
+    /// publishes the history at the recovered head before the sequencer timestamps any command. The start publishes
+    /// `None` when the recovered log has no released head. The sequencer then publishes the history again whenever a
+    /// durable batch that it releases changes it.
     pub(crate) fn history(&self) -> watch::Receiver<Option<engine_wire::Head>> {
         self.history.subscribe()
     }

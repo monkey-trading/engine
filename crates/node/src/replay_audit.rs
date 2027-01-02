@@ -265,10 +265,11 @@ async fn build_trust_over(
 
 /// Reads candidate identities without opening a writer, repairing a manifest, or trusting the log: from a
 /// log directory its segments several at once, each parsing only its entries that are not commands
-/// (`log::try_uncommanded`), since the replay that follows checks the whole log. Each payout's signer epoch goes into
-/// `epochs`, and the checkpoint it proves against, by seq and root, into `named`. With `gaps`, a log that holds no entry
-/// for the finalized checkpoint is left to the replay, which refuses it unless a gap's edge proved its root there or
-/// the commands it took from chain end there.
+/// (`log::try_uncommanded`), since the replay that follows checks the whole log. The scan reads as many segments at
+/// once as the process has cores available (`std::thread::available_parallelism`). It reads one at a time when that
+/// count cannot be read. Each payout's signer epoch goes into `epochs`, and the checkpoint it proves against, by seq
+/// and root, into `named`. With `gaps`, a log that holds no entry for the finalized checkpoint is left to the replay,
+/// which refuses it unless a gap's edge proved its root there or the commands it took from chain end there.
 /// Error cases:
 /// - the path or a segment cannot be read, or the log's entry for the finalized checkpoint names another root
 /// - without `gaps`, the log holds no entry for the finalized checkpoint
@@ -345,6 +346,8 @@ fn checkpoint_candidates(
 /// A whole replay takes the commands the log lacks from the ranges published on chain that `engine watch` keeps in the
 /// directory `published` (`Replay::fill_from`), or with `custody_config` from those its `[availability]` contract
 /// holds whose postings the vault holds (`published_on_chain`); a replay in ranges takes none.
+/// A whole replay with `custody_config` reads the ranges published on chain. When they cannot be read, the replay
+/// logs a warning, and no range fills the log. A log that lacks commands then fails its replay.
 /// Error cases:
 /// - the custody config cannot be loaded, or names no signer, or the replay fails
 /// - the ML-DSA check fails (see `pq::check`), or a snapshot's (see `pq::check_snapshots`)

@@ -1,4 +1,15 @@
 //! Actual V20 recovery and signature-release contracts; chain-proof ingestion is tested in custody.
+//!
+//! These tests check recovery of a log that activated custody finality for its legacy deposits. The log does so
+//! with the admin command `ActivateCustodyFinality`, which activates protocol version `V20`. The tests check these
+//! cases:
+//!
+//! - A legacy approval whose deposit has no independent proof of finality makes writable recovery fail. The log is
+//!   left unchanged.
+//! - A legacy approval is released only at a checkpoint that covers its account's later finalised funding. A new
+//!   approval cannot use that checkpoint's prefix. After a restart, the new approval still waits for its own
+//!   checkpoint.
+//! - A checkpoint release reuses the prefixes already proven, and batches the approval work not yet cached.
 
 use super::*;
 

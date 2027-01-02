@@ -315,6 +315,13 @@ impl Sequencer {
     /// Releases a batch whose entries are durable: hands the stats worker the batch's commands,
     /// publishes the entries as flushed, then sends what they produced. The worker has the commands
     /// before anything a client could act on goes out, so a view read after it sees them.
+    ///
+    /// When the node posts log heads, `finish` also passes on the head that the batch released
+    /// (`log_heads::Publisher`). A batch that released no head passes nothing on. `finish` sends the head to the
+    /// poster's watch channel when the head changed. `finish` also sends the head's `liveness::Released` value, which
+    /// the liveness rule reads, when that value changed. The value holds the head and its command's timestamp. It
+    /// also holds the timestamps of the first and last durable commands past the head, or `None` when no durable
+    /// command follows the head.
     /// Error cases:
     /// - a checkpoint cannot be posted
     fn finish(&mut self, release: Release) -> anyhow::Result<()> {
