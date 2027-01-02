@@ -1,4 +1,4 @@
-"""Sets each launch market's markout-spread floor, and measures how often an honest account reaches a tier at it.
+"""Proposes each launch market's markout-spread floor, and measures how often an honest account reaches a tier at it.
 
 The toxicity score divides each fill's 5 s markout by its market's markout spread. A market's markout
 spread is the root mean square of the index's 5 s changes over the trailing hour, and it is never below
@@ -28,6 +28,7 @@ accounts whose score reaches each tier within a window of fills.
 This module does not measure the year's markout spread of the crypto markets. `run.py` reads it from
 `results/toxicity.json`.
 """
+
 import numpy as np
 
 from calib import toxicity
@@ -103,7 +104,10 @@ def latency_edge(hours: list[tuple], floor: float) -> dict:
 
 
 def toml_lines(rows: list[dict]) -> str:
-    """Returns the `markout_floor_bps` line for each market, as the genesis would carry it.
+    """Returns two lines for each market, as the genesis would carry them.
+
+    The first line is a comment that names the market, the source of its year's markout spread and that
+    spread. The second line is the `markout_floor_bps` setting.
 
     The floor is a decimal number of basis points in a string, in the same way as the genesis writes its `Fixed` values.
     """
@@ -112,7 +116,7 @@ def toml_lines(rows: list[dict]) -> str:
 
 
 def report(out: dict) -> str:
-    """Returns the text of `results/markout_floors.md`, built from the results of the stage `out`."""
+    """Returns the text of `results/markout_floors.md`, built from `out`, which holds the results of the `floors` stage."""
     from calib.report import pct, table
 
     rows = out["markets"]

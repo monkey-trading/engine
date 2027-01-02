@@ -5,7 +5,8 @@ are flow that a zero fee pays for, and the holding-time fee is meant to make tha
 
 The cap calibration's flow keeps everything that is opened and closed within an hour in one class for
 each kind and leverage bin, marked by `hold_h == 0`. This module splits each such class by the
-notional shares of the holding-time profile, taking the holds inside each profile bucket as log-uniform:
+notional shares of the holding-time profile. It takes the holds inside each profile bucket as log-uniform.
+The split gives three cases:
 - The part held for 15 to 60 minutes stays. It takes the mean hold and the mean square-root hold of that
   range.
 - The part held for under 15 minutes keeps a share `KEEP_SHORT` of its margin, with the class's own holds.
@@ -14,6 +15,7 @@ notional shares of the holding-time profile, taking the holds inside each profil
 The split is by notional, and it is applied to margin shares. This treats the holds within an hour as
 independent of leverage.
 """
+
 from dataclasses import replace
 
 import numpy as np

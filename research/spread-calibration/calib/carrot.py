@@ -45,7 +45,7 @@ from dataclasses import dataclass
 MIN_HOLD_S = 60.0
 HALF_LIFE_RATE = 0.6931471805599453 / 7.0  # the score's decay rate a day, which is ln 2 over `toxicity.HALF_LIFE_DAYS`
 CAPITAL_COST_PER_YEAR = 0.10  # the yearly cost of capital as a share, which prices the extra margin that lower leverage needs
-WALLET_COST_USD = 10.0  # the cost of one wallet: a deposit and a withdrawal on chain, and screening
+WALLET_COST_USD = 10.0  # the cost of one wallet, which covers a deposit and a withdrawal on chain, and screening
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class Tier:
     requests_per_s: float
     best_price_share: float  # of the market's first spread tier's bound
     leverage_share: float  # of the market's maximum leverage
-    fee_floor: float  # the profit fee's floor, which is 10% at launch and lower for the higher tiers
+    fee_floor: float  # the profit fee's floor, which is 10%, 10%, 9% and 8% for tiers 0 to 3
     financing_discount: float  # of the financing markup
     emissions_boost: float
 
@@ -114,9 +114,9 @@ class Trader:
 def benefit_values(trader: Trader, tier: Tier, market: dict, emissions_per_loss: float) -> dict:
     """Returns the value of each benefit a month at `tier`, against tier 0, for `trader` in `market`.
 
-    `market` gives the first spread tier's size limit as `bound`, the spread of its first two tiers in basis
-    points as `s1_bps` and `s2_bps`, and its first margin rate as `margin`. The result has one entry for each
-    benefit, and a `total`:
+    `market` gives the first spread tier's size limit as `bound`. It gives the spread of its first two tiers
+    in basis points as `s1_bps` and `s2_bps`, and its first margin rate as `margin`. The result has one entry
+    for each benefit, and a `total`:
     - `requests` is zero for these traders, because their fill rates are far under tier 0's limit.
     - `best_price` is the second tier's step, on the part of each fill between the two limits.
     - `leverage` is the capital cost of the extra margin that tier 0's leverage needs on one position.
@@ -211,8 +211,8 @@ def best_responses(year: dict, schedule: dict, market: dict, add_on_bps: float, 
                             "trades_per_day": n / 365, "counted_per_month": counted}
         out[who] = best
     # At the recycler's best, compute what recycling gains and forfeits. It gains the add-on that it does not
-    # pay. It forfeits the best price, the leverage and the fee floor of the tier that the keeper would earn,
-    # and it pays for the wallets.
+    # pay. It forfeits the best price and the leverage of the tier that the keeper would earn, and it pays
+    # for the wallets.
     r = out["recycler"]
     if r["per_day"] > 0:
         f = fee_for(r["hold_s"], 0)

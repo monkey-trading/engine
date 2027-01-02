@@ -21,6 +21,7 @@ size. Any fee schedule can then be applied afterwards, because a schedule's take
 
 This module does not choose a fee schedule. `calib/fee.py` calibrates the schedule from these sums.
 """
+
 import numpy as np
 
 DECIDE_S = 0.25
@@ -32,8 +33,8 @@ THETAS_BPS = (1, 2, 3, 5, 8, 12, 20, 40)
 def trades(t: np.ndarray, eligible: np.ndarray, hold: int) -> np.ndarray:
     """Returns the indices into `t` of the trades that the strategy takes.
 
-    The strategy takes each eligible moment, provided that the previous position has closed. A position
-    opened at `t[i]` closes `hold` seconds later.
+    The strategy takes each eligible moment, provided that the previous position has closed. `t` and
+    `hold` are in steps of the path, and a position opened at `t[i]` closes `hold` steps later.
     """
     idx = np.flatnonzero(eligible)
     taken, free_at = [], -1

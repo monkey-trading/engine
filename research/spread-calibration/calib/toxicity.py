@@ -6,7 +6,7 @@ built as follows:
   chosen so that a fill scores positive when the index then moves toward it. The markout is in units of
   the market's markout spread `sigma` at that moment, which makes it a z-unit for each fill. The markout
   spread `sigma` is the root mean square of the index's `HORIZON_S` changes over the trailing hour of the
-  sequencer's marks, and it is floored at the year's calibrated value.
+  sequencer's marks. It is floored at the year's calibrated value.
 - A fill's weight is its notional, capped at `WEIGHT_CAP` times the account's decayed mean fill notional at
   the moment of the fill. One huge fill therefore cannot add more noise than a few ordinary ones.
 - A fill that opens a position and a fill that closes the same quantity at the same index within the
@@ -34,14 +34,11 @@ This module does not sample the hours or run the strategy. `run.py` does that.
 
 import numpy as np
 
-HORIZON_S = 5.0
-HALF_LIFE_DAYS = 7.0
-MIN_FILLS = 20
-WEIGHT_CAP = 4.0
+HORIZON_S = 5.0  # the markout horizon in seconds
+HALF_LIFE_DAYS = 7.0  # the half-life of the decay of the score's edge and weight
+MIN_FILLS = 20  # the decayed fill count below which no tier applies
+WEIGHT_CAP = 4.0  # the cap on a fill's weight, as a multiple of the account's decayed mean fill notional
 Z_TIERS = ((4.0, 2.0), (8.0, 5.0))  # the (score, extra spread in basis points) of each tier
-# HORIZON_S is the markout horizon in seconds, HALF_LIFE_DAYS the half-life of the decay, MIN_FILLS the
-# decayed fill count below which no tier applies, and WEIGHT_CAP the cap on a fill's weight as a multiple
-# of the account's mean fill notional.
 
 
 def hour_sigma(x: np.ndarray, step_s: float, start: int, length: int) -> float:
@@ -83,8 +80,8 @@ def honest_reach(markouts_z: np.ndarray, fills: int, rng, accounts: int = 20000,
     `markouts_z`. It draws its fill sizes from a lognormal distribution with the log standard deviation
     `size_sd`. The weights are capped as the score caps them. The result has one entry for each tier in `Z_TIERS`.
 
-    The function leaves decay out. The window is then longer than the half-life allows, so the result is an
-    upper bound for windows of more than a half-life's fills.
+    The function leaves decay out. A window of more than a half-life's fills is longer than the half-life
+    allows, and the result is an upper bound for such a window.
     """
     m = rng.choice(markouts_z, size=(accounts, fills))
     n = np.exp(size_sd * rng.standard_normal((accounts, fills)))
@@ -106,11 +103,12 @@ def dilution_cost_share(edge_z: float, fills_per_day: float, spread_bps: float, 
     of squared weight a day. That is `n` fills of size `r`, with `n * r^2 = K`, and each fill pays the spread on `r`.
 
     The cost `K / r` falls as `r` grows. The weight cap bounds `r` by `cap` times the mean fill, and the
-    edgeless fills raise that mean. The bound is `r * (f + n) <= cap * (f + n * r)`, so that
+    edgeless fills raise that mean. The bound is `r * (f + n) <= cap * (f + n * r)`. It gives
     `r = cap / 2 + sqrt(cap^2 / 4 + (cap - 1) * K / f)`. The attack earns `edge * sigma * f` a day. The
     share is therefore `spread * K / (r * edge * sigma * f)`.
 
-    The result holds `size_ratio`, which is `r`, the edgeless `fills_per_day`, which is `K / r^2`, and the `share`.
+    The result has three keys. `size_ratio` is `r`. `fills_per_day` is the number of edgeless fills a day,
+    which is `K / r^2`, and it differs from the parameter of the same name. `share` is the share above.
     """
     lam = np.log(2) / HALF_LIFE_DAYS
     k = lam * (edge_z * fills_per_day / lam / z) ** 2

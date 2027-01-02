@@ -1,11 +1,12 @@
 """Writes `results/report.md` from the results of the stages, with every table that the README cites.
 
 Each section function reads the JSON files that the stages of `run.py` leave in the results directory, and
-returns the section's lines. A section whose JSON file is missing returns no lines, except the retained NAV
-section, which says that the stage has not run. `write` joins the sections and saves the report.
+returns the section's lines. The toxicity, volume tier and per-market sections return no lines when their
+file is missing. The retained NAV section then says that the stage has not run. `write` joins the sections and
+saves the report.
 
-This module does not run any stage. It does not compute any figure beyond the shares and sums that it
-shows.
+This module does not run any stage. It converts the stored figures, for example to a daily rate or to the
+operator's share, and it runs no simulation.
 """
 
 import csv

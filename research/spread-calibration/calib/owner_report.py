@@ -1,4 +1,4 @@
-"""Writes `results/owner_values.md` and `results/owner_criterion.json`: the corrected headline at the owner's values.
+"""Writes `results/owner_values.md` and `results/owner_criterion.json`, which give the corrected headline at the owner's values.
 
 The launch criterion is that every attack class that the rogue-operator study measured takes, together, less
 a day than the operator's honest share. The operator's honest share is 20% of what the house distributes.
@@ -23,7 +23,7 @@ FLOWS = ("current", "target")  # the client flows that the criterion is stated f
 SKIM = "skimming client fills (3 s look-back, no delay)"
 SYNC = "held sync's kill option, 4 restarts a day (BTC-USD)"
 CENSOR = "censoring closes for 10 s, over pricing them at arrival"
-LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # the key under which `owner_fx` records the fee: the base and tier 3's discount at launch
+LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # the key under which `owner_fx` records the fee, made of the base and tier 3's discount at launch
 PAIR_FEE = round(BASE * (1 - LAUNCH_DISCOUNTS[3]), 4)  # the fee that a pair at 1% margin pays past the curve, which is tier 3's
 
 

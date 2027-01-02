@@ -1,8 +1,8 @@
-"""The profit fee that falls with holding time: its schedule, how a hold is measured, and what it costs.
+"""Defines the profit fee that falls with holding time, with its schedule, how a hold is measured, and what it costs.
 
 The fee schedule gives a fee for each hold length. The fee falls to the standard 10% (`BASE`). The
-schedule is calibrated from the year totals of the latency strategy (`calib/latency.py`). At each hold
-length, the calibration finds the lowest fee at which no threshold `theta` takes more than a budget a day:
+schedule is calibrated from the year totals of the latency strategy (`calib/latency.py`). The calibration
+works at each hold length. It finds the lowest fee at which no threshold `theta` takes more than a budget a day:
 
     fee >= 1 - (negative + budget * 365 / size) / positive
 
@@ -16,8 +16,8 @@ in the logarithm of the hold between the measured hold lengths.
 A hold is measured on the position, not on its lots:
 - Opening a position sets the position's open time to the current time.
 - Adding to a position moves the open time to the size-weighted average of the old open time and the
-  current time, in the same way as the entry price is averaged. Adding therefore cannot reset the clock
-  or age a fresh lot (`HoldClock.add`).
+  current time. The entry price is averaged in the same way. Adding therefore cannot reset the clock or
+  age a fresh lot (`HoldClock.add`).
 - A partial close realises its profit at the hold since the open time, and leaves the open time as it
   is (`HoldClock.close`).
 - A reversal closes the whole position at its hold and opens the remainder at the current time.
@@ -55,7 +55,7 @@ def curve_points(held_to_s: float, until_s: float, points: int = 11) -> tuple:
 
     The fee is the full fee up to `held_to_s`. It then falls linearly in the logarithm of the hold to
     `BASE` at `until_s`. The table has `points` log-spaced holds, and each fee is rounded up to the basis
-    point. Interpolated linearly between its points, the table is on or above the log-linear curve.
+    point. The table is on or above the log-linear curve when it is interpolated linearly between its points.
     """
     holds = np.exp(np.linspace(np.log(held_to_s), np.log(until_s), points))
     holds[0], holds[-1] = held_to_s, until_s
@@ -65,6 +65,8 @@ def curve_points(held_to_s: float, until_s: float, points: int = 11) -> tuple:
 
 def d7(hold_s, base: float = BASE, discount: float = 0.0, points: tuple = D3_POINTS) -> np.ndarray:
     """Returns the fee share at `hold_s`, which is `max(base x (1 - discount), C(hold))`.
+
+    This is the fee function of the volume tiers. The discount is the tier's discount on the base fee.
 
     `C` is the engine's table `points`. Below the first hold, `C` is the first fee. Between the points, it
     is linear in the hold and rounded up to the basis point. At and past the last hold, `C` is zero, so

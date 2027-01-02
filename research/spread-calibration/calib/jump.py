@@ -8,6 +8,7 @@ pays the level-2 spread, as does every other fill in a fast market.
 
 This module does not decide the genesis levels. It only takes the higher of those levels and its own.
 """
+
 import numpy as np
 
 JUMP_BPS = 20

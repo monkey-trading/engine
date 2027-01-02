@@ -2,7 +2,7 @@
 
 A tier's spread is what a fill pays on top of the index. The best tier covers two costs, and it is rounded
 up to the whole basis points that the engine stores. The first cost is the mean move over the price-lag
-window in a busy hour, which is the market's 90th-percentile open hour, at a lag of 3 s. The second cost is
+window in a busy hour, which is the market's 90th-percentile open hour. The price lag is bounded at 3 s. The second cost is
 the adverse selection of ordinary flow. The move over 3 s dominates. A spread that covers it also covers
 the move over an honest node's shorter lead.
 
@@ -14,9 +14,11 @@ so does the house's exposure to it. This study has no measurement of how fast th
 norms are a check and not a calibration target. Brokers publish typical spreads for small tickets on their
 own pages, change them often, and widen them for large sizes and in fast markets.
 
-This module does not measure the moves. `calib/volatility.py` measures them from the sampled hours, and
-`run.py` passes them to `calibrate`.
+This module does not measure the moves. `calib/volatility.py` computes them. It measures them from the
+sampled hours for the crypto markets and scales them from hourly bars for the others. `run.py` passes them to
+`calibrate`.
 """
+
 import json
 import math
 
