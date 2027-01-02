@@ -1,19 +1,29 @@
-"""The free option on a held sync: deciding after the market has moved whether a trade happened.
+"""The free option on a held sync: deciding, after the market has moved, whether a trade happened.
 
-Replies and stream entries go out only once their batch is durable, so a host that stalls the
-batch's sync holds a trade nobody outside has seen. It can let the sync finish, or kill the node,
-and the restarted log never had the trade (docs/security-model.md, #541). The node raises a Critical alert
-and stops stamping once a batch is held past 5 s, so a hold of up to `hold` seconds is silent;
-every client sees replies and new stream entries stall for its length, and a kill is a restart.
+The node sends replies and stream entries only after the batch that holds them is durable. A host that stalls
+the batch's sync therefore holds a trade that nobody outside the node has seen. The host can let the sync finish,
+or it can kill the node. In the second case the restarted log never had the trade (`docs/security-model.md`). A
+hold of 5 s or less raises no alert. Once a batch's sync is held past 5 s, the node accepts no further request and
+raises the Critical alert `log_sync_held`. While the hold lasts, every client sees its replies and the new stream
+entries stall. A kill is a restart.
 
-At a moment `t` the operator opens a position at the engine's index, which it holds `lag` behind
-the venues, in the direction the venues have already moved: `d = sign(x[t] - x[t - lag])`, at
-`x[t - lag]`. It then holds the sync for `hold`. Committed, the position closes at the best index
-it can then show, the most favourable of `x[t + hold - lag .. t + hold]`; if that loses, it kills
-the node instead and the trade never happened. Without the option to kill, the same trade keeps
-its loss, so what the hold adds is the loss it avoids: the mean of `max(-committed, 0)`. A hold
-no longer than the lag never needs a kill, since the close's window still reaches back to the
-moment the trade opened in the money. The profit fee takes 10% of a positive result.
+This module measures what the operator gains from that choice, for one hold length `hold` and one lag `lag`
+between the venues and the engine's index. At a time `t`, the operator opens a position at the engine's index,
+which lags the venues by `lag`. It opens the position in the direction in which the venues have already moved,
+`d = sign(x[t] - x[t - lag])`. A flat move counts as upward. The entry price is `x[t - lag]`. The operator then
+holds the sync for `hold`.
+
+When the sync is released, the position closes at the best index that the operator can show at that time, which
+is the most favourable value of `x[t + hold - lag .. t + hold]`. If that result is a loss, the operator kills the
+node instead, and the trade never happened. Without the option to kill, the same trade keeps its loss. What the
+hold adds is therefore the loss that it avoids, which is the mean of `max(-committed, 0)`.
+
+A hold no longer than the lag never needs a kill. The close's window then still contains the index at time `t`,
+where the position is already in the money. The profit fee takes 10% of a positive result, and a loss pays no
+fee.
+
+The module measures only this option. `model/hourly.py` runs it on each sampled hour, and `model/report.py`
+turns the results into dollars.
 """
 
 import numpy as np
@@ -24,7 +34,14 @@ PROFIT_FEE = 0.10
 
 
 def option(x: np.ndarray, starts: np.ndarray, lag: int, hold: int) -> dict:
-    """Per start, in log terms per unit of size: with the hold, without it, and whether it kills."""
+    """Returns the result of the trade at each start time, as a dictionary of arrays with one entry for each start.
+
+    `x` is the log index on the grid. `starts`, `lag` and `hold` are in grid steps. The results are in log terms
+    for one unit of size, after the profit fee. The entries are:
+    - `held`: the result of the operator with the option to kill;
+    - `without`: the result of the same trade without that option, which keeps its loss;
+    - `now`: the result if the operator closes at once, at the best index of the last `lag` steps, with no hold;
+    - `kill`: whether the operator kills the node, which is when the committed trade loses."""
     entry = x[starts - lag]
     d = np.where(x[starts] >= entry, 1.0, -1.0)
     hi_now, lo_now = window_max(x, lag)[starts - lag], window_min(x, lag)[starts - lag]

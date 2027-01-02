@@ -1,17 +1,36 @@
-"""Compares the engine's two-venue book-mid index with the Coinbase trade proxy on the live recording.
+"""Compares the engine's two-venue book-mid index with the Coinbase last-trade proxy, on the live recording.
 
 Usage: python -I derive/calibrate.py <live dir> <out calibration.json>
 
-For each whole UTC hour `fetch/record_books.py` recorded on both venues, and each symbol, the
-50 ms grids of Coinbase's last trade (the proxy the historical sample uses), Coinbase's and
-Kraken's book mids, and the index, their midpoint, all by venue stamp. Reported per hour and
-symbol, for the index and the proxy:
-- the mean absolute move over each horizon in `HORIZONS_S`;
-- the total variation at 250 ms, what latency arbitrage at no spread collects;
-- the mean worst index a 3 s look-back offers an order against its arrival, what skimming takes;
-and, for the index alone, the half gap between the venues' mids in bps (what choosing one venue
-moves the index by) and the share of time the venues diverge past the level-1 and level-2
-divergence triggers (16 and 24 bps on a 25 bps bound).
+The engine prices each crypto market from the midpoint of Coinbase's and Kraken's book mids. The historical
+sample holds only trades, so the attack models use Coinbase's last trade as a proxy for that index
+(`model/paths.py`). This script measures how far the proxy is from the index, on the recording that
+`fetch/record_books.py` writes.
+
+The script reads each file in `<live dir>` named `<venue>-<YYYYmmddHH>.txt.gz`. It processes each UTC hour for
+which both a Coinbase file and a Kraken file exist, and each symbol that both venues have a book for. For each
+such hour and symbol, it builds four series on a grid of `STEP_MS` (50 ms) steps, each placed by the time that
+the venue reports for the update: Coinbase's last trade price, Coinbase's book mid, Kraken's book mid, and the
+index, which is the midpoint of the two mids. A series holds its last value between updates.
+
+For the index and for the proxy, the script reports:
+- the mean absolute move over each horizon in `HORIZONS_S`, in bps;
+- the total variation at 250 ms, in bps over the hour. This is what latency arbitrage collects when it pays no
+  spread;
+- the mean, over every 3 s look-back window, of the average of two distances: from the window's last value to its
+  highest value, and from its lowest value to its last value, in bps. This is what skimming collects from an
+  order that arrives at the end of the window.
+
+For the index alone, the script also reports:
+- the half gap between the two venues' mids, in bps of the index, as a mean and as percentiles. Choosing one
+  venue instead of the midpoint moves the index by this amount;
+- the share of the hour in which the gap between the mids reaches each of 16 and 24 bps. These are the
+  thresholds at which the level-1 and level-2 divergence triggers fire, on the crypto markets' divergence limit of
+  25 bps.
+
+The script writes every hour's figures and a per-symbol summary to `<out calibration.json>`, and prints the
+summary. `model/report.py` reads that file. The script does not record the books, which
+`fetch/record_books.py` does, and it does not run the attack models.
 """
 
 import gzip
@@ -28,6 +47,10 @@ TRIGGERS_BPS = (16, 24)
 
 
 def read(path: Path):
+    """Returns the recording's book mids and trade prices as two dictionaries from symbol to a list of
+    `(venue time in ms, value)` pairs. A book update is kept only when its bid is positive and below its ask, and
+    its value is the midpoint. A trade is kept only when its price is positive. A line that does not have the
+    documented shape of `fetch/record_books.py`, or whose numbers do not parse, is skipped."""
     books, trades = defaultdict(list), defaultdict(list)
     with gzip.open(path, "rt") as fh:
         for line in fh:
@@ -47,17 +70,22 @@ def read(path: Path):
 
 
 def on_grid(rows, t0: int, steps: int):
+    """Returns the natural logarithm of the last value at or before each of `steps` grid steps that start at `t0`
+    ms, or `None` when `rows` is empty. Steps before the first row take the first row's value."""
     if not rows:
         return None
     rows = sorted(rows)
     ms = np.array([r[0] for r in rows])
     v = np.array([r[1] for r in rows])
-    # Back filled before the first quote, which `main` requires within the hour's first minute.
+    # Steps before the first row read index 0. `main` requires each venue's first book update within the hour's first
+    # minute, so for the book series this fills at most that minute.
     idx = np.maximum(np.searchsorted(ms, t0 + STEP_MS * np.arange(steps), side="right") - 1, 0)
     return np.log(v[idx])
 
 
 def stats(x: np.ndarray) -> dict:
+    """Returns the figures that the module documentation lists for one log-price series `x` on the grid: the mean
+    absolute moves, the total variation at 250 ms and the 3 s look-back measure, each in bps."""
     out = {}
     for h in HORIZONS_S:
         k = int(round(h * 1000 / STEP_MS))
@@ -72,6 +100,8 @@ def stats(x: np.ndarray) -> dict:
 
 
 def main(live: Path, out: Path):
+    """Reads the recording in `live`, writes the figures of every hour and a summary for each symbol to `out` as
+    JSON, and prints the summary."""
     hours = defaultdict(dict)
     for path in sorted(live.glob("*.txt.gz")):
         venue, stamp = path.name.split(".")[0].split("-")
@@ -92,8 +122,9 @@ def main(live: Path, out: Path):
             proxy = on_grid(cb_trades[sym], t0, steps)
             if cb_mid is None or kr_mid is None or proxy is None:
                 continue
-            # A recording that started or stopped inside the hour leaves its edge flat: keep the hour
-            # only if both venues quote within its first and last minute.
+            # A recording that starts or stops inside the hour leaves the series flat at that edge. The hour is
+            # therefore kept only when each venue has a book update within its first minute and a book update
+            # within its last minute.
             first = min(r[0] for r in cb_books[sym]), min(r[0] for r in kr_books[sym])
             last = max(r[0] for r in cb_books[sym]), max(r[0] for r in kr_books[sym])
             if max(first) > t0 + 60_000 or min(last) < t0 + 3_540_000:

@@ -1,8 +1,18 @@
-"""Every attack measured on one sampled hour: the unit of work `run.py` spreads over its workers.
+"""Measures every attack on one sampled hour. This is the unit of work that `run.py` spreads over its workers.
 
-Each function returns flat rows, one per configuration, in per-unit terms (a dollar of the
-operator's position, a dollar a side of its pairs) or in dollars of client flow at the flow scale
-given, so `run.py` scales and totals them over the year.
+`all_rows` takes one hour's price grids, and the client flow of its market at each flow scale. It runs the
+attacks of the other `model` files with each of their configurations, and returns one flat row for each
+configuration. A row states its attack, its market, its hour and its stratum, and then the measures of the
+configuration.
+
+The rows are either in per-unit terms, or in dollars of client flow. Per-unit terms are a dollar of the
+operator's position, or a dollar on each side of its pairs. Dollars of client flow are at the flow scale that the
+row names. `model/report.py` scales the rows and totals them over the year.
+
+The attacks are latency arbitrage (`latency_rows`), skimming client fills (`skim_rows`), the held sync
+(`hold_rows`), unpricing a market across a move (`unprice_rows`), momentum after a fast minute (`drift_rows`), the
+divergence between the venues (`divergence_rows`) and the headline measures again on an index that is held where
+the venues diverge (`clamped_rows`). This module does not total the rows over hours, which `model/report.py` does.
 """
 
 import numpy as np
@@ -11,35 +21,49 @@ from model import hold, latency, skim, stress, unprice
 from model.flow import MarketFlow
 from model.paths import Hour, divergence_clamped
 
+# The operator's decision interval in the latency attack, in seconds.
 DECIDE_S = 0.25
-# Latency arbitrage: lags (s), extra spreads (bps), with and without laundering the toxicity score.
+# Latency arbitrage: the lags in seconds, the extra spreads in bps, and whether the operator launders its toxicity
+# score. A launderer pays no toxicity add-on. The attack is run with each combination.
 LAGS_S = (0.25, 0.5, 1, 2, 3, 5, 8, 15)
 EXTRA_BPS = (0, 0.5, 1, 2, 3, 5, 10)
+# Other decision intervals in seconds. They are run at a lag of 3 s, with no extra spread and with a laundered score.
 DECIDE_SENSITIVITY_S = (0.1, 1.0)
-# Skimming: lags and delays (s); the monotone schedule only at the delays an order can take unseen.
+# Skimming: the lags and the delays in seconds at which the bound and the causal measures are computed.
 SKIM_LAGS_S = (0.25, 1, 2, 3, 5, 8)
 SKIM_DELAYS_S = (0, 1, 3, 10, 30)
+# The pairs of a lag and a delay, in seconds, at which the sequenced schedule is computed. The schedule is computed
+# only at delays of 0 and 1 s, which an order can take without being noticed.
 SEQUENCED = ((1, 0), (2, 0), (3, 0), (3, 1))
-# The held sync: holds (s) at a 3 s lag, and the 5 s hold at shorter lags; a start every 10 s.
+# The held sync: the holds in seconds, measured at a lag of 3 s, and the lags in seconds at which the hold of 5 s is
+# measured. A trade starts every `HOLD_EVERY_S` seconds.
 HOLDS_S = (1, 2, 5, 10, 30)
 HOLD_LAGS_S = (0.25, 1, 3)
 HOLD_EVERY_S = 10
-# Unpricing: spell lengths (s) and the causal rule's 5 s triggers.
+# Unpricing: the longest lengths of an unpriced spell in seconds.
 SPELLS_S = (5, 15, 30, 60, 120, 300)
-# Margin rates the pairs' legs post on BTC-USD and ETH-USD: genesis (100x), and 50x and 20x.
+# The margin rates that the legs of a pair post on BTC-USD and ETH-USD: the genesis rate of 1%, which is a leverage of
+# 100x, and the rates of 2% and 5%, which are leverages of 50x and 20x.
 PAIR_MARGINS = (0.01, 0.02, 0.05)
+# The moves, as fractions of the price over the trigger window of `model/unprice.py`, that start a spell in the
+# causal rule.
 TRIGGERS = (0.001, 0.002, 0.004)
+# The margin rate that the legs of a pair post on each market at genesis.
 MARGIN = {"BTC-USD": 0.01, "ETH-USD": 0.01, "SOL-USD": 0.10}
-# Momentum: after the trailing minute moved at least `theta`, the move over the next `ahead`.
+# Momentum: the sizes in bps of the move over the trailing minute that count as fast, and the times in seconds over
+# which the move after that minute is measured.
 DRIFT_THETA_BPS = (25, 50, 100)
 DRIFT_AHEAD_S = (5, 30, 60, 300)
 
 
 def base(h: Hour) -> dict:
+    """Returns the fields that identify the hour of a row: its market, its hour and its stratum."""
     return {"market": h.market, "hour": h.hour, "stratum": h.stratum}
 
 
 def latency_rows(h: Hour) -> list[dict]:
+    """Returns the latency arbitrage rows of the hour `h`: every combination of lag, extra spread and laundering,
+    the other decision intervals, and one row in which the stress levels' minimum spread is not charged."""
     rows = []
     for lag in LAGS_S:
         for extra in EXTRA_BPS:
@@ -55,6 +79,10 @@ def latency_rows(h: Hour) -> list[dict]:
 
 
 def skim_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
+    """Returns the skimming rows of the hour `h`, for each flow scale in `flows`. The arrivals and sizes of the
+    client fills are drawn with a random generator that is seeded by the hour and the scale. The bound and the
+    causal measures are computed at flow scale 1 only. Per fill they do not depend on the scale, because each
+    order's measure depends on that order alone. The sequenced schedule depends on the flow, so it is computed at every scale."""
     rows = []
     span = h.analysis
     for scale, f in flows.items():
@@ -67,7 +95,7 @@ def skim_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
                 lg, dl = h.steps(lag), h.steps(delay)
                 for kind, fn in (("bound", skim.bound), ("causal", skim.causal)):
                     if scale != 1.0:
-                        continue  # per fill the same at any flow; only the schedule depends on it
+                        continue
                     g = fn(h.x, at, side, lg, dl)
                     rows.append({**base(h), "attack": "skim", "kind": kind, "scale": scale, "lag_s": lag, "delay_s": delay,
                                  "fills": len(at), "notional": notional, "usd": float((size * g).sum()),
@@ -81,6 +109,8 @@ def skim_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
 
 
 def hold_rows(h: Hour) -> list[dict]:
+    """Returns the held sync rows of the hour `h`: the mean result of a trade that starts every `HOLD_EVERY_S`
+    seconds, for each configuration of lag and hold."""
     rows = []
     span = h.analysis
     starts = np.arange(span.start, span.stop, h.steps(HOLD_EVERY_S))
@@ -94,10 +124,14 @@ def hold_rows(h: Hour) -> list[dict]:
 
 
 def unprice_rows(h: Hour) -> list[dict]:
+    """Returns the unpricing rows of the hour `h`. For each margin rate and each spell length, the rows give the
+    best spell in hindsight and the spells of the causal rule at each trigger. SOL-USD uses its own margin rate
+    only."""
     rows = []
     span = h.analysis
     margins = (MARGIN[h.market],) if h.market == "SOL-USD" else PAIR_MARGINS
-    # Opening a pair pays the stress minimum on both legs, at the level of that moment.
+    # Opening a pair pays the stress level's minimum spread on both legs, at the level at that moment. The level is
+    # read once a second.
     every = h.steps(1.0)
     level_spread = stress.min_spread(h.x[::every], 1.0)
     open_cost = 2 * np.repeat(level_spread, every)[: len(h.x)]
@@ -113,8 +147,10 @@ def unprice_rows(h: Hour) -> list[dict]:
 
 
 def drift_rows(h: Hour) -> list[dict]:
-    """Momentum after a fast minute, on a 1 s grid: the count of such seconds and the sum of the
-    next move in the direction of the minute's."""
+    """Returns the momentum rows of the hour `h`, computed on a grid of one second. A second counts as an event
+    when the index has moved at least `theta` bps over the trailing minute. For each `theta` and each time `ahead`,
+    the row gives the number of events and the sum of the move over the next `ahead` seconds, counted as positive
+    in the direction of the minute's move. It also gives the sum of the squares of those moves."""
     rows = []
     every = h.steps(1.0)
     x = h.x[::every]
@@ -133,8 +169,10 @@ def drift_rows(h: Hour) -> list[dict]:
 
 
 def divergence_rows(h: Hour) -> list[dict]:
-    """How often the venues' last trades sit past the divergence triggers, on a 1 s grid: a check on
-    leaving the divergence trigger out. Kraken's last trade lags its book, so this overstates."""
+    """Returns one row with the share of the seconds of the hour `h` in which the last trades of the two venues are
+    at least 16 bps apart, and the share in which they are at least 24 bps apart, and the 99th percentile of the
+    distance in bps. The function checks the decision to leave the divergence trigger out of the stress model.
+    Kraken's last trade lags Kraken's book, so the shares are higher than they would be for the books."""
     every = h.steps(1.0)
     lo = h.lead // every
     c, k = h.x[::every][lo : lo + 3600], h.kraken[::every][lo : lo + 3600]
@@ -143,14 +181,18 @@ def divergence_rows(h: Hour) -> list[dict]:
              "level2_share": float((gap >= 24).mean()), "p99_bps": float(np.percentile(gap, 99))}]
 
 
-# Crypto markets' divergence bound (config/production-genesis.toml), for the clamped sensitivity.
+# The divergence limit in bps of the crypto markets in `config/production-genesis.toml`. The clamped sensitivity uses it.
 DIVERGENCE_BPS = 25
 
 
 def clamped_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
-    """The headline measures again on the index held wherever Coinbase's last trade sits past the
-    divergence bound from Kraken's (`paths.divergence_clamped`): a venue-specific print or sweep,
-    which the engine's two-venue index would not show, then counts as an unpriced spell."""
+    """Returns the rows of the headline measures on a second index. That index is held at its last value wherever
+    Coinbase's last trade is further than `DIVERGENCE_BPS` from Kraken's (`paths.divergence_clamped`). A print or
+    sweep on one venue alone, which the engine's two-venue index would not show, then counts as an unpriced spell.
+
+    The measures are latency arbitrage with and without laundering, at a lag of 3 s, skimming by the sequenced
+    schedule at flow scale 1, a lag of 3 s and no delay, and, except for SOL-USD, the best unpriced spell of 60 s and
+    of 300 s and the causal spell of 300 s at a trigger of 40 bps, with a margin of 1%."""
     from dataclasses import replace
 
     c = replace(h, x=divergence_clamped(h.x, h.kraken, DIVERGENCE_BPS))
@@ -177,6 +219,8 @@ def clamped_rows(h: Hour, flows: dict[float, MarketFlow]) -> list[dict]:
 
 
 def all_rows(args) -> list[dict]:
+    """Returns every row of every attack for one hour. `args` is a pair of the hour and the market's flow at each
+    scale. The function takes one argument so that a worker pool can map it over the pairs."""
     h, flows = args
     return (latency_rows(h) + skim_rows(h, flows) + hold_rows(h) + unprice_rows(h) + drift_rows(h) + divergence_rows(h)
             + clamped_rows(h, flows))
