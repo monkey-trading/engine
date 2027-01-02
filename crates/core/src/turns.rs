@@ -13,7 +13,8 @@
 //!   only once it is finalised. The key moves before the command stamped at that time is
 //!   authorised, so the previous turn's key signs nothing from then.
 //! - A turn whose key no set mirrored at least seven days before the turn applies names is refused:
-//!   credited, with the key in effect kept. A set's adoption is the log's notice of every key in it.
+//!   credited, with the key in effect kept. The engine logs the refusal as a `TurnRefused` event. A set's
+//!   adoption is the log's notice of every key in it.
 //!   From `V53` the notice runs from the first of the unbroken run of mirrored sets naming the member's
 //!   candidate with that key, so a set mirrored late that names a member unchanged keeps its notice.
 //! - `RotateOperator` stays refused while rotation is on (`operator_bounds`).

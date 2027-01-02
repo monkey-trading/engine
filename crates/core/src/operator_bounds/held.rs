@@ -1,5 +1,23 @@
 //! Bounds on relisting a market that holds positions: its price rules leave it priced, and it stays on
 //! its benchmark.
+//!
+//! A market with no index sets no mark, so its close-outs wait. In protocol version `V35` and later, a relisting may
+//! therefore tighten a market's price rules only while the market would still get an index (`check_priceable`). The
+//! check computes that index on a copy of the market under the new listing. In protocol version `V33` and later, the
+//! copy first drops the quotes that a raised freshness limit makes stale. The check does not drop the quotes of a
+//! source that the listing leaves out. In protocol version `V122` and later, the relisting itself drops those quotes
+//! after the check (`market::sources`). The check therefore does not ensure that the market still has an index once
+//! those quotes are gone.
+//!
+//! The check covers the relisted market and every market that converts its quote currency at the relisted market's
+//! index. For a market that converts there, the index must also be one its currency converts at. The check rejects the
+//! relisting only for a covered market that has positions. In protocol versions up to `V87`, a reduce-only market is exempt. In protocol
+//! version `V88` and later, a reduce-only market is checked too. In protocol version `V107` and later, the relisted
+//! market also counts as having positions while binaries are listed on it.
+//!
+//! In protocol version `V46` and later, a relisting of a market that has positions must keep the market's
+//! benchmark. A first rate for a new benchmark name is limited only by its range. A new name could therefore move
+//! those positions' financing past the cap on benchmark rate changes.
 
 use crate::engine::Engine;
 use crate::market::{LazySpec, MarketSpec};

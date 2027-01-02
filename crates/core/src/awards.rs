@@ -6,11 +6,14 @@
 //!   (`Severity::amount`). The operator's signed commands and the node's unsigned ones carrying it are
 //!   refused in every state, and the fast path refuses it, as every command it does not take. An approved
 //!   award joins the back of the queue under the next award id. An advisory is awarded once: a passed
-//!   vote naming an advisory id an award already names, in any letter case, applies nothing.
+//!   vote naming an advisory id an award already names, in any letter case, applies nothing. The engine checks
+//!   the existing awards when the vote applies, not when it is mirrored. It compares them by id from 0, and a
+//!   micro-step compares one award in each unit (`machine`).
 //! - **Payment.** A close that distributes pays the queue first, oldest award first, up to the cap in force:
 //!   the lesser of `excess_bps` of its distributable excess and `max`, in whole USDC base units. Each payment
 //!   is credited to the recipient's cumulative distribution, which the vault's `claimDistribution` pays and
-//!   its exit counts with the stakers'. An award a close does not finish stays at the front. The operator's
+//!   its exit counts with the stakers'. An award a close does not finish stays at the front. A micro-step of a
+//!   close takes one award in each unit, by id from 0, including awards already paid in full. The operator's
 //!   fifth and the stakers' shares come from what the awards leave. A close that distributes nothing, at
 //!   or below the liquidity floor or with nobody staked, pays no award.
 //! - **The cap** is `LAUNCH_CAP` until a passed vote's `AdminCommand::SetAwardCap` moves it, within

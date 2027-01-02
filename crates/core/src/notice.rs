@@ -3,6 +3,15 @@
 //! clears it. It is state, set and cleared by sequenced admin commands, so every member of a
 //! rotation serves the same notice, a handover carries it with the log, and a replay rebuilds it.
 //! It moves no value, so the operator in office may send it whether or not votes govern.
+//!
+//! A notice is plain text of 1 to `MAX_NOTICE_CHARS` characters, counted as Unicode scalar values. The limit is 280.
+//! `check_notice_text` rejects a notice that is empty or blank, or that starts or ends with whitespace. It also
+//! rejects a control character, such as a line break, and an invisible character, such as a zero-width space. It
+//! rejects the markup characters `<`, `>`, `&`, `[` and `]`. It rejects a link, which it finds by `://`, `www.` or
+//! `mailto:` in any ASCII case.
+//!
+//! `SetNotice` stores the notice in state with the sequencer's timestamp at which it was set (`Notice::set_at_ms`).
+//! It replaces any notice already set. `ClearNotice` removes the notice, and is rejected when no notice is set.
 
 use std::ops::RangeInclusive;
 

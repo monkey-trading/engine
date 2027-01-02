@@ -10,14 +10,23 @@
 //!   close runs before every ended epoch has accrued. Each accrual rounds down.
 //! - **Value.** A note is worth `min(1, max(0, NAV) / claims)` of its claim, rounded down: in full while the junior
 //!   equity, house NAV less the notes' value, is positive, and pro rata once it is gone. A holding is worth its
-//!   claim at that value, rounded down, as the vault's exit values a position at entry 0 marked there.
+//!   claim at that value, rounded down, as the vault's exit values a position at entry 0 marked there. In protocol
+//!   version `V100` and later, an epoch close distributes only junior equity above the liquidity floor, because its
+//!   excess subtracts exactly what the notes are owed (`staking::excess`). In protocol versions `V95` to `V99`, the
+//!   excess subtracts the notes' value rounded down. A close can then distribute rounding dust while no junior equity
+//!   is left. The house's exposure caps read house NAV itself, which counts the subscribed USDC as house
+//!   cash and does not subtract the notes' claims.
 //! - **Capacity.** A subscription is accepted only while the claims after it are at most `coverage_bps` of the
 //!   junior equity, counted in full from the staking liquidity floor up and below it only as far as donated house
-//!   capital covers it.
+//!   capital covers it. In protocol version `V100` and later, a subscription is rejected while staking is not
+//!   initialised, because the coupon accrues only at staking epochs' ends.
 //! - **Redemption.** A request queues part or all of a holding, one at a time per account, due after the notice in
 //!   force. The first command at or after it is due pays the queue in order, at the value then, into the account's
 //!   balance, while house cash covers it; the claim it named, as last accrued, leaves the holding, and its coupon
-//!   since then is not paid.
+//!   since then is not paid. Like a subscription, a redemption request is signed by the account and screened, but it
+//!   does not need the account's eligibility declaration. Each queued redemption has a ticket, its
+//!   number in the queue. A redemption is never due earlier than the redemption queued before it. A notice that a vote
+//!   shortens therefore never makes a later ticket due while an earlier one waits.
 //! - **Terms** move only by a passed normal vote (`terms`).
 //!
 //! Each holding is a position leaf at `NOTES_MARKET`, entry 0, beside a leaf of its own, and the market's leaf,

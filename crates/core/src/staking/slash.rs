@@ -1,9 +1,11 @@
-//! From `V110`, a slash: a dispute contract of the vault the operator registry follows took part of an account's
-//! stake and pending unstake in the staking contract, which emits `Slashed`. The engine counts the stake and the pending
-//! unstake together, as `UnstakeCompleted` alone removes either, so `Slash` lowers the account's mirrored stake and
-//! the total by the slash's amount, as `Unstake` does, and the next epoch close distributes on what is left. A carried
-//! genesis's stakes, mirrored again from the contract's deployment (`remirror`), take its slashes too, so they reach
-//! the source's total.
+//! From `V110`, a slash: a dispute contract of the vault the operator registry follows took part of an account's stake
+//! and pending unstake in the staking contract, which emits `Slashed`. The engine counts the stake and the pending
+//! unstake together, as `UnstakeCompleted` alone removes either, so `Slash` lowers the account's mirrored stake and the
+//! total by the slash's amount, as `Unstake` does, and the next epoch close distributes on what is left. In protocol
+//! versions up to `V109`, the engine rejects a `Slash` command with a `StakingRejected` event whose reason is
+//! `SlashUnsupported`. The rejected slash then changes no stake, no total and no credited reference. The command's
+//! other phases, such as an epoch close that falls due, still run. A carried genesis's stakes, mirrored again from the
+//! contract's deployment (`remirror`), take its slashes too, so they reach the source's total.
 
 use serde::{Deserialize, Serialize};
 

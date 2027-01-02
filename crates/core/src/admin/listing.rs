@@ -3,6 +3,15 @@
 //! listing passes the same checks, the parameters' offset grid is checked over the listings that result,
 //! and only then does any apply; weekend scheduling, the sessions, the markets' processing and the
 //! close-out checks follow once every listing has applied.
+//!
+//! In protocol version `V113` and later, the engine lists at most `MAX_LISTED_MARKETS` markets that are not binary
+//! strikes. The limit is 256. `check_listing` rejects the listing of a new market when that many are already listed.
+//! A knock-out market and an option series are listed through `check_listing` too, so each counts towards the limit.
+//! A relisting adds no market, so the limit never rejects one. Markets listed before a log activated `V113` stay
+//! listed, even when there are more of them than the limit.
+//!
+//! The engine lists binary strikes itself, without `check_listing`, so they do not count towards that limit. It
+//! lists at most `binary::MAX_LISTED` binary strikes, which is 2,000.
 
 use std::collections::BTreeSet;
 

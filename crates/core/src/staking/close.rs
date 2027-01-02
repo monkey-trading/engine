@@ -1,6 +1,8 @@
 //! Closing distribution epochs: when an epoch closes, and how its excess is distributed. A close walks every account
 //! for the part of its excess they reserve, then pays the awards and the stakers, which a micro-step takes one member a
 //! unit (`machine`); in one, each step of a close ends its unit, so the unit after it starts from what the step left.
+//! Paying the stakers takes two passes over the stakers in account order. The first sums their stakes, and the second
+//! credits each staker's share of what the stakers are paid.
 
 use std::ops::Bound;
 

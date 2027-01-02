@@ -4,8 +4,26 @@
 //! sets each later version starts (`rules`), and the tail, which puts the version in force. Each step does nothing
 //! unless the activation crosses its own version. A step that walks a population takes one member a unit in a
 //! micro-step: an account, a market, a session-key record, a sub-account link, a receipt, a deposit id or a queued
-//! markout. The live path runs every step in one call. A refusal ends the migration where it is found, leaving what
-//! the steps before it did, as the activation did when it ran in one piece.
+//! markout.
+//!
+//! A walk is a step that processes the members of one collection in key order, one member in each unit. The
+//! migration stores the walk's place as a cursor in `Migration::member`. The cursor is the last member the walk has
+//! finished. A member can take more than one unit. The walk over duplicate receipts reverses one duplicate in each
+//! unit and moves its cursor past a deposit id only once that id has no duplicate left. A walk over a queue takes each
+//! member from the queue's head instead, and needs no cursor. Some steps sum a value over their walk, such as the
+//! total staked or the accounts' payout capacity. Such a step carries its running sum in the migration (`Carried`).
+//! No step therefore collects the whole population first.
+//!
+//! The live path runs every step in one call. A refusal ends the migration where
+//! it is found, leaving what the steps before it did, as the activation did when it ran in one piece.
+//!
+//! A step that walks nothing runs whole in the unit that reaches it, and the steps after it may run in the same
+//! unit. Among such steps are:
+//!
+//! - the checks, which read the parameters and the listed markets;
+//! - the custody finality activation's lock of its legacy credits (`MigrationStep::LegacyLocks`), which needs the
+//!   whole list of credits;
+//! - the tail, which rebuilds the derived indexes without recording their reads (`Engine::untracked`).
 
 mod checks;
 mod ledger;
