@@ -23,25 +23,25 @@ FLOWS = ("current", "target")  # the client flows that the criterion is stated f
 SKIM = "skimming client fills (3 s look-back, no delay)"
 SYNC = "held sync's kill option, 4 restarts a day (BTC-USD)"
 CENSOR = "censoring closes for 10 s, over pricing them at arrival"
-LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # the key under which `owner_fx` records the fee, made of the base and tier 3's discount at launch
-PAIR_FEE = round(BASE * (1 - LAUNCH_DISCOUNTS[3]), 4)  # the fee that a pair at 1% margin pays past the curve, which is tier 3's
+LAUNCH = f"{BASE}/{LAUNCH_DISCOUNTS[3]}"  # the key under which `owner_fx` stores the fee, which joins the base fee to tier 3's launch discount
+PAIR_FEE = round(BASE * (1 - LAUNCH_DISCOUNTS[3]), 4)  # the fee that a pair at 1% margin pays at tier 3, past the end of the curve
 
 
 def share(variant: dict | None) -> float | None:
-    """Returns the operator's honest share a day for a retained-NAV `variant`, or `None` when it has no result row."""
+    """Returns the operator's honest share a day for a retained-NAV `variant`, or `None` when `variant` is `None` or has no result row."""
     return None if not variant or not variant["row"] else variant["row"]["distributed_mean"] / DAYS * OPERATOR_SHARE
 
 
 def income(results: Path) -> dict:
-    """Returns the variants of the corrected income model, which is empty when its stage has not run."""
+    """Returns the variants of the corrected income model. The result is empty when the stage has not run."""
     return (load(results, "owner_income.json") or {"variants": {}})["variants"]
 
 
 def fx_total(fx: dict, candidate: str, lag: str, measure: str = "best", key: str = LAUNCH) -> float:
     """Returns the FX and index markets' total take a day, as a house loss, at a candidate first tier.
 
-    `measure` is `best` for the measured strategy and otherwise the upper bound. `key` names the fee, and `lag`
-    names the view.
+    `measure` is `best` for the better of the keeper's and the recycler's best responses. Any other value
+    gives the upper bound over sizes. `key` names the fee, and `lag` names the price lag, such as `"3.0s"`.
     """
     c = (fx["markets"][m]["candidates"][candidate] for m in fx["markets"])
     if measure == "best":
@@ -79,9 +79,10 @@ def budget(share_per_day: float, classes: dict) -> dict:
 
 
 def criterion(results: Path) -> dict:
-    """Returns the criterion for each flow, and writes nothing.
+    """Returns the criterion for each flow, with the fastest client's take and the unpriced pairs' losses.
 
-    For each flow, the result holds each class's take a day as the operator's, which is 80% of the profit of
+    The result also gives the ratio of the target flow's fills to the current flow's, and the amount by which
+    the upper bound on the FX take exceeds its best estimate. For each flow, the result holds each class's take a day as the operator's, which is 80% of the profit of
     its own accounts and 20% of the house's gains. It holds whether the loss-rate trigger can see the class,
     which it can when the house pays the take. It holds the honest share as a lower bound and as a central
     estimate. It also holds the budget to which the trigger must hold the classes that it sees.

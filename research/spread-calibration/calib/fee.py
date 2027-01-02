@@ -8,7 +8,7 @@ works at each hold length. It finds the lowest fee at which no threshold `theta`
 
 The calibration runs twice. The first run is for an honest node's lead of 0.25 s. Its budget is near
 zero (`FAST_BUDGET` in `run.py`, $10,000 a day), so that a fast trader at the best price makes almost
-nothing. The second run is for the operator's lead of 3 s. Its budget is the launch criterion's budget,
+nothing. The second run is for the price-lag bound of 3 s. Its budget is the launch criterion's budget,
 which is the operator's honest share a day. The schedule takes the larger of the two fees at each hold
 and makes the result fall with the hold. It rounds each fee up to a whole 5% and interpolates linearly
 in the logarithm of the hold between the measured hold lengths.
@@ -55,7 +55,7 @@ def curve_points(held_to_s: float, until_s: float, points: int = 11) -> tuple:
 
     The fee is the full fee up to `held_to_s`. It then falls linearly in the logarithm of the hold to
     `BASE` at `until_s`. The table has `points` log-spaced holds, and each fee is rounded up to the basis
-    point. The table is on or above the log-linear curve when it is interpolated linearly between its points.
+    point. The table is on or above the log-linear curve when it is interpolated linearly in the hold, as `d7` does.
     """
     holds = np.exp(np.linspace(np.log(held_to_s), np.log(until_s), points))
     holds[0], holds[-1] = held_to_s, until_s
@@ -99,6 +99,8 @@ def required(year: dict, size: float, budget_per_day: float) -> dict[float, floa
 def envelope(*requirements: dict[float, float]) -> dict[float, float]:
     """Returns the larger requirement at each hold, made to fall with the hold and rounded up to whole 5%.
 
+    The result is at most 1.
+
     A hold that a requirement omits counts as `BASE` for that requirement.
     """
     holds = sorted(set().union(*requirements))
@@ -132,8 +134,9 @@ def honest_cost(holding_rows: list[dict], schedule: dict[float, float] | None, p
                 to_s: float = float("inf"), fee_fn=None) -> dict:
     """Returns what the schedule costs ordinary flow, over the holds in `[from_s, to_s)`.
 
-    The result has two shares of honest gross profit: the share that pays more than `BASE`, and the extra
-    fee above `BASE`. The ordinary flow is the holding-time profile of the cap calibration's client flow.
+    The result has two keys. `share_of_profit_over_base` is the share of honest gross profit that pays more
+    than `BASE`. `extra_fee_share_of_profit` is the extra fee above `BASE` as a share of honest gross profit.
+    `schedule` may be `None` only when `fee_fn` is given. The ordinary flow is the holding-time profile of the cap calibration's client flow.
     Each row of the profile gives a bucket's share of notional, with holds log-uniform inside the bucket.
     The first bucket starts at half a second, and an open last bucket ends at four times its start. Each
     hold's gross profit is taken as proportional to the notional times the square root of the hold, which is

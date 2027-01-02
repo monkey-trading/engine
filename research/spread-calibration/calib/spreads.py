@@ -14,8 +14,8 @@ so does the house's exposure to it. This study has no measurement of how fast th
 norms are a check and not a calibration target. Brokers publish typical spreads for small tickets on their
 own pages, change them often, and widen them for large sizes and in fast markets.
 
-This module does not measure the moves. `calib/volatility.py` computes them. It measures them from the
-sampled hours for the crypto markets and scales them from hourly bars for the others. `run.py` passes them to
+This module does not measure the moves. `calib/volatility.py` computes them. It scales them from hourly bars for every
+market, and it also measures them from the sampled hours for the crypto markets. `run.py` passes them to
 `calibrate`.
 """
 

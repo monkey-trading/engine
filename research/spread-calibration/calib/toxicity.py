@@ -65,8 +65,7 @@ def random_markouts(x: np.ndarray, step_s: float, start: int, length: int, rng, 
 def fills_to_tier(edge_z: float, z: float) -> float:
     """Returns the number of equal fills that an account takes to reach the score `z`.
 
-    The account's mean markout is `edge_z` z-units, and the score does not decay in between, so that
-    `z = edge_z * sqrt(n)`. The result is at least `MIN_FILLS`. It is infinite when `edge_z` is zero or negative.
+    The account's mean markout is `edge_z` z-units. With no decay in between, `z = edge_z * sqrt(n)`. The result is at least `MIN_FILLS`. It is infinite when `edge_z` is zero or negative.
     """
     if edge_z <= 0:
         return float("inf")
@@ -80,8 +79,8 @@ def honest_reach(markouts_z: np.ndarray, fills: int, rng, accounts: int = 20000,
     `markouts_z`. It draws its fill sizes from a lognormal distribution with the log standard deviation
     `size_sd`. The weights are capped as the score caps them. The result has one entry for each tier in `Z_TIERS`.
 
-    The function leaves decay out. A window of more than a half-life's fills is longer than the half-life
-    allows, and the result is an upper bound for such a window.
+    The function leaves decay out. Decay would lower the score over a window of more than a half-life's
+    fills, so for such a window the result is an upper bound.
     """
     m = rng.choice(markouts_z, size=(accounts, fills))
     n = np.exp(size_sd * rng.standard_normal((accounts, fills)))
@@ -97,7 +96,8 @@ def dilution_cost_share(edge_z: float, fills_per_day: float, spread_bps: float, 
                         cap: float = WEIGHT_CAP) -> dict:
     """Returns the steady-state cost of holding an account's score at `z` with edgeless fills, as a share of the edge it earns.
 
-    The attack's fills are the unit of notional, and `fills_per_day` is `f`. With the decay rate `lam`, the
+    The attack's fills are the unit of notional, and `fills_per_day` is `f`. In the formulas, `edge`, `sigma` and
+    `spread` are `edge_z`, `sigma_bps` and `spread_bps`, and the decay rate is `lam = ln 2 / HALF_LIFE_DAYS`. The
     attack's decayed edge settles at `E = edge * f / lam`, and its squared weight settles at `f / lam`. The
     score stays at `z` while `W2 >= (E / z)^2`. The edgeless fills must therefore add `K = lam * (E / z)^2`
     of squared weight a day. That is `n` fills of size `r`, with `n * r^2 = K`, and each fill pays the spread on `r`.

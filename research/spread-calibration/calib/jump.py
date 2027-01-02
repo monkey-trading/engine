@@ -1,4 +1,4 @@
-"""Adds a jump trigger to the stress levels: the level that a move within one second raises.
+"""Adds a jump trigger to the stress levels. The trigger raises the level when a move within one second reaches `JUMP_BPS`.
 
 The genesis triggers read a move over one minute, at 75 and 200 bps. A latency trader's few seconds
 never reach those moves. This variant also raises the market to level 2, which has a minimum spread of
@@ -19,9 +19,9 @@ MIN_SPREAD_BPS = (0, 2, 10)  # the minimum spread in basis points at stress leve
 def with_jump(genesis_levels, jump_bps: float = JUMP_BPS):
     """Returns a function `min_spread(x, step_s)` that gives the higher of the genesis level and the jump trigger's.
 
-    `genesis_levels` is the function that gives the genesis levels' minimum spread. The returned function
-    gives the minimum spread as a fraction of the mid, for each point of the log-price path `x` at `step_s`
-    seconds a step.
+    `genesis_levels(x, step_s)` is the function that gives the genesis stress level, 0, 1 or 2, at each
+    point of the log-price path `x`. The returned function gives the minimum spread as a fraction of the
+    mid, for each point of `x`. `step_s` is the path's step in seconds.
     """
 
     def min_spread(x: np.ndarray, step_s: float) -> np.ndarray:

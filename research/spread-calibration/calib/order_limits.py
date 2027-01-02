@@ -18,9 +18,9 @@ only where its market's least fill rate lets it fill, so a price visits none of 
 sequencer. It times how long the sequencer takes to stamp a price command, which every later price waits
 behind. `price_wait_budget` holds a batch's median wait to 1 ms.
 
-The per-account limits do not bound that work. A fresh wallet that has deposited has 25 resting orders. The
-number of such orders in a market therefore grows with the number of wallets, and not with any one account's
-tier.
+The per-account limits do not bound that work. A fresh wallet that has deposited can rest up to 25 orders. If
+the wallets do rest them, the number of such orders in a market grows with the number of wallets, and not
+with any one account's tier.
 
 This module does not run the benchmark. It only reads the benchmark's recorded output.
 """
@@ -41,8 +41,8 @@ AWAY = re.compile(r"WAIT price_stamp_with_(\d+)_resting_orders_away samples=(\d+
 def parse_bench(text: str, line: re.Pattern = LINE) -> list[dict]:
     """Returns one row for each line of `text` that `line` matches.
 
-    A row holds the number of orders, the number of samples, and the p50, p99 and worst times that the
-    sequencer takes to stamp the price command, in microseconds. `LINE` matches the out-of-reach orders' lines, and `AWAY` matches the
+    A row holds the number of orders and the number of samples. It also holds the p50, p99 and worst
+    times that the sequencer takes to stamp the price command, in microseconds. `LINE` matches the out-of-reach orders' lines, and `AWAY` matches the
     lines of orders away from the price.
     """
     return [{"orders": int(m[1]), "samples": int(m[2]), "p50_us": int(m[3]), "p99_us": int(m[4]), "max_us": int(m[5])}
@@ -64,7 +64,7 @@ def per_order_us(rows: list[dict]) -> tuple[float, float]:
 
 
 def orders_within(base: float, slope: float, budget_us: float = BUDGET_MEDIAN_US) -> float:
-    """Returns how many re-checked orders a price can visit before the time to stamp its own price reaches the median budget.
+    """Returns how many orders that a price visits again, a price can visit before the time to stamp its own price reaches the median budget.
 
     The result is never negative.
     """

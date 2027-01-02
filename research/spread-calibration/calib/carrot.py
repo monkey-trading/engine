@@ -176,6 +176,9 @@ def best_responses(year: dict, schedule: dict, market: dict, add_on_bps: float, 
     `MIN_HOLD_S` or more, on every day. The recycler's tier is tier 0, and the recycler pays for a wallet
     every `min_fills` fills.
 
+    The result has a `keeper` entry and a `recycler` entry. Each holds the best day and the strategy that
+    gives it. It has an `at_recycler_best` entry only when the recycler's best day is positive.
+
     `tier_fee(hold, tier)`, when given, is the fee that a tier pays at a hold. It replaces `schedule`, whose
     fee every tier pays alike.
     """
