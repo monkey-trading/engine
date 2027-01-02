@@ -4,7 +4,15 @@
     python3 -I scripts/ci-areas-test.py
 
 The tests build small workspaces and tables of their own, then check the repository's table against the workspace
-`cargo metadata` reads and the files git tracks. Needs Python 3.11 or later, cargo and git.
+`cargo metadata` reads and the files git tracks. Each crate has a lane. A crate's lane includes the areas of the jobs
+that lint and test the crate. The repository's tests also check these rules, among others:
+
+- A change to any tracked file that a crate reads from outside its directory runs the crate's lane.
+- A change to any file under `crates/` that a file in `contracts/` reads runs the contracts job.
+- Every test name that a scenario script or a CI step passes to `cargo test` resolves to a file.
+- A change to the file of a test that a scenario script or a CI step runs by name runs that job.
+
+Needs Python 3.11 or later, cargo and git.
 """
 
 import importlib.util

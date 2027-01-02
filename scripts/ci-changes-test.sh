@@ -3,14 +3,38 @@
 # (`.github/ci-areas.toml`) and crates: the areas each event and path sets, from test-only modules, scenario scripts,
 # contracts, the engine's parts, the node's module families and the shared foundations to the workflow itself, a failed
 # diff, and the events that run every job; the crates `clippy` and `test-rest` build; the lanes a `Cargo.lock` change
-# runs; the range each event diffs; and that every page the prose check lists runs it. It then checks the wiring of
-# every job: its cancel companion, its place in ci-passed's needs and its area entry, and an `if` on an area the
-# classifier sets. It checks how CI treats a draft pull request. It runs the step that reads whether a pull request is
-# a draft, with `gh` stubbed, and compares each job's whole `if` with the one its kind needs. It also runs ci-passed's
-# own step on the jobs of a draft run, a ready run, a merge group and a push. Last, it checks engine-core's test groups.
-# The `test-core` matrix must run each group that `scripts/test-core.sh` lists, and that script rejects a test binary
-# that is in no group or in two. Prints one line per case and exits 1 if any case fails. Needs yq, jq, Python 3.11 or
-# later, cargo and git.
+# runs; the range each event diffs; and that every page the prose check lists runs it.
+#
+# A classifier that fails must fail the `changes` job's `classify` step. Each job whose `if` reads an area then
+# skips. `ci-passed` still runs, and it fails. The test checks that the step fails, with a lockfile that lists a
+# dependency with no package entry.
+#
+# The test then checks the wiring of every job: its cancel companion, its place in `ci-passed`'s needs and its area
+# entry, and an `if` on an area the classifier sets. It checks how CI treats a draft pull request. These terms describe
+# every job except `changes`, `ci-passed`, `main-failure-issue` and the cancel companions:
+#
+# - A job's area condition is `needs.changes.outputs.<area> == 'true'`, for the area that the job's entry gives.
+# - The draft condition is `needs.changes.outputs.draft != 'true'`.
+# - A fast job is one that the script lists in `fast`.
+# - A compare job is a job whose name ends in `-compare`. It checks that two builds of the same commit are the same.
+# - A long job is any other job.
+#
+# The test runs the step that reads whether a pull request is a draft, with `gh` stubbed. When the step reads a pull
+# request as a draft, the long jobs skip. A fast job still runs when its area condition holds. The step tries up to
+# three times to read the pull request. When every attempt fails, the step sets `draft` to false. The step also sets
+# `draft` to false when the answer is neither true nor false. A long job then runs when its area condition holds. The
+# test then compares each job's whole `if` with the one its kind needs:
+#
+# - A fast job's `if` is its area condition alone.
+# - A compare job's `if` adds two conditions that keep it off pull requests and merge groups.
+# - A long job's `if` is its area condition and the draft condition, joined by `&&`.
+# - The `if` of `release-dry-run` also requires a pull request or a merge group.
+#
+# The comparison leaves out `changes`, `ci-passed`, `main-failure-issue` and the cancel companions. The test also
+# runs `ci-passed`'s own step on the jobs of a draft run, a ready run, a merge group and a push. Last, it checks
+# engine-core's test groups. The `test-core` matrix must run each group that `scripts/test-core.sh` lists, and that
+# script rejects a test binary that is in no group or in two. Prints one line per case and exits 1 if any case fails.
+# Needs yq, jq, Python 3.11 or later, cargo and git.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 script="$(yq '.jobs.changes.steps[] | select(.id == "classify") | .run' "$root/.github/workflows/ci.yaml")"

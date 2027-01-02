@@ -5,8 +5,9 @@
 # hybrid group from a client that lists it second. `engine admin`, `engine ct-watch`'s reads of the node and every
 # link between trading servers (a follower's stream, its vouch client, and its archive and snapshot reads from a
 # trading server, each read site through its own client) take nothing else, while reads from a mirror, the bucket, a
-# trading server's redirect to it and a URL on the command line offer it first. Venue links offer it first and report
-# what they agree.
+# trading server's redirect to it and a URL on the command line offer it first. The client that calls the operator's
+# own API, such as for a standby key's vouch, has a deadline that also covers a response body that never arrives.
+# Venue links offer the hybrid group first and report the group they agree on.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tests=(
